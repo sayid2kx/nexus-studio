@@ -1,0 +1,302 @@
+//! Gemini function declarations for all 8 tools (port of `tools/definitions.ts`).
+//!
+//! Description strings and schema property trees are copied verbatim from the
+//! TS `TOOL_DEFINITIONS` map. Schema wire types use the Gemini REST API names
+//! (`OBJECT`, `STRING`, `BOOLEAN`, `NUMBER`, `ARRAY`) matching `SchemaType`.
+
+use crate::gemini::types::FunctionDeclaration;
+use once_cell::sync::Lazy;
+use serde_json::{json, Value};
+
+#[derive(Debug, Clone)]
+pub struct ToolDefinition {
+    pub declaration: FunctionDeclaration,
+    pub category: ToolCategory,
+    pub icon: &'static str,
+    pub danger_level: DangerLevel,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolCategory {
+    Filesystem,
+    Code,
+    System,
+    Web,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum DangerLevel {
+    Safe,
+    Moderate,
+    Dangerous,
+}
+
+pub const TOOL_NAMES: [&str; 8] = [
+    "read_file",
+    "write_file",
+    "list_directory",
+    "run_command",
+    "search_files",
+    "edit_file",
+    "grep",
+    "glob",
+];
+
+// ─── Schema property builders (wire types like the Gemini REST API) ──
+
+fn string_prop(description: &str) -> Value {
+    json!({ "type": "STRING", "description": description })
+}
+fn number_prop(description: &str) -> Value {
+    json!({ "type": "NUMBER", "description": description })
+}
+fn boolean_prop(description: &str) -> Value {
+    json!({ "type": "BOOLEAN", "description": description })
+}
+
+fn schema_object(properties: &[(&str, Value)], required: &[&str]) -> Value {
+    let mut props = serde_json::Map::new();
+    for (name, value) in properties {
+        props.insert((*name).to_string(), value.clone());
+    }
+    json!({
+        "type": "OBJECT",
+        "properties": Value::Object(props),
+        "required": required,
+    })
+}
+
+// ─── Static catalog (TS `TOOL_DEFINITIONS` map, insertion order preserved) ──
+
+static TOOL_DEFINITIONS: Lazy<Vec<ToolDefinition>> = Lazy::new(|| {
+    vec![
+        ToolDefinition {
+            declaration: FunctionDeclaration {
+                name: "read_file".into(),
+                description: "Read a text file with `cat -n` style line numbers so line positions are stable for later edits. Supports reading a targeted range with offset (1-based line) and limit (number of lines). Rejects binary/non-UTF-8 files and truncates overly large output.".into(),
+                parameters: Some(schema_object(
+                    &[
+                        ("path", string_prop("Absolute or relative path to the file to read")),
+                        ("offset", number_prop("1-based line number to start reading from (for targeted reads in large files). Default: 1.")),
+                        ("limit", number_prop("Maximum number of lines to return when reading a range. Default: read to end of file.")),
+                    ],
+                    &["path"],
+                )),
+            },
+            category: ToolCategory::Filesystem,
+            icon: "📄",
+            danger_level: DangerLevel::Safe,
+        },
+        ToolDefinition {
+            declaration: FunctionDeclaration {
+                name: "write_file".into(),
+                description: "Write content to a file. Creates the file if it does not exist, or overwrites it if it does. Parent directories will be created automatically if they do not exist.".into(),
+                parameters: Some(schema_object(
+                    &[
+                        ("path", string_prop("Path to the file to write")),
+                        ("content", string_prop("The full content to write to the file")),
+                    ],
+                    &["path", "content"],
+                )),
+            },
+            category: ToolCategory::Filesystem,
+            icon: "✏️",
+            danger_level: DangerLevel::Moderate,
+        },
+        ToolDefinition {
+            declaration: FunctionDeclaration {
+                name: "list_directory".into(),
+                description: "List files and directories in the specified path. Returns a structured listing showing file names, types (file/directory), and sizes.".into(),
+                parameters: Some(schema_object(
+                    &[
+                        ("path", string_prop("Path to the directory to list. Defaults to current working directory.")),
+                        ("recursive", boolean_prop("If true, list recursively into subdirectories (max depth 3). Default: false.")),
+                    ],
+                    &[],
+                )),
+            },
+            category: ToolCategory::Filesystem,
+            icon: "📁",
+            danger_level: DangerLevel::Safe,
+        },
+        ToolDefinition {
+            declaration: FunctionDeclaration {
+                name: "run_command".into(),
+                description: "Execute a shell command and return its output. Use for running builds, tests, linters, git commands, package managers, or any CLI tool. Commands run in a bash shell.".into(),
+                parameters: Some(schema_object(
+                    &[
+                        ("command", string_prop("The shell command to execute (e.g., \"npm test\", \"git status\", \"ls -la\")")),
+                        ("cwd", string_prop("Working directory for the command. Defaults to the current project directory.")),
+                        ("timeout", number_prop("Timeout in milliseconds. Default: 30000 (30 seconds). Max: 120000 (2 minutes).")),
+                    ],
+                    &["command"],
+                )),
+            },
+            category: ToolCategory::System,
+            icon: "⚡",
+            danger_level: DangerLevel::Moderate,
+        },
+        ToolDefinition {
+            declaration: FunctionDeclaration {
+                name: "search_files".into(),
+                description: "Search for files matching a pattern or containing specific text. Uses glob patterns for file matching and grep-style search for content. Great for finding files by name, extension, or content.".into(),
+                parameters: Some(schema_object(
+                    &[
+                        ("pattern", string_prop("Glob pattern for file names (e.g., \"**/*.ts\", \"src/**/*.tsx\") or text to search for within files")),
+                        ("path", string_prop("Directory to search in. Defaults to current working directory.")),
+                        ("content_search", boolean_prop("If true, search for the pattern inside file contents (grep-style). If false, match against file names (glob-style). Default: false.")),
+                    ],
+                    &["pattern"],
+                )),
+            },
+            category: ToolCategory::Filesystem,
+            icon: "🔍",
+            danger_level: DangerLevel::Safe,
+        },
+        ToolDefinition {
+            declaration: FunctionDeclaration {
+                name: "edit_file".into(),
+                description: "Surgical text replacement in an existing file. `old_text` must match EXACTLY once (or set replace_all); when it appears multiple times the edit is refused with a count so you can widen `old_text` with surrounding context. Read the file first — the tool is tolerant of line-ending and trailing-whitespace differences.".into(),
+                parameters: Some(schema_object(
+                    &[
+                        ("path", string_prop("Path to the file to edit")),
+                        ("old_text", string_prop("The exact text to find and replace. Must be unambiguous (include surrounding lines when short/repeated).")),
+                        ("new_text", string_prop("The replacement text")),
+                        ("replace_all", boolean_prop("When true, replaces every occurrence of old_text. Default: false (multiple matches cause a hard error).")),
+                    ],
+                    &["path", "old_text", "new_text"],
+                )),
+            },
+            category: ToolCategory::Code,
+            icon: "🔧",
+            danger_level: DangerLevel::Moderate,
+        },
+        ToolDefinition {
+            declaration: FunctionDeclaration {
+                name: "grep".into(),
+                description: "Search file contents with a regex/high-power pattern across a tree. Choose what you get back with output_mode: matching lines with file:line numbers (\"content\"), the list of matching files (\"files_with_matches\"), or per-file match counts (\"count\"). Supports case-insensitive matching, surrounding context lines, filename glob filtering, and a result cap.".into(),
+                parameters: Some(schema_object(
+                    &[
+                        ("pattern", string_prop("Regular expression to search for (grep-compatible). Example: \"useChat|useTerminal\"")),
+                        ("path", string_prop("Directory (or file) to search. Defaults to current working directory.")),
+                        ("output_mode", string_prop("\"content\" = matching lines with file:lineNo prefix; \"files_with_matches\" = matching file paths only; \"count\" = match counts per file. Default: files_with_matches.")),
+                        ("ignore_case", boolean_prop("Case-insensitive matching. Default: false.")),
+                        ("context", number_prop("Lines of context around each match (content mode only).")),
+                        ("before_context", number_prop("Lines of context BEFORE each match (content mode only).")),
+                        ("after_context", number_prop("Lines of context AFTER each match (content mode only).")),
+                        ("glob", string_prop("Filter searched files by glob (e.g. \"*.ts\", or pass an array for several). Applies to file names, not paths.")),
+                        ("head_limit", number_prop("Maximum entries returned (default 200).")),
+                    ],
+                    &["pattern"],
+                )),
+            },
+            category: ToolCategory::Filesystem,
+            icon: "🔎",
+            danger_level: DangerLevel::Safe,
+        },
+        ToolDefinition {
+            declaration: FunctionDeclaration {
+                name: "glob".into(),
+                description: "Find FILES whose paths match a glob pattern (e.g. \"**/*.test.ts\", \"src/components/*.tsx\"). Answers \"which files exist\" quickly and structured; pair with grep to locate content, and read_file to open a hit.".into(),
+                parameters: Some(schema_object(
+                    &[
+                        ("pattern", string_prop("Glob pattern with **, *, ? wildcards. Example: \"src/**/*.ts\"")),
+                        ("path", string_prop("Directory to scan (pattern is relative to it). Defaults to current working directory.")),
+                        ("head_limit", number_prop("Maximum matches returned (default 200).")),
+                    ],
+                    &["pattern"],
+                )),
+            },
+            category: ToolCategory::Filesystem,
+            icon: "🧭",
+            danger_level: DangerLevel::Safe,
+        },
+    ]
+});
+
+/// All 8 tool function declarations for Gemini (order: TS map key order).
+pub fn tool_declarations() -> Vec<FunctionDeclaration> {
+    TOOL_DEFINITIONS.iter().map(|t| t.declaration.clone()).collect()
+}
+
+/// Get tool info by name.
+pub fn get_tool_info(name: &str) -> Option<ToolDefinition> {
+    TOOL_DEFINITIONS.iter().find(|t| t.declaration.name == name).cloned()
+}
+
+/// Display icon from the TS TOOL_DEFINITIONS map (falls back to 🛠️).
+pub fn tool_icon(name: &str) -> Option<&'static str> {
+    Some(
+        TOOL_DEFINITIONS
+            .iter()
+            .find(|t| t.declaration.name == name)
+            .map(|t| t.icon)
+            .unwrap_or("🛠️"),
+    )
+}
+
+// ─── Tests (getToolDeclarations / getToolInfo contract) ──
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+
+    #[test]
+    fn declarations_match_map_order_and_size() {
+        let decls = tool_declarations();
+        assert_eq!(decls.len(), 8);
+        let names: Vec<&str> = decls.iter().map(|d| d.name.as_str()).collect();
+        assert_eq!(names, TOOL_NAMES.to_vec());
+        // Order: TS map insertion order (declaration call-site contract).
+        assert_eq!(names[0], "read_file");
+        assert_eq!(names[3], "run_command");
+        assert_eq!(names[7], "glob");
+    }
+
+    #[test]
+    fn descriptions_are_verbatim() {
+        let decl = get_tool_info("read_file").unwrap().declaration;
+        assert!(decl.description.starts_with("Read a text file with `cat -n` style line numbers"));
+        assert!(decl.description.ends_with("truncates overly large output."));
+
+        let edit = get_tool_info("edit_file").unwrap().declaration;
+        assert!(edit.description.starts_with("Surgical text replacement in an existing file."));
+
+        let glob = get_tool_info("glob").unwrap().declaration;
+        assert!(glob.description.starts_with("Find FILES whose paths match a glob pattern"));
+    }
+
+    #[test]
+    fn schema_trees_use_wire_type_names() {
+        let decl = get_tool_info("read_file").unwrap().declaration;
+        let params = decl.parameters.expect("read_file has parameters");
+        assert_eq!(params.get("type").and_then(Value::as_str), Some("OBJECT"));
+        let props = params.get("properties").and_then(Value::as_object).unwrap();
+        assert_eq!(props.get("path").unwrap().get("type").and_then(Value::as_str), Some("STRING"));
+        assert_eq!(props.get("offset").unwrap().get("type").and_then(Value::as_str), Some("NUMBER"));
+        let required = params.get("required").and_then(Value::as_array).unwrap();
+        assert_eq!(required.len(), 1);
+        assert_eq!(required[0].as_str(), Some("path"));
+    }
+
+    #[test]
+    fn categories_icons_and_danger_levels() {
+        let run = get_tool_info("run_command").unwrap();
+        assert!(matches!(run.category, ToolCategory::System));
+        assert!(matches!(run.danger_level, DangerLevel::Moderate));
+        assert_eq!(run.icon, "⚡");
+
+        let write = get_tool_info("write_file").unwrap();
+        assert_eq!(write.icon, "✏️");
+        let list = get_tool_info("list_directory").unwrap();
+        assert!(matches!(list.danger_level, DangerLevel::Safe));
+    }
+
+    #[test]
+    fn unknown_tool_has_no_info_and_fallback_icon() {
+        assert!(get_tool_info("no_such_tool").is_none());
+        assert_eq!(tool_icon("no_such_tool"), Some("🛠️"));
+        assert_eq!(tool_icon("read_file"), Some("📄"));
+    }
+}

@@ -1,0 +1,708 @@
+//! Tests for the tool executor — port of `tools/executor.test.ts` plus the
+//! `executeTool` permission-gate suite from `permission-service.test.ts`.
+//!
+//! Deviations from the TS suite (noted for parity review):
+//! - TS asserts on `result.timedOut`/`result.aborted` fields; the locked
+//!   `ToolResult` carries no such fields, so those assertions check the
+//!   matching error strings (`Command timed out and was terminated`,
+//!   `Command aborted by user`).
+//! - The TS abort-signal test drives `AbortSignal`; here the external cancel
+//!   is `CancellationToken` and is tested against `run_process` directly
+//!   (`execute_tool` has no signal parameter in the locked signature).
+//! - Tests originally rooted in `process.cwd()` (nexus-cli tree walks) use
+//!   unique temp fixtures instead, with equivalent assertions.
+
+use super::*;
+use crate::types::{PermissionDecision, PermissionRequest};
+use async_trait::async_trait;
+use serde_json::json;
+use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+
+// ─── In-test permission gate ───────────────────────────────────────────
+
+const ONCE: u8 = 0;
+const ALWAYS: u8 = 1;
+const NO: u8 = 2;
+
+#[derive(Debug)]
+struct TestGate {
+    decision: u8,
+    prompted: Arc<AtomicUsize>,
+}
+
+#[async_trait]
+impl crate::types::PermissionGate for TestGate {
+    async fn request(&self, _req: PermissionRequest) -> PermissionDecision {
+        self.prompted.fetch_add(1, Ordering::SeqCst);
+        match self.decision {
+            ALWAYS => PermissionDecision::Always,
+            NO => PermissionDecision::No,
+            _ => PermissionDecision::Once,
+        }
+    }
+}
+
+fn gate_ctx(cwd: &Path, decision: u8) -> (ToolContext, Arc<AtomicUsize>) {
+    let prompted = Arc::new(AtomicUsize::new(0));
+    let gate = TestGate { decision, prompted: Arc::clone(&prompted) };
+    (
+        ToolContext { cwd: cwd.to_path_buf(), prompt: Arc::new(gate) },
+        prompted,
+    )
+}
+
+/// Unique temp dir per test (mirrors the TS `randomUUID()` temp dirs).
+fn tmp_dir(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("nexus-rs-{tag}-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+    dir
+}
+
+async fn run_tool(name: &str, args: serde_json::Value) -> ToolResult {
+    let (ctx, _) = gate_ctx(Path::new("/tmp"), ONCE);
+    execute_tool(&ToolCall { name: name.into(), args }, &ctx).await
+}
+
+// ─── write_file / read_file ────────────────────────────────────────────
+
+#[tokio::test]
+async fn write_then_read_creates_and_reads_back() {
+    let file = tmp_dir("writeread").join("test.txt");
+    let write_res = run_tool("write_file", json!({ "path": file, "content": "line 1\nline 2\nline 3" })).await;
+    assert!(write_res.success, "{:?}", write_res.error);
+
+    let read_res = run_tool("read_file", json!({ "path": file })).await;
+    assert!(read_res.success, "{:?}", read_res.error);
+    // read_file emits cat -n style numbered lines for edit anchoring
+    assert!(read_res.output.as_deref().unwrap_or("").contains("1\tline 1"));
+    assert!(read_res.output.as_deref().unwrap_or("").contains("2\tline 2"));
+    assert!(read_res.output.as_deref().unwrap_or("").contains("3\tline 3"));
+}
+
+// ─── edit_file (single-line & multi-line) ──────────────────────────────
+
+#[tokio::test]
+async fn edit_performs_single_line_replacement() {
+    let file = tmp_dir("edit").join("test.txt");
+    run_tool("write_file", json!({ "path": file, "content": "const status = \"pending\";\nconst count = 0;" })).await;
+
+    let edit_res = run_tool("edit_file", json!({
+        "path": file,
+        "old_text": "const status = \"pending\";",
+        "new_text": "const status = \"completed\";",
+    })).await;
+
+    assert!(edit_res.success, "{:?}", edit_res.error);
+    assert!(edit_res.output.as_deref().unwrap_or("").contains("replaced 1 occurrence(s)"));
+
+    let read_res = run_tool("read_file", json!({ "path": file })).await;
+    let out = read_res.output.as_deref().unwrap_or("");
+    assert!(out.contains("const status = \"completed\";"));
+    assert!(out.contains("const count = 0;"));
+}
+
+#[tokio::test]
+async fn edit_performs_multi_line_block_replacement() {
+    let file = tmp_dir("edit").join("test.txt");
+    let initial_code = [
+        "function calculateTotal(items) {",
+        "  let total = 0;",
+        "  for (let i = 0; i < items.length; i++) {",
+        "    total += items[i].price;",
+        "  }",
+        "  return total;",
+        "}",
+    ].join("\n");
+
+    run_tool("write_file", json!({ "path": file, "content": initial_code })).await;
+
+    let old_multi_line = [
+        "  for (let i = 0; i < items.length; i++) {",
+        "    total += items[i].price;",
+        "  }",
+    ].join("\n");
+    let new_multi_line = "  total = items.reduce((acc, item) => acc + item.price, 0);";
+
+    let edit_res = run_tool("edit_file", json!({
+        "path": file,
+        "old_text": old_multi_line,
+        "new_text": new_multi_line,
+    })).await;
+
+    assert!(edit_res.success, "{:?}", edit_res.error);
+    assert!(edit_res.output.as_deref().unwrap_or("").contains("3 line(s) → 1 line(s)"));
+
+    let read_res = run_tool("read_file", json!({ "path": file })).await;
+    let out = read_res.output.as_deref().unwrap_or("");
+    assert!(out.contains("items.reduce"));
+    assert!(!out.contains("for (let i = 0;"));
+}
+
+#[tokio::test]
+async fn edit_handles_crlf_vs_lf_line_endings() {
+    let file = tmp_dir("edit").join("test.txt");
+    // Simulate file saved with Windows CRLF endings
+    let crlf_content = "line 1\r\nline 2\r\nline 3\r\nline 4";
+    run_tool("write_file", json!({ "path": file, "content": crlf_content })).await;
+
+    // Model sends standard Unix LF newlines
+    let edit_res = run_tool("edit_file", json!({
+        "path": file,
+        "old_text": "line 2\nline 3",
+        "new_text": "line 2 (modified)\nline 3 (modified)",
+    })).await;
+
+    assert!(edit_res.success, "{:?}", edit_res.error);
+    assert!(edit_res.output.as_deref().unwrap_or("").contains("line endings normalized"));
+
+    let read_res = run_tool("read_file", json!({ "path": file })).await;
+    let out = read_res.output.as_deref().unwrap_or("");
+    assert!(out.contains("line 2 (modified)"));
+    assert!(out.contains("line 3 (modified)"));
+}
+
+#[tokio::test]
+async fn edit_tolerates_trailing_whitespace_differences() {
+    let file = tmp_dir("edit").join("test.txt");
+    // File has trailing spaces on lines
+    let content_with_spaces = "const a = 1;   \nconst b = 2; \nconst c = 3;";
+    run_tool("write_file", json!({ "path": file, "content": content_with_spaces })).await;
+
+    // LLM sends clean lines without trailing spaces
+    let edit_res = run_tool("edit_file", json!({
+        "path": file,
+        "old_text": "const a = 1;\nconst b = 2;",
+        "new_text": "const a = 100;\nconst b = 200;",
+    })).await;
+
+    assert!(edit_res.success, "{:?}", edit_res.error);
+
+    let read_res = run_tool("read_file", json!({ "path": file })).await;
+    let out = read_res.output.as_deref().unwrap_or("");
+    assert!(out.contains("const a = 100;"));
+    assert!(out.contains("const b = 200;"));
+}
+
+#[tokio::test]
+async fn edit_returns_informative_error_when_unmatched() {
+    let file = tmp_dir("edit").join("test.txt");
+    run_tool("write_file", json!({ "path": file, "content": "const status = \"pending\";" })).await;
+
+    let edit_res = run_tool("edit_file", json!({
+        "path": file,
+        "old_text": "non_existent_text_xyz",
+        "new_text": "something_else",
+    })).await;
+
+    assert!(!edit_res.success);
+    let err = edit_res.error.as_deref().unwrap_or("");
+    assert!(err.contains("Could not find the exact text"));
+    assert!(err.contains("non_existent_text_xyz"));
+}
+
+// ─── search_files (content and filename search) ────────────────────────
+
+#[tokio::test]
+async fn search_finds_files_by_content() {
+    let dir = tmp_dir("search");
+    std::fs::write(dir.join("a.rs"), "fn run_executor_here() {}\n").unwrap();
+    std::fs::write(dir.join("b.txt"), "nothing to see\n").unwrap();
+
+    let res = run_tool("search_files", json!({
+        "pattern": "run_executor_here",
+        "path": dir,
+        "content_search": true,
+    })).await;
+
+    assert!(res.success, "{:?}", res.error);
+    let out = res.output.as_deref().unwrap_or("");
+    assert!(out.contains("a.rs"));
+    assert!(out.contains("Found"));
+}
+
+#[tokio::test]
+async fn search_finds_files_by_filename_pattern() {
+    let dir = tmp_dir("search");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(dir.join("src/executor.rs"), "// tool runner\n").unwrap();
+    std::fs::write(dir.join("other.rs"), "//\n").unwrap();
+
+    let res = run_tool("search_files", json!({
+        "pattern": "*executor.rs",
+        "path": dir,
+        "content_search": false,
+    })).await;
+
+    assert!(res.success, "{:?}", res.error);
+    assert!(res.output.as_deref().unwrap_or("").contains("executor.rs"));
+}
+
+#[tokio::test]
+async fn search_finds_files_by_fuzzy_substring_name() {
+    let dir = tmp_dir("search");
+    std::fs::write(dir.join("my_executor.rs"), "//\n").unwrap();
+    std::fs::write(dir.join("README.md"), "doc\n").unwrap();
+
+    let res = run_tool("search_files", json!({
+        "pattern": "executor",
+        "path": dir,
+    })).await;
+
+    assert!(res.success, "{:?}", res.error);
+    assert!(res.output.as_deref().unwrap_or("").contains("my_executor.rs"));
+}
+
+// ─── run_command & edge cases ──────────────────────────────────────────
+
+#[tokio::test]
+async fn run_command_executes_and_returns_stdout() {
+    let res = run_tool("run_command", json!({ "command": "echo hello-nexus" })).await;
+    assert!(res.success, "{:?}", res.error);
+    let out = res.output.as_deref().unwrap_or("");
+    assert!(out.contains("hello-nexus"));
+    assert!(out.contains("Exit code: 0"));
+    assert!(res.error.is_none());
+}
+
+#[tokio::test]
+async fn run_command_reports_nonzero_exit_with_stderr() {
+    let res = run_tool("run_command", json!({ "command": "echo boom >&2; exit 3" })).await;
+    assert!(!res.success);
+    assert!(res.error.as_deref().unwrap_or("").contains("Command exited with code 3"));
+    assert!(res.output.as_deref().unwrap_or("").contains("boom"));
+}
+
+#[tokio::test]
+async fn run_command_kills_runaway_commands() {
+    let start = std::time::Instant::now();
+    let res = run_tool("run_command", json!({ "command": "sleep 60", "timeout": 2000 })).await;
+    assert!(!res.success);
+    assert!(res.error.as_deref().unwrap_or("").contains("timed out"));
+    assert!(start.elapsed().as_millis() < 10_000, "elapsed {:?}", start.elapsed());
+}
+
+#[tokio::test]
+async fn run_command_does_not_hang_on_backgrounded_grandchildren() {
+    let start = std::time::Instant::now();
+    // The backgrounded `sleep 60 &` holds the pipes; the timer must resolve
+    // the run instead of awaiting EOF forever.
+    let res = run_tool("run_command", json!({ "command": "sleep 60 &", "timeout": 2000 })).await;
+    assert!(res.error.as_deref().unwrap_or("").contains("timed out"));
+    assert!(start.elapsed().as_millis() < 10_000, "elapsed {:?}", start.elapsed());
+}
+
+#[tokio::test]
+async fn run_command_errors_on_missing_cwd() {
+    let dir = tmp_dir("cwd");
+    let res = run_tool("run_command", json!({
+        "command": "echo hi",
+        "cwd": dir.join("missing-dir-xyz"),
+    })).await;
+    assert!(!res.success);
+    assert!(res.error.is_some());
+}
+
+/// TS version drives `AbortSignal` through `executeTool`'s options; here the
+/// external cancel path lives on `run_process` (CancellationToken).
+#[tokio::test]
+async fn external_abort_kills_the_process_group() {
+    let token = CancellationToken::new();
+    let short = token.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        short.cancel();
+    });
+    let opts = ProcessOpts {
+        timeout_ms: 30_000,
+        cancel: Some(token),
+        ..ProcessOpts::default()
+    };
+    let start = std::time::Instant::now();
+    let res = run_process(&["bash", "-c", "sleep 30"], &opts).await.unwrap();
+    assert!(res.aborted);
+    assert!(!res.timed_out);
+    assert_eq!(res.exit_code, -1);
+    assert!(start.elapsed().as_millis() < 10_000, "elapsed {:?}", start.elapsed());
+}
+
+#[tokio::test]
+async fn run_process_with_timeout_helper_returns_exit_code_and_stdout() {
+    let (code, stdout) =
+        run_process_with_timeout("echo hi".into(), PathBuf::new(), 5000).await.unwrap();
+    assert_eq!(code, 0);
+    assert_eq!(stdout.trim_end(), "hi");
+}
+
+// ─── write_file validation ─────────────────────────────────────────────
+
+#[tokio::test]
+async fn write_file_rejects_missing_content_argument() {
+    let dir = tmp_dir("wvalid");
+    let file = dir.join("tool-test.txt");
+    let res = run_tool("write_file", json!({ "path": file })).await;
+    assert!(!res.success);
+    assert!(res.error.as_deref().unwrap_or("").contains("requires a string `content`"));
+    assert!(!file.exists());
+}
+
+// ─── read_file limits ──────────────────────────────────────────────────
+
+#[tokio::test]
+async fn read_file_rejects_files_larger_than_512kb() {
+    let dir = tmp_dir("rlimits");
+    let big = dir.join("big.txt");
+    std::fs::write(&big, "x".repeat(520_000)).unwrap();
+    let res = run_tool("read_file", json!({ "path": big })).await;
+    assert!(!res.success);
+    assert!(res.error.as_deref().unwrap_or("").contains("too large"));
+}
+
+#[tokio::test]
+async fn read_file_rejects_binary_files() {
+    let dir = tmp_dir("rlimits");
+    let bin = dir.join("blob.bin");
+    let mut bytes = vec![0u8; 64];
+    bytes[0] = 0x89;
+    bytes[1] = 0x50;
+    bytes[2] = 0x00; // NUL byte + magic
+    std::fs::write(&bin, bytes).unwrap();
+    let res = run_tool("read_file", json!({ "path": bin })).await;
+    assert!(!res.success);
+    assert!(res.error.as_deref().unwrap_or("").contains("binary"));
+}
+
+#[tokio::test]
+async fn read_file_caps_very_long_text_output() {
+    let dir = tmp_dir("rlimits");
+    let long = dir.join("long.txt");
+    // ~400KB of valid UTF-8 text (under the 512KB size gate)
+    std::fs::write(&long, "a".repeat(400_000)).unwrap();
+    let res = run_tool("read_file", json!({ "path": long })).await;
+    assert!(res.success, "{:?}", res.error);
+    let out = res.output.as_deref().unwrap_or("");
+    assert!(out.contains("file truncated"));
+    assert!(out.chars().count() < 100_000);
+}
+
+// ─── list_directory ────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn list_directory_defaults_to_cwd() {
+    // cwd at test time is the nexus-rs crate root.
+    let res = run_tool("list_directory", json!({})).await;
+    assert!(res.success, "{:?}", res.error);
+    let out = res.output.as_deref().unwrap_or("");
+    assert!(out.contains("Directory:"));
+    // The project root definitely contains a Cargo.toml
+    assert!(out.contains("Cargo.toml"));
+}
+
+#[tokio::test]
+async fn list_directory_survives_broken_symlinks() {
+    let dir = tmp_dir("broken");
+    let link = dir.join("dangling");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(dir.join("does-not-exist"), &link).unwrap();
+    #[cfg(not(unix))]
+    {
+        let _ = &link;
+        return;
+    }
+    let res = run_tool("list_directory", json!({ "path": dir })).await;
+    assert!(res.success, "{:?}", res.error);
+    assert!(res.output.as_deref().unwrap_or("").contains("[inaccessible]"));
+}
+
+// ─── read_file ranges ──────────────────────────────────────────────────
+
+struct AgenticFixture {
+    base: PathBuf,
+}
+impl AgenticFixture {
+    fn new() -> Self {
+        let base = tmp_dir("agentic");
+        std::fs::create_dir_all(base.join("src/lib")).unwrap();
+        std::fs::write(
+            base.join("src/app.ts"),
+            [
+                "export function main() {",
+                "  return \"alpha\";",
+                "}",
+                "export const beta = 2;",
+                "export const gamma = 3;",
+                "export const delta = 4;",
+            ]
+            .join("\n"),
+        )
+        .unwrap();
+        std::fs::write(base.join("src/lib/util.ts"), "export const helper = () => \"alpha\";\n")
+            .unwrap();
+        std::fs::write(base.join("README.md"), "# alpha docs\nbeta mentioned too.\n").unwrap();
+        Self { base }
+    }
+}
+
+#[tokio::test]
+async fn read_file_offset_and_limit_ranges() {
+    let f = AgenticFixture::new();
+    let res = run_tool("read_file", json!({
+        "path": f.base.join("src/app.ts"),
+        "offset": 3,
+        "limit": 2,
+    })).await;
+    assert!(res.success, "{:?}", res.error);
+    let out = res.output.as_deref().unwrap_or("");
+    assert!(out.contains("3\t}"));
+    assert!(out.contains("4\texport const beta = 2;"));
+    assert!(!out.contains("export function main"));
+    assert!(out.contains("showing 3–4 of 6"));
+}
+
+#[tokio::test]
+async fn read_file_offset_alone_reads_to_eof() {
+    let f = AgenticFixture::new();
+    let res = run_tool("read_file", json!({
+        "path": f.base.join("src/app.ts"),
+        "offset": 5,
+    })).await;
+    assert!(res.success, "{:?}", res.error);
+    let out = res.output.as_deref().unwrap_or("");
+    assert!(out.contains("5\texport const gamma = 3;"));
+    assert!(out.contains("6\texport const delta = 4;"));
+    assert!(!out.contains("export const beta"));
+}
+
+// ─── edit_file uniqueness enforcement ──────────────────────────────────
+
+async fn write_dup(base: &Path) -> PathBuf {
+    let file = base.join("dup-target.txt");
+    std::fs::write(&file, "reset();\nload();\nreset();\nflush();\nreset();\n").unwrap();
+    file
+}
+
+#[tokio::test]
+async fn edit_refuses_ambiguous_edits() {
+    let f = AgenticFixture::new();
+    let dup = write_dup(&f.base).await;
+    let res = run_tool("edit_file", json!({
+        "path": dup, "old_text": "reset();", "new_text": "purge();",
+    })).await;
+    assert!(!res.success);
+    let err = res.error.as_deref().unwrap_or("");
+    assert!(err.contains("3 times"));
+    assert!(err.contains("replace_all"));
+    // nothing was modified
+    let read = run_tool("read_file", json!({ "path": dup })).await;
+    assert!(read.output.as_deref().unwrap_or("").contains("reset();"));
+}
+
+#[tokio::test]
+async fn edit_replace_all_replaces_every_occurrence() {
+    let f = AgenticFixture::new();
+    let dup = write_dup(&f.base).await;
+    let res = run_tool("edit_file", json!({
+        "path": dup, "old_text": "reset();", "new_text": "purge();", "replace_all": true,
+    })).await;
+    assert!(res.success, "{:?}", res.error);
+    assert!(res.output.as_deref().unwrap_or("").contains("replaced 3 occurrence(s)"));
+    let read = run_tool("read_file", json!({ "path": dup })).await;
+    let out = read.output.as_deref().unwrap_or("");
+    assert!(!out.contains("reset();"));
+    assert!(out.contains("purge();"));
+}
+
+#[tokio::test]
+async fn edit_unique_edits_unaffected_by_gate() {
+    let f = AgenticFixture::new();
+    let dup = write_dup(&f.base).await;
+    let res = run_tool("edit_file", json!({
+        "path": dup,
+        "old_text": "load();\nreset();",
+        "new_text": "load();\nreload();",
+    })).await;
+    assert!(res.success, "{:?}", res.error);
+    assert!(res.output.as_deref().unwrap_or("").contains("replaced 1 occurrence(s)"));
+}
+
+// ─── grep tool ─────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn grep_files_with_matches_default() {
+    let f = AgenticFixture::new();
+    let res = run_tool("grep", json!({ "pattern": "alpha", "path": f.base })).await;
+    assert!(res.success, "{:?}", res.error);
+    let out = res.output.as_deref().unwrap_or("");
+    assert!(out.contains("src/app.ts"));
+    assert!(out.contains("src/lib/util.ts"));
+}
+
+#[tokio::test]
+async fn grep_content_mode_numbered_lines() {
+    let f = AgenticFixture::new();
+    let res = run_tool("grep", json!({
+        "pattern": "beta", "path": f.base, "output_mode": "content",
+    })).await;
+    assert!(res.success, "{:?}", res.error);
+    let out = res.output.as_deref().unwrap_or("");
+    assert!(out.contains("README.md:2:"));
+    assert!(out.contains("export const beta = 2;"));
+}
+
+#[tokio::test]
+async fn grep_count_mode_per_file_counts() {
+    let f = AgenticFixture::new();
+    let res = run_tool("grep", json!({
+        "pattern": "alpha", "path": f.base, "output_mode": "count",
+    })).await;
+    assert!(res.success, "{:?}", res.error);
+    let out = res.output.as_deref().unwrap_or("");
+    assert!(out.contains("src/app.ts: 1"));
+    assert!(out.contains("src/lib/util.ts: 1"));
+}
+
+#[tokio::test]
+async fn grep_honors_ignore_case() {
+    let f = AgenticFixture::new();
+    let res = run_tool("grep", json!({
+        "pattern": "ALPHA", "path": f.base, "ignore_case": true,
+    })).await;
+    assert!(res.success, "{:?}", res.error);
+    assert!(res.output.as_deref().unwrap_or("").contains("src/app.ts"));
+}
+
+#[tokio::test]
+async fn grep_case_sensitive_default_misses_uppercase() {
+    let f = AgenticFixture::new();
+    let res = run_tool("grep", json!({ "pattern": "ALPHA", "path": f.base })).await;
+    assert!(res.success, "{:?}", res.error);
+    assert!(res.output.as_deref().unwrap_or("").contains("No matches"));
+}
+
+#[tokio::test]
+async fn grep_honors_glob_filter() {
+    let f = AgenticFixture::new();
+    let res = run_tool("grep", json!({
+        "pattern": "alpha", "path": f.base, "glob": "*.ts",
+    })).await;
+    assert!(res.success, "{:?}", res.error);
+    let out = res.output.as_deref().unwrap_or("");
+    assert!(out.contains("src/app.ts"));
+    assert!(!out.contains("README.md"));
+}
+
+// ─── glob tool ─────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn glob_matches_nested_patterns() {
+    let f = AgenticFixture::new();
+    let res = run_tool("glob", json!({ "pattern": "src/**/*.ts", "path": f.base })).await;
+    assert!(res.success, "{:?}", res.error);
+    let out = res.output.as_deref().unwrap_or("");
+    assert!(out.contains("src/app.ts"));
+    assert!(out.contains("src/lib/util.ts"));
+}
+
+#[tokio::test]
+async fn glob_empty_success_for_non_matching_pattern() {
+    let f = AgenticFixture::new();
+    let res = run_tool("glob", json!({ "pattern": "**/*.rs", "path": f.base })).await;
+    assert!(res.success, "{:?}", res.error);
+    assert!(res.output.as_deref().unwrap_or("").contains("No files matching"));
+}
+
+#[tokio::test]
+async fn glob_errors_on_nonexistent_base_directory() {
+    let f = AgenticFixture::new();
+    let res = run_tool("glob", json!({ "pattern": "**/*", "path": f.base.join("gone") })).await;
+    assert!(!res.success);
+    assert!(res.error.as_deref().unwrap_or("").contains("not found"));
+}
+
+// ─── executeTool permission gate (port from permission-service.test.ts) ──
+
+#[tokio::test]
+async fn gate_write_file_runs_when_user_allows() {
+    let dir = tmp_dir("gate");
+    let file = dir.join("out.md");
+    let (ctx, prompted) = gate_ctx(&dir, ONCE);
+    let result = execute_tool(
+        &ToolCall { name: "write_file".into(), args: json!({ "path": file, "content": "hello" }) },
+        &ctx,
+    )
+    .await;
+    assert!(result.success, "{:?}", result.error);
+    assert_eq!(prompted.load(Ordering::SeqCst), 1);
+    assert!(std::fs::read_to_string(&file).unwrap_or_default().contains("hello"));
+}
+
+#[tokio::test]
+async fn gate_write_file_is_denied_without_touching_path() {
+    let dir = tmp_dir("gate");
+    let file = dir.join("nope.md");
+    let (ctx, _) = gate_ctx(&dir, NO);
+    let result = execute_tool(
+        &ToolCall { name: "write_file".into(), args: json!({ "path": file, "content": "nope" }) },
+        &ctx,
+    )
+    .await;
+    assert!(!result.success);
+    assert!(result.error.as_deref().unwrap_or("").contains("Permission denied"));
+    assert!(!file.exists());
+}
+
+#[tokio::test]
+async fn gated_destructive_run_command_can_be_denied() {
+    let (ctx, _prompted) = gate_ctx(Path::new("/tmp"), NO);
+    let result = execute_tool(
+        &ToolCall { name: "run_command".into(), args: json!({ "command": "rm -rf /tmp/xx" }) },
+        &ctx,
+    )
+    .await;
+    assert!(!result.success);
+    assert!(result.error.as_deref().unwrap_or("").contains("Permission denied"));
+}
+
+#[tokio::test]
+async fn gate_existing_always_grant_skips_prompt() {
+    let dir = tmp_dir("gate");
+    let file = dir.join("always.md");
+    let target = file.to_string_lossy().into_owned();
+    PERMISSIONS.grant_always("write_file", &target);
+    // A gate that would deny everything — success proves the prompt was skipped.
+    let (ctx, prompted) = gate_ctx(&dir, NO);
+    let result = execute_tool(
+        &ToolCall { name: "write_file".into(), args: json!({ "path": file, "content": "ok" }) },
+        &ctx,
+    )
+    .await;
+    let ok = result.success;
+    let times_prompted = prompted.load(Ordering::SeqCst);
+    // Clean up the persisted grant so the shared grants file stays tidy.
+    PERMISSIONS.revoke_grant("write_file", &target);
+    assert!(ok, "Always grant should skip the prompt: {:?}", result.error);
+    assert_eq!(times_prompted, 0);
+}
+
+#[tokio::test]
+async fn gate_harmless_run_command_never_prompts() {
+    let (ctx, prompted) = gate_ctx(Path::new("/tmp"), NO);
+    let result = execute_tool(
+        &ToolCall { name: "run_command".into(), args: json!({ "command": "echo gate-ok" }) },
+        &ctx,
+    )
+    .await;
+    assert_eq!(prompted.load(Ordering::SeqCst), 0);
+    assert!(result.success, "{:?}", result.error);
+    assert!(result.output.as_deref().unwrap_or("").contains("gate-ok"));
+}
+
+#[tokio::test]
+async fn unknown_tool_names_fail_fast() {
+    let (ctx, prompted) = gate_ctx(Path::new("/tmp"), ONCE);
+    let result = execute_tool(&ToolCall { name: "no_such_tool".into(), args: json!({}) }, &ctx).await;
+    assert!(!result.success);
+    assert_eq!(result.error.as_deref(), Some("Unknown tool: no_such_tool"));
+    assert_eq!(prompted.load(Ordering::SeqCst), 0);
+}

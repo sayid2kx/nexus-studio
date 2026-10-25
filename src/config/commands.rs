@@ -1,0 +1,253 @@
+//! Slash command catalog (port of `config/commands.ts`).
+//!
+//! Central table of all slash commands plus prefix matching for the inline
+//! suggestions popup and formatting for the `/commands` `OptionPicker` modal.
+
+use crate::types::{PickerOption, Suggestion};
+
+#[derive(Debug, Clone)]
+pub struct SlashCommandDef {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub syntax: &'static str,
+    pub icon: &'static str,
+    pub description: &'static str,
+    pub detailed_help: Option<&'static str>,
+    pub aliases: &'static [&'static str],
+    pub show_in_picker: bool,
+}
+
+/// Full command catalog, verbatim from TS `SLASH_COMMANDS`
+/// (order = canonical picker & suggestion order).
+pub static SLASH_COMMANDS: [SlashCommandDef; 10] = [
+    SlashCommandDef { id: "/new", name: "/new", syntax: "/new", icon: "✨", description: "Start a fresh conversation and reset screen", detailed_help: None, aliases: &[], show_in_picker: true },
+    SlashCommandDef { id: "/review", name: "/review", syntax: "/review", icon: "🔍", description: "Review git diffs, commits, branches, or staged changes", detailed_help: Some("/review [commit|last|branch|staged]"), aliases: &[], show_in_picker: true },
+    SlashCommandDef { id: "/goal", name: "/goal", syntax: "/goal", icon: "🎯", description: "Run autonomous multi-step goal engine to achieve complex tasks", detailed_help: Some("/goal <objective>"), aliases: &[], show_in_picker: true },
+    SlashCommandDef { id: "/sessions", name: "/sessions", syntax: "/sessions", icon: "💬", description: "Browse, resume, or start chat sessions stored in MongoDB", detailed_help: Some("/sessions [new|list|load|delete|clear]"), aliases: &["/session"], show_in_picker: true },
+    SlashCommandDef { id: "/commands", name: "/commands", syntax: "/commands", icon: "⚡", description: "Open interactive slash command picker", detailed_help: None, aliases: &["/"], show_in_picker: false },
+    SlashCommandDef { id: "/model", name: "/model", syntax: "/model", icon: "⚙️", description: "Choose Gemini model or switch with prompt (context preserved)", detailed_help: Some("/model [lite|flash] [prompt]"), aliases: &[], show_in_picker: true },
+    SlashCommandDef { id: "/mode", name: "/mode", syntax: "/mode", icon: "⚡", description: "Choose task mode or switch with prompt (context preserved)", detailed_help: Some("/mode [code|architect|debug|general|creative] [prompt]"), aliases: &[], show_in_picker: true },
+    SlashCommandDef { id: "/clear", name: "/clear", syntax: "/clear", icon: "🧹", description: "Clear conversation transcript & reset terminal screen", detailed_help: None, aliases: &["/cls"], show_in_picker: true },
+    SlashCommandDef { id: "/help", name: "/help", syntax: "/help", icon: "❓", description: "Display available commands, modes, and tool guide", detailed_help: None, aliases: &["/h", "/?"], show_in_picker: true },
+    SlashCommandDef { id: "/exit", name: "/exit", syntax: "/exit", icon: "🚪", description: "Quit Nexus CLI", detailed_help: None, aliases: &["/quit", "/q"], show_in_picker: true },
+];
+
+/// Case-insensitive, allocation-free `starts_with` (TS
+/// `syntax.toLowerCase().startsWith(trimmed)` — both sides are ASCII here).
+fn starts_with_ci(haystack: &str, prefix: &str) -> bool {
+    let h = haystack.as_bytes();
+    let p = prefix.as_bytes();
+    h.len() >= p.len()
+        && h[..p.len()]
+            .iter()
+            .zip(p)
+            .all(|(a, b)| a.eq_ignore_ascii_case(b))
+}
+
+/// Filter slash commands matching the user's `/…` query prefix.
+/// Matches on syntax, command name, or defined aliases (TS
+/// `find_matching_commands`). Hidden commands (`show_in_picker: false`, e.g.
+/// `/commands` which IS the picker) are excluded so the inline suggestions
+/// and the `/commands` modal stay in parity.
+pub fn find_matching_commands(query: &str) -> Vec<Suggestion> {
+    let trimmed = query.trim().to_ascii_lowercase();
+    if !trimmed.starts_with('/') {
+        return Vec::new();
+    }
+
+    let to_suggestion = |cmd: &SlashCommandDef| Suggestion {
+        name: cmd.name.to_string(),
+        syntax: cmd.syntax.to_string(),
+        icon: cmd.icon.to_string(),
+        description: cmd.description.to_string(),
+    };
+
+    // If just "/", return all visible commands in canonical order
+    if trimmed == "/" {
+        return SLASH_COMMANDS
+            .iter()
+            .filter(|cmd| cmd.show_in_picker)
+            .map(to_suggestion)
+            .collect();
+    }
+
+    SLASH_COMMANDS
+        .iter()
+        .filter(|cmd| {
+            if !cmd.show_in_picker {
+                return false;
+            }
+            starts_with_ci(cmd.syntax, &trimmed)
+                || starts_with_ci(cmd.name, &trimmed)
+                || cmd.aliases.iter().any(|a| starts_with_ci(a, &trimmed))
+        })
+        .map(to_suggestion)
+        .collect()
+}
+
+/// Options formatted for the OptionPicker component (`/commands` modal).
+/// TS emits `{ id, label: id, icon }` — no description/badge.
+pub fn get_picker_commands() -> Vec<PickerOption> {
+    SLASH_COMMANDS
+        .iter()
+        .filter(|cmd| cmd.show_in_picker)
+        .map(|cmd| PickerOption {
+            id: cmd.id.to_string(),
+            label: cmd.id.to_string(),
+            description: None,
+            badge: None,
+            icon: Some(cmd.icon.to_string()),
+            is_current: false,
+        })
+        .collect()
+}
+
+// ─────────────────────────────────────────────
+// Tests (port of `config/commands.test.ts`)
+// ─────────────────────────────────────────────
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Port of TS `should define all required slash commands …`.
+    #[test]
+    fn defines_all_required_slash_commands() {
+        let ids: Vec<&str> = SLASH_COMMANDS.iter().map(|c| c.id).collect();
+        for required in [
+            "/new",
+            "/review",
+            "/goal",
+            "/sessions",
+            "/commands",
+            "/model",
+            "/mode",
+            "/clear",
+            "/help",
+            "/exit",
+        ] {
+            assert!(ids.contains(&required), "missing {required}");
+        }
+    }
+
+    /// Port of TS `all command IDs and syntaxes must start with /`.
+    #[test]
+    fn all_ids_and_syntaxes_start_with_slash() {
+        for cmd in SLASH_COMMANDS.iter() {
+            assert!(cmd.id.starts_with('/'));
+            assert!(cmd.syntax.starts_with('/'));
+            assert!(!cmd.description.is_empty());
+            assert!(!cmd.icon.is_empty());
+        }
+    }
+
+    /// Port of TS `returns all visible commands when query is "/"`.
+    #[test]
+    fn slash_query_returns_all_visible_commands() {
+        let all = find_matching_commands("/");
+        let visible = SLASH_COMMANDS.iter().filter(|c| c.show_in_picker).count();
+        assert_eq!(all.len(), visible);
+        // Hidden commands (show_in_picker: false) excluded from suggestions
+        assert!(!all.iter().any(|c| c.name == "/commands"));
+        assert_eq!(all[0].name, "/new");
+        assert_eq!(all[1].name, "/review");
+    }
+
+    /// Port of TS `matches /new when typing /n or /new`.
+    #[test]
+    fn matches_new_by_prefix() {
+        let match_n = find_matching_commands("/n");
+        assert!(match_n.iter().any(|c| c.name == "/new"));
+
+        let match_new = find_matching_commands("/new");
+        assert_eq!(match_new.len(), 1);
+        assert_eq!(match_new[0].name, "/new");
+    }
+
+    /// Port of TS `matches /review when typing /r, /re, or /review`.
+    #[test]
+    fn matches_review_by_prefix() {
+        let match_r = find_matching_commands("/r");
+        assert!(match_r.iter().any(|c| c.name == "/review"));
+
+        let match_rev = find_matching_commands("/rev");
+        assert_eq!(match_rev.len(), 1);
+        assert_eq!(match_rev[0].name, "/review");
+    }
+
+    /// Port of TS `matches /goal when typing /g, /go, or /goal`.
+    #[test]
+    fn matches_goal_by_prefix() {
+        let match_g = find_matching_commands("/g");
+        assert!(match_g.iter().any(|c| c.name == "/goal"));
+
+        let match_goal = find_matching_commands("/goal");
+        assert_eq!(match_goal.len(), 1);
+        assert_eq!(match_goal[0].name, "/goal");
+    }
+
+    /// Port of TS `matches /sessions when typing /s or alias /session`.
+    #[test]
+    fn matches_sessions_by_prefix_and_alias() {
+        let match_s = find_matching_commands("/s");
+        assert!(match_s.iter().any(|c| c.name == "/sessions"));
+
+        let match_alias = find_matching_commands("/session");
+        assert!(match_alias.iter().any(|c| c.name == "/sessions"));
+    }
+
+    /// Port of TS `matches command aliases correctly`.
+    #[test]
+    fn matches_aliases() {
+        let match_cls = find_matching_commands("/cls");
+        assert!(match_cls.iter().any(|c| c.name == "/clear"));
+
+        let match_quit = find_matching_commands("/quit");
+        assert!(match_quit.iter().any(|c| c.name == "/exit"));
+
+        let match_q = find_matching_commands("/q");
+        assert!(match_q.iter().any(|c| c.name == "/exit"));
+    }
+
+    /// Port of TS `returns empty array when query does not start with / or no matches`.
+    #[test]
+    fn empty_for_non_matching_or_non_slash_queries() {
+        assert!(find_matching_commands("hello").is_empty());
+        assert!(find_matching_commands("/nonexistentcommand").is_empty());
+    }
+
+    /// Port of TS `getPickerCommands formats items for OptionPicker without
+    /// /commands circular entry`.
+    #[test]
+    fn picker_commands_exclude_commands_entry() {
+        let options = get_picker_commands();
+        assert!(!options.is_empty());
+        assert!(options.iter().any(|o| o.id == "/review"));
+        assert!(options.iter().any(|o| o.id == "/goal"));
+        assert!(!options.iter().any(|o| o.id == "/commands"));
+    }
+
+    /// Extra parity checks: suggestion shape matches the TS `CommandSuggestion`
+    /// mapping, and picker options carry only `{ id, label = id, icon }`.
+    #[test]
+    fn suggestion_and_picker_shapes() {
+        let s = &find_matching_commands("/model")[0];
+        assert_eq!((s.name.as_str(), s.syntax.as_str(), s.icon.as_str()), ("/model", "/model", "⚙️"));
+        assert_eq!(s.description, "Choose Gemini model or switch with prompt (context preserved)");
+
+        let p = get_picker_commands().into_iter().find(|o| o.id == "/new").unwrap();
+        assert_eq!(p.label, "/new");
+        assert_eq!(p.icon.as_deref(), Some("✨"));
+        assert!(p.description.is_none());
+        assert!(!p.is_current);
+    }
+
+    /// Case-insensitivity & whitespace trimming parity (TS `.trim().toLowerCase()`).
+    #[test]
+    fn query_normalization() {
+        let padded = find_matching_commands("  /REV  ");
+        assert!(!padded.is_empty());
+        assert!(padded.iter().all(|c| c.name == "/review"));
+        assert!(!find_matching_commands("/HELP").is_empty()); // alias-less prefix match
+    }
+}

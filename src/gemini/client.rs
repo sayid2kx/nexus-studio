@@ -1,0 +1,683 @@
+//! Gemini REST streaming client — port of the `@google/genai` transport used
+//! by `config/gemini.ts::createChat` + `utils/tool-protocol.ts::collectStream`.
+//!
+//! Replaces the SDK with a raw reqwest call to
+//! `POST /v1beta/models/{model}:streamGenerateContent?alt=sse` and an
+//! incremental SSE frame reader. Owned `Vec<u8>` buffer, zero re-copies:
+//! chunks are appended as raw bytes, complete `data:` payloads are copied
+//! exactly once into a caller-provided scratch buffer and parsed per event.
+//! Retries are NOT implemented here — the chat layer owns the retry loop
+//! (its matcher pattern-matches on 503/429/“Service Unavailable”/…, which the
+//! error message of this client is guaranteed to surface).
+
+use std::time::Duration;
+
+use anyhow::{anyhow, bail, Result};
+use futures_util::StreamExt;
+use once_cell::sync::Lazy;
+use parking_lot::Mutex;
+use serde::{Serialize};
+use serde_json::{json, Value};
+use tokio_util::sync::CancellationToken;
+
+use super::types::{Content, FunctionCall, GenerateRequest, GenerateRound};
+use crate::utils::model_text::sanitize_model_text;
+
+const BASE_URL: &str = "https://generativelanguage.googleapis.com/v1beta";
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// TS `AI_CLIENT_CACHE_LIMIT` — bounded per-API-key shared HTTP client cache.
+const HTTP_CLIENT_CACHE_LIMIT: usize = 4;
+
+/// Streaming client against `https://generativelanguage.googleapis.com/v1beta`.
+pub struct GeminiClient {
+    api_key: String,
+    http: reqwest::Client,
+}
+
+impl GeminiClient {
+    pub fn new(api_key: impl Into<String>) -> Self {
+        let api_key = api_key.into();
+        let http = shared_http_client(&api_key);
+        Self { api_key, http }
+    }
+
+    /// Streams one round. `contents` = full history INCLUDING the new user
+    /// turn. Calls `on_chunk` for every incremental text piece (like
+    /// `collectStream`'s onChunk). Cancellation token aborts the stream.
+    pub async fn stream_generate(
+        &self,
+        req: &GenerateRequest,
+        contents: &[Content],
+        cancel: &CancellationToken,
+        on_chunk: &mut (dyn FnMut(&str) + Send),
+    ) -> Result<GenerateRound> {
+        let url = format!(
+            "{BASE_URL}/models/{}:streamGenerateContent?alt=sse",
+            req.model.as_str()
+        );
+        let body = build_request_body(req, contents);
+
+        let response = self
+            .http
+            .post(&url)
+            .header("x-goog-api-key", &self.api_key)
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| anyhow!("Gemini request failed: {e}"))?;
+
+        // Non-2xx: surface the HTTP status code AND the body detail so the
+        // chat layer retry matcher (503 / 429 / "high demand" /
+        // "Service Unavailable") ports unchanged from the TS version.
+        if !response.status().is_success() {
+            let status = response.status();
+            let code = status.as_u16();
+            let reason = status.canonical_reason().unwrap_or("Unknown");
+            let detail = response.text().await.unwrap_or_default();
+            let detail = detail.trim();
+            if detail.is_empty() {
+                bail!("Gemini request failed: HTTP {code} — {reason}");
+            }
+            bail!("Gemini request failed: HTTP {code} — {detail}");
+        }
+
+        // No total timeout: these streams run for minutes (whole tool rounds).
+        let mut stream = response.bytes_stream();
+
+        let mut parser = SseParser::default();
+        // Reused across events: the payload is copied out of the reader buffer
+        // exactly once, here, then parsed.
+        let mut scratch: Vec<u8> = Vec::with_capacity(8 * 1024);
+
+        let mut round = GenerateRound {
+            text: String::with_capacity(2 * 1024),
+            ..GenerateRound::default()
+        };
+        // TS `usageTokenCount` starts at 0 and the LAST seen total wins
+        // (REST streams carry cumulative usage per chunk).
+        let mut usage: i64 = 0;
+
+        loop {
+            // Drain every event already buffered before waiting on the socket.
+            while parser.next_payload(&mut scratch) {
+                if scratch.is_empty() {
+                    continue;
+                }
+                apply_payload(
+                    &mut round.text,
+                    &mut round.function_calls,
+                    &mut usage,
+                    &scratch,
+                    on_chunk,
+                )?;
+            }
+
+            // Cancellation drops the response (stream) the moment we return.
+            let item = tokio::select! {
+                _ = cancel.cancelled() => bail!("turn cancelled"),
+                item = stream.next() => item,
+            };
+            let Some(chunk) = item else {
+                // Natural EOF: flush a final event that lacks its blank-line
+                // terminator.
+                if parser.finish(&mut scratch) && !scratch.is_empty() {
+                    apply_payload(
+                        &mut round.text,
+                        &mut round.function_calls,
+                        &mut usage,
+                        &scratch,
+                        on_chunk,
+                    )?;
+                }
+                break;
+            };
+            match chunk {
+                Ok(bytes) => parser.push(&bytes),
+                Err(e) => bail!("Gemini stream error: {e}"),
+            }
+        }
+
+        // TS: usage only counts when > 0 (`if (round.usageTokenCount > 0)`).
+        round.total_tokens = (usage > 0).then_some(usage);
+        Ok(round)
+    }
+}
+
+// ─────────────────────────────────────────────
+// Shared HTTP client (port of the TS AI client cache)
+// ─────────────────────────────────────────────
+
+static HTTP_CLIENTS: Lazy<Mutex<Vec<(String, reqwest::Client)>>> =
+    Lazy::new(|| Mutex::new(Vec::new()));
+
+/// Reqwest clients are pooled (cheap `Clone`), but rebuilding them per chat
+/// would drop keep-alive sockets — mirror the TS bounded 4-key cache so
+/// every chat for the same API key reuses one pool.
+fn shared_http_client(api_key: &str) -> reqwest::Client {
+    let mut cache = HTTP_CLIENTS.lock();
+    if let Some((_, client)) = cache.iter().find(|(key, _)| key == api_key) {
+        return client.clone();
+    }
+    let client = build_http_client();
+    if cache.len() >= HTTP_CLIENT_CACHE_LIMIT {
+        cache.remove(0); // evict the oldest entry
+    }
+    cache.push((api_key.to_string(), client.clone()));
+    client
+}
+
+fn build_http_client() -> reqwest::Client {
+    reqwest::ClientBuilder::new()
+        .connect_timeout(CONNECT_TIMEOUT)
+        // Long-lived streams must never hit a total timeout.
+        .gzip(true)
+        .build()
+        .expect("reqwest client build cannot fail (no per-request settings)")
+}
+
+// ─────────────────────────────────────────────
+// Request body (wire shapes of the Gemini REST API)
+// ─────────────────────────────────────────────
+
+#[derive(Serialize)]
+struct GenerationConfigWire<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    temperature: Option<f32>,
+    #[serde(rename = "topP", skip_serializing_if = "Option::is_none")]
+    top_p: Option<f32>,
+    #[serde(rename = "maxOutputTokens", skip_serializing_if = "Option::is_none")]
+    max_output_tokens: Option<&'a u32>,
+}
+
+fn build_request_body(req: &GenerateRequest, contents: &[Content]) -> Value {
+    let contents = serde_json::to_value(contents).unwrap_or_else(|_| json!([]));
+    let generation_config = GenerationConfigWire {
+        temperature: req.temperature,
+        top_p: req.top_p,
+        max_output_tokens: req.max_output_tokens.as_ref(),
+    };
+    let mut body = json!({
+        "contents": contents,
+        "systemInstruction": { "parts": [ { "text": req.system_instruction } ] },
+        "generationConfig": generation_config,
+    });
+    if !req.tools.is_empty() {
+        body["tools"] = json!([{ "functionDeclarations": &req.tools }]);
+    }
+    body
+}
+
+// ─────────────────────────────────────────────
+// SSE frame reader
+// ─────────────────────────────────────────────
+
+/// Incremental reader over raw HTTP (chunked) bytes, per the SSE spec framed
+/// as lines terminated by `\n` (optionally `\r\n`). Owns ONE growable
+/// buffer: chunks extend it, complete events are drained out of it, and the
+/// capacity is only given back when it went oversized.
+#[derive(Default)]
+pub(crate) struct SseParser {
+    buf: Vec<u8>,
+}
+
+impl SseParser {
+    pub(crate) fn push(&mut self, chunk: &[u8]) {
+        self.buf.extend_from_slice(chunk);
+    }
+
+    /// Extracts the next complete event payload (`data:` lines joined with
+    /// `\n`, terminated by an empty line) into `scratch`, if one is fully
+    /// buffered. Returns `true` when an event was emitted.
+    pub(crate) fn next_payload(&mut self, scratch: &mut Vec<u8>) -> bool {
+        scratch.clear();
+        let mut complete = false;
+        let mut boundary = false; // a blank line terminated the event
+        let mut consumed = 0usize; // bytes through the terminating blank line
+        let mut start = 0usize;
+
+        while let Some(rel) = self.buf[start..].iter().position(|&b| b == b'\n') {
+            let nl = start + rel;
+            let mut line_end = nl;
+            if line_end > start && self.buf[line_end - 1] == b'\r' {
+                line_end -= 1;
+            }
+            let line = &self.buf[start..line_end];
+            if let Some(rest) = line.strip_prefix(b"data:") {
+                let rest = rest.strip_prefix(b" ").unwrap_or(rest);
+                if !scratch.is_empty() {
+                    scratch.push(b'\n');
+                }
+                scratch.extend_from_slice(rest);
+                complete = true;
+            }
+            // "event:", "id:", "retry:" and ":" comment lines are ignored —
+            // they carry nothing the SDK acted on either.
+            start = nl + 1;
+            if line.is_empty() {
+                // Blank line = event boundary.
+                if complete {
+                    consumed = start;
+                    boundary = true;
+                    break;
+                }
+                consumed = start; // leading blank lines: discard and continue
+            }
+        }
+
+        // Without a blank-line boundary the event may still grow (more
+        // `data:` lines or chunk splits) — leave it buffered for a later
+        // call or the end-of-stream flush in `finish`.
+        if !(complete && boundary) {
+            return false;
+        }
+        self.buf.drain(..consumed);
+        self.maybe_shrink();
+        true
+    }
+
+    /// End-of-stream flush: emits a final event whose blank-line terminator
+    /// never arrived.
+    pub(crate) fn finish(&mut self, scratch: &mut Vec<u8>) -> bool {
+        scratch.clear();
+        let mut complete = false;
+        let mut start = 0usize;
+        while let Some(rel) = self.buf[start..].iter().position(|&b| b == b'\n') {
+            let nl = start + rel;
+            let mut line_end = nl;
+            if line_end > start && self.buf[line_end - 1] == b'\r' {
+                line_end -= 1;
+            }
+            if let Some(rest) = self.buf[start..line_end].strip_prefix(b"data:") {
+                let rest = rest.strip_prefix(b" ").unwrap_or(rest);
+                if !scratch.is_empty() {
+                    scratch.push(b'\n');
+                }
+                scratch.extend_from_slice(rest);
+                complete = true;
+            }
+            start = nl + 1;
+        }
+        // Trailing line without a newline at all.
+        if let Some(rest) = self.buf[start..].strip_prefix(b"data:") {
+            let rest = rest.strip_prefix(b" ").unwrap_or(rest);
+            if !scratch.is_empty() {
+                scratch.push(b'\n');
+            }
+            scratch.extend_from_slice(rest);
+            complete = true;
+        }
+        self.buf.clear();
+        self.maybe_shrink();
+        complete
+    }
+
+    /// Keep memory bounded on very long sessions: only give capacity back
+    /// when the buffer actually went oversized.
+    fn maybe_shrink(&mut self) {
+        if self.buf.is_empty() && self.buf.capacity() > 256 * 1024 {
+            self.buf.shrink_to_fit();
+        }
+    }
+}
+
+// ─────────────────────────────────────────────
+// Event interpretation — collectStream semantics
+// ─────────────────────────────────────────────
+
+/// Interprets one `data:` payload (a GenerateContentResponse chunk):
+/// - `usageMetadata.totalTokenCount` (camelCase wire) — last value wins;
+/// - `candidates[0].content.parts` text → sanitized, aggregated AND reported
+///   through `on_chunk` (thought parts excluded, empty-after-sanitize
+///   skipped), exactly like `collectStream`;
+/// - parts with `functionCall` → collected in order, consecutive identical
+///   repeats (same name + args) suppressed defensively.
+pub(crate) fn apply_payload(
+    text: &mut String,
+    calls: &mut Vec<FunctionCall>,
+    usage: &mut i64,
+    payload: &[u8],
+    on_chunk: &mut dyn FnMut(&str),
+) -> Result<()> {
+    let chunk: Value = serde_json::from_slice(payload)
+        .map_err(|e| anyhow!("Gemini stream: malformed SSE payload: {e}"))?;
+
+    if let Some(total) = chunk
+        .pointer("/usageMetadata/totalTokenCount")
+        .and_then(Value::as_i64)
+    {
+        *usage = total;
+    }
+
+    let Some(parts) = chunk
+        .pointer("/candidates/0/content/parts")
+        .and_then(Value::as_array)
+    else {
+        return Ok(());
+    };
+
+    for part in parts {
+        // A function call may only stream once, but dedupe identical
+        // consecutive repeats defensively (same name + args as the last one).
+        if let Some(fc) = part.get("functionCall") {
+            let name = fc.get("name").and_then(Value::as_str).unwrap_or("");
+            let args = fc
+                .get("args")
+                .filter(|v| !v.is_null())
+                .cloned()
+                .unwrap_or_else(|| Value::Object(serde_json::Map::new()));
+            let duplicate =
+                calls.last().is_some_and(|last| {
+                    last.name == name && json_args_key(&last.args) == json_args_key(&args)
+                });
+            if !duplicate {
+                calls.push(FunctionCall { name: name.to_string(), args });
+            }
+        }
+
+        // Thought parts are reasoning summaries — the SDK's `.text` getter
+        // never exposes them, so they must not reach on_chunk/text either.
+        if part.get("thought").and_then(Value::as_bool).unwrap_or(false) {
+            continue;
+        }
+        if let Some(t) = part.get("text").and_then(Value::as_str) {
+            let safe = sanitize_model_text(t);
+            if !safe.is_empty() {
+                text.push_str(&safe);
+                on_chunk(&safe);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// TS `JSON.stringify(args ?? {})` — used for the consecutive-duplicate check.
+fn json_args_key(v: &Value) -> String {
+    if v.is_null() {
+        "{}".to_string()
+    } else {
+        serde_json::to_string(v).unwrap_or_else(|_| "{}".to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    // ── SSE parser (chunk-split scenarios) ──────────────────────────────
+
+    fn events_of(chunks: &[&str]) -> Vec<String> {
+        let mut parser = SseParser::default();
+        let mut scratch = Vec::new();
+        let mut out = Vec::new();
+        for chunk in chunks {
+            parser.push(chunk.as_bytes());
+            while parser.next_payload(&mut scratch) {
+                out.push(String::from_utf8_lossy(&scratch).into_owned());
+            }
+        }
+        if parser.finish(&mut scratch) && !scratch.is_empty() {
+            out.push(String::from_utf8_lossy(&scratch).into_owned());
+        }
+        out
+    }
+
+    #[test]
+    fn parser_reads_all_events_from_a_single_chunk() {
+        let events = events_of(&["data: {\"a\":1}\n\ndata: {\"b\":2}\n\n"]);
+        assert_eq!(events, vec!["{\"a\":1}", "{\"b\":2}"]);
+    }
+
+    #[test]
+    fn parser_handles_payload_ssplit_across_chunk_reads() {
+        // One "data: " payload spanning multiple chunk reads at arbitrary
+        // byte boundaries (mid-JSON, mid "data: ", without any newline).
+        let events = events_of(&["data: {\"te", "xt\": \"héllo\", ", "\"n\": 4}\n\n"]);
+        assert_eq!(events, vec!["{\"text\": \"héllo\", \"n\": 4}"]);
+    }
+
+    #[test]
+    fn parser_ignores_event_id_and_comment_lines() {
+        let events = events_of(&[
+            ": keepalive\n\n",
+            "event: message\ndata: {\"x\":1}\nid: 12\nretry: 3000\n\n",
+        ]);
+        assert_eq!(events, vec!["{\"x\":1}"]);
+    }
+
+    #[test]
+    fn parser_joins_multiple_data_lines_with_newline() {
+        let events = events_of(&["data: line1\ndata: line2\n\n"]);
+        assert_eq!(events, vec!["line1\nline2"]);
+    }
+
+    #[test]
+    fn parser_accepts_crlf_terminators() {
+        let events = events_of(&["data: {\"a\":1}\r\n\r\n"]);
+        assert_eq!(events, vec!["{\"a\":1}"]);
+    }
+
+    #[test]
+    fn parser_withholds_event_until_its_blank_terminator() {
+        let mut parser = SseParser::default();
+        let mut scratch = Vec::new();
+        parser.push(b"data: {\"a\":1}\n");
+        assert!(!parser.next_payload(&mut scratch));
+        parser.push(b"da"); // incomplete `data:` line spanning chunks
+        assert!(!parser.next_payload(&mut scratch));
+        parser.push(b"ta: line2\n\n");
+        assert!(parser.next_payload(&mut scratch));
+        assert_eq!(scratch, "{\"a\":1}\nline2".as_bytes());
+        assert!(!parser.next_payload(&mut scratch));
+    }
+
+    #[test]
+    fn parser_finish_flushes_unterminated_final_event() {
+        let events = events_of(&["data: {\"a\":1}\n\ndata: {\"b\":2}\n"]);
+        // The final `data:` line never got its blank terminator but the last
+        // line DOES end with \n → withheld by next_payload, flushed at EOF.
+        assert_eq!(events, vec!["{\"a\":1}", "{\"b\":2}"]);
+
+        let events = events_of(&["data: {\"c\":3}"]);
+        assert_eq!(events, vec!["{\"c\":3}"]);
+    }
+
+    #[test]
+    fn parser_buffer_shrinks_only_when_oversized() {
+        // Simulate an oversized buffer, then drain it completely.
+        let big = "data: ".to_string() + &"x".repeat(300 * 1024) + "\n\n";
+        let mut parser = SseParser::default();
+        let mut scratch = Vec::new();
+        parser.push(big.as_bytes());
+        assert!(parser.next_payload(&mut scratch));
+        assert!(parser.buf.is_empty());
+        assert!(parser.buf.capacity() <= 256 * 1024);
+        // And the parser keeps working right after the shrink.
+        parser.push(b"data: {\"a\":1}\n\n");
+        assert!(parser.next_payload(&mut scratch));
+        assert_eq!(scratch, b"{\"a\":1}");
+    }
+
+    // ── apply_payload (collectStream semantics) ─────────────────────────
+
+    #[test]
+    fn apply_payload_collects_function_calls_and_cumulative_usage() {
+        let payload = json!({
+            "candidates": [{
+                "content": { "role": "model", "parts": [
+                    { "functionCall": { "name": "read_file", "args": { "path": "a.rs" } } }
+                ]}
+            }],
+            "usageMetadata": { "promptTokenCount": 120, "totalTokenCount": 187 }
+        });
+        let mut text = String::new();
+        let mut calls = Vec::new();
+        let mut usage = 0;
+        apply_payload(&mut text, &mut calls, &mut usage, payload.to_string().as_bytes(), &mut |_| {})
+            .unwrap();
+
+        // Function call with camelCase wire `functionCall`, name required.
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].name, "read_file");
+        assert_eq!(calls[0].args, json!({ "path": "a.rs" }));
+        // Usage = the aggregate round already reported by this chunk.
+        assert_eq!(usage, 187);
+        assert!(text.is_empty());
+    }
+
+    #[test]
+    fn apply_payload_missing_name_and_args_match_ts_fallbacks() {
+        let payload = json!({ "candidates": [{ "content": { "parts": [
+            { "functionCall": {} }
+        ]}, "usageMetadata": {}}]});
+        let mut calls = Vec::new();
+        apply_payload(&mut String::new(), &mut calls, &mut 0, payload.to_string().as_bytes(), &mut |_| {})
+            .unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].name, ""); // TS `fc.name ?? ''`
+        assert_eq!(calls[0].args, json!({})); // TS `fc.args ?? {}`
+    }
+
+    #[test]
+    fn apply_payload_suppresses_consecutive_identical_call_repeats() {
+        let mut calls = Vec::new();
+        let mut text = String::new();
+        let payload = json!({ "candidates": [{ "content": { "parts": [
+            { "functionCall": { "name": "list_directory", "args": { "path": "." } } }
+        ]}}]});
+        apply_payload(&mut text, &mut calls, &mut 0, payload.to_string().as_bytes(), &mut |_| {}).unwrap();
+        apply_payload(&mut text, &mut calls, &mut 0, payload.to_string().as_bytes(), &mut |_| {}).unwrap();
+        assert_eq!(calls.len(), 1); // duplicate dropped
+
+        // …but a different name or args still appends.
+        let other = json!({ "candidates": [{ "content": { "parts": [
+            { "functionCall": { "name": "list_directory", "args": { "path": "src" } } }
+        ]}}]});
+        apply_payload(&mut text, &mut calls, &mut 0, other.to_string().as_bytes(), &mut |_| {}).unwrap();
+        assert_eq!(calls.len(), 2);
+    }
+
+    #[test]
+    fn apply_payload_last_usage_value_wins() {
+        let mut usage = 0;
+        let empty = json!({ "candidates": []});
+        for total in [10i64, 187, 900] {
+            let payload = json!({ "usageMetadata": { "totalTokenCount": total }, "candidates": []});
+            apply_payload(&mut String::new(), &mut Vec::new(), &mut usage, payload.to_string().as_bytes(), &mut |_| {}).unwrap();
+        }
+        apply_payload(&mut String::new(), &mut Vec::new(), &mut usage, empty.to_string().as_bytes(), &mut |_| {}).unwrap();
+        assert_eq!(usage, 900);
+    }
+
+    #[test]
+    fn apply_payload_thought_parts_are_excluded_and_error_chunks_rejected() {
+        let mut text = String::new();
+        let payload = json!({ "candidates": [{ "content": { "parts": [
+            { "text": "thinking…", "thought": true }
+        ]}}]});
+        apply_payload(&mut text, &mut Vec::new(), &mut 0, payload.to_string().as_bytes(), &mut |_| {}).unwrap();
+        assert!(text.is_empty()); // thought text never aggregates
+
+        let bad = b"not json{";
+        assert!(apply_payload(&mut text, &mut Vec::new(), &mut 0, bad, &mut |_| {}).is_err());
+    }
+
+    /// Text aggregation + on_chunk mirroring. Ignored while the sibling
+    /// `utils/model_text.rs` sanitizer is still a stub (`unimplemented!()`).
+    #[test]
+    fn apply_payload_aggregates_text_and_drives_on_chunk() {
+        let mut text = String::new();
+        let mut chunks = Vec::new();
+        let payload = json!({ "candidates": [{ "content": { "parts": [
+            { "text": "Hel" }, { "functionCall": { "name": "t", "args": {} } }, { "text": "lo!" }, { "text": "" }
+        ]}}]});
+        apply_payload(
+            &mut text,
+            &mut Vec::new(),
+            &mut 0,
+            payload.to_string().as_bytes(),
+            &mut |s| chunks.push(s.to_string()),
+        )
+        .unwrap();
+        // Aggregation plumbing: every non-empty sanitized part went through
+        // on_chunk in part order and is concatenated into the round text
+        // through the SAME sanitizer the client uses (sanitizer-agnostic).
+        assert_eq!(chunks.len(), 2);
+        assert_eq!(text, chunks.concat());
+    }
+
+    // ── request body (wire JSON) ────────────────────────────────────────
+
+    #[test]
+    fn request_body_matches_gemini_rest_wire_shapes() {
+        let req = GenerateRequest {
+            model: crate::types::GeminiModel::FlashLiteLatest,
+            system_instruction: "SYS".to_string(),
+            tools: vec![super::super::types::FunctionDeclaration {
+                name: "read_file".to_string(),
+                description: "r".to_string(),
+                parameters: Some(json!({ "type": "OBJECT" })),
+            }],
+            temperature: Some(0.2),
+            top_p: Some(0.95),
+            max_output_tokens: Some(8192),
+        };
+        let contents = vec![Content {
+            role: "user".to_string(),
+            parts: vec![super::super::types::Part {
+                text: Some("hi".to_string()),
+                function_call: Some(super::super::types::FunctionCallWire {
+                    name: "f".to_string(),
+                    args: json!({ "k": 1 }),
+                }),
+                function_response: None,
+            }],
+        }];
+        let body = build_request_body(&req, &contents);
+        assert_eq!(body["systemInstruction"], json!({ "parts": [ { "text": "SYS" } ] }));
+        assert_eq!(body["tools"], json!([ { "functionDeclarations": [
+            { "name": "read_file", "description": "r", "parameters": { "type": "OBJECT" } }
+        ]}]));
+        assert_eq!(
+            body["generationConfig"],
+            // Same literal the impl serializes (f32 wire, matches TS 0.2 numerically).
+            json!({ "temperature": 0.2f32, "topP": 0.95f32, "maxOutputTokens": 8192 })
+        );
+        assert_eq!(body["contents"][0]["role"], "user");
+        assert_eq!(body["contents"][0]["parts"][0]["text"], "hi");
+        // Part wire camelCase: `functionCall` / `functionResponse` (+ args).
+        assert_eq!(
+            body["contents"][0]["parts"][0]["functionCall"],
+            json!({ "name": "f", "args": { "k": 1 } })
+        );
+        assert!(body["contents"][0]["parts"][0].get("functionResponse").is_none());
+    }
+
+    #[test]
+    fn request_body_omits_unset_generation_config_and_tools() {
+        let req = GenerateRequest {
+            model: crate::types::GeminiModel::FlashLatest,
+            system_instruction: String::new(),
+            tools: Vec::new(),
+            temperature: None,
+            top_p: None,
+            max_output_tokens: None,
+        };
+        let body = build_request_body(&req, &[]);
+        assert_eq!(body["contents"], json!([]));
+        assert_eq!(body["generationConfig"], json!({})); // every field skipped
+        assert!(body.get("tools").is_none());
+
+        // serde Option fields — anything set is on the wire, unset is skipped.
+        let wire = serde_json::to_value(GenerationConfigWire {
+            temperature: Some(0.2),
+            top_p: None,
+            max_output_tokens: Some(&8192),
+        })
+        .unwrap();
+        assert_eq!(
+            wire,
+            json!({ "temperature": 0.2f32, "maxOutputTokens": 8192 })
+        );
+    }
+}

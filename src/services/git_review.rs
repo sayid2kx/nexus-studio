@@ -1,0 +1,879 @@
+//! Git inspection & code review prompt builder (port of `services/git-review.ts`).
+//!
+//! Security model (parity with TS):
+//! - every git invocation runs WITHOUT a shell (`std::process::Command` with
+//!   explicit argv), so user-supplied refs are never interpolated into a shell,
+//! - user-supplied refs are first resolved via `rev-parse --verify …^{commit}`
+//!   and only the resolved 40-hex SHA is ever used by later commands.
+
+use crate::types::{GitReviewData, GitReviewTarget, ReviewTargetType};
+use once_cell::sync::Lazy;
+use regex::Regex;
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+/// Determines the longest stat/log lines we will accept before truncating.
+pub const MAX_STAT_CHARS: usize = 4_000;
+pub const MAX_LOG_COMMITS: u32 = 50;
+pub const MAX_UNTRACKED_FILE_BYTES: u64 = 8_192;
+
+/// Cap passed down from the TS `execFileSync` `maxBuffer` (10MB).
+const MAX_OUTPUT_BYTES: usize = 10 * 1024 * 1024;
+/// Default review-diff cap (`truncateOutput` is shared by diff and stats).
+const MAX_DIFF_CHARS: usize = 35_000;
+/// Max untracked files whose content is sampled into the working-tree diff.
+const MAX_UNTRACKED_SECTIONS: usize = 20;
+
+/// Stable output settings for every git invocation: no pager, no ANSI color,
+/// no quote-path escaping so paths render raw.
+pub const GIT_CONFIG_ARGS: [&str; 6] = [
+    "-c", "core.pager=cat",
+    "-c", "color.ui=never",
+    "-c", "core.quotePath=off",
+];
+
+static FULL_SHA_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"^[0-9a-fA-F]{40}$").unwrap());
+
+/// `Math.round(x / 1024)` on integer KB sizes.
+fn kb(bytes: usize) -> usize {
+    (bytes + 512) / 1024
+}
+
+/// Runs `git [args]` WITHOUT a shell (Command with explicit argv).
+/// Mirrors the TS `execFileSync` error mapping: nonzero exit → error carrying
+/// the trimmed stderr (when present).
+pub fn run_git(args: &[&str], cwd: &Path) -> anyhow::Result<String> {
+    let out = Command::new("git")
+        .args(GIT_CONFIG_ARGS)
+        .args(args)
+        .current_dir(cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|e| anyhow::anyhow!("failed to spawn git: {e}"))?;
+
+    if out.stdout.len() + out.stderr.len() > MAX_OUTPUT_BYTES {
+        anyhow::bail!("stdout maxBuffer exceeded");
+    }
+    if out.status.success() {
+        return Ok(String::from_utf8_lossy(&out.stdout).trim().to_string());
+    }
+    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    if !stderr.is_empty() {
+        anyhow::bail!("{stderr}");
+    }
+    anyhow::bail!("git exited with status {}", out.status);
+}
+
+/// Validates a user-supplied git ref by resolving it to a concrete SHA.
+/// Never returns the raw input — malicious strings fail verification here
+/// instead of being echoed into later commands.
+pub fn resolve_commit_ref(git_ref: &str, cwd: &Path) -> anyhow::Result<String> {
+    if git_ref.trim().is_empty() {
+        anyhow::bail!("Empty git ref.");
+    }
+    let resolved = run_git(
+        &["rev-parse", "--verify", &format!("{git_ref}^{{commit}}")],
+        cwd,
+    )
+    .map_err(|_| anyhow::anyhow!("Invalid git ref: `{git_ref}`"))?;
+    if resolved.is_empty() || !FULL_SHA_RE.is_match(&resolved) {
+        anyhow::bail!("Invalid git ref: `{git_ref}`");
+    }
+    Ok(resolved)
+}
+
+pub fn is_git_repository(cwd: &Path) -> bool {
+    match run_git(&["rev-parse", "--is-inside-work-tree"], cwd) {
+        Ok(res) => res == "true",
+        Err(_) => false,
+    }
+}
+
+pub fn get_current_branch(cwd: &Path) -> String {
+    run_git(&["rev-parse", "--abbrev-ref", "HEAD"], cwd).unwrap_or_else(|_| "unknown".into())
+}
+
+/// `String.slice(3)` on a porcelain status line (byte-safe: first 3 bytes are
+/// the ASCII status columns).
+fn slice3(line: &str) -> &str {
+    line.get(3..).unwrap_or("")
+}
+
+/// JS-style integer division: `Math.round(len / 1024)` via integer rounding.
+fn round_kb(bytes: usize) -> usize {
+    kb(bytes)
+}
+
+/// General text truncation used for diff AND stat summaries to avoid hitting
+/// context limits while preserving the head of the output. Length is measured
+/// (and cut) in chars (the TS source is UTF-16 — identical for ASCII).
+fn truncate_output(text: &str, max_chars: usize) -> String {
+    let len = text.chars().count();
+    if len <= max_chars {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(max_chars + 96);
+    out.extend(text.chars().take(max_chars));
+    out.push_str(&format!(
+        "\n\n... [truncated: total {}KB. Showing first {}KB] ...",
+        round_kb(len),
+        round_kb(max_chars)
+    ));
+    out
+}
+
+fn truncate_diff(diff: &str) -> String {
+    truncate_output(diff, MAX_DIFF_CHARS)
+}
+
+/// Gathers diffs/stats/logs for the target review scope.
+pub fn gather_git_review_data(target: &GitReviewTarget, cwd: &Path) -> GitReviewData {
+    if !is_git_repository(cwd) {
+        return GitReviewData {
+            is_repo: false,
+            branch: String::new(),
+            target_description: "Not a git repository".into(),
+            files_changed: Vec::new(),
+            stat_summary: String::new(),
+            diff: String::new(),
+            commit_message: None,
+            commit_author: None,
+            commit_date: None,
+            has_changes: false,
+            error: Some("Current directory is not a git repository.".into()),
+        };
+    }
+
+    let branch = get_current_branch(cwd);
+
+    let result = gather_by_type(target, cwd, &branch);
+    match result {
+        Ok(data) => data,
+        Err(e) => GitReviewData {
+            is_repo: true,
+            branch,
+            target_description: "Error gathering review data".into(),
+            files_changed: Vec::new(),
+            stat_summary: String::new(),
+            diff: String::new(),
+            commit_message: None,
+            commit_author: None,
+            commit_date: None,
+            has_changes: false,
+            error: Some(e.to_string()),
+        },
+    }
+}
+
+fn gather_by_type(
+    target: &GitReviewTarget,
+    cwd: &Path,
+    branch: &str,
+) -> anyhow::Result<GitReviewData> {
+    match target.target_type {
+        ReviewTargetType::WorkingTree => {
+            // Uncommitted changes: both unstaged and staged (+ untracked files)
+            let status = run_git(&["status", "--porcelain"], cwd)?;
+            if status.is_empty() {
+                // Working tree is clean → fall back to reviewing the last commit.
+                return Ok(gather_git_review_data(
+                    &GitReviewTarget {
+                        target_type: ReviewTargetType::Commit,
+                        commit_hash: Some("HEAD".into()),
+                        ..Default::default()
+                    },
+                    cwd,
+                ));
+            }
+
+            let status_lines: Vec<&str> = status
+                .split('\n')
+                .map(|l| l.trim_end())
+                .filter(|l| !l.is_empty())
+                .collect();
+            let files_changed: Vec<String> = status_lines
+                .iter()
+                .map(|l| slice3(l).trim().to_string())
+                .filter(|f| !f.is_empty())
+                .collect();
+            let untracked_paths: Vec<&str> = status_lines
+                .iter()
+                .filter(|l| l.starts_with("?? "))
+                .map(|l| slice3(l).trim())
+                .collect();
+
+            let tracked_diff = run_git(&["diff", "HEAD"], cwd)?;
+            let first_stat = run_git(&["diff", "HEAD", "--stat"], cwd)?;
+            let stat_summary = if first_stat.is_empty() {
+                run_git(&["status", "--short"], cwd)?
+            } else {
+                first_stat
+            };
+
+            // `git diff HEAD` cannot show untracked files — fetch their content
+            // directly from disk (capped) so the model can review NEW files too.
+            let mut untracked_sections = String::new();
+            let mut untracked_count = 0usize;
+            for rel_path in &untracked_paths {
+                if untracked_count >= MAX_UNTRACKED_SECTIONS {
+                    untracked_sections.push_str(&format!(
+                        "\n... [{} more untracked files omitted]",
+                        untracked_paths.len() - untracked_count
+                    ));
+                    break;
+                }
+                let abs_path = cwd.join(rel_path);
+                let is_file = std::fs::metadata(&abs_path)
+                    .map(|m| m.is_file())
+                    .unwrap_or(false);
+                if !is_file {
+                    continue; // Unreadable/unlinked between status and read
+                }
+                let raw = match std::fs::read(&abs_path) {
+                    Ok(r) => r,
+                    Err(_) => continue,
+                };
+                let shown_cutoff = (raw.len() as u64).min(MAX_UNTRACKED_FILE_BYTES) as usize;
+                let shown = String::from_utf8_lossy(&raw[..shown_cutoff]).to_string();
+                untracked_sections
+                    .push_str(&format!("\n\n--- NEW FILE: {rel_path} ---\n{shown}"));
+                if raw.len() as u64 > MAX_UNTRACKED_FILE_BYTES {
+                    untracked_sections
+                        .push_str(&format!("\n... [truncated: {}KB total]", kb(raw.len())));
+                }
+                untracked_count += 1;
+            }
+
+            Ok(GitReviewData {
+                is_repo: true,
+                branch: branch.to_string(),
+                target_description: format!(
+                    "Uncommitted changes ({} files)",
+                    files_changed.len()
+                ),
+                files_changed,
+                stat_summary,
+                diff: format!(
+                    "{}{}",
+                    if tracked_diff.is_empty() {
+                        "(No tracked changes staged or unstaged)".to_string()
+                    } else {
+                        tracked_diff
+                    },
+                    untracked_sections
+                ),
+                has_changes: true,
+                ..Default::default()
+            })
+        }
+
+        ReviewTargetType::Staged => {
+            let stat_summary = run_git(&["diff", "--cached", "--stat"], cwd)?;
+            let diff = run_git(&["diff", "--cached"], cwd)?;
+            // `--name-only` avoids parsing --stat line decorations (renames,
+            // trailing "N files changed" summaries)
+            let files_changed_list = run_git(&["diff", "--cached", "--name-only"], cwd)?;
+            let files_changed: Vec<String> = if files_changed_list.is_empty() {
+                Vec::new()
+            } else {
+                files_changed_list.split('\n').filter(|f| !f.is_empty()).map(String::from).collect()
+            };
+            let has_changes = !diff.is_empty();
+
+            Ok(GitReviewData {
+                is_repo: true,
+                branch: branch.to_string(),
+                target_description: format!("Staged changes ({} files)", files_changed.len()),
+                files_changed,
+                stat_summary: if stat_summary.is_empty() {
+                    "No staged changes".into()
+                } else {
+                    stat_summary
+                },
+                diff: if diff.is_empty() {
+                    "No staged changes found. Use `git add` or run `/review` to review uncommitted changes.".to_string()
+                } else {
+                    diff
+                },
+                has_changes,
+                ..Default::default()
+            })
+        }
+
+        ReviewTargetType::Commit => {
+            // SECURITY: the commit ref comes from user input (`/review commit <hash>`).
+            // Verify it and use only the resolved SHA for every subsequent command.
+            let resolved_hash = resolve_commit_ref(target.commit_hash.as_deref().unwrap_or("HEAD"), cwd)?;
+            let commit_info = run_git(
+                &["log", "-1", "--format=%H%n%an <%ae>%n%ad%n%s", &resolved_hash],
+                cwd,
+            )?;
+            let mut info_lines = commit_info.split('\n');
+            let full_hash = info_lines.next().unwrap_or("").to_string();
+            let author = info_lines.next().unwrap_or("");
+            let date = info_lines.next().unwrap_or("");
+            let subject = info_lines.next().unwrap_or("");
+            let short_hash: String = {
+                let src = if full_hash.is_empty() { resolved_hash.as_str() } else { full_hash.as_str() };
+                src.chars().take(8).collect()
+            };
+            let stat_summary = run_git(&["show", "--stat", "--format=", &resolved_hash], cwd)?;
+            let diff = run_git(&["show", "--format=", &resolved_hash], cwd)?;
+            let files_changed_list = run_git(
+                &[
+                    "diff-tree",
+                    "--no-commit-id",
+                    "-r",
+                    "--name-only",
+                    "--root",
+                    &resolved_hash,
+                ],
+                cwd,
+            )?;
+            let files_changed: Vec<String> = if files_changed_list.is_empty() {
+                Vec::new()
+            } else {
+                files_changed_list.split('\n').filter(|f| !f.is_empty()).map(String::from).collect()
+            };
+            let has_changes = !diff.is_empty();
+
+            Ok(GitReviewData {
+                is_repo: true,
+                branch: branch.to_string(),
+                target_description: format!(
+                    "Commit {}: \"{}\"",
+                    short_hash,
+                    if subject.is_empty() { "No message" } else { subject }
+                ),
+                files_changed,
+                stat_summary,
+                diff,
+                commit_message: Some(subject.to_string()),
+                commit_author: Some(author.to_string()),
+                commit_date: Some(date.to_string()),
+                has_changes,
+                ..Default::default()
+            })
+        }
+
+        ReviewTargetType::LastCommits => {
+            let count = target.count.unwrap_or(2).clamp(1, 10) as usize;
+            let count_arg = format!("-{count}");
+            let log_stat = run_git(&["log", &count_arg, "--stat"], cwd)?;
+            let diff = run_git(&["log", &count_arg, "-p"], cwd)?;
+            let has_changes = !diff.is_empty();
+
+            Ok(GitReviewData {
+                is_repo: true,
+                branch: branch.to_string(),
+                target_description: format!("Last {count} commits on branch {branch}"),
+                files_changed: Vec::new(),
+                stat_summary: log_stat,
+                diff,
+                has_changes,
+                ..Default::default()
+            })
+        }
+
+        ReviewTargetType::Branch => {
+            let target_branch = target
+                .branch_name
+                .as_deref()
+                .unwrap_or("main")
+                .to_string();
+            // SECURITY: branch names are user input — validate as a commit and use
+            // the resolved SHA (a branch tip SHA ranges over the same commits as
+            // the branch ref for A...HEAD asymmetric diffs).
+            let base_sha = resolve_commit_ref(&target_branch, cwd)?;
+            let range = format!("{base_sha}...HEAD");
+            let stat_summary = run_git(&["diff", "--stat", &range], cwd)?;
+            let diff = run_git(&["diff", &range], cwd)?;
+            let commits_between = run_git(
+                &[
+                    "log",
+                    "--oneline",
+                    "--max-count",
+                    &MAX_LOG_COMMITS.to_string(),
+                    &range,
+                ],
+                cwd,
+            )?;
+            let files_changed_list = run_git(&["diff", "--name-only", &range], cwd)?;
+            let files_changed: Vec<String> = if files_changed_list.is_empty() {
+                Vec::new()
+            } else {
+                files_changed_list.split('\n').filter(|f| !f.is_empty()).map(String::from).collect()
+            };
+            let has_changes = !diff.is_empty();
+
+            Ok(GitReviewData {
+                is_repo: true,
+                branch: branch.to_string(),
+                target_description: format!("Branch diff: {branch} vs {target_branch}"),
+                files_changed,
+                stat_summary: format!("{stat_summary}\n\nCommits:\n{commits_between}"),
+                diff,
+                has_changes,
+                ..Default::default()
+            })
+        }
+    }
+}
+
+/// Builds the full review prompt for the model (markdown, ported verbatim).
+pub fn build_review_prompt(data: &GitReviewData) -> String {
+    if !data.has_changes {
+        return format!(
+            "The user requested a code review for {}, but no diff or changes were found.\n\
+             Please provide a helpful message explaining that the working tree is clean and \
+             offer suggestions (e.g. `/review commit <hash>`, `/review branch main`, or check \
+             another branch).",
+            data.target_description
+        );
+    }
+
+    let clean_diff = truncate_diff(&data.diff);
+    let clean_stat = truncate_output(&data.stat_summary, MAX_STAT_CHARS);
+
+    format!(
+        "Please perform an expert, production-grade Code Review for the following changes.\n\n\
+### 📋 Target: {target}\n\
+- **Branch:** `{branch}`\n\
+{author_line}\n\
+{date_line}\n\
+{message_line}\n\n\
+### 📊 Changed Files & Statistics\n\
+```\n\
+{stat}\n\
+```\n\n\
+### 🔍 Diff\n\
+```diff\n\
+{diff}\n\
+```\n\n\
+---\n\n\
+### Review Instructions\n\
+Please analyze these changes and structure your review with the following sections:\n\n\
+1. **Executive Summary**: High-level synthesis of what these changes accomplish and their architectural intent.\n\
+2. **Quality & Correctness**: Verify logic, edge cases, error handling, null/undefined safety, and typing.\n\
+3. **Potential Bugs & Security**: Flag any critical issues, security vulnerabilities, unintended side-effects, or race conditions.\n\
+4. **Performance & Clean Code**: Note any performance regressions, unneeded allocations, code smells, or style inconsistencies.\n\
+5. **Concrete Recommendations**: Provide actionable code snippets (```typescript ... ```) showing how to fix any issues identified.\n\
+6. **Verdict**: One of [✅ Ready to merge], [⚠️ Needs minor improvements], or [❌ Needs revision before merging].",
+        target = data.target_description,
+        branch = data.branch,
+        author_line = data
+            .commit_author
+            .as_ref()
+            .map(|a| format!("- **Author:** {a}"))
+            .unwrap_or_default(),
+        date_line = data
+            .commit_date
+            .as_ref()
+            .map(|d| format!("- **Date:** {d}"))
+            .unwrap_or_default(),
+        message_line = data
+            .commit_message
+            .as_ref()
+            .map(|m| format!("- **Commit Message:** `{m}`"))
+            .unwrap_or_default(),
+        stat = clean_stat,
+        diff = clean_diff
+    )
+}
+
+/// `/review [commit <ref>|last <n>|branch <name>|staged|changes]`
+pub fn parse_review_args(arg_string: &str) -> GitReviewTarget {
+    let parts: Vec<&str> = arg_string.trim().split_whitespace().collect();
+    if parts.is_empty() {
+        return GitReviewTarget::default(); // working_tree
+    }
+
+    let raw_sub = parts[0];
+    let sub = raw_sub.to_ascii_lowercase();
+
+    if sub == "staged" || sub == "cached" {
+        return GitReviewTarget {
+            target_type: ReviewTargetType::Staged,
+            ..Default::default()
+        };
+    }
+
+    if sub == "commit" || sub == "c" {
+        return GitReviewTarget {
+            target_type: ReviewTargetType::Commit,
+            commit_hash: parts.get(1).map(|s| s.to_string()).or(Some("HEAD".into())),
+            ..Default::default()
+        };
+    }
+
+    if sub == "last" || sub == "commits" || sub == "recent" {
+        return GitReviewTarget {
+            target_type: ReviewTargetType::LastCommits,
+            count: Some(js_parse_int(parts.get(1).copied().unwrap_or("2")).unwrap_or(2) as u32),
+            ..Default::default()
+        };
+    }
+
+    if sub == "branch" || sub == "b" {
+        return GitReviewTarget {
+            target_type: ReviewTargetType::Branch,
+            branch_name: parts.get(1).map(|s| s.to_string()).or(Some("main".into())),
+            ..Default::default()
+        };
+    }
+
+    // If user passed a git commit hash or ref directly: e.g. `/review HEAD~1`
+    // or `/review abc1234`
+    let char_len = raw_sub.chars().count();
+    let hex_like = (4..=40).contains(&char_len)
+        && raw_sub.chars().all(|c| c.is_ascii_hexdigit());
+    if hex_like || sub.starts_with("head") || sub.contains('~') || sub.contains('^') {
+        return GitReviewTarget {
+            target_type: ReviewTargetType::Commit,
+            commit_hash: Some(raw_sub.to_string()),
+            ..Default::default()
+        };
+    }
+
+    GitReviewTarget::default() // working_tree
+}
+
+/// `parseInt(s, 10)`: leading (optionally signed) integer digits only.
+fn js_parse_int(s: &str) -> Option<i64> {
+    let t = s.trim_start();
+    let (neg, digits) = match t.strip_prefix('-') {
+        Some(d) => (true, d),
+        None => (false, t.strip_prefix('+').unwrap_or(t)),
+    };
+    let end = digits
+        .char_indices()
+        .find(|(_, c)| !c.is_ascii_digit())
+        .map(|(i, _)| i)
+        .unwrap_or(digits.len());
+    if end == 0 {
+        return None;
+    }
+    let v: i64 = digits[..end].parse().ok()?;
+    Some(if neg { -v } else { v })
+}
+
+// ─────────────────────────────────────────────
+// Tests (port of git-review.test.ts). Repo-dependent tests build disposable
+// fixture repos under /tmp/opencode via the same git CLI the service uses.
+// ─────────────────────────────────────────────
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command as ChildCommand;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    static FIXTURE_SEQ: AtomicU32 = AtomicU32::new(0);
+
+    fn unique_fixture_dir(name: &str) -> std::path::PathBuf {
+        let seq = FIXTURE_SEQ.fetch_add(1, Ordering::SeqCst);
+        let dir = std::env::temp_dir()
+            .join("opencode")
+            .join(format!("nexus-gr-{name}-{seq}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// git init + one commit, mirroring the TS `setupFixture`.
+    fn setup_fixture(name: &str) -> std::path::PathBuf {
+        let dir = unique_fixture_dir(name);
+        for args in [
+            vec!["init", "-q"],
+            vec!["config", "user.email", "fixture@nexus.local"],
+            vec!["config", "user.name", "Fixture"],
+            vec!["config", "commit.gpgsign", "false"],
+        ] {
+            let st = ChildCommand::new("git")
+                .args(&args)
+                .current_dir(&dir)
+                .output()
+                .expect("git available");
+            assert!(st.status.success(), "git {:?} failed", args);
+        }
+        std::fs::write(dir.join("initial.txt"), "one\ntwo\n").unwrap();
+        for args in [vec!["add", "."], vec!["commit", "-q", "-m", "initial commit"]] {
+            let st = ChildCommand::new("git")
+                .args(&args)
+                .current_dir(&dir)
+                .output()
+                .unwrap();
+            assert!(st.status.success());
+        }
+        dir
+    }
+
+    // ── Pure arg parsing ─────────────────────────
+
+    fn eq(a: GitReviewTarget, ty: ReviewTargetType, hash: Option<&str>, count: Option<u32>, branch: Option<&str>) -> bool {
+        a.target_type == ty
+            && a.commit_hash.as_deref() == hash
+            && a.count == count
+            && a.branch_name.as_deref() == branch
+    }
+
+    #[test]
+    fn correctly_parses_review_arguments() {
+        assert!(eq(
+            parse_review_args(""),
+            ReviewTargetType::WorkingTree,
+            None,
+            None,
+            None
+        ));
+        assert!(eq(
+            parse_review_args("staged"),
+            ReviewTargetType::Staged,
+            None,
+            None,
+            None
+        ));
+        assert!(eq(
+            parse_review_args("commit abc1234"),
+            ReviewTargetType::Commit,
+            Some("abc1234"),
+            None,
+            None
+        ));
+        assert!(eq(
+            parse_review_args("last 5"),
+            ReviewTargetType::LastCommits,
+            None,
+            Some(5),
+            None
+        ));
+        assert!(eq(
+            parse_review_args("branch develop"),
+            ReviewTargetType::Branch,
+            None,
+            None,
+            Some("develop")
+        ));
+        assert!(eq(
+            parse_review_args("HEAD~1"),
+            ReviewTargetType::Commit,
+            Some("HEAD~1"),
+            None,
+            None
+        ));
+    }
+
+    #[test]
+    fn last_with_junk_count_falls_back_to_two() {
+        assert_eq!(parse_review_args("last junk").count, Some(2));
+        assert_eq!(parse_review_args("last 5abc").count, Some(5));
+    }
+
+    // ── Prompt builder (pure) ─────────────────────────
+
+    fn sample_data() -> GitReviewData {
+        GitReviewData {
+            is_repo: true,
+            branch: "main".into(),
+            target_description: "Commit abcdef12: \"fix thing\"".into(),
+            files_changed: vec!["a.rs".into()],
+            stat_summary: " a.rs | 2 ++".into(),
+            diff: "@@ -1,2 +1,2 @@\n-a\n+b".into(),
+            commit_message: Some("fix thing".into()),
+            commit_author: Some("Dev <d@x>".into()),
+            commit_date: Some("Mon Oct 20 10:00:00 2026 +0000".into()),
+            has_changes: true,
+            error: None,
+        }
+    }
+
+    #[test]
+    fn builds_structured_prompt_with_all_sections() {
+        let prompt = build_review_prompt(&sample_data());
+        assert!(prompt.contains("Executive Summary"));
+        assert!(prompt.contains("Quality & Correctness"));
+        assert!(prompt.contains("Potential Bugs & Security"));
+        assert!(prompt.contains("Concrete Recommendations"));
+        assert!(prompt.contains("Verdict"));
+        assert!(prompt.contains("- **Author:** Dev <d@x>"));
+        assert!(prompt.contains("- **Date:** Mon Oct 20"));
+    }
+
+    #[test]
+    fn no_changes_prompt_suggests_alternatives() {
+        let mut d = sample_data();
+        d.has_changes = false;
+        let prompt = build_review_prompt(&d);
+        assert!(prompt.contains("/review commit <hash>"));
+        assert!(prompt.contains("no diff or changes were found"));
+    }
+
+    #[test]
+    fn truncates_oversized_stat_summaries() {
+        let mut d = sample_data();
+        d.stat_summary = "y".repeat(10_000);
+        let prompt = build_review_prompt(&d);
+        assert!(prompt.len() < 50_000);
+        assert!(prompt.contains("[truncated"));
+    }
+
+    // ── Repository-backed tests (disposable fixture repos) ──
+
+    #[test]
+    fn detects_git_repository_in_fixture() {
+        let dir = setup_fixture("detect");
+        assert!(is_git_repository(&dir));
+        assert!(!is_git_repository(Path::new("/tmp/opencode/nexus-no-repo-probe-x")));
+    }
+
+    #[test]
+    fn never_executes_shell_metacharacters_from_user_commit_refs() {
+        let dir = setup_fixture("inject");
+        let pwn_file =
+            std::env::temp_dir().join("opencode/nexus-pwn-probe");
+        let _ = std::fs::remove_file(&pwn_file);
+
+        let data = gather_git_review_data(
+            &GitReviewTarget {
+                target_type: ReviewTargetType::Commit,
+                commit_hash: Some("x;touch /opencode/nexus-pwn-probe".into()),
+                ..Default::default()
+            },
+            &dir,
+        );
+
+        assert!(data.error.is_some());
+        assert!(!data.has_changes);
+        assert!(!pwn_file.exists());
+    }
+
+    #[test]
+    fn valid_commit_ref_resolves_to_review_data() {
+        let dir = setup_fixture("validref");
+        let sha = run_git(&["rev-parse", "HEAD"], &dir).unwrap();
+        let short: String = sha.chars().take(8).collect();
+        let data = gather_git_review_data(
+            &GitReviewTarget {
+                target_type: ReviewTargetType::Commit,
+                commit_hash: Some(short),
+                ..Default::default()
+            },
+            &dir,
+        );
+        assert!(data.error.is_none());
+        assert_eq!(data.commit_message.as_deref(), Some("initial commit"));
+        assert!(data.files_changed.iter().any(|f| f == "initial.txt"));
+        assert!(data.has_changes);
+        assert!(data.target_description.starts_with("Commit "));
+    }
+
+    #[test]
+    fn nonexistent_branch_returns_error_not_throw() {
+        let dir = setup_fixture("badbranch");
+        let data = gather_git_review_data(
+            &GitReviewTarget {
+                target_type: ReviewTargetType::Branch,
+                branch_name: Some("no-such-branch-xyz".into()),
+                ..Default::default()
+            },
+            &dir,
+        );
+        assert!(data.error.is_some());
+        assert!(!data.has_changes);
+        assert_eq!(data.target_description, "Error gathering review data");
+    }
+
+    #[test]
+    fn untracked_files_appear_as_new_file_sections() {
+        let dir = setup_fixture("untracked");
+        std::fs::write(dir.join("brand-new.txt"), "fresh untracked content").unwrap();
+        let data = gather_git_review_data(
+            &GitReviewTarget {
+                target_type: ReviewTargetType::WorkingTree,
+                ..Default::default()
+            },
+            &dir,
+        );
+        assert!(data.has_changes);
+        assert!(data.diff.contains("--- NEW FILE: brand-new.txt ---"));
+        assert!(data.diff.contains("fresh untracked content"));
+        assert!(data.files_changed.iter().any(|f| f == "brand-new.txt"));
+    }
+
+    #[test]
+    fn working_tree_on_clean_repo_falls_back_to_head_commit() {
+        let dir = setup_fixture("cleanwt");
+        let data = gather_git_review_data(
+            &GitReviewTarget {
+                target_type: ReviewTargetType::WorkingTree,
+                ..Default::default()
+            },
+            &dir,
+        );
+        assert!(data.is_repo);
+        assert!(data.has_changes);
+        assert!(data.diff.contains("one") || data.diff.contains("initial"));
+    }
+
+    #[test]
+    fn not_a_git_repo_returns_structured_error() {
+        let empty = unique_fixture_dir("emptydir");
+        let data = gather_git_review_data(
+            &GitReviewTarget { target_type: ReviewTargetType::WorkingTree, ..Default::default() },
+            &empty,
+        );
+        assert!(!data.is_repo);
+        assert_eq!(data.target_description, "Not a git repository");
+        assert_eq!(
+            data.error.as_deref(),
+            Some("Current directory is not a git repository.")
+        );
+    }
+
+    #[test]
+    fn empty_ref_fails_validation() {
+        let dir = setup_fixture("emptyref");
+        let err = resolve_commit_ref("   ", &dir).unwrap_err();
+        assert_eq!(err.to_string(), "Empty git ref.");
+        let err = resolve_commit_ref("bogus-ref-xyz", &dir).unwrap_err();
+        assert!(err.to_string().contains("Invalid git ref"));
+    }
+
+    #[test]
+    fn staged_no_changes_reports_none() {
+        let dir = setup_fixture("stagedclean");
+        let data = gather_git_review_data(
+            &GitReviewTarget {
+                target_type: ReviewTargetType::Staged,
+                ..Default::default()
+            },
+            &dir,
+        );
+        assert_eq!(data.stat_summary, "No staged changes");
+        assert!(
+            data.diff
+                .contains("No staged changes found. Use `git add`")
+        );
+        assert!(!data.has_changes);
+    }
+
+    #[test]
+    fn last_commits_reports_branch_scope() {
+        let dir = setup_fixture("lastcommits");
+        let data = gather_git_review_data(
+            &GitReviewTarget {
+                target_type: ReviewTargetType::LastCommits,
+                count: Some(2),
+                ..Default::default()
+            },
+            &dir,
+        );
+        assert!(data.is_repo);
+        assert_eq!(
+            data.target_description,
+            format!("Last 2 commits on branch {}", data.branch)
+        );
+        assert!(data.stat_summary.contains("initial commit"));
+    }
+}

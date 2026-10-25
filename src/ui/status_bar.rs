@@ -1,0 +1,246 @@
+//! Statusline (port of `StatusBar.tsx`).
+//!
+//! Responsive bottom line: `◆ nexus` gradient wordmark, model id, active
+//! harness mode chip, token count. Mirrors the TS layout exactly:
+//! - model segment hidden on ultra-narrow terminals (`width < 55`),
+//! - mode chip always rendered when a mode is active (invariant #3),
+//! - tokens only shown when `tokenCount > 0 && width >= 80`.
+//! - leading `paddingX={1}` padding and a `borderDim` divider above.
+
+use ratatui::style::{Color, Style};
+use ratatui::text::{Line, Span};
+
+use crate::types::{GeminiModel, TaskMode};
+use crate::ui::theme::{colors, symbols};
+
+/// Parse a `rrggbb` / `#rrggbb` hex color into a ratatui Rgb color.
+pub fn parse_hex_color(hex: &str) -> Option<Color> {
+    let h = hex.strip_prefix('#').unwrap_or(hex);
+    if h.len() != 6 || !h.is_ascii() {
+        return None;
+    }
+    let r = u8::from_str_radix(&h[0..2], 16).ok()?;
+    let g = u8::from_str_radix(&h[2..4], 16).ok()?;
+    let b = u8::from_str_radix(&h[4..6], 16).ok()?;
+    Some(Color::Rgb(r, g, b))
+}
+
+/// Port of `StatusBar.tsx` `formatTokens`:
+/// `>=1M` → `12.3M`, `>=1k` → `4.2k`, else the raw number.
+pub fn format_tokens(n: i64) -> String {
+    if n >= 1_000_000 {
+        format!("{:.1}M", n as f64 / 1_000_000.0)
+    } else if n >= 1_000 {
+        format!("{:.1}k", n as f64 / 1_000.0)
+    } else {
+        n.to_string()
+    }
+}
+
+/// Mode display name (port of `modeConfig.name` from system-prompts.ts).
+pub fn mode_display_name(mode: TaskMode) -> &'static str {
+    match mode {
+        TaskMode::Code => "Coding",
+        TaskMode::Architect => "Architect",
+        TaskMode::Debug => "Debugger",
+        TaskMode::General => "General",
+        TaskMode::Creative => "Creative",
+    }
+}
+
+/// Mode icon (port of `modeConfig.icon`).
+pub fn mode_icon(mode: TaskMode) -> &'static str {
+    match mode {
+        TaskMode::Code => "⚡",
+        TaskMode::Architect => "🏗️",
+        TaskMode::Debug => "🐛",
+        TaskMode::General => "💬",
+        TaskMode::Creative => "🎨",
+    }
+}
+
+/// Exact hex color strings from `config/system-prompts.ts` `TASK_MODES`
+/// (kept locally so the app keeps running while `config::modes::get_mode_config`
+/// is still mid-port by agent A).
+fn mode_color_hex(mode: TaskMode) -> &'static str {
+    match mode {
+        TaskMode::Code => "#00D4AA",
+        TaskMode::Architect => "#A855F7",
+        TaskMode::Debug => "#EF4444",
+        TaskMode::General => "#3B82F6",
+        TaskMode::Creative => "#EC4899",
+    }
+}
+
+/// Mode chip color — `modeColor || colors.accent` fallback per TS.
+pub fn mode_color(mode: TaskMode) -> Color {
+    parse_hex_color(mode_color_hex(mode)).unwrap_or(colors::ACCENT)
+}
+
+const fn fg(c: Color) -> Style {
+    Style::new().fg(c)
+}
+
+const fn fg_bold(c: Color) -> Style {
+    Style::new().fg(c).add_modifier(ratatui::style::Modifier::BOLD)
+}
+
+/// Respansive bottom row: `◆ nexus` wordmark, model id w/ token count,
+/// active harness mode chip `mode: ⚡ Coding` (never hidden on `width >= 55`).
+pub fn render_status_bar(
+    model: GeminiModel,
+    token_count: i64,
+    mode: TaskMode,
+    mode_icon: &str,
+    width: usize,
+) -> Line<'static> {
+    Line::from(render_status_bar_spans(model, token_count, mode, mode_icon, width))
+}
+
+/// Full bottom block (divider row + status row) matching the TS column layout
+/// (`<Divider />` above the padded status line). Extra convenience for the
+/// app integrating the dynamic zone.
+pub fn render_status_bar_block(
+    model: GeminiModel,
+    token_count: i64,
+    mode: TaskMode,
+    mode_icon: &str,
+    width: usize,
+) -> Vec<Line<'static>> {
+    // Divider.tsx: effectiveWidth = max(10, max(20, terminalWidth - 2)).
+    let divider = symbols::DASH.repeat(20usize.max(width.saturating_sub(2)).max(10));
+    vec![
+        Line::from(Span::styled(divider, fg(colors::BORDER_DIM))),
+        render_status_bar(model, token_count, mode, mode_icon, width),
+    ]
+}
+
+fn render_status_bar_spans(
+    model: GeminiModel,
+    token_count: i64,
+    mode: TaskMode,
+    mode_icon: &str,
+    width: usize,
+) -> Vec<Span<'static>> {
+    let is_ultra_narrow = width < 55;
+    let show_tokens = width >= 80;
+
+    let mut spans: Vec<Span<'static>> = Vec::with_capacity(10);
+
+    // paddingX={1}
+    spans.push(Span::raw(" "));
+    spans.push(Span::styled(
+        format!("{} nexus", symbols::DIAMOND),
+        fg_bold(colors::PRIMARY),
+    ));
+
+    if !is_ultra_narrow {
+        spans.push(Span::styled(format!(" {} ", symbols::PIPE), fg(colors::TEXT_MUTED)));
+        spans.push(Span::styled(
+            format!("{} {}", symbols::GEAR, model.as_str()),
+            fg(colors::TEXT_DIM),
+        ));
+    }
+
+    // Mode chip is always shown when a mode is active (never hidden ≥55).
+    spans.push(Span::styled(
+        format!(" {} ", symbols::PIPE),
+        fg(colors::TEXT_MUTED),
+    ));
+    spans.push(Span::styled("mode: ", fg(colors::TEXT_DIM)));
+    spans.push(Span::styled(
+        format!(
+            "{}{}",
+            if mode_icon.is_empty() {
+                mode_icon.to_string()
+            } else {
+                format!("{mode_icon} ")
+            },
+            mode_display_name(mode),
+        ),
+        fg_bold(mode_color(mode)),
+    ));
+
+    if token_count > 0 && show_tokens {
+        spans.push(Span::styled(
+            format!(" {} ", symbols::PIPE),
+            fg(colors::TEXT_MUTED),
+        ));
+        spans.push(Span::styled(
+            format!("{} {} tokens", symbols::LIGHTNING, format_tokens(token_count)),
+            fg(colors::TEXT_DIM),
+        ));
+    }
+
+    spans
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::GeminiModel;
+
+    fn spans_text(line: &Line<'static>) -> String {
+        line.spans
+            .iter()
+            .map(|s| s.content.as_ref())
+            .collect::<String>()
+    }
+
+    #[test]
+    fn parse_hex_color_roundtrip() {
+        assert_eq!(parse_hex_color("#A855F7"), Some(Color::Rgb(0xA8, 0x55, 0xF7)));
+        assert_eq!(parse_hex_color("00d4aa"), Some(Color::Rgb(0x00, 0xD4, 0xAA)));
+        assert_eq!(parse_hex_color("zzz"), None);
+    }
+
+    #[test]
+    fn format_tokens_matches_ts() {
+        assert_eq!(format_tokens(42), "42");
+        assert_eq!(format_tokens(1_000), "1.0k");
+        assert_eq!(format_tokens(1_234_567), "1.2M");
+        assert_eq!(format_tokens(999), "999");
+    }
+
+    #[test]
+    fn shows_wordmark_model_mode_at_standard_width() {
+        let line = render_status_bar(GeminiModel::FlashLiteLatest, 0, TaskMode::Code, "⚡", 80);
+        let text = spans_text(&line);
+        assert!(text.contains("◆ nexus"));
+        assert!(text.contains("⚙ gemini-flash-lite-latest"));
+        assert!(text.contains("mode: ⚡ Coding"));
+        // tokenCount == 0 → no token segment
+        assert!(!text.contains("tokens"));
+    }
+
+    #[test]
+    fn ultra_narrow_hides_model_but_keeps_mode() {
+        let line = render_status_bar(GeminiModel::FlashLatest, 0, TaskMode::Debug, "🐛", 54);
+        let text = spans_text(&line);
+        assert!(!text.contains("⚙"));
+        assert!(!text.contains("gemini-flash-latest"));
+        assert!(text.contains("mode: 🐛 Debugger"));
+    }
+
+    #[test]
+    fn tokens_only_from_80_columns() {
+        let narrow = render_status_bar(GeminiModel::FlashLiteLatest, 5_200, TaskMode::Code, "⚡", 60);
+        assert!(!spans_text(&narrow).contains("tokens"));
+        let wide = render_status_bar(GeminiModel::FlashLiteLatest, 5_200, TaskMode::Code, "⚡", 80);
+        let text = spans_text(&wide);
+        assert!(text.contains("⚡ 5.2k tokens"));
+    }
+
+    #[test]
+    fn block_includes_divider_row() {
+        let block = render_status_bar_block(GeminiModel::FlashLiteLatest, 0, TaskMode::Code, "⚡", 60);
+        assert_eq!(block.len(), 2);
+        assert!(block[0].spans[0].content.contains('─'));
+    }
+
+    #[test]
+    fn mode_chip_color_is_ts_hex() {
+        assert_eq!(mode_color(TaskMode::Code), parse_hex_color("#00D4AA").unwrap());
+        assert_eq!(mode_color(TaskMode::Creative), parse_hex_color("#EC4899").unwrap());
+    }
+}
