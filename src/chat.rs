@@ -133,6 +133,10 @@ pub struct ChatEngine {
     /// Cached HTTP client per API key (bounded, mirrors TS getAiClient).
     clients: Mutex<HashMap<String, Arc<GeminiClient>>>,
     client_order: Mutex<Vec<String>>,
+    /// Esc-to-stop: interrupt token for the in-flight turn (refreshed per
+    /// turn). Cancelling makes `stream_generate` return the partial round
+    /// gracefully and unblocks a pending permission prompt.
+    turn_cancel: Mutex<tokio_util::sync::CancellationToken>,
 }
 
 #[derive(Default, Debug, Clone)]
@@ -161,7 +165,24 @@ impl ChatEngine {
             change_info: RwLock::new(ChangeInfo::default()),
             clients: Mutex::new(HashMap::new()),
             client_order: Mutex::new(Vec::new()),
+            turn_cancel: Mutex::new(tokio_util::sync::CancellationToken::new()),
         }
+    }
+
+    /// Esc-to-stop: interrupt the in-flight turn. Cancels the model stream at
+    /// the next SSE chunk boundary and unblocks a pending permission prompt
+    /// (resolved as `No`) so the tool loop unwinds promptly. The turn then
+    /// finalizes gracefully — partial text is committed as the assistant
+    /// message and `TurnFinished` still fires (input re-enables).
+    pub fn cancel_turn(&self) {
+        self.turn_cancel.lock().cancel();
+        if let Some(tx) = self.gate.resolver.lock().take() {
+            let _ = tx.send(PermissionDecision::No);
+        }
+    }
+
+    fn turn_cancelled(&self) -> bool {
+        self.turn_cancel.lock().is_cancelled()
     }
 
     /// Snapshot of the raw history (clone-on-read, like TS refs).
@@ -390,6 +411,11 @@ impl ChatEngine {
         let _ = self.events.send(ChatEvent::Thinking(true));
         let turn_started = std::time::Instant::now();
 
+        // ── Esc-to-stop token: fresh per turn; a (late) cancel from a
+        // previous turn never leaks into this one ──
+        *self.turn_cancel.lock() = tokio_util::sync::CancellationToken::new();
+        let cancel = self.turn_cancel.lock().clone();
+
         // ── GenerateRequest (port of TS createChat config) ──
         let req = GenerateRequest {
             model: target_model,
@@ -428,7 +454,10 @@ impl ChatEngine {
 
         let mut accumulated_text = round.text.clone();
         let mut final_text = String::new();
-        let mut context_tokens = round_total_tokens(&round);
+        // Token accounting only resets on real usage data — a cancelled turn
+        // (no usage chunk streamed) keeps the previous count.
+        let mut context_tokens =
+            round_total_tokens_opt(&round).unwrap_or_else(|| *self.token_count.read());
         let mut any_tool_calls = false;
         let mut iteration = 0usize;
         let slots: Arc<RwLock<Vec<ToolCallEntry>>> = Arc::new(RwLock::new(Vec::new()));
@@ -441,7 +470,10 @@ impl ChatEngine {
         let mut fcs = std::mem::take(&mut round.function_calls);
         if !fcs.is_empty() {
             any_tool_calls = true;
-            while !fcs.is_empty() && iteration < TOOL_LOOP_MAX_ITERATIONS {
+            // Esc-to-stop: `!cancel.is_cancelled()` — once the interrupt
+            // lands, no further model rounds start and the turn finalizes
+            // with what streamed so far.
+            while !fcs.is_empty() && iteration < TOOL_LOOP_MAX_ITERATIONS && !cancel.is_cancelled() {
                 iteration += 1;
                 let base = slots.read().len();
 
@@ -499,6 +531,13 @@ impl ChatEngine {
                     .collect();
                 conversation.push(Content::function_responses(responses));
 
+                // Esc-to-stop: skip the next model round once the interrupt
+                // landed (tool results stay in the history builder's shape —
+                // the conversation vector is dropped at finalize).
+                if cancel.is_cancelled() {
+                    break;
+                }
+
                 // Next model round with the tool results fed back.
                 let rep = self.stream_round_with_retry(&client, &req, &conversation).await?;
                 round = rep.round;
@@ -512,21 +551,27 @@ impl ChatEngine {
             }
         }
 
-        // ── Finalize the assistant message ──
+        // ── Finalize the assistant message ── (also the Esc-to-stop path:
+        // whatever streamed before the interrupt is committed verbatim)
         let final_for_msg = if !final_text.is_empty() { &final_text } else { &accumulated_text };
-        let mut assistant = Message::new(
-            Role::Assistant,
-            crate::utils::model_text::sanitize_model_text(final_for_msg),
-        );
-        assistant.turn_started_at = Some(turn_started_epoch);
-        assistant.thinking_ms = first.thinking_ms;
-        assistant.total_ms = Some(turn_started.elapsed().as_millis() as i64);
-        assistant.model_id = Some(target_model.as_str().into());
-        assistant.mode_id = Some(target_mode.as_str().into());
-        if any_tool_calls {
-            assistant.tool_calls = slots.read().clone();
+        let sanitized =
+            crate::utils::model_text::sanitize_model_text(final_for_msg);
+        if sanitized.is_empty() && cancel.is_cancelled() {
+            // Interrupted before any output: a short stop marker instead of
+            // an empty bubble.
+            self.add_system_message("⏹ Response stopped.");
+        } else {
+            let mut assistant = Message::new(Role::Assistant, sanitized);
+            assistant.turn_started_at = Some(turn_started_epoch);
+            assistant.thinking_ms = first.thinking_ms;
+            assistant.total_ms = Some(turn_started.elapsed().as_millis() as i64);
+            assistant.model_id = Some(target_model.as_str().into());
+            assistant.mode_id = Some(target_mode.as_str().into());
+            if any_tool_calls {
+                assistant.tool_calls = slots.read().clone();
+            }
+            self.commit(assistant);
         }
-        self.commit(assistant);
 
         let _ = self.events.send(ChatEvent::Thinking(false));
         if any_tool_calls {
@@ -582,13 +627,15 @@ impl ChatEngine {
 
     /// Streams one round; forwards chunk text to the UI (first token also
     /// flips the thinking flag). Returns the round + first-token latency.
+    /// Bound to the engine's per-turn token so an Esc interrupt reaches the
+    /// SSE stream (client returns the partial round; caller sees the cancel).
     async fn stream_round(
         &self,
         client: &GeminiClient,
         req: &GenerateRequest,
         contents: &[Content],
     ) -> Result<RoundReport> {
-        let cancel = tokio_util::sync::CancellationToken::new();
+        let cancel = self.turn_cancel.lock().clone();
         let events = self.events.clone();
         let first: Arc<Mutex<Option<std::time::Instant>>> = Arc::new(Mutex::new(None));
         let started = std::time::Instant::now();
@@ -619,6 +666,10 @@ impl ChatEngine {
     ) -> Result<RoundReport> {
         let mut attempt = 0usize;
         loop {
+            // A queued interrupt never waits out a retry backoff.
+            if self.turn_cancelled() {
+                return Ok(RoundReport { round: GenerateRound::default(), thinking_ms: None });
+            }
             attempt += 1;
             match self.stream_round(client, req, contents).await {
                 Ok(r) => return Ok(r),
@@ -653,10 +704,6 @@ fn trimmed(err: &anyhow::Error) -> String {
     format!("{err}").trim().to_string()
 }
 
-fn round_total_tokens(round: &GenerateRound) -> i64 {
-    round.total_tokens.unwrap_or(0).max(0)
-}
-
 fn round_total_tokens_opt(round: &GenerateRound) -> Option<i64> {
     round.total_tokens.filter(|t| *t > 0)
 }
@@ -676,6 +723,84 @@ fn model_output_value(e: &ToolCallEntry) -> serde_json::Value {
 struct RoundReport {
     round: GenerateRound,
     thinking_ms: Option<i64>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Cancel-before-decision: a pending permission prompt resolves as `No`
+    /// (never left dangling) and the per-turn token flips to cancelled.
+    #[tokio::test]
+    async fn cancel_turn_resolves_pending_prompt_as_no() {
+        use crate::types::{PermissionGate, PermissionRequest};
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let engine = Arc::new(ChatEngine::new(tx));
+        let gate = engine.gate.clone();
+
+        // Executor-side: park in the gate exactly like a gated tool call does
+        // (UiGate::request plants its oneshot sender and awaits a decision).
+        let parked = tokio::spawn(async move {
+            gate.request(PermissionRequest {
+                id: "t1".into(),
+                tool: "run_command".into(),
+                action: "Execute".into(),
+                target: "git status".into(),
+                preview: None,
+            })
+            .await
+        });
+        // Let the blocker plant its resolver sender first.
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+        engine.cancel_turn();
+        assert!(engine.turn_cancelled());
+        let decision = parked.await.expect("blocker finishes");
+        assert!(matches!(decision, PermissionDecision::No));
+        // Resolver slot drained — no dangling prompt on the next turn.
+        assert!(engine.gate.resolver.lock().is_none());
+    }
+
+    /// A pre-cancelled turn token is replaced by the next send — the fresh
+    /// token starts uncancelled (no stale-interrupt leak).
+    #[test]
+    fn fresh_token_per_turn_replaces_cancelled_one() {
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let engine = ChatEngine::new(tx);
+        engine.cancel_turn();
+        assert!(engine.turn_cancelled());
+        // send_message_inner refreshes the token at turn start; simulate:
+        *engine.turn_cancel.lock() = tokio_util::sync::CancellationToken::new();
+        assert!(!engine.turn_cancelled());
+    }
+
+    /// stream_round_with_retry never waits out the retry backoff after a
+    /// queued interrupt.
+    #[tokio::test]
+    async fn retry_loop_returns_immediately_when_cancelled() {
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let engine = ChatEngine::new(tx);
+        engine.cancel_turn();
+        let started = std::time::Instant::now();
+        let rep = engine
+            .stream_round_with_retry(
+                &GeminiClient::new("k"),
+                &GenerateRequest {
+                    model: GeminiModel::default(),
+                    system_instruction: String::new(),
+                    tools: Vec::new(),
+                    temperature: None,
+                    top_p: None,
+                    max_output_tokens: None,
+                },
+                &[],
+            )
+            .await
+            .expect("cancelled retry returns Ok");
+        assert!(rep.round.text.is_empty());
+        assert!(rep.thinking_ms.is_none());
+        assert!(started.elapsed().as_millis() < 500);
+    }
 }
 
 /// Build the model `Content` for a streamed round (text part + any

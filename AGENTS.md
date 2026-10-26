@@ -193,6 +193,16 @@ group/goal/permission/input/status) → `main.rs` real entry → full `cargo tes
 - **Permission prompt refresh**: divider + tool chip take the tool's
   danger color (green/amber/red risk at a glance); the highlighted choice
   is bold with a readable hint while unselected rows recede.
+- **Esc-to-stop (turn interrupt)**: `ChatEngine.turn_cancel` (parking_lot
+  `Mutex<CancellationToken>`, refreshed per turn) is bound through
+  `stream_round` into `GeminiClient::stream_generate`, which now breaks the
+  SSE loop **gracefully** on cancel and returns the partial round as `Ok`
+  (callers distinguish via `cancel.is_cancelled()`); `cancel_turn()` also
+  resolves a pending permission prompt as `No`. The turn then finalizes
+  like any other: partial text committed, `TurnFinished` sent, input
+  re-enabled — cancellation is never rendered as a pipeline error and
+  never waits out a retry backoff. Goal engine abort-checks run before the
+  generic iteration-error path (Ok-on-cancel parity there too).
 
 *Agents: finish by reporting files changed, tests added/passing (`cargo test`),
 and any interface gaps or deviations.*

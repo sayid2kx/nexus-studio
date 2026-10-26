@@ -384,6 +384,9 @@ pub async fn run_goal_engine(options: RunGoalOptions) -> GoalState {
                 continue;
             }
         };
+        // Esc abort check runs FIRST — `stream_generate` returns the partial
+        // round with `Ok` when cancelled (graceful break), so the generic
+        // error path above must not swallow the abort.
         if cancel.is_cancelled() {
             state.status = GoalStatus::Aborted;
             state.end_time = Some(chrono::Utc::now());

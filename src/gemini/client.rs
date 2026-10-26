@@ -107,8 +107,13 @@ impl GeminiClient {
             }
 
             // Cancellation drops the response (stream) the moment we return.
+            // Esc-to-stop: cancellation breaks GRACEFULLY — the round streamed
+            // so far is returned as `Ok`, and callers detect the interrupt via
+            // `cancel.is_cancelled()` (the chat engine finalizes the partial
+            // answer; the goal engine marks the goal aborted). An `Err` here
+            // would surface as a pipeline error instead of an intended stop.
             let item = tokio::select! {
-                _ = cancel.cancelled() => bail!("turn cancelled"),
+                _ = cancel.cancelled() => break,
                 item = stream.next() => item,
             };
             let Some(chunk) = item else {

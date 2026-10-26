@@ -53,6 +53,12 @@ regex behaviors, error strings and ordering:
   parts without them), and frames paint atomically (`BufWriter` +
   DECSET 2026 synchronized output, every row width-clipped — no flicker,
   no frame stacking on chunk repaints or terminal resizes)
+- ⏹ **Esc interrupts the model**: mid-stream or mid-tool-loop, Esc stops the
+  in-flight turn — whatever streamed so far is committed as the assistant
+  message (a `⏹ Response stopped.` notice if nothing arrived), a pending
+  permission prompt resolves to *No*, and input re-enables immediately.
+  `Esc` keeps its other meanings: abort a running goal first, dismiss the
+  suggestion popup when idle
 
 ### UI architecture (Ink ↔ ratatui mapping)
 
@@ -91,7 +97,7 @@ tool-output ring buffers with the TS caps, cached workspace index behind a
 
 ## Testing
 
-- `cargo test` — 385 unit tests (every ported `*.test.ts` counterpart) + 7
+- `cargo test` — 388 unit tests (every ported `*.test.ts` counterpart) + 7
   end-to-end integration tests (offline engine lifecycle, binary smoke test,
   full UI pipeline composition). MongoDB-live tests are `#[ignore]`d by
   default (they need a local MongoDB on `localhost:27017`).

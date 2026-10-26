@@ -710,11 +710,27 @@ impl App {
             self.dirty = true;
             return;
         }
-        if key.code == KeyCode::Esc && self.goal.is_some() {
-            if let Some(cancel) = &self.goal_cancel {
-                cancel.cancel();
+        if key.code == KeyCode::Esc {
+            // Priority A: abort a running goal (existing Esc semantics).
+            if self.goal.is_some() {
+                if let Some(cancel) = &self.goal_cancel {
+                    cancel.cancel();
+                }
+                return;
             }
-            return;
+            // Priority B: interrupt the in-flight model turn (Esc-to-stop).
+            // The engine cancels its stream token at the next chunk boundary
+            // and resolves a pending permission prompt as `No`; the turn then
+            // finalizes gracefully with whatever streamed so far. Note the
+            // permission prompt consumes keys above this branch, so Esc only
+            // reaches here when no prompt is open.
+            if self.is_working() {
+                self.engine.cancel_turn();
+                self.permission = None; // prompt UI unblocks with the turn
+                self.dirty = true;
+                return;
+            }
+            // Idle: fall through — Esc still dismisses the suggestion popup.
         }
 
         // Input editing (disabled while working/goal per TS isDisabled).
