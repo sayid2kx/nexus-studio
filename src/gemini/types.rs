@@ -35,6 +35,10 @@ pub struct FunctionDeclaration {
 pub struct FunctionCall {
     pub name: String,
     pub args: Value,
+    /// Gemini rest `thoughtSignature` echoed with this call's Part on the
+    /// next request (required ≥ Gemini 3: a replayed functionCall part
+    /// without it is rejected with HTTP 400 `INVALID_ARGUMENT`).
+    pub thought_signature: Option<String>,
 }
 
 /// A part of a `Content` turn: text, function call, or function response.
@@ -47,6 +51,10 @@ pub struct Part {
     pub function_call: Option<FunctionCallWire>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub function_response: Option<FunctionResponseWire>,
+    /// Room-bound `thoughtSignature` carried by the streamed part; must be
+    /// preserved verbatim when the turn is replayed (Gemini 3 enforcement).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thought_signature: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -72,7 +80,12 @@ pub struct Content {
 
 impl Part {
     pub fn text(t: impl Into<String>) -> Part {
-        Part { text: Some(t.into()), function_call: None, function_response: None }
+        Part {
+            text: Some(t.into()),
+            function_call: None,
+            function_response: None,
+            thought_signature: None,
+        }
     }
 }
 
@@ -95,6 +108,7 @@ impl Content {
                     text: None,
                     function_call: None,
                     function_response: Some(FunctionResponseWire { name, response }),
+                    thought_signature: None,
                 })
                 .collect(),
         }
@@ -118,4 +132,7 @@ pub struct GenerateRound {
     pub text: String,
     pub function_calls: Vec<FunctionCall>,
     pub total_tokens: Option<i64>,
+    /// `thoughtSignature` of the last text part carrying one in this round —
+    /// replayed on this round's text Part when the turn is continued.
+    pub text_signature: Option<String>,
 }

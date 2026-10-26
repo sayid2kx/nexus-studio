@@ -160,6 +160,7 @@ pub fn build_tool_response_parts(
                     name: call.name.clone(),
                     response: json!({ "output": output }),
                 }),
+                thought_signature: None,
             }
         })
         .collect()

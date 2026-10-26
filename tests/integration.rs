@@ -5,8 +5,8 @@
 //! 2. the chat engine lifecycle ports `sendMessage` (API-key guard path,
 //!    session ids, smart titles, token accounting, load/new session);
 //! 3. cross-module parity helpers stay locked (`tool_call_summaries`);
-//! 4. the full UI pipeline (welcome + messages + markdown + status bar +
-//!    toast) composes into renderable rows.
+//! 4. the full UI pipeline (welcome + messages + markdown + status bar)
+//!    composes into renderable rows.
 
 use std::io::Write;
 
@@ -17,7 +17,6 @@ use nexus_rs::ui::messages::{
     render_assistant_message, render_system_message, render_user_message,
 };
 use nexus_rs::ui::status_bar::{mode_display_name, mode_icon, render_status_bar_block};
-use nexus_rs::ui::toast::ShortcutToast;
 use nexus_rs::ui::welcome::render_welcome;
 
 // ───────────────────────── helpers ─────────────────────────
@@ -226,7 +225,7 @@ async fn tool_call_summaries_match_history_contract() {
 
 /// The renderer composition a transcript frame actually performs: welcome +
 /// user/system/assistant bodies (through the markdown pipeline) + status bar
-/// block + tips toast — every piece renders non-empty at a realistic width.
+/// block — every piece renders non-empty at a realistic width.
 #[tokio::test]
 async fn full_ui_pipeline_composes() {
     const W: usize = 100;
@@ -272,18 +271,7 @@ async fn full_ui_pipeline_composes() {
     assert!(status.contains("8.4k tokens"));
     assert!(status.contains(&format!("mode: ⚡ {}", mode_display_name(TaskMode::Code))));
 
-    // (d) Tips toast — fresh toast renders the tips line and vanishes after
-    //     its lifetime (past the 6s window it yields nothing).
-    let toast = ShortcutToast::new();
-    let toast_lines = toast.render_lines(W);
-    assert!(lines_text(&toast_lines).contains("[Ctrl+L] clear"));
-    let expired = toast.render_lines_at(
-        std::time::Instant::now() + std::time::Duration::from_secs(toast.duration_ms()),
-        W,
-    );
-    assert!(expired.is_empty());
-
-    // (e) Empty stdout write stays meaningful — guards the `Write` import
+    // (d) Empty stdout write stays meaningful — guards the `Write` import
     // usage in harness paths and keeps fmt from trimming the import.
     let mut sink = Vec::new();
     sink.write_all(b"ok").ok();

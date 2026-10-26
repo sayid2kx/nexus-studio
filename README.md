@@ -44,9 +44,14 @@ regex behaviors, error strings and ordering:
   with proportional scaling, blockquote alerts (NOTE / TIP / IMPORTANT /
   WARNING / CAUTION), bordered code blocks with syntax highlighting + gutters
 - 📎 **`@file` attachments** with Tab autocomplete and workspace indexing
-- 🔍 **Ctrl+O output inspector**, ⚡ **shortcut tips toast**, 📊 **token
-  tracking**, 💬 **MongoDB session persistence** (resilient — the app keeps
-  running when the DB is offline)
+- 🔍 **Ctrl+O output inspector**, 📊 **token tracking**, 💬 **MongoDB session
+  persistence** (resilient — the app keeps running when the DB is offline)
+- 📝 **Turn lifecycle polish**: the answer streams chunk-by-chunk into the
+  dynamic zone (the thinking spinner stops at the first token), `/`-command
+  and `@`-file suggestions pop while typing, multi-round tool loops replay
+  streamed `thoughtSignature`s verbatim (Gemini ≥3 rejects function-call
+  parts without them), and frames paint atomically (`BufWriter` +
+  DECSET 2026 synchronized output — no flicker on chunk repaints)
 
 ### UI architecture (Ink ↔ ratatui mapping)
 
@@ -55,7 +60,7 @@ regex behaviors, error strings and ordering:
 | Ink `<Static>` rendered-once transcript | completed rows printed once into terminal scrollback, dynamic zone re-painted below (relative chain + `Clear(FromCursorDown)`) |
 | `useChat` hook state | `chat::ChatEngine` (turn lifecycle, tool loop, context bridge) |
 | `App.tsx` slash-command ladder | `app.rs` slash ladder + pickers + inspector |
-| Inline doc (`console`) | `ui::welcome` / `ui::messages` / `ui::status_bar` / `ui::toast` |
+| Inline doc (`console`) | `ui::welcome` / `ui::messages` / `ui::status_bar` (the shortcut-tips toast is intentionally not wired into the frame) |
 
 ---
 
@@ -85,7 +90,7 @@ tool-output ring buffers with the TS caps, cached workspace index behind a
 
 ## Testing
 
-- `cargo test` — 382 unit tests (every ported `*.test.ts` counterpart) + 7
+- `cargo test` — 383 unit tests (every ported `*.test.ts` counterpart) + 7
   end-to-end integration tests (offline engine lifecycle, binary smoke test,
   full UI pipeline composition). MongoDB-live tests are `#[ignore]`d by
   default (they need a local MongoDB on `localhost:27017`).

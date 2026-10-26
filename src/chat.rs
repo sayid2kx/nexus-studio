@@ -327,6 +327,10 @@ impl ChatEngine {
                 HistoryItem::Message(user_msg),
                 HistoryItem::Message(error_msg),
             ]);
+            // The turn is over without any engine work — still tell the UI so
+            // its working state resolves (input re-enables) when the turn is
+            // driven from a spawned task.
+            let _ = self.events.send(ChatEvent::TurnFinished);
             return Ok(());
         };
 
@@ -676,16 +680,25 @@ struct RoundReport {
 
 /// Build the model `Content` for a streamed round (text part + any
 /// function-call parts) so subsequent rounds see it in `contents`.
+/// Per-part `thoughtSignature`s collected during streaming are echoed
+/// verbatim here — Gemini ≥3 rejects replayed functionCall parts without
+/// them (HTTP 400 `INVALID_ARGUMENT`).
 fn model_turn_content(round: &GenerateRound) -> Content {
     let mut parts: Vec<Part> = Vec::with_capacity(round.function_calls.len() + 1);
     if !round.text.is_empty() {
-        parts.push(Part::text(round.text.as_str()));
+        parts.push(Part {
+            text: Some(round.text.as_str().into()),
+            function_call: None,
+            function_response: None,
+            thought_signature: round.text_signature.clone(),
+        });
     }
     for fc in &round.function_calls {
         parts.push(Part {
             text: None,
             function_call: Some(FunctionCallWire { name: fc.name.clone(), args: fc.args.clone() }),
             function_response: None,
+            thought_signature: fc.thought_signature.clone(),
         });
     }
     Content { role: "model".into(), parts }

@@ -13,6 +13,12 @@
 //!      overflow at the bottom row scrolls line-by-line into scrollback
 //!   3. print the dynamic zone directly below
 //!   4. re-derive the next frame's anchor from scroll accounting.
+//!
+//! Frames are emitted ATOMICALLY: all writes land in one `BufWriter`
+//! (Rust's `Stdout` is line-buffered and would otherwise flush per `"\r\n"`,
+//! showing the mid-paint blanks as flicker) and the frame is bracketed with
+//! DECSET 2026 "Synchronized Output" so supporting terminals never display
+//! a partially erased frame.
 
 use crate::chat::{ChatEngine, ChatEvent, SendMessageOptions};
 use crate::config::commands::get_picker_commands;
@@ -30,7 +36,6 @@ use crate::ui::messages::{render_assistant_message, render_system_message, rende
 use crate::ui::picker::OptionPicker;
 use crate::ui::permission_prompt::{PermissionPrompt};
 use crate::ui::status_bar::render_status_bar;
-use crate::ui::toast::ShortcutToast;
 use crate::ui::tool_group::render_tool_calls;
 use crate::ui::welcome::render_welcome;
 
@@ -39,7 +44,7 @@ use crossterm::terminal::disable_raw_mode;
 use futures_util::StreamExt;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use std::io::{IsTerminal, Stdout, Write};
+use std::io::{BufWriter, IsTerminal, Stdout, Write};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -147,7 +152,7 @@ enum PickerKind {
     Sessions,
 }
 
-/// Idle tick; also powers spinner/toast/status animation refreshes.
+/// Idle tick; powers the spinner animation refreshes.
 const RENDER_TICK_MS: u64 = 50;
 
 /// Cap the dynamic zone to `h-1` rows so one row stays free.
@@ -159,7 +164,11 @@ pub struct App {
     engine: Arc<ChatEngine>,
     cwd: PathBuf,
     events: mpsc::UnboundedReceiver<ChatEvent>,
-    out: Stdout,
+    /// Whole-frame stdout buffer: Rust's `Stdout` is line-buffered, so a bare
+    /// `Stdout` flushes on EVERY `\r\n` during a paint — the erase lands on
+    /// screen frame-by-frame and the zone flickers. `BufWriter` keeps each
+    /// frame in memory until the single explicit flush at the end of `draw`.
+    out: BufWriter<Stdout>,
     width: u16,
     height: u16,
     painted_h: usize,
@@ -175,7 +184,6 @@ pub struct App {
     permission: Option<(PermissionPrompt, usize)>,
     picker: Option<(PickerKind, OptionPicker)>,
     inspector: Option<OutputInspector>,
-    toast: ShortcutToast,
     input: InputState,
     tokens: i64,
     quit: bool,
@@ -193,7 +201,7 @@ impl App {
             engine,
             cwd,
             events,
-            out: std::io::stdout(),
+            out: BufWriter::with_capacity(32 * 1024, std::io::stdout()),
             width: 80,
             height: 24,
             painted_h: 0,
@@ -209,7 +217,6 @@ impl App {
             permission: None,
             picker: None,
             inspector: None,
-            toast: ShortcutToast::new(),
             input: InputState::new(),
             tokens: 0,
             quit: false,
@@ -340,11 +347,6 @@ impl App {
                     )
                 })
             || self.goal.is_some()
-            || self.toast_alive()
-    }
-
-    fn toast_alive(&self) -> bool {
-        self.toast.resolve_display(Instant::now()).visible
     }
 
     // ── main entry ──
@@ -391,7 +393,7 @@ impl App {
                     }
                 }
                 _ = ticker.tick() => {
-                    // Spinner/toast timers need repaints even without deltas.
+                    // Spinner timers need repaints even without deltas.
                     if self.anim_active() {
                         self.dirty = true;
                     }
@@ -447,6 +449,13 @@ impl App {
         };
         let start_row = cur;
 
+        // Atomic frame: DECSET 2026 (Synchronized Output) makes supporting
+        // terminals apply erase + repaint as one update — no blank flash
+        // between the erase and the rewritten zone. Unsupported terminals
+        // ignore the delimiters, and the BufWriter still emits the whole
+        // frame in a single flush.
+        self.out.write_all(b"\x1b[?2026h").ok();
+
         // 1) erase the previous zone downward
         if self.painted_h > 0 {
             move_to(&mut self.out, start_row as u16);
@@ -469,6 +478,7 @@ impl App {
             }
             push_line(&mut self.out, &mut bufstr, line);
         }
+        self.out.write_all(b"\x1b[?2026l").ok();
         self.out.flush().ok();
 
         // 4) bookkeeping for next frame's anchor
@@ -548,11 +558,6 @@ impl App {
             }
         }
 
-        // Shortcut tips toast
-        if self.toast_alive() {
-            zone.extend(self.toast.render_lines(w));
-        }
-
         // Status bar — always the last row.
         let model = *self.engine.model.read();
         let mode = *self.engine.mode.read();
@@ -620,7 +625,7 @@ impl App {
             return;
         }
 
-        self.toast.reset(); // any key activity re-arms the shortcut tips
+        // (Re-arming the shortcut-tips toast was removed with the toast.)
 
         // Open picker captures the keys.
         if let Some((kind, picker)) = &mut self.picker {
@@ -671,26 +676,29 @@ impl App {
 
         // Input editing (disabled while working/goal per TS isDisabled).
         self.input.is_disabled = self.is_working() || self.goal.is_some();
+        let value_before = self.input.value.clone();
         match self.input.handle_key(key) {
             InputAction::Submit(value) => {
                 self.input.push_history_entry(value.clone());
                 self.input.value.clear();
                 self.input.cursor = 0;
-                self.input.refresh_suggestions(&self.cwd);
                 self.pending_submit = Some(value);
-                self.dirty = true;
             }
             InputAction::AcceptSuggestion => {
                 self.input.accept_suggestion();
-                self.input.refresh_suggestions(&self.cwd);
-                self.dirty = true;
             }
-            InputAction::Navigate => {
-                self.input.refresh_suggestions(&self.cwd);
-                self.dirty = true;
-            }
-            InputAction::None => {}
+            InputAction::Navigate | InputAction::None => {}
         }
+        // Recompute the suggestion state ONLY when the value changed (the TS
+        // memoization point runs whenever `currentValue` changes). Plain
+        // typing — and backspace — report `InputAction::None` and used to
+        // skip this entirely, so the `/` command popup never appeared; an
+        // unconditional refresh would instead reset the arrow-key highlight
+        // on every Up/Down press.
+        if self.input.value != value_before {
+            self.input.refresh_suggestions(&self.cwd);
+        }
+        self.dirty = true;
     }
 
     fn on_picker_select(&mut self, _key: &KeyEvent, kind: PickerKind, id: String) {
@@ -837,8 +845,14 @@ impl App {
             self.slash(&cmd, arg).await;
             return;
         }
-        process_and_send_prompt(self.engine.clone(), self.cwd.clone(), trimmed)
-            .await;
+        // Run the model turn on its own task: awaiting it here would block
+        // the event loop, so StreamDelta / Thinking(false) events (fired on
+        // the FIRST streamed chunk) would only be processed after the whole
+        // answer finished — freezing the thinking timer and deferring the
+        // render until the full reply was ready.
+        let engine = self.engine.clone();
+        let cwd = self.cwd.clone();
+        tokio::spawn(process_and_send_prompt(engine, cwd, trimmed));
         self.dirty = true;
     }
 

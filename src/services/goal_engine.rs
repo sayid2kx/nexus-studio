@@ -207,11 +207,18 @@ async fn stream_once(
 }
 
 /// Append the model's turn (text part + one functionCall part per call) so the
-/// history stays strictly alternating.
+/// history stays strictly alternating. Streamed `thoughtSignature`s are
+/// echoed verbatim (Gemini ≥3 rejects replayed functionCall parts without
+/// them).
 fn record_model_turn(history: &mut Vec<Content>, round: &GenerateRound) {
     let mut parts: Vec<Part> = Vec::with_capacity(round.function_calls.len() + 1);
     if !round.text.is_empty() {
-        parts.push(Part::text(round.text.clone()));
+        parts.push(Part {
+            text: Some(round.text.as_str().into()),
+            function_call: None,
+            function_response: None,
+            thought_signature: round.text_signature.clone(),
+        });
     }
     for fc in &round.function_calls {
         parts.push(Part {
@@ -221,6 +228,7 @@ fn record_model_turn(history: &mut Vec<Content>, round: &GenerateRound) {
                 args: fc.args.clone(),
             }),
             function_response: None,
+            thought_signature: fc.thought_signature.clone(),
         });
     }
     if !parts.is_empty() {

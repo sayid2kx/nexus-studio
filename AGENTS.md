@@ -158,10 +158,27 @@ group/goal/permission/input/status) → `main.rs` real entry → full `cargo tes
 - Non-TTY hardening: input/terminal-raw handling gated behind
   `stdin_is_terminal()` (parity with TS `process.stdin.isTTY`); piped runs
   render and wait on engine events instead of panicking.
-- Docs: `README.md` added. Final work phase: smoke-test the binary with a real
-  key (live turn), optional perf sweep, first git commit.
+- Docs: `README.md` added.
 
----
+### Post-integration fixes (2026-10-26)
+
+- **Live streaming**: prompt turns now run on a spawned task (was awaited
+  inline, starving the event loop) → the answer renders chunk-by-chunk,
+  the thinking spinner stops at the first token and `thinking_ms` reports
+  genuine first-token latency; the no-API-key path emits `TurnFinished`.
+- **Suggestions**: `refresh_suggestions` runs whenever the input value
+  changes (plain typing used to skip it) → `/`-command popup works;
+  value-change gating keeps arrow-key highlight intact.
+- **thought signatures**: `Part.thoughtSignature` / round `text_signature`
+  captured from SSE payloads and echoed in replayed model turns
+  (`model_turn_content` + goal engine) → fixes Gemini ≥3 HTTP 400
+  `INVALID_ARGUMENT: Function call is missing a thought_signature` in
+  multi-round tool loops.
+- **Tips toast removed**: `ShortcutToast` no longer wires into the dynamic
+  zone (module stays for the port record).
+- **Flicker-free paint**: `draw()` accumulates the frame in a `BufWriter`
+  (`Stdout` line-buffering used to flush per `"\r\n"`, showing mid-paint
+  blanks) and brackets frames with DECSET 2026 synchronized output.
 
 *Agents: finish by reporting files changed, tests added/passing (`cargo test`),
 and any interface gaps or deviations.*

@@ -103,13 +103,7 @@ impl GeminiClient {
                 if scratch.is_empty() {
                     continue;
                 }
-                apply_payload(
-                    &mut round.text,
-                    &mut round.function_calls,
-                    &mut usage,
-                    &scratch,
-                    on_chunk,
-                )?;
+                apply_payload(&mut round, &mut usage, &scratch, on_chunk)?;
             }
 
             // Cancellation drops the response (stream) the moment we return.
@@ -121,13 +115,7 @@ impl GeminiClient {
                 // Natural EOF: flush a final event that lacks its blank-line
                 // terminator.
                 if parser.finish(&mut scratch) && !scratch.is_empty() {
-                    apply_payload(
-                        &mut round.text,
-                        &mut round.function_calls,
-                        &mut usage,
-                        &scratch,
-                        on_chunk,
-                    )?;
+                    apply_payload(&mut round, &mut usage, &scratch, on_chunk)?;
                 }
                 break;
             };
@@ -329,11 +317,13 @@ impl SseParser {
 /// - `candidates[0].content.parts` text → sanitized, aggregated AND reported
 ///   through `on_chunk` (thought parts excluded, empty-after-sanitize
 ///   skipped), exactly like `collectStream`;
-/// - parts with `functionCall` → collected in order, consecutive identical
-///   repeats (same name + args) suppressed defensively.
+/// - parts with `functionCall` → collected in order (with their
+///   `thoughtSignature` preserved — required when the turn is replayed),
+///   consecutive identical repeats (same name + args) suppressed defensively;
+/// - the last text-part `thoughtSignature` seen lands in
+///   `round.text_signature` for the same replay requirement.
 pub(crate) fn apply_payload(
-    text: &mut String,
-    calls: &mut Vec<FunctionCall>,
+    round: &mut GenerateRound,
     usage: &mut i64,
     payload: &[u8],
     on_chunk: &mut dyn FnMut(&str),
@@ -356,6 +346,11 @@ pub(crate) fn apply_payload(
     };
 
     for part in parts {
+        let thought_signature = part
+            .get("thoughtSignature")
+            .and_then(Value::as_str)
+            .and_then(|s| (!s.is_empty()).then(|| s.to_string()));
+
         // A function call may only stream once, but dedupe identical
         // consecutive repeats defensively (same name + args as the last one).
         if let Some(fc) = part.get("functionCall") {
@@ -366,11 +361,15 @@ pub(crate) fn apply_payload(
                 .cloned()
                 .unwrap_or_else(|| Value::Object(serde_json::Map::new()));
             let duplicate =
-                calls.last().is_some_and(|last| {
+                round.function_calls.last().is_some_and(|last| {
                     last.name == name && json_args_key(&last.args) == json_args_key(&args)
                 });
             if !duplicate {
-                calls.push(FunctionCall { name: name.to_string(), args });
+                round.function_calls.push(FunctionCall {
+                    name: name.to_string(),
+                    args,
+                    thought_signature: thought_signature.clone(),
+                });
             }
         }
 
@@ -382,8 +381,13 @@ pub(crate) fn apply_payload(
         if let Some(t) = part.get("text").and_then(Value::as_str) {
             let safe = sanitize_model_text(t);
             if !safe.is_empty() {
-                text.push_str(&safe);
+                round.text.push_str(&safe);
                 on_chunk(&safe);
+                // The signature (room-bound) rides on the part that produced
+                // it; the last text-part signature wins for this round.
+                if thought_signature.is_some() {
+                    round.text_signature = thought_signature;
+                }
             }
         }
     }
@@ -510,19 +514,18 @@ mod tests {
             }],
             "usageMetadata": { "promptTokenCount": 120, "totalTokenCount": 187 }
         });
-        let mut text = String::new();
-        let mut calls = Vec::new();
+        let mut round = GenerateRound::default();
         let mut usage = 0;
-        apply_payload(&mut text, &mut calls, &mut usage, payload.to_string().as_bytes(), &mut |_| {})
+        apply_payload(&mut round, &mut usage, payload.to_string().as_bytes(), &mut |_| {})
             .unwrap();
 
         // Function call with camelCase wire `functionCall`, name required.
-        assert_eq!(calls.len(), 1);
-        assert_eq!(calls[0].name, "read_file");
-        assert_eq!(calls[0].args, json!({ "path": "a.rs" }));
+        assert_eq!(round.function_calls.len(), 1);
+        assert_eq!(round.function_calls[0].name, "read_file");
+        assert_eq!(round.function_calls[0].args, json!({ "path": "a.rs" }));
         // Usage = the aggregate round already reported by this chunk.
         assert_eq!(usage, 187);
-        assert!(text.is_empty());
+        assert!(round.text.is_empty());
     }
 
     #[test]
@@ -530,70 +533,69 @@ mod tests {
         let payload = json!({ "candidates": [{ "content": { "parts": [
             { "functionCall": {} }
         ]}, "usageMetadata": {}}]});
-        let mut calls = Vec::new();
-        apply_payload(&mut String::new(), &mut calls, &mut 0, payload.to_string().as_bytes(), &mut |_| {})
+        let mut round = GenerateRound::default();
+        apply_payload(&mut round, &mut 0, payload.to_string().as_bytes(), &mut |_| {})
             .unwrap();
-        assert_eq!(calls.len(), 1);
-        assert_eq!(calls[0].name, ""); // TS `fc.name ?? ''`
-        assert_eq!(calls[0].args, json!({})); // TS `fc.args ?? {}`
+        assert_eq!(round.function_calls.len(), 1);
+        assert_eq!(round.function_calls[0].name, ""); // TS `fc.name ?? ''`
+        assert_eq!(round.function_calls[0].args, json!({})); // TS `fc.args ?? {}`
     }
 
     #[test]
     fn apply_payload_suppresses_consecutive_identical_call_repeats() {
-        let mut calls = Vec::new();
-        let mut text = String::new();
+        let mut round = GenerateRound::default();
         let payload = json!({ "candidates": [{ "content": { "parts": [
             { "functionCall": { "name": "list_directory", "args": { "path": "." } } }
         ]}}]});
-        apply_payload(&mut text, &mut calls, &mut 0, payload.to_string().as_bytes(), &mut |_| {}).unwrap();
-        apply_payload(&mut text, &mut calls, &mut 0, payload.to_string().as_bytes(), &mut |_| {}).unwrap();
-        assert_eq!(calls.len(), 1); // duplicate dropped
+        apply_payload(&mut round, &mut 0, payload.to_string().as_bytes(), &mut |_| {}).unwrap();
+        apply_payload(&mut round, &mut 0, payload.to_string().as_bytes(), &mut |_| {}).unwrap();
+        assert_eq!(round.function_calls.len(), 1); // duplicate dropped
 
         // …but a different name or args still appends.
         let other = json!({ "candidates": [{ "content": { "parts": [
             { "functionCall": { "name": "list_directory", "args": { "path": "src" } } }
         ]}}]});
-        apply_payload(&mut text, &mut calls, &mut 0, other.to_string().as_bytes(), &mut |_| {}).unwrap();
-        assert_eq!(calls.len(), 2);
+        apply_payload(&mut round, &mut 0, other.to_string().as_bytes(), &mut |_| {}).unwrap();
+        assert_eq!(round.function_calls.len(), 2);
     }
 
     #[test]
     fn apply_payload_last_usage_value_wins() {
+        let mut round = GenerateRound::default();
         let mut usage = 0;
         let empty = json!({ "candidates": []});
         for total in [10i64, 187, 900] {
             let payload = json!({ "usageMetadata": { "totalTokenCount": total }, "candidates": []});
-            apply_payload(&mut String::new(), &mut Vec::new(), &mut usage, payload.to_string().as_bytes(), &mut |_| {}).unwrap();
+            apply_payload(&mut round, &mut usage, payload.to_string().as_bytes(), &mut |_| {}).unwrap();
         }
-        apply_payload(&mut String::new(), &mut Vec::new(), &mut usage, empty.to_string().as_bytes(), &mut |_| {}).unwrap();
+        apply_payload(&mut round, &mut usage, empty.to_string().as_bytes(), &mut |_| {}).unwrap();
         assert_eq!(usage, 900);
     }
 
     #[test]
     fn apply_payload_thought_parts_are_excluded_and_error_chunks_rejected() {
-        let mut text = String::new();
+        let mut round = GenerateRound::default();
         let payload = json!({ "candidates": [{ "content": { "parts": [
             { "text": "thinking…", "thought": true }
         ]}}]});
-        apply_payload(&mut text, &mut Vec::new(), &mut 0, payload.to_string().as_bytes(), &mut |_| {}).unwrap();
-        assert!(text.is_empty()); // thought text never aggregates
+        apply_payload(&mut round, &mut 0, payload.to_string().as_bytes(), &mut |_| {}).unwrap();
+        assert!(round.text.is_empty()); // thought text never aggregates
 
         let bad = b"not json{";
-        assert!(apply_payload(&mut text, &mut Vec::new(), &mut 0, bad, &mut |_| {}).is_err());
+        assert!(apply_payload(&mut round, &mut 0, bad, &mut |_| {}).is_err());
     }
 
     /// Text aggregation + on_chunk mirroring. Ignored while the sibling
     /// `utils/model_text.rs` sanitizer is still a stub (`unimplemented!()`).
     #[test]
     fn apply_payload_aggregates_text_and_drives_on_chunk() {
-        let mut text = String::new();
+        let mut round = GenerateRound::default();
         let mut chunks = Vec::new();
         let payload = json!({ "candidates": [{ "content": { "parts": [
             { "text": "Hel" }, { "functionCall": { "name": "t", "args": {} } }, { "text": "lo!" }, { "text": "" }
         ]}}]});
         apply_payload(
-            &mut text,
-            &mut Vec::new(),
+            &mut round,
             &mut 0,
             payload.to_string().as_bytes(),
             &mut |s| chunks.push(s.to_string()),
@@ -603,7 +605,64 @@ mod tests {
         // on_chunk in part order and is concatenated into the round text
         // through the SAME sanitizer the client uses (sanitizer-agnostic).
         assert_eq!(chunks.len(), 2);
-        assert_eq!(text, chunks.concat());
+        assert_eq!(round.text, chunks.concat());
+    }
+
+    /// Gemini ≥3 enforcement wire: `thoughtSignature` on both function-call
+    /// parts and text parts is round-tripped so the replayed model turn is
+    /// never rejected with `INVALID_ARGUMENT` (missing thought_signature).
+    #[test]
+    fn apply_payload_preserves_thought_signatures_for_replay() {
+        let mut round = GenerateRound::default();
+        let payload = json!({ "candidates": [{ "content": { "parts": [
+            { "text": "checking", "thought": true },
+            { "functionCall": { "name": "run_command", "args": { "command": "ls" } },
+              "thoughtSignature": "SIG-A" },
+            { "text": "and also…" },
+            { "functionCall": { "name": "list_directory", "args": {} },
+              "thoughtSignature": "SIG-B" }
+        ]}}]});
+        apply_payload(&mut round, &mut 0, payload.to_string().as_bytes(), &mut |_| {}).unwrap();
+
+        // Each function call keeps its own signature…
+        assert_eq!(round.function_calls[0].thought_signature.as_deref(), Some("SIG-A"));
+        assert_eq!(round.function_calls[1].thought_signature.as_deref(), Some("SIG-B"));
+        // …and no signed text part means no round-level signature.
+        assert!(round.text_signature.is_none());
+        // Thought parts never aggregate text.
+        assert_eq!(round.text, "and also…");
+
+        // A signed text part sets the round's text signature (last wins).
+        let mut round = GenerateRound::default();
+        let signed = json!({ "candidates": [{ "content": { "parts": [
+            { "text": "a" }, { "text": "b", "thoughtSignature": "SIG-T" }
+        ]}}]});
+        apply_payload(&mut round, &mut 0, signed.to_string().as_bytes(), &mut |_| {}).unwrap();
+        assert_eq!(round.text_signature.as_deref(), Some("SIG-T"));
+
+        // Unsigned/empty signatures never overwrite a captured one.
+        let unsigned = json!({ "candidates": [{ "content": { "parts": [
+            { "text": "c" }
+        ]}}]});
+        apply_payload(&mut round, &mut 0, unsigned.to_string().as_bytes(), &mut |_| {}).unwrap();
+        assert_eq!(round.text_signature.as_deref(), Some("SIG-T"));
+
+        // Replay serialization: the Part carries the signature on the wire.
+        let wire = serde_json::to_value(super::super::types::Part {
+            text: None,
+            function_call: Some(super::super::types::FunctionCallWire {
+                name: "run_command".into(),
+                args: json!({}),
+            }),
+            function_response: None,
+            thought_signature: Some("SIG-A".into()),
+        })
+        .unwrap();
+        assert_eq!(
+            wire,
+            json!({ "functionCall": { "name": "run_command", "args": {} },
+                    "thoughtSignature": "SIG-A" })
+        );
     }
 
     // ── request body (wire JSON) ────────────────────────────────────────
@@ -631,6 +690,7 @@ mod tests {
                     args: json!({ "k": 1 }),
                 }),
                 function_response: None,
+                thought_signature: None,
             }],
         }];
         let body = build_request_body(&req, &contents);
