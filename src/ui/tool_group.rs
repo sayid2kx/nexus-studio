@@ -216,19 +216,8 @@ pub(crate) fn sanitize_fallback(text: &str) -> String {
 // ─── Tool definitions fallbacks (until agent B lands) ──
 
 const FALLBACK_ICON: &str = "🔧";
-const FALLBACK_CATEGORY: &str = "TOOL";
 
-fn category_label(category: crate::tools::definitions::ToolCategory) -> &'static str {
-    use crate::tools::definitions::ToolCategory;
-    match category {
-        ToolCategory::Filesystem => "FILESYSTEM",
-        ToolCategory::Code => "CODE",
-        ToolCategory::System => "SYSTEM",
-        ToolCategory::Web => "WEB",
-    }
-}
-
-fn danger_color(level: crate::tools::definitions::DangerLevel) -> Color {
+pub(crate) fn danger_color(level: crate::tools::definitions::DangerLevel) -> Color {
     use crate::tools::definitions::DangerLevel;
     match level {
         DangerLevel::Safe => colors::SUCCESS,
@@ -447,11 +436,10 @@ pub fn render_tool_calls(calls: &[ToolCallEntry], width: usize, now_ms: u64) -> 
 
         let meta = tool_meta(&call.name);
         let icon = meta.as_ref().map(|m| m.icon).unwrap_or(FALLBACK_ICON);
-        let category = meta
-            .as_ref()
-            .map(|m| category_label(m.category))
-            .unwrap_or(FALLBACK_CATEGORY);
-        let danger_badge = meta
+        // Category/risk conveyed by one colored dot instead of a text chip —
+        // the chip (`│ FILESYSTEM`) repeated per row was the biggest visual
+        // noise on multi-call turns; risk is still glanceable by color.
+        let risk_dot = meta
             .as_ref()
             .map(|m| danger_color(m.danger_level))
             .unwrap_or(colors::TEXT_MUTED);
@@ -533,12 +521,12 @@ pub fn render_tool_calls(calls: &[ToolCallEntry], width: usize, now_ms: u64) -> 
         left.push(sp(format!("{icon} "), Color::Reset, false, false));
         left.push(sp(call.name.clone(), colors::PRIMARY_BRIGHT, true, false));
         left.push(sp(
-            format!(" {} ", symbols::PIPE),
+            format!(" {} ", symbols::BULLET_SM),
             colors::TEXT_MUTED,
             false,
             false,
         ));
-        left.push(sp(category, danger_badge, false, false));
+        left.push(sp("●", risk_dot, false, false));
 
         // Header row, right section: status pill + duration.
         let mut right: Vec<Span<'static>> = Vec::with_capacity(2);
@@ -549,16 +537,30 @@ pub fn render_tool_calls(calls: &[ToolCallEntry], width: usize, now_ms: u64) -> 
         out.push(two_column(left, right, width));
 
         // Arguments rows (paddingLeft 2), `k: v` — values capped at 100 chars.
+        // Multi-line values (edit_file old_text/new_text, …) collapse to their
+        // first line + `(+N more lines)` so a whole call's args read as a
+        // calm three-liner instead of a wall of clipped text.
         if let serde_json::Value::Object(map) = &call.args {
             for (k, v) in map {
                 let val = format_arg_value(v);
-                // TS: valStr.length > 100 ? valStr.slice(0, 97) + '...' : valStr
-                let display = if val.chars().count() > 100 {
-                    let cut: String = val.chars().take(97).collect();
-                    format!("{cut}...")
-                } else {
-                    val
+                let extra_lines = val.split('\n').count().saturating_sub(1);
+                let mut display = match val.split_once('\n') {
+                    // Trim the continuation text away, keeping the first line.
+                    Some((first, _)) => first.trim_end().to_string(),
+                    None => val,
                 };
+                if extra_lines > 0 {
+                    display.push_str(&format!(
+                        " (+{} more line{})",
+                        extra_lines,
+                        if extra_lines != 1 { "s" } else { "" }
+                    ));
+                }
+                // TS: valStr.length > 100 ? valStr.slice(0, 97) + '...' : valStr
+                if display.chars().count() > 100 {
+                    let cut: String = display.chars().take(97).collect();
+                    display = format!("{cut}...");
+                }
                 let budget = width.saturating_sub(2);
                 let mut row: Vec<Span<'static>> = Vec::with_capacity(3);
                 row.push(plain("  "));
@@ -578,9 +580,16 @@ pub fn render_tool_calls(calls: &[ToolCallEntry], width: usize, now_ms: u64) -> 
             }
         }
 
-        // Output preview section (paddingLeft 2 + 1).
+        // Output preview section (paddingLeft 2 + 1). The LIVE view shows at
+        // most 3 lines — the tool-call wall stays scannable; the complete
+        // output remains one `Ctrl+O` away. Error previews render dim red so
+        // a failing call reads as failing without leaving the palette.
         if let Some(p) = preview {
             if !p.lines.is_empty() {
+                const LIVE_PREVIEW_CAP: usize = 3;
+                let shown = p.lines.len().min(LIVE_PREVIEW_CAP);
+                let hidden = p.hidden + p.lines.len().saturating_sub(shown);
+                let body = if p.is_error { colors::ERROR } else { colors::TEXT_DIM };
                 out.push(Line::from(vec![
                     plain("  "),
                     sp(
@@ -590,22 +599,22 @@ pub fn render_tool_calls(calls: &[ToolCallEntry], width: usize, now_ms: u64) -> 
                         true,
                     ),
                 ]));
-                for line in &p.lines {
+                for line in p.lines.iter().take(shown) {
                     let budget = width.saturating_sub(3);
                     out.push(Line::from(vec![
                         plain("   "),
-                        sp(truncate_w(line, budget), colors::TEXT_DIM, false, false),
+                        sp(truncate_w(line, budget), body, false, p.is_error),
                     ]));
                 }
-                if p.hidden > 0 {
+                if hidden > 0 {
                     out.push(Line::from(vec![
                         plain("   "),
                         sp(
                             format!(
                                 "{} +{} more line{} (Ctrl+O for full output)",
                                 symbols::ELLIPSIS,
-                                p.hidden,
-                                if p.hidden != 1 { "s" } else { "" }
+                                hidden,
+                                if hidden != 1 { "s" } else { "" }
                             ),
                             colors::TEXT_MUTED,
                             false,
@@ -773,6 +782,20 @@ mod tests {
         assert!(arg_row.contains("path: "), "{arg_row}");
     }
 
+    /// Multi-line arg values collapse to first line + `(+N more lines)`.
+    #[test]
+    fn args_display_multiline_values_collapse_to_first_line() {
+        let new_text = "line one\nline two\nline three";
+        let c = entry("edit_file", json!({ "new_text": new_text, "path": "a.rs" }), ToolStatus::Done);
+        let lines = render_tool_calls(&[c], 200, 0);
+        let texts: Vec<String> = lines.iter().map(line_text).collect();
+        let text_row = texts.iter().find(|t| t.contains("new_text: ")).unwrap();
+        assert!(text_row.contains("line one"), "{text_row}");
+        assert!(text_row.contains("(+2 more lines)"), "{text_row}");
+        // Continuation lines never leak into the row…
+        assert!(!text_row.contains("line two"), "{text_row}");
+    }
+
     #[test]
     fn preview_rows_and_hidden_line_note() {
         let mut c = entry("grep", json!({}), ToolStatus::Done);
@@ -785,9 +808,32 @@ mod tests {
         let texts: Vec<String> = lines.iter().map(line_text).collect();
         assert!(texts.iter().any(|t| t.contains("▸ output:")));
         assert!(texts.iter().any(|t| t.contains("match-0")));
-        // default preview cap = 6 lines → 4 hidden
-        assert!(texts.iter().any(|t| t.contains("… +4 more lines (Ctrl+O for full output)")));
-        assert!(!texts.iter().any(|t| t.contains("match-6")), "{texts:?}");
+        // Live preview cap = 3 lines → the other 7 are hidden (incl. the
+        // policy's own hidden count).
+        assert!(texts.iter().any(|t| t.contains("… +7 more lines (Ctrl+O for full output)")));
+        assert!(!texts.iter().any(|t| t.contains("match-3")), "{texts:?}");
+    }
+
+    /// Error outputs render dim red in the live preview body.
+    #[test]
+    fn error_preview_lines_are_colored_as_errors() {
+        use ratatui::style::Modifier;
+        let mut c = entry("run_command", json!({ "command": "oops" }), ToolStatus::Error);
+        c.output = Some("$ oops\nExit code: 7\n--- stdout ---\nboom\n".into());
+        c.error = Some("exit 7".into());
+        let lines = render_tool_calls(&[c], 100, 0);
+        let texts: Vec<String> = lines.iter().map(line_text).collect();
+        assert!(texts.iter().any(|t| t.contains("boom")), "{texts:?}");
+        // The body span carries the error tint (fg ERROR + DIM), unlike the
+        // bold non-dim status pill / error-row labels.
+        assert!(
+            lines.iter().any(|l| l.spans.iter().any(|s| {
+                s.style.fg == Some(colors::ERROR)
+                    && s.style.add_modifier.contains(Modifier::DIM)
+                    && s.content.contains("boom")
+            })),
+            "{texts:?}"
+        );
     }
 
     #[test]

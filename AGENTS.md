@@ -179,6 +179,20 @@ group/goal/permission/input/status) → `main.rs` real entry → full `cargo tes
 - **Flicker-free paint**: `draw()` accumulates the frame in a `BufWriter`
   (`Stdout` line-buffering used to flush per `"\r\n"`, showing mid-paint
   blanks) and brackets frames with DECSET 2026 synchronized output.
+- **Frame-stacking fix**: every painted row is hard-clipped to the terminal
+  width (grapheme-wise) so no renderer can overflow into a wrap row and
+  break the scroll accounting; anchors (`zone_top`, `paint start`) are
+  clamped to the viewport; queued engine events are coalesced into one
+  frame per loop pass; `Event::Resize` marks the frame dirty. Together
+  these kill the repeated-thinking-spinner artifacts during long turns.
+- **Tool-call UI refresh**: `│ CATEGORY` text chips dropped in favor of a
+  single risk-colored dot per row; multi-line arg values (edit_file
+  old_text/new_text) collapse to their first line `(+N more lines)`; the
+  live output preview caps at 3 rows (full output via `Ctrl+O`) with error
+  bodies rendered dim red.
+- **Permission prompt refresh**: divider + tool chip take the tool's
+  danger color (green/amber/red risk at a glance); the highlighted choice
+  is bold with a readable hint while unselected rows recede.
 
 *Agents: finish by reporting files changed, tests added/passing (`cargo test`),
 and any interface gaps or deviations.*

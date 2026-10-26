@@ -16,7 +16,7 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind};
 use ratatui::text::Line;
 
-use crate::ui::tool_group::{sp, two_column, truncate_w};
+use crate::ui::tool_group::{danger_color, sp, tool_meta, truncate_w, two_column};
 use crate::ui::theme::{colors, symbols};
 use crate::types::PermissionRequest;
 
@@ -157,25 +157,25 @@ impl PermissionPrompt {
         let mut out: Vec<Line<'static>> = Vec::with_capacity(2 + CHOICE_COUNT + 4);
         let pad = 1; // TS paddingX 1
         let row_width = width.saturating_sub(pad);
+        // Risk tint: the whole frame (divider + tool chip) takes the tool's
+        // danger color so the severity is readable at a glance.
+        let danger = tool_meta(&self.request.tool)
+            .map(|m| danger_color(m.danger_level))
+            .unwrap_or(colors::WARNING);
 
         // ── Header ── `⚠ Permission required — {action}` | `{tool}`
         let header = format!("⚠ Permission required — {}", self.request.action);
         out.push(two_column(
             vec![sp(header, colors::WARNING, true, false)],
-            vec![sp(self.request.tool.clone(), colors::TEXT_MUTED, false, false)],
+            vec![sp(self.request.tool.clone(), danger, true, false)],
             row_width,
         ));
 
-        // ── Divider (no title): `─` × max(20, terminalWidth - 2) ──
+        // ── Divider (no title): `─` × max(20, terminalWidth - 2) ── risk-tinted
         let div_len = width.saturating_sub(2).max(20);
         out.push(Line::from(vec![
             sp(" ".repeat(pad), colors::BORDER_DIM, false, false),
-            sp(
-                symbols::DASH.repeat(div_len),
-                colors::BORDER_DIM,
-                false,
-                false,
-            ),
+            sp(symbols::DASH.repeat(div_len), danger, false, false),
         ]));
 
         // ── Target ── `path: ` | `$ ` + bold target
@@ -201,10 +201,16 @@ impl PermissionPrompt {
             }
         }
 
-        // ── Choices ──
+        // ── Choices ── selected row pops (bold label + readable hint),
+        // unselected rows sit dimmed back.
         out.push(Line::from(Vec::new())); // marginTop 1
         for (idx, choice) in CHOICES.iter().enumerate() {
             let selected = idx == selection.min(CHOICE_COUNT - 1);
+            let (fg_label, fg_hint) = if selected {
+                (colors::TEXT, colors::TEXT_DIM)
+            } else {
+                (colors::TEXT_DIM, colors::TEXT_DIM)
+            };
             let mut spans: Vec<ratatui::text::Span<'static>> = Vec::with_capacity(6);
             spans.push(sp(" ".repeat(pad), colors::TEXT_MUTED, false, false));
             spans.push(sp(
@@ -227,13 +233,13 @@ impl PermissionPrompt {
             spans.push(sp(format!(" {}", choice.icon), colors::TEXT, false, false));
             spans.push(sp(
                 format!(" {}", choice.label),
-                if selected { colors::TEXT } else { colors::TEXT_MUTED },
+                fg_label,
                 selected,
-                false,
+                !selected, // unselected rows recede
             ));
             spans.push(sp(
                 format!(" — {}", choice.hint),
-                colors::TEXT_MUTED,
+                fg_hint,
                 false,
                 true,
             ));

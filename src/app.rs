@@ -124,12 +124,29 @@ fn push_style(buf: &mut String, style: &Style) {
     }
 }
 
-/// Serialize one styled line to `out` (caller adds the newline).
-fn push_line(out: &mut dyn Write, buf: &mut String, line: &Line<'_>) {
+/// Serialize one styled line to `out`, hard-clipped to `width` display
+/// columns (grapheme-wise). Callers add the newline. Clipping is what keeps
+/// the repaint geometry exact: a visual row wider than the terminal would
+/// wrap onto a second row the scroll accounting doesn't know about, and every
+/// frame would then paint one row lower — the stacked-spinner bug.
+fn push_line(width: usize, out: &mut dyn Write, buf: &mut String, line: &Line<'_>) {
+    use unicode_segmentation::UnicodeSegmentation;
+    use unicode_width::UnicodeWidthStr;
     buf.clear();
+    let mut used = 0usize;
     for span in &line.spans {
+        if used >= width {
+            break;
+        }
         push_style(buf, &span.style);
-        buf.push_str(&span.content);
+        for g in span.content.graphemes(true) {
+            let gw = g.width();
+            if used + gw > width {
+                break;
+            }
+            buf.push_str(g);
+            used += gw;
+        }
     }
     buf.push_str("\x1b[m");
     let _ = out.write_all(buf.as_bytes());
@@ -388,7 +405,17 @@ impl App {
                 }
                 maybe_event = self.events.recv() => {
                     match maybe_event {
-                        Some(ev) => self.on_chat_event(ev),
+                        Some(ev) => {
+                            self.on_chat_event(ev);
+                            // Coalesce everything already queued (stream
+                            // deltas arrive in bursts — one frame per burst
+                            // instead of one frame per token keeps the
+                            // painter calm and the flicker away; the ticker
+                            // refreshes animation without deltas anyway).
+                            while let Ok(more) = self.events.try_recv() {
+                                self.on_chat_event(more);
+                            }
+                        }
                         None => break,
                     }
                 }
@@ -447,6 +474,13 @@ impl App {
         } else {
             h.saturating_sub(1)
         };
+        // Clamp: a valid frame must start within the viewport. A stale or
+        // impossible anchor (e.g. after a terminal shrink) must never escape
+        // the screen — the redraw would then land below the erase window and
+        // stack frame after frame.
+        if self.height > 0 {
+            cur = cur.min(h.saturating_sub(1));
+        }
         let start_row = cur;
 
         // Atomic frame: DECSET 2026 (Synchronized Output) makes supporting
@@ -455,6 +489,7 @@ impl App {
         // ignore the delimiters, and the BufWriter still emits the whole
         // frame in a single flush.
         self.out.write_all(b"\x1b[?2026h").ok();
+        self.out.write_all(b"\x1b[m").ok(); // reset SGR before the anchor row
 
         // 1) erase the previous zone downward
         if self.painted_h > 0 {
@@ -468,7 +503,7 @@ impl App {
         let mut scrolled = false;
         let mut bufstr = String::with_capacity(256);
         for line in &statics {
-            push_line(&mut self.out, &mut bufstr, line);
+            push_line(w, &mut self.out, &mut bufstr, line);
             self.newline(&mut cur, &mut scrolled, h);
         }
         // 3) dynamic zone directly below
@@ -476,7 +511,7 @@ impl App {
             if i > 0 {
                 self.newline(&mut cur, &mut scrolled, h);
             }
-            push_line(&mut self.out, &mut bufstr, line);
+            push_line(w, &mut self.out, &mut bufstr, line);
         }
         self.out.write_all(b"\x1b[?2026l").ok();
         self.out.flush().ok();
@@ -484,11 +519,12 @@ impl App {
         // 4) bookkeeping for next frame's anchor
         let zone_len = zone.len();
         self.painted_h = zone_len;
-        self.zone_top = if scrolled {
-            (h.saturating_sub(zone_len)) as u16
+        let next_top = if scrolled {
+            h.saturating_sub(zone_len)
         } else {
-            (start_row + statics.len()) as u16
+            start_row + statics.len()
         };
+        self.zone_top = next_top.min(h.saturating_sub(1)) as u16;
         self.dirty = false;
     }
 
@@ -601,7 +637,14 @@ impl App {
     }
 
     fn handle_event(&mut self, ev: Event) {
-        let Event::Key(key) = ev else { return };
+        let Event::Key(key) = ev else {
+            // Terminal resize: repaint immediately so the erased-viewport
+            // geometry (anchors, area widths) is recomputed on the new size.
+            if matches!(ev, Event::Resize(_, _)) {
+                self.dirty = true;
+            }
+            return;
+        };
         if key.kind != KeyEventKind::Press {
             return;
         }

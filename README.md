@@ -51,7 +51,8 @@ regex behaviors, error strings and ordering:
   and `@`-file suggestions pop while typing, multi-round tool loops replay
   streamed `thoughtSignature`s verbatim (Gemini ≥3 rejects function-call
   parts without them), and frames paint atomically (`BufWriter` +
-  DECSET 2026 synchronized output — no flicker on chunk repaints)
+  DECSET 2026 synchronized output, every row width-clipped — no flicker,
+  no frame stacking on chunk repaints or terminal resizes)
 
 ### UI architecture (Ink ↔ ratatui mapping)
 
@@ -90,7 +91,7 @@ tool-output ring buffers with the TS caps, cached workspace index behind a
 
 ## Testing
 
-- `cargo test` — 383 unit tests (every ported `*.test.ts` counterpart) + 7
+- `cargo test` — 385 unit tests (every ported `*.test.ts` counterpart) + 7
   end-to-end integration tests (offline engine lifecycle, binary smoke test,
   full UI pipeline composition). MongoDB-live tests are `#[ignore]`d by
   default (they need a local MongoDB on `localhost:27017`).
