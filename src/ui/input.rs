@@ -893,22 +893,8 @@ impl InputState {
                 spans.push(Span::styled(format!("{} ", sug.icon), Style::new()));
             }
             spans.push(Span::styled(sug.syntax.clone(), text_style));
-            // Right-aligned description (TS space-between row layout).
-            if is_command && !sug.description.is_empty() {
-                let used = 3 + marker.width()
-                    + sug.syntax.width()
-                    + if sug.icon.is_empty() { 0 } else { sug.icon.width() + 1 };
-                let pad = width.saturating_sub(used + sug.description.width() + 2);
-                spans.push(Span::raw(" ".repeat(pad.max(2))));
-                spans.push(Span::styled(
-                    sug.description.clone(),
-                    if is_selected {
-                        fg(colors::TEXT_DIM)
-                    } else {
-                        fg(colors::TEXT_MUTED).add_modifier(Modifier::DIM)
-                    },
-                ));
-            }
+            // NOTE: per-command label text (right-aligned description) is
+            // intentionally not rendered — the popup shows bare commands.
             lines.push(Line::from(spans));
         }
 
@@ -1585,6 +1571,25 @@ mod tests {
         s.set_suggestions(sample_commands());
         s.handle_key(key(KeyCode::Esc));
         assert!(s.render_suggestions(80).is_empty());
+    }
+
+    #[test]
+    fn suggestions_popup_rows_omit_command_label_text() {
+        // Each command row shows icon + syntax only — the per-command label
+        // text (description/title) is intentionally not rendered.
+        let mut s = state();
+        s.set_suggestions(vec![
+            suggestion("/model", "/model"),
+            suggestion("/mode", "/mode"),
+        ]);
+        s.suggestion_kind = SuggestionKind::Command;
+        let lines = s.render_suggestions(80);
+        for line in lines.iter().skip(1) {
+            let row: String = line.spans.iter().map(|x| x.content.as_ref()).collect();
+            assert!(!row.contains("Choose"), "label text leaked: {row}");
+            assert!(!row.contains("Switch task"), "label text leaked: {row}");
+            assert!(row.trim().ends_with("/model") || row.trim().ends_with("/mode"));
+        }
     }
 
     // ── Readline keys (Ctrl+A/E/U/K/W) ──────────────────────────────
