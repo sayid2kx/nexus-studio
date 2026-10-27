@@ -146,9 +146,9 @@ pub fn render_goal_display_with_tick(
         interior,
     ));
 
-    // ── Current Action Row ── `[⠋ ]Status: RUNNING  •  <action>`
+    // ── Current Action Row ── `[⠋ ]Status: RUNNING  ·  <action>`
     const LABEL: &str = "Status: ";
-    let sep = format!("  {}  ", symbols::BULLET_SM);
+    let sep = format!("  {}  ", symbols::MIDDOT);
     let action_budget = interior
         .saturating_sub(if working { 2 } else { 0 }) // spinner glyph + space
         .saturating_sub(LABEL.chars().count() + sep.chars().count());
@@ -291,7 +291,7 @@ mod tests {
         let texts: Vec<String> = lines.iter().map(line_text).collect();
         let act = texts.iter().find(|t| t.contains("Status: ")).expect("action row");
         assert!(act.contains("RUNNING"), "{act}");
-        assert!(act.contains('•'), "{act}");
+        assert!(act.contains('·'), "{act}");
         assert!(act.contains("running tests"), "{act}");
         assert!(act.contains("⠋"), "{act}"); // working → spinner frame at now=0
     }

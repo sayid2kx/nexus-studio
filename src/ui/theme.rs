@@ -1,4 +1,8 @@
-//! Design system (port of `theme/colors.ts`) mapped to ratatui colors.
+//! Design system ("Obsidian frost" visual language). Originally a port of
+//! `theme/colors.ts`; retuned as the project's own palette — a deep-slate
+//! neutral field with frost-teal primary, frosted violet secondary and a
+//! warm amber accent, all softened for comfortable contrast on dark
+//! terminals.
 
 use ratatui::style::Color;
 
@@ -12,41 +16,41 @@ pub mod colors {
     use super::hex;
     use ratatui::style::Color;
 
-    // Primary
-    pub const PRIMARY: Color = hex(0x00D4AA);
-    pub const PRIMARY_BRIGHT: Color = hex(0x00FFD0);
+    // Primary — frost teal (interactive elements, headers, selects).
+    pub const PRIMARY: Color = hex(0x45E3C8);
+    pub const PRIMARY_BRIGHT: Color = hex(0x92F7E8);
 
-    // Secondary
-    pub const SECONDARY: Color = hex(0xA855F7);
-    pub const SECONDARY_BRIGHT: Color = hex(0xC084FC);
+    // Secondary — frosted violet (assistant identity, h2 accents).
+    pub const SECONDARY: Color = hex(0xB48CF2);
+    pub const SECONDARY_BRIGHT: Color = hex(0xDCC4FF);
 
-    // Accent
-    pub const ACCENT: Color = hex(0xF59E0B);
-    pub const ACCENT_BRIGHT: Color = hex(0xFBBF24);
+    // Accent — warm amber (keys, hints, timestamps chirality).
+    pub const ACCENT: Color = hex(0xE9B45A);
+    pub const ACCENT_BRIGHT: Color = hex(0xFFD98E);
 
-    // Semantic
-    pub const SUCCESS: Color = hex(0x22C55E);
-    pub const WARNING: Color = hex(0xF59E0B);
-    pub const ERROR: Color = hex(0xEF4444);
-    pub const INFO: Color = hex(0x3B82F6);
+    // Semantic — frost-toned states.
+    pub const SUCCESS: Color = hex(0x5EDB9C);
+    pub const WARNING: Color = hex(0xF5C169);
+    pub const ERROR: Color = hex(0xFF7E7A);
+    pub const INFO: Color = hex(0x6FA9F7);
 
-    // Neutral
-    pub const TEXT: Color = hex(0xE2E8F0);
-    pub const TEXT_DIM: Color = hex(0x94A3B8);
-    pub const TEXT_MUTED: Color = hex(0x64748B);
-    pub const BORDER: Color = hex(0x334155);
-    pub const BORDER_DIM: Color = hex(0x1E293B);
+    // Neutral — the obsidian slate field everything sits on.
+    pub const TEXT: Color = hex(0xD9E4F6);
+    pub const TEXT_DIM: Color = hex(0x8DA3C4);
+    pub const TEXT_MUTED: Color = hex(0x5D7394);
+    pub const BORDER: Color = hex(0x2C3B55);
+    pub const BORDER_DIM: Color = hex(0x1B2436);
 
     // Role colors
-    pub const USER: Color = hex(0x38BDF8);
-    pub const ASSISTANT: Color = hex(0xA855F7);
-    pub const SYSTEM: Color = hex(0x64748B);
+    pub const USER: Color = hex(0x6EC2FF);
+    pub const ASSISTANT: Color = hex(0xB48CF2);
+    pub const SYSTEM: Color = hex(0x5D7394);
 
-    // Code
-    pub const CODE_BG: Color = hex(0x0F172A);
-    pub const CODE_TEXT: Color = hex(0x7DD3FC);
-    pub const CODE_BORDER: Color = hex(0x1E293B);
-    pub const CODE_LINE_NUM: Color = hex(0x475569);
+    // Code — deep obsidian panel + frost text.
+    pub const CODE_BG: Color = hex(0x0B1222);
+    pub const CODE_TEXT: Color = hex(0x9ADCF6);
+    pub const CODE_BORDER: Color = hex(0x1B2436);
+    pub const CODE_LINE_NUM: Color = hex(0x465874);
 }
 
 /// Unicode symbols & box drawing (port verbatim).
@@ -69,6 +73,12 @@ pub mod symbols {
     pub const SPARKLE: &str = "✦";
     pub const BULLET: &str = "●";
     pub const BULLET_SM: &str = "•";
+    /// Fine mid-weight meta separator (premium texture between chips).
+    pub const MIDDOT: &str = "·";
+    /// Terminal prompt chevron — the input's identity mark.
+    pub const CHEVRON: &str = "❯";
+    /// Thin left rail (selected rows, alerts).
+    pub const RAIL: &str = "▎";
     pub const PIPE: &str = "│";
     pub const DASH: &str = "─";
     pub const ELLIPSIS: &str = "…";

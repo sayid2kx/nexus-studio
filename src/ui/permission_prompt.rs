@@ -261,7 +261,7 @@ impl PermissionPrompt {
     }
 }
 
-/// One `[key] Label` segment plus its leading `• ` separator. The bracketed
+/// One `[key] Label` segment plus its leading `· ` separator. The bracketed
 /// key renders in `colors.accent` (or `colors.textDim` per TS for `[Esc/n]`);
 /// the remainder is textMuted/dim like the surrounding line.
 fn push_hint(
@@ -271,7 +271,7 @@ fn push_hint(
     dim_key: bool,
 ) {
     if out.len() > 1 {
-        out.push(sp(" • ", colors::TEXT_MUTED, false, true));
+        out.push(sp(" · ", colors::TEXT_MUTED, false, true));
     }
     out.push(sp(
         key.to_string(),

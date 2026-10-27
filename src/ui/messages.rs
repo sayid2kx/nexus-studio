@@ -53,19 +53,21 @@ pub fn format_duration(ms: i64) -> String {
     }
 }
 
-/// `▸ you` header (colors.user = #38BDF8) + local time in textMuted.
+/// `❯ you · 14:02` — the user's prompt chevron in role-blue, local time
+/// as a fine muted middot chip.
 fn user_header_spans(message: &Message) -> Vec<Span<'static>> {
     vec![
         Span::raw("  "),
-        Span::styled(format!("{} you", symbols::TRIANGLE), fg_bold(colors::USER)),
+        Span::styled(format!("{} you", symbols::CHEVRON), fg_bold(colors::USER)),
         Span::styled(
-            format!(" {}", fmt_time(message.timestamp)),
+            format!(" {} {}", symbols::MIDDOT, fmt_time(message.timestamp)),
             fg(colors::TEXT_MUTED),
         ),
     ]
 }
 
-/// `◆ nexus` header (colors.secondary) + time + streaming/thinking tail.
+/// `◆ nexus · 14:02` (frosted violet identity) + streaming/thinking chips
+/// as fine dim middot segments.
 fn assistant_header_spans(message: &Message) -> Vec<Span<'static>> {
     let mut spans = vec![
         Span::raw("  "),
@@ -74,13 +76,13 @@ fn assistant_header_spans(message: &Message) -> Vec<Span<'static>> {
             fg_bold(colors::SECONDARY),
         ),
         Span::styled(
-            format!(" {}", fmt_time(message.timestamp)),
+            format!(" {} {}", symbols::MIDDOT, fmt_time(message.timestamp)),
             fg(colors::TEXT_MUTED),
         ),
     ];
     if message.is_streaming {
         spans.push(Span::styled(
-            format!(" {} streaming", symbols::BULLET_SM),
+            format!(" {} streaming", symbols::MIDDOT),
             fg(colors::PRIMARY).add_modifier(Modifier::DIM),
         ));
     }
@@ -88,7 +90,7 @@ fn assistant_header_spans(message: &Message) -> Vec<Span<'static>> {
         spans.push(Span::styled(
             format!(
                 " {} {} think",
-                symbols::BULLET_SM,
+                symbols::MIDDOT,
                 format_duration(thinking_ms.max(0))
             ),
             fg(colors::TEXT_MUTED).add_modifier(Modifier::DIM),
@@ -118,7 +120,7 @@ fn attachment_chip_spans(att: &AttachedFileInfo) -> Vec<Span<'static>> {
         Span::styled(format!("{} ", att.icon.clone().unwrap_or_else(|| "📎".to_string())), Style::new()),
         Span::styled(display_name, fg_bold(colors::PRIMARY_BRIGHT)),
         Span::styled(
-            format!(" {} · {}L", att.formatted_size, att.line_count),
+            format!(" {} {} · {}L", symbols::MIDDOT, att.formatted_size, att.line_count),
             fg(colors::TEXT_MUTED),
         ),
     ];
@@ -213,7 +215,7 @@ fn footer_spans(message: &Message, now_ms: i64) -> Option<Vec<Span<'static>>> {
     }
     if let Some(model_id) = &message.model_id {
         spans.push(Span::styled(
-            format!(" {} {} {}", symbols::PIPE, symbols::GEAR, model_id),
+            format!(" {} {} {}", symbols::MIDDOT, symbols::GEAR, model_id),
             muted,
         ));
     }
@@ -221,7 +223,7 @@ fn footer_spans(message: &Message, now_ms: i64) -> Option<Vec<Span<'static>>> {
         spans.push(Span::styled(
             format!(
                 " {} {} {}",
-                symbols::PIPE,
+                symbols::MIDDOT,
                 mode_icon(mode),
                 mode_display_name(mode)
             ),
@@ -360,11 +362,12 @@ mod tests {
     }
 
     #[test]
-    fn user_header_uses_arrow_you_and_time() {
+    fn user_header_uses_chevron_you_and_time() {
         let m = msg(Role::User, "hello");
         let header = user_header_spans(&m);
         let text: String = header.iter().map(|s| s.content.as_ref()).collect();
-        assert!(text.starts_with("  ▸ you"));
+        assert!(text.starts_with("  ❯ you"));
+        assert!(text.contains("·")); // middot before the HH:MM time chip
         assert!(text.contains(":")); // HH:MM time segment present
     }
 
@@ -378,7 +381,7 @@ mod tests {
             .map(|s| s.content.as_ref())
             .collect();
         assert!(text.contains("◆ nexus"));
-        assert!(text.contains("• streaming"));
+        assert!(text.contains("· streaming"));
         assert!(text.contains("840ms think"));
 
         m.thinking_ms = Some(12_400);
@@ -413,10 +416,10 @@ mod tests {
         m.attachments.push(att("README.md"));
         let chip = attachment_chip_spans(&m.attachments[0]);
         let text: String = chip.iter().map(|s| s.content.as_ref()).collect();
-        // TS spans: `[` + `{icon} ` + bold name + ` {size} · {n}L` + `]`.
+        // Frost chip spans: `[` + `{icon} ` + bold name + ` · {size} · {n}L` + `]`.
         assert_eq!(
             text,
-            format!("[📎 README.md {} · 12L]", format_bytes(1024))
+            format!("[📎 README.md · {} · 12L]", format_bytes(1024))
         );
         assert_eq!(format_bytes(1024), "1.0 KB");
 
@@ -460,8 +463,8 @@ mod tests {
             .map(|s| s.content.as_ref())
             .collect();
         assert!(text.contains("▸ 2.5s"));
-        assert!(text.contains("│ ⚙ gemini-flash-lite-latest"));
-        assert!(text.contains("│ ⚡ Coding"));
+        assert!(text.contains("· ⚙ gemini-flash-lite-latest"));
+        assert!(text.contains("· ⚡ Coding"));
     }
 
     #[test]

@@ -632,9 +632,74 @@ fn table_row(
     Line::from(spans)
 }
 
-/// Markdown table with determined column widths — port of Table.tsx:
-/// natural widths (max of header/cell visible lengths, min 3), proportional
-/// scaling + widest-column trimming when the table would overflow.
+/// Wrap one data cell into physical span rows at column width `w`, keeping
+/// inline markup (Cell flavor). Every output line is at most `w` columns
+/// wide; a cell that fits is a single line, so this degrades gracefully to
+/// the plain path.
+fn wrap_cell(text: &str, w: usize) -> Vec<Vec<Span<'static>>> {
+    let rows = wrap_runs(&inline_runs(text, InlineFlavor::Cell), w);
+    if rows.is_empty() {
+        vec![Vec::new()]
+    } else {
+        rows.into_iter().map(|l| l.spans).collect()
+    }
+}
+
+fn spans_w(spans: &[Span<'static>]) -> usize {
+    spans.iter().map(|s| str_width(s.content.as_ref())).sum()
+}
+
+/// One logical data row whose cells wrap onto multiple physical lines with
+/// full column structure preserved (borders, padding and alignment per
+/// physical line). Shorter cells pad out to the row height, so columns stay
+/// aligned instead of the data hiding behind a hard `…` cut.
+fn table_row_wrapped(
+    cells: &[String],
+    widths: &[usize],
+    alignments: &[TableAlign],
+    border: Style,
+) -> Vec<Line<'static>> {
+    let per_col: Vec<Vec<Vec<Span<'static>>>> = widths
+        .iter()
+        .enumerate()
+        .map(|(col, &w)| wrap_cell(cells.get(col).map(String::as_str).unwrap_or(""), w))
+        .collect();
+    let height = per_col.iter().map(Vec::len).max().unwrap_or(1).max(1);
+
+    let mut out = Vec::with_capacity(height);
+    for j in 0..height {
+        let mut spans: Vec<Span<'static>> = Vec::new();
+        spans.push(Span::styled(theme::symbols::BOX_V, border));
+        for col in 0..widths.len() {
+            let w = widths[col];
+            let line = per_col[col].get(j).cloned().unwrap_or_default();
+            let lw = spans_w(&line);
+            let pad = w.saturating_sub(lw);
+            let (left, right) = match alignments.get(col).copied().unwrap_or(TableAlign::Left) {
+                TableAlign::Right => (1 + pad, 1),
+                TableAlign::Center => {
+                    let half = pad / 2;
+                    (1 + half, 1 + (pad - half))
+                }
+                TableAlign::Left => (1, 1 + pad),
+            };
+            spans.push(Span::raw(" ".repeat(left)));
+            spans.extend(line);
+            spans.push(Span::raw(" ".repeat(right)));
+            spans.push(Span::styled(theme::symbols::BOX_V, border));
+        }
+        out.push(Line::from(spans));
+    }
+    out
+}
+
+/// Markdown table with determined column widths — port of Table.tsx,
+/// upgraded: proportions scale first (parity), then data cells that still
+/// overflow their column *wrap* onto extra physical lines instead of being
+/// chopped at `…` — wide table content stays fully readable. Headers keep
+/// the one-line ellipsis truncation. When any data row wrapped, thin dim
+/// separators are drawn between logical rows so wrapped row blocks don't
+/// blur together; tables whose rows all fit render exactly as before.
 pub fn render_table(
     headers: &[String],
     alignments: &[crate::types::TableAlign],
@@ -716,8 +781,51 @@ pub fn render_table(
     out.push(border_line(theme::symbols::BOX_TL, "┬", theme::symbols::BOX_TR));
     out.push(table_row(headers, true, &widths, alignments, border));
     out.push(border_line(BOX_L, "┼", BOX_R));
-    for row in rows {
-        out.push(table_row(row, false, &widths, alignments, border));
+
+    // Pre-compute each data row's wrapped height (a cell overflowing its
+    // column after scaling becomes a wrapped physical row). When at least
+    // one row wraps we draw thin dim separators between logical rows;
+    // otherwise the table renders exactly like the TS original.
+    let heights: Vec<usize> = rows
+        .iter()
+        .map(|row| {
+            widths
+                .iter()
+                .enumerate()
+                .map(|(col, &w)| wrap_cell(row.get(col).map(String::as_str).unwrap_or(""), w).len())
+                .max()
+                .unwrap_or(1)
+                .max(1)
+        })
+        .collect();
+    let any_wrapped = heights.iter().any(|&h| h > 1);
+    if !any_wrapped {
+        for row in rows {
+            out.push(table_row(row, false, &widths, alignments, border));
+        }
+        out.push(border_line(theme::symbols::BOX_BL, "┴", theme::symbols::BOX_BR));
+        return out;
+    }
+
+    let dim_border = st(theme::colors::BORDER_DIM);
+    let sep_line = |tl: &str, joint: &str| {
+        let mut s = String::with_capacity(widths.iter().sum::<usize>() + widths.len() * 2 + 2);
+        s.push_str(tl);
+        for (i, &w) in widths.iter().enumerate() {
+            if i > 0 {
+                s.push_str(joint);
+            }
+            s.push_str(&theme::symbols::BOX_H.repeat(w + 2));
+        }
+        s.push_str(BOX_R);
+        Line::from(Span::styled(s, dim_border))
+    };
+
+    for (idx, row) in rows.iter().enumerate() {
+        out.extend(table_row_wrapped(row, &widths, alignments, border));
+        if idx + 1 < rows.len() {
+            out.push(sep_line(BOX_L, "┼"));
+        }
     }
     out.push(border_line(theme::symbols::BOX_BL, "┴", theme::symbols::BOX_BR));
     out
@@ -1101,6 +1209,62 @@ mod tests {
         let aligns = [crate::types::TableAlign::Center];
         let lines = render_table(&headers, &aligns, &rows, 60);
         assert_eq!(line_text(&lines[3]), "│  abc  │");
+    }
+
+    // ───────────────────────── table wrap upgrades ─────────────────────────
+
+
+    #[test]
+    fn table_wraps_overflowing_data_cell_into_full_structure() {
+        let headers = vec!["A".to_string()];
+        let rows = vec![vec!["some very long cell content".to_string()]];
+        let lines = render_table(&headers, &[], &rows, 24);
+        // Widths scale to 16, the 27-char cell wraps to 2 physical lines
+        // instead of being `…`-cut.
+        assert_eq!(lines.len(), 6, "{:?}", lines.iter().map(line_text).collect::<Vec<_>>());
+        for l in &lines[3..=4] {
+            let t = line_text(l);
+            assert!(t.starts_with('│') && t.ends_with('│'), "{t}");
+        }
+        assert!(line_text(&lines[3]).contains("some very long"), "{:?}", line_text(&lines[3]));
+        assert!(line_text(&lines[4]).contains("cell content"), "{:?}", line_text(&lines[4]));
+        assert_eq!(line_text(&lines[5]), format!("╰{}╯", "─".repeat(16 + 2)));
+    }
+
+    #[test]
+    fn table_wrapped_rows_get_dim_separators() {
+        use crate::ui::theme::colors as tc;
+        let headers = vec!["A".to_string(), "B".to_string()];
+        let rows = vec![
+            vec!["aaaa bbbb cccc dddd eeee ffff gggg hhhh".to_string(), "x".to_string()],
+            vec!["done".to_string(), "ok".to_string()],
+        ];
+        let lines = render_table(&headers, &[], &rows, 30);
+        // Row 1 wraps to 3 physical lines → dim separator between the two
+        // logical rows.
+        assert_eq!(lines.len(), 9, "{:?}", lines.iter().map(line_text).collect::<Vec<_>>());
+        let sep = line_text(&lines[6]);
+        let expected = format!("├{}┼{}┤", "─".repeat(18), "─".repeat(5));
+        assert_eq!(sep, expected, "{:?}", lines.iter().map(line_text).collect::<Vec<_>>());
+        assert!(
+            lines[6].spans.iter().any(|s| s.style.fg == Some(tc::BORDER_DIM)),
+            "{:?}",
+            lines[6]
+        );
+        assert_eq!(line_text(&lines[7]), "│ done             │ ok  │");
+        assert_eq!(line_text(&lines[8]), "╰──────────────────┴─────╯");
+    }
+
+    #[test]
+    fn table_single_line_rows_keep_parity_no_separators() {
+        let headers = vec!["A".to_string()];
+        let rows = vec![vec!["r1".to_string()], vec!["r2".to_string()]];
+        let lines = render_table(&headers, &[], &rows, 30);
+        let texts: Vec<String> = lines.iter().map(line_text).collect();
+        // 6 lines: the single header separator, no dim separators between
+        // the single-line rows.
+        assert_eq!(texts.len(), 6, "{texts:?}");
+        assert_eq!(texts.iter().filter(|t| t.starts_with("├")).count(), 1, "{texts:?}");
     }
 
     // ───────────────────── blockquote & code parity locks ─────────────────────

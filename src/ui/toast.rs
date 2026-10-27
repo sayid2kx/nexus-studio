@@ -95,14 +95,14 @@ impl ShortcutToast {
         // Ultra-narrow (<55): drop the [/] commands tip.
         if width >= 55 {
             spans.push(Span::styled(
-                format!(" {} [/] commands", symbols::BULLET_SM),
+                format!(" {} [/] commands", symbols::MIDDOT),
                 muted,
             ));
         }
         // [Ctrl+O] output only on wide terminals.
         if width >= 110 {
             spans.push(Span::styled(
-                format!(" {} [Ctrl+O] output", symbols::BULLET_SM),
+                format!(" {} [Ctrl+O] output", symbols::MIDDOT),
                 muted,
             ));
         }

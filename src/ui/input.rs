@@ -619,17 +619,17 @@ impl InputState {
 
     // ── Rendering ───────────────────────────────────────────
 
-    /// Rendered input rows (prompt `▸` + wrapped text + reverse-video caret)
+    /// Rendered input rows (prompt `❯` + wrapped text + reverse-video caret)
     /// shown in the dynamic zone, matching the TS `Box paddingX={2}` layout.
     pub fn render_lines(&self, width: usize) -> Vec<Line<'static>> {
-        let prompt = format!("{} ", symbols::ARROW);
+        let prompt = format!("{} ", symbols::CHEVRON);
         let bold_prompt = Style::new().fg(colors::PRIMARY).bold();
         let budget = width.saturating_sub(4).max(1);
 
         if self.is_disabled {
             return vec![Line::from(vec![
                 Span::raw("  "),
-                Span::styled("▸ ", fg(colors::TEXT_MUTED).bold()),
+                Span::styled("❯ ", fg(colors::TEXT_MUTED).bold()),
                 Span::styled(
                     format!("waiting for response{}", symbols::ELLIPSIS),
                     Style::new().fg(colors::TEXT_MUTED).italic(),
@@ -720,7 +720,7 @@ impl InputState {
             if !is_narrow {
                 let hint = format!(
                     "[Enter] select {} [↑/↓] navigate {} [Esc] close",
-                    symbols::BULLET_SM, symbols::BULLET_SM
+                    symbols::MIDDOT, symbols::MIDDOT
                 );
                 let used_left = 2 + 2 + title.chars().count();
                 let pad = width.saturating_sub(used_left + hint.width() + 1);
@@ -1378,7 +1378,7 @@ mod tests {
         let s = state();
         let lines = s.render_lines(80);
         let text: String = lines[0].spans.iter().map(|x| x.content.as_ref()).collect();
-        assert!(text.starts_with("  ▸ "));
+        assert!(text.starts_with("  ❯ "));
         assert!(text.contains("Type a message, /command, or @file..."));
     }
 
@@ -1389,7 +1389,7 @@ mod tests {
         s.cursor = 5;
         let lines = s.render_lines(80);
         let row0: String = lines[0].spans.iter().map(|x| x.content.as_ref()).collect();
-        assert_eq!(row0, "  ▸ hello world");
+        assert_eq!(row0, "  ❯ hello world");
         // caret span = inverse " " at end (cursor at len? no, cursor 5)
         let has_reverse = lines[0]
             .spans
@@ -1407,7 +1407,7 @@ mod tests {
         assert!(lines.len() >= 2);
         let row0: String = lines[0].spans.iter().map(|x| x.content.as_ref()).collect();
         let row1: String = lines[1].spans.iter().map(|x| x.content.as_ref()).collect();
-        assert!(row0.starts_with("  ▸ "));
+        assert!(row0.starts_with("  ❯ "));
         assert!(row1.starts_with("    "));
     }
 

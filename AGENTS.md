@@ -204,5 +204,74 @@ group/goal/permission/input/status) → `main.rs` real entry → full `cargo tes
   never waits out a retry backoff. Goal engine abort-checks run before the
   generic iteration-error path (Ok-on-cancel parity there too).
 
+### Output & UI refinements (2026-10-27)
+
+- **Multi-row markdown tables (`markdown_view.rs`)**: data cells that still
+  overflow their column after proportional scaling now *wrap* onto extra
+  physical lines (full column structure, padding and alignment preserved
+  per line) instead of being chopped at `…` — wide table content stays fully
+  readable. Headers keep the one-line ellipsis truncation. When any data row
+  wraps, thin `BORDER_DIM` separators are drawn between logical rows;
+  single-line tables render byte-identical to the TS original (parity tests
+  unchanged and passing).
+- **Multiline tool-call args (`tool_group.rs`)**: `edit_file`
+  `old_text`/`new_text` and `write_file` `content` render as labeled
+  diff-style blocks — `old_text (N lines):` label, dim `-` old lines, green
+  `+` new lines, bodies wrapped with a hanging indent, capped at 3 lines per
+  block with a `… +M more lines` note. Other multiline keys keep the
+  scalar `k: v (+N more lines)` collapse. Arg values are also run through
+  `sanitize_tool_bytes` so escape sequences in args can no longer inject
+  terminal control characters into the painted frame.
+
+### Obsidian frost UI restyle (2026-10-27)
+
+- **New design system (`theme.rs`)**: deep-slate neutral field (`TEXT` frost
+  white `#D9E4F6`, `BORDER` slate `#2C3B55`), frost-teal primary `#45E3C8`,
+  frosted-violet secondary `#B48CF2`, warm amber accent `#E9B45A`; semantics
+  softened to frost tones (mint/amber/ember). New glyphs: `MIDDOT (·)`,
+  `CHEVRON (❯)`, `RAIL (▎)`.
+- **Identity**: the `NEXUS`/`nexus` wordmark is now a teal→frost-blue
+  gradient (shared helper in `welcome.rs`), bold, worn by both the welcome
+  header and the status rail. Input prompt is the `❯` chevron.
+- **Status rail (`status_bar.rs`)**: single calm line
+  `◆ nexus · ⚙ model · ⚡ Coding · ✦ 5.2k tokens` — no `mode:` label (the
+  frosted mode chip color carries it), tokens tinted amber. Frosted mode
+  colors (Code teal, Architect violet, Debug ember, General blue, Creative
+  pink) live in the UI layer; `config::modes` keeps TS-verbatim data.
+- **Transcript (`messages.rs`)**: `❯ you · 14:02` user headers (role blue),
+  `◆ nexus · 14:02` assistant headers (violet) with fine `· streaming` /
+  `· 840ms think` chips, attachment chips `[📎 name · 1.0 KB · 12L]`, and a
+  middot-separated turn footer `▸ 2.5s · ⚙ model · ⚡ Coding`.
+- **Chrome texture**: all meta separators across tool-call pills, pickers,
+  permission hints, inspector/goal/status hints and the hidden-blocks
+  indicator switched from heavy `•` to fine `·`; session badges in `app.rs`
+  match. Body text, pickers, permission prompt, goal panel, inspector and
+  code panels inherit the frost palette via `theme`.
+- Engine shell untouched: same event loop, signatures and layout math;
+  string-lock tests updated to the new tokens (`cargo test` = 396 unit + 7
+  integration green).
+
+### Sessions picker pagination (2026-10-27)
+
+- **10-per-page paging (`ui/picker.rs`)**: any picker list longer than 10
+  entries renders one page at a time. Each page shows real options
+  `[1..10]` plus explicit navigation rows at the bottom —
+  `« Previous 10 — show the previous page` (page > 0) and
+  `Next 10 » — {N} of {total} remain` (more pages ahead), amber-tinted,
+  selectable like any row. `←/→` flip pages directly, PgUp/PgDn jump to the
+  first/last page, number keys map to the current page, and the header
+  gains a `page x/y` indicator with the footer advertising `[←/→] Page`.
+  Small lists (≤10) render byte-identical to before.
+- **Sessions fetch (`app.rs`)**: the interactive `/sessions` picker now
+  loads up to 100 stored sessions (was 15) so three-plus pages exist to
+  page through; the `/sessions list` text output keeps its 15-entry cap.
+- **Fixed `+ Start New Chat Session`**: the `__new__` pseudo-option used to
+  submit `/sessions load __new__` (a session id that can never exist in
+  MongoDB → "Could not find session"). It now actually starts a new
+  session and resets the screen.
+- Tests: 5 new picker tests (page window + indicator, Next/Prev row Enter
+  semantics, arrow/page keys, per-page number mapping, small-list parity)
+  — `cargo test` = 401 unit + 7 integration green.
+
 *Agents: finish by reporting files changed, tests added/passing (`cargo test`),
 and any interface gaps or deviations.*

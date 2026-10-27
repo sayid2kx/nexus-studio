@@ -110,7 +110,7 @@ pub fn fit_streaming_tail(markdown: &str, width: usize, viewport_rows: usize) ->
         let plural = if fit.hidden == 1 { "" } else { "s" };
         let text = format!(
             "{} {} earlier block{plural} hidden — full answer renders when the answer completes",
-            theme::symbols::BULLET_SM,
+            theme::symbols::MIDDOT,
             fit.hidden
         );
         tail_lines.push(Line::from(Span::styled(

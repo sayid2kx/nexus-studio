@@ -12,6 +12,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 use crate::types::{ToolCallEntry, ToolStatus};
+use crate::ui::markdown_view::{wrap_with_prefix, Run};
 use crate::ui::theme::{colors, symbols};
 
 // ─── Shared helpers (also used by goal_display / inspector / H1 siblings) ──
@@ -349,6 +350,75 @@ fn format_arg_value(v: &serde_json::Value) -> String {
     }
 }
 
+// ─── Multiline argument blocks (edit-file UX upgrade) ──
+
+/// String args long enough to render as labeled diff-style blocks. Other
+/// keys keep the one-line `k: v` rows.
+const BLOCK_ARG_KEYS: [&str; 3] = ["old_text", "new_text", "content"];
+
+/// Body lines shown per multiline arg block (`+N more` covers the rest).
+const BLOCK_ARG_MAX_LINES: usize = 3;
+
+/// Multiline text fields render as labeled diff blocks; returns the cleaned
+/// body lines if this arg qualifies (any state: running, done, failed).
+fn block_arg_lines(key: &str, val: &str) -> Option<Vec<String>> {
+    if !BLOCK_ARG_KEYS.contains(&key) {
+        return None;
+    }
+    let lines = clean_line_list(&sanitize(val));
+    (lines.len() > 1).then_some(lines)
+}
+
+/// Marker + color per key: the text being replaced reads dim `-`, the
+/// replacement reads green `+` (whole-file `content` is additive too).
+fn block_marker(key: &str) -> (&'static str, Color) {
+    if key == "old_text" {
+        ("-", colors::TEXT_MUTED)
+    } else {
+        ("+", colors::SUCCESS)
+    }
+}
+
+/// `key (N lines):` + up to [`BLOCK_ARG_MAX_LINES`] wrapped `-`/`+` body
+/// rows + a `… +M more lines` note. Rows wrap with a hanging indent, so
+/// long diff lines stay fully readable at any terminal width.
+fn push_multiline_arg_block(
+    out: &mut Vec<Line<'static>>,
+    key: &str,
+    lines: Vec<String>,
+    width: usize,
+) {
+    let total = lines.len();
+    out.push(Line::from(vec![
+        plain("  "),
+        sp(format!("{key} ({total} lines):"), colors::ACCENT, false, false),
+    ]));
+    let shown = total.min(BLOCK_ARG_MAX_LINES);
+    let (marker, marker_color) = block_marker(key);
+    let prefix = vec![
+        plain("    "),
+        sp(format!("{marker} "), marker_color, false, false),
+    ];
+    for line in lines.iter().take(shown) {
+        let runs = [Run {
+            text: line.clone(),
+            style: style_of(colors::TEXT_DIM, false, false),
+        }];
+        out.extend(wrap_with_prefix(prefix.clone(), &runs, width));
+    }
+    if shown < total {
+        out.push(Line::from(vec![
+            plain("      "),
+            sp(
+                format!("… +{} more lines", total - shown),
+                colors::TEXT_MUTED,
+                false,
+                true,
+            ),
+        ]));
+    }
+}
+
 // ─── Rendering ────────────────────────────────
 
 /// One block of rows per tool call, plus the ⚙ header summary line
@@ -373,7 +443,7 @@ pub fn render_tool_calls(calls: &[ToolCallEntry], width: usize, now_ms: u64) -> 
     header.push(sp(
         format!(
             " {} {} tool{}",
-            symbols::BULLET_SM,
+            symbols::MIDDOT,
             total,
             if total != 1 { "s" } else { "" }
         ),
@@ -383,7 +453,7 @@ pub fn render_tool_calls(calls: &[ToolCallEntry], width: usize, now_ms: u64) -> 
     ));
     if awaiting > 0 {
         header.push(sp(
-            format!(" {} {awaiting} awaiting permission", symbols::BULLET_SM),
+            format!(" {} {awaiting} awaiting permission", symbols::MIDDOT),
             colors::WARNING,
             true,
             false,
@@ -391,7 +461,7 @@ pub fn render_tool_calls(calls: &[ToolCallEntry], width: usize, now_ms: u64) -> 
     }
     if running > 0 {
         header.push(sp(
-            format!(" {} {running} running", symbols::BULLET_SM),
+            format!(" {} {running} running", symbols::MIDDOT),
             colors::PRIMARY,
             false,
             false,
@@ -399,7 +469,7 @@ pub fn render_tool_calls(calls: &[ToolCallEntry], width: usize, now_ms: u64) -> 
     }
     if done > 0 {
         header.push(sp(
-            format!(" {} {done} done", symbols::BULLET_SM),
+            format!(" {} {done} done", symbols::MIDDOT),
             colors::SUCCESS,
             false,
             false,
@@ -407,7 +477,7 @@ pub fn render_tool_calls(calls: &[ToolCallEntry], width: usize, now_ms: u64) -> 
     }
     if errors > 0 {
         header.push(sp(
-            format!(" {} {errors} failed", symbols::BULLET_SM),
+            format!(" {} {errors} failed", symbols::MIDDOT),
             colors::ERROR,
             false,
             false,
@@ -421,7 +491,7 @@ pub fn render_tool_calls(calls: &[ToolCallEntry], width: usize, now_ms: u64) -> 
             format!("{:.1}s", total_duration as f64 / 1000.0)
         };
         header.push(sp(
-            format!(" {} {dur}", symbols::BULLET_SM),
+            format!(" {} {dur}", symbols::MIDDOT),
             colors::TEXT_MUTED,
             false,
             false,
@@ -521,7 +591,7 @@ pub fn render_tool_calls(calls: &[ToolCallEntry], width: usize, now_ms: u64) -> 
         left.push(sp(format!("{icon} "), Color::Reset, false, false));
         left.push(sp(call.name.clone(), colors::PRIMARY_BRIGHT, true, false));
         left.push(sp(
-            format!(" {} ", symbols::BULLET_SM),
+            format!(" {} ", symbols::MIDDOT),
             colors::TEXT_MUTED,
             false,
             false,
@@ -536,13 +606,18 @@ pub fn render_tool_calls(calls: &[ToolCallEntry], width: usize, now_ms: u64) -> 
         }
         out.push(two_column(left, right, width));
 
-        // Arguments rows (paddingLeft 2), `k: v` — values capped at 100 chars.
-        // Multi-line values (edit_file old_text/new_text, …) collapse to their
-        // first line + `(+N more lines)` so a whole call's args read as a
-        // calm three-liner instead of a wall of clipped text.
+        // Arguments rows (paddingLeft 2). Scalar keys render `k: v` —
+        // values capped at 100 chars. Multiline text fields (edit_file
+        // old_text/new_text, write_file content) render as labeled diff
+        // blocks with `-`/`+` markers and wrapped body lines instead of a
+        // wall of clipped text (UI/UX upgrade over the TS collapse).
         if let serde_json::Value::Object(map) = &call.args {
             for (k, v) in map {
-                let val = format_arg_value(v);
+                let val = sanitize(&format_arg_value(v));
+                if let Some(lines) = block_arg_lines(k, &val) {
+                    push_multiline_arg_block(&mut out, k, lines, width);
+                    continue;
+                }
                 let extra_lines = val.split('\n').count().saturating_sub(1);
                 let mut display = match val.split_once('\n') {
                     // Trim the continuation text away, keeping the first line.
@@ -687,7 +762,7 @@ mod tests {
         let lines = render_tool_calls(&calls, 100, 0);
         let header = line_text(&lines[0]);
         assert!(header.contains("⚙ Tool Calls"), "{header}");
-        assert!(header.contains("• 5 tools"), "{header}");
+        assert!(header.contains("· 5 tools"), "{header}");
         assert!(header.contains("1 awaiting permission"), "{header}");
         assert!(header.contains("1 running"), "{header}");
         assert!(header.contains("2 done"), "{header}");
@@ -701,12 +776,12 @@ mod tests {
         let mut b = entry("read_file", json!({}), ToolStatus::Done);
         b.duration_ms = Some(2000);
         let h = line_text(&render_tool_calls(&[a, b], 120, 0)[0]);
-        assert!(h.contains("• 2.8s"), "{h}"); // 2840ms → "(2840/1000).toFixed(1)"
+        assert!(h.contains("· 2.8s"), "{h}"); // 2840ms → "(2840/1000).toFixed(1)"
 
         let mut c = entry("read_file", json!({}), ToolStatus::Done);
         c.duration_ms = Some(320);
         let h2 = line_text(&render_tool_calls(&[c], 120, 0)[0]);
-        assert!(h2.contains("• 320ms"), "{h2}");
+        assert!(h2.contains("· 320ms"), "{h2}");
     }
 
     #[test]
@@ -782,18 +857,100 @@ mod tests {
         assert!(arg_row.contains("path: "), "{arg_row}");
     }
 
-    /// Multi-line arg values collapse to first line + `(+N more lines)`.
+    /// Multiline arg values for old_text/new_text/content render as labeled
+    /// diff blocks (`-`/`+` markers, wrapped bodies) instead of a collapsed
+    /// one-liner.
+
     #[test]
-    fn args_display_multiline_values_collapse_to_first_line() {
+    fn multiline_text_args_render_as_diff_blocks() {
         let new_text = "line one\nline two\nline three";
         let c = entry("edit_file", json!({ "new_text": new_text, "path": "a.rs" }), ToolStatus::Done);
         let lines = render_tool_calls(&[c], 200, 0);
         let texts: Vec<String> = lines.iter().map(line_text).collect();
-        let text_row = texts.iter().find(|t| t.contains("new_text: ")).unwrap();
-        assert!(text_row.contains("line one"), "{text_row}");
-        assert!(text_row.contains("(+2 more lines)"), "{text_row}");
-        // Continuation lines never leak into the row…
-        assert!(!text_row.contains("line two"), "{text_row}");
+        let label = texts.iter().find(|t| t.contains("new_text (3 lines):")).unwrap();
+        assert!(label.starts_with("  new_text"), "{label}");
+        // All three body rows show with the green `+` marker…
+        for want in ["line one", "line two", "line three"] {
+            assert!(texts.iter().any(|t| t.contains(want)) , "{texts:?}");
+        }
+        assert!(texts.iter().any(|t| t.contains("    + line one")), "{texts:?}");
+        // …and no ellipsis note (nothing hidden under the cap).
+        // `path` stays a plain scalar row.
+        assert!(texts.iter().any(|t| t.contains("path: a.rs")), "{texts:?}");
+        assert!(!texts.iter().any(|t| t.contains("new_text: ")), "{texts:?}");
+    }
+
+    #[test]
+    fn diff_block_caps_at_three_lines_with_more_note() {
+        let old_text = "l1\nl2\nl3\nl4\nl5";
+        let mut c = entry("edit_file", json!({ "old_text": old_text }), ToolStatus::Done);
+        c.duration_ms = Some(100);
+        let lines = render_tool_calls(&[c], 120, 0);
+        let texts: Vec<String> = lines.iter().map(line_text).collect();
+        // Label counts all source lines; body capped at 3.
+        assert!(texts.iter().any(|t| t.contains("old_text (5 lines):")), "{texts:?}");
+        assert!(texts.iter().any(|t| t.contains("    - l3")), "{texts:?}");
+        assert!(!texts.iter().any(|t| t.contains("- l4")), "{texts:?}");
+        assert!(texts.iter().any(|t| t.contains("… +2 more lines")), "{texts:?}");
+    }
+
+    #[test]
+    fn diff_markers_colored_old_muted_new_success() {
+        let c = entry(
+            "edit_file",
+            json!({ "old_text": "a\nb", "new_text": "c\nd" }),
+            ToolStatus::Done,
+        );
+        let lines = render_tool_calls(&[c], 120, 0);
+        let old_row = lines.iter().find(|l| line_text(l).contains("    - a")).unwrap();
+        assert!(old_row.spans.iter().any(|s| s.style.fg == Some(colors::TEXT_MUTED)));
+        let new_row = lines.iter().find(|l| line_text(l).contains("    + c")).unwrap();
+        assert!(new_row.spans.iter().any(|s| s.style.fg == Some(colors::SUCCESS)));
+    }
+
+    /// Single-line text args (even long ones) keep the scalar `k: v` row; a
+    /// two-line block appears only from 2+ cleaned lines.
+    #[test]
+    fn single_line_text_args_stay_scalar() {
+        let long = "x".repeat(140);
+        let c = entry("write_file", json!({ "content": long, "path": "a.rs" }), ToolStatus::Done);
+        let lines = render_tool_calls(&[c], 200, 0);
+        let texts: Vec<String> = lines.iter().map(line_text).collect();
+        assert!(texts.iter().any(|t| t.contains("content: ")), "{texts:?}");
+        assert!(!texts.iter().any(|t| t.contains("content (")), "{texts:?}");
+        // Trailing/blank-only whitespace collapses to no block at all.
+        let c2 = entry("edit_file", json!({ "old_text": "  \n\n" }), ToolStatus::Done);
+        let texts2: Vec<String> = render_tool_calls(&[c2], 120, 0)
+            .iter()
+            .map(line_text)
+            .collect();
+        assert!(texts2.iter().any(|t| t.contains("old_text: ")), "{texts2:?}");
+    }
+
+    /// Wrapped block bodies hang-indent under the marker, marker column
+    /// aligned.
+    #[test]
+    fn diff_block_long_lines_wrap_with_hanging_indent() {
+        let content = format!("first {}\nsecond line", "long".repeat(30));
+        let c = entry("write_file", json!({ "content": content }), ToolStatus::Done);
+        let lines = render_tool_calls(&[c], 40, 0);
+        let texts: Vec<String> = lines.iter().map(line_text).collect();
+        // The wrapping continuation carries the plain indent (6 columns).
+        assert!(texts.iter().any(|t| t.starts_with("      ")), "{texts:?}");
+    }
+
+    /// Non-block multiline keys keep the first-line collapse behavior.
+    #[test]
+    fn scalar_multiline_keys_still_collapse() {
+        let c = entry("grep", json!({ "pattern": "one\ntwo" }), ToolStatus::Done);
+        let texts: Vec<String> = render_tool_calls(&[c], 200, 0)
+            .iter()
+            .map(line_text)
+            .collect();
+        let row = texts.iter().find(|t| t.contains("pattern: ")).unwrap();
+        assert!(row.contains("one"), "{row}");
+        assert!(row.contains("(+1 more line)"), "{row}");
+        assert!(!texts.iter().any(|t| t.contains("two")), "{texts:?}");
     }
 
     #[test]

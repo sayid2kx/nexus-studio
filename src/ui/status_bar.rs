@@ -1,11 +1,12 @@
-//! Statusline (port of `StatusBar.tsx`).
+//! Statusline — the "Obsidian frost" bottom rail.
 //!
-//! Responsive bottom line: `◆ nexus` gradient wordmark, model id, active
-//! harness mode chip, token count. Mirrors the TS layout exactly:
+//! One calm, information-dense line: `◆ nexus` wordmark, model id, active
+//! harness mode chip, token count, all separated by fine middots:
 //! - model segment hidden on ultra-narrow terminals (`width < 55`),
-//! - mode chip always rendered when a mode is active (invariant #3),
+//! - mode chip always rendered when a mode is active (invariant #3,
+//!   colorized by mode, no `mode:` label — the chip color IS the label),
 //! - tokens only shown when `tokenCount > 0 && width >= 80`.
-//! - leading `paddingX={1}` padding and a `borderDim` divider above.
+//! - leading `paddingX={1}` padding and a dim divider above.
 
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
@@ -59,16 +60,15 @@ pub fn mode_icon(mode: TaskMode) -> &'static str {
     }
 }
 
-/// Exact hex color strings from `config/system-prompts.ts` `TASK_MODES`
-/// (kept locally so the app keeps running while `config::modes::get_mode_config`
-/// is still mid-port by agent A).
+/// Frosted mode chip colors — the UI-layer tint for each harness mode
+/// (frost palette; config data stays TS-verbatim in `config::modes`).
 fn mode_color_hex(mode: TaskMode) -> &'static str {
     match mode {
-        TaskMode::Code => "#00D4AA",
-        TaskMode::Architect => "#A855F7",
-        TaskMode::Debug => "#EF4444",
-        TaskMode::General => "#3B82F6",
-        TaskMode::Creative => "#EC4899",
+        TaskMode::Code => "#45E3C8",
+        TaskMode::Architect => "#B48CF2",
+        TaskMode::Debug => "#FF7E7A",
+        TaskMode::General => "#6FA9F7",
+        TaskMode::Creative => "#F2A3C5",
     }
 }
 
@@ -115,7 +115,9 @@ pub fn render_status_bar_block(
     ]
 }
 
-fn render_status_bar_spans(
+/// The bottom rail: `◆ nexus · ⚙ model · ⚡ Coding · ✦ 5.2k tokens`
+/// (mode chip never hidden ≥55, tokens only from 80 columns).
+pub fn render_status_bar_spans(
     model: GeminiModel,
     token_count: i64,
     mode: TaskMode,
@@ -125,29 +127,37 @@ fn render_status_bar_spans(
     let is_ultra_narrow = width < 55;
     let show_tokens = width >= 80;
 
-    let mut spans: Vec<Span<'static>> = Vec::with_capacity(10);
+    let mut spans: Vec<Span<'static>> = Vec::with_capacity(12);
 
-    // paddingX={1}
+    // paddingX={1} — the gradient `nexus` wordmark, same mark as the header.
     spans.push(Span::raw(" "));
     spans.push(Span::styled(
-        format!("{} nexus", symbols::DIAMOND),
+        format!("{} ", symbols::DIAMOND),
         fg_bold(colors::PRIMARY),
+    ));
+    spans.extend(crate::ui::welcome::gradient_spans("nexus").into_iter().map(
+        |mut s| {
+            s.style = s.style.add_modifier(ratatui::style::Modifier::BOLD);
+            s
+        },
     ));
 
     if !is_ultra_narrow {
-        spans.push(Span::styled(format!(" {} ", symbols::PIPE), fg(colors::TEXT_MUTED)));
+        spans.push(Span::styled(
+            format!(" {} ", symbols::MIDDOT),
+            fg(colors::TEXT_MUTED),
+        ));
         spans.push(Span::styled(
             format!("{} {}", symbols::GEAR, model.as_str()),
             fg(colors::TEXT_DIM),
         ));
     }
 
-    // Mode chip is always shown when a mode is active (never hidden ≥55).
+    // Mode chip: colorized, always shown when a mode is active (≥55).
     spans.push(Span::styled(
-        format!(" {} ", symbols::PIPE),
+        format!(" {} ", symbols::MIDDOT),
         fg(colors::TEXT_MUTED),
     ));
-    spans.push(Span::styled("mode: ", fg(colors::TEXT_DIM)));
     spans.push(Span::styled(
         format!(
             "{}{}",
@@ -163,12 +173,12 @@ fn render_status_bar_spans(
 
     if token_count > 0 && show_tokens {
         spans.push(Span::styled(
-            format!(" {} ", symbols::PIPE),
+            format!(" {} ", symbols::MIDDOT),
             fg(colors::TEXT_MUTED),
         ));
         spans.push(Span::styled(
-            format!("{} {} tokens", symbols::LIGHTNING, format_tokens(token_count)),
-            fg(colors::TEXT_DIM),
+            format!("{} {} tokens", symbols::SPARKLE, format_tokens(token_count)),
+            fg(colors::ACCENT_BRIGHT),
         ));
     }
 
@@ -208,7 +218,9 @@ mod tests {
         let text = spans_text(&line);
         assert!(text.contains("◆ nexus"));
         assert!(text.contains("⚙ gemini-flash-lite-latest"));
-        assert!(text.contains("mode: ⚡ Coding"));
+        assert!(text.contains("⚡ Coding"));
+        // Chip color carries the mode; no `mode:` label on the frost rail.
+        assert!(!text.contains("mode:"));
         // tokenCount == 0 → no token segment
         assert!(!text.contains("tokens"));
     }
@@ -219,7 +231,7 @@ mod tests {
         let text = spans_text(&line);
         assert!(!text.contains("⚙"));
         assert!(!text.contains("gemini-flash-latest"));
-        assert!(text.contains("mode: 🐛 Debugger"));
+        assert!(text.contains("🐛 Debugger"));
     }
 
     #[test]
@@ -228,7 +240,7 @@ mod tests {
         assert!(!spans_text(&narrow).contains("tokens"));
         let wide = render_status_bar(GeminiModel::FlashLiteLatest, 5_200, TaskMode::Code, "⚡", 80);
         let text = spans_text(&wide);
-        assert!(text.contains("⚡ 5.2k tokens"));
+        assert!(text.contains("✦ 5.2k tokens"));
     }
 
     #[test]
@@ -239,8 +251,8 @@ mod tests {
     }
 
     #[test]
-    fn mode_chip_color_is_ts_hex() {
-        assert_eq!(mode_color(TaskMode::Code), parse_hex_color("#00D4AA").unwrap());
-        assert_eq!(mode_color(TaskMode::Creative), parse_hex_color("#EC4899").unwrap());
+    fn mode_chip_color_is_frost_hex() {
+        assert_eq!(mode_color(TaskMode::Code), parse_hex_color("#45E3C8").unwrap());
+        assert_eq!(mode_color(TaskMode::Creative), parse_hex_color("#F2A3C5").unwrap());
     }
 }

@@ -816,7 +816,17 @@ impl App {
                 "/exit" => self.quit = true,
                 _ => {}
             },
-            PickerKind::Sessions => self.pending_submit = Some(format!("/sessions load {id}")),
+            PickerKind::Sessions => {
+                if id == "__new__" {
+                    self.engine.start_new_session();
+                    self.reset_transcript();
+                    self.engine
+                        .add_system_message("✨ Started a **new chat session**.");
+                    self.dirty = true;
+                } else {
+                    self.pending_submit = Some(format!("/sessions load {id}"));
+                }
+            }
         }
     }
 
@@ -1111,7 +1121,7 @@ impl App {
                         .format("%b %e, %l:%M %p");
                     let _ = write!(
                         body,
-                        "- **#{}** `{}` — **{}** ({} msgs • {})\n",
+                        "- **#{}** `{}` — **{}** ({} msgs · {})\n",
                         i + 1,
                         &s.id[..s.id.len().min(8)],
                         s.title,
@@ -1125,7 +1135,9 @@ impl App {
                 self.engine.add_system_message(body);
             }
             _ => {
-                match self.engine.store.list_sessions(15).await {
+                // Interactive picker: fetch a deep list (picker pages it at
+                // 10 entries per page with Previous/Next rows).
+                match self.engine.store.list_sessions(100).await {
                     Ok(list) => {
                         let mut options = vec![PickerOption {
                             id: "__new__".to_string(),
@@ -1150,8 +1162,8 @@ impl App {
                                     s.title.clone()
                                 },
                                 icon: Some(icon.to_string()),
-                                badge: Some(format!("{} • {}", s.model.as_str(), s.mode.as_str())),
-                                description: Some(format!("{} messages • {}", s.message_count, date)),
+                                badge: Some(format!("{} · {}", s.model.as_str(), s.mode.as_str())),
+                                description: Some(format!("{} messages · {}", s.message_count, date)),
                                 is_current: s.id == current,
                             });
                         }

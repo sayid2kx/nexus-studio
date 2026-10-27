@@ -269,7 +269,7 @@ async fn full_ui_pipeline_composes() {
     ));
     assert!(status.contains("nexus"));
     assert!(status.contains("8.4k tokens"));
-    assert!(status.contains(&format!("mode: ⚡ {}", mode_display_name(TaskMode::Code))));
+    assert!(status.contains(&format!("⚡ {}", mode_display_name(TaskMode::Code))));
 
     // (d) Empty stdout write stays meaningful — guards the `Write` import
     // usage in harness paths and keeps fmt from trimming the import.

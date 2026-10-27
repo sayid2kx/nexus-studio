@@ -12,11 +12,12 @@ use crate::ui::{markdown_view, theme};
 
 pub const DEFAULT_VERSION: &str = "0.1.0";
 
-/// Linear interpolation across the `gradientPrimary` stops for each glyph
-/// (port of `ink-gradient` over `colors.gradientPrimary`).
-fn gradient_spans(text: &str) -> Vec<Span<'static>> {
-    let from = theme::colors::PRIMARY; // #00D4AA
-    let to = theme::colors::INFO; // #3B82F6
+/// Linear interpolation across the frost gradient stops for each glyph
+/// (port of `ink-gradient` over the primary→info arc). Shared with the
+/// status-bar wordmark so both chrome layers wear the same mark.
+pub(crate) fn gradient_spans(text: &str) -> Vec<Span<'static>> {
+    let from = theme::colors::PRIMARY; // frost teal
+    let to = theme::colors::INFO; // frost blue
     let chars: Vec<char> = text.chars().collect();
     if chars.len() < 2 {
         return chars.into_iter().map(|c| Span::styled(c.to_string(), st(to))).collect();
@@ -54,11 +55,18 @@ pub fn render_header(version: &str, width: usize) -> Vec<Line<'static>> {
         format!("{} ", theme::symbols::DIAMOND),
         st(theme::colors::PRIMARY).add_modifier(Modifier::BOLD),
     )];
-    left.extend(gradient_spans("NEXUS"));
+    left.extend(
+        gradient_spans("NEXUS")
+            .into_iter()
+            .map(|mut s| {
+                s.style = s.style.add_modifier(ratatui::style::Modifier::BOLD);
+                s
+            }),
+    );
     if !is_compact {
         left.push(Span::styled(
-            format!(" {} AI Coding Assistant", theme::symbols::DASH),
-            st(theme::colors::TEXT_MUTED),
+            format!(" {} AI Coding Assistant", theme::symbols::MIDDOT),
+            st(theme::colors::TEXT_DIM),
         ));
     }
     let left_w: usize = left.iter().map(|s| markdown_view::str_width(&s.content)).sum();
@@ -99,6 +107,7 @@ pub fn divider_line(width: usize) -> Line<'static> {
 pub fn render_divider(width: usize) -> Vec<Line<'static>> {
     vec![divider_line(width)]
 }
+
 
 /// Welcome banner: padded header + divider + the `marginBottom` blank line
 /// — exactly what the TS WelcomeScreen renders.

@@ -401,9 +401,9 @@ impl OutputInspector {
         out.push(Line::from(vec![sp(
             format!(
                 "  [↑/↓] scroll {} [PgUp/PgDn] page {} [Tab/Ctrl+O] next call {} [q/Esc] close",
-                symbols::BULLET_SM,
-                symbols::BULLET_SM,
-                symbols::BULLET_SM,
+                symbols::MIDDOT,
+                symbols::MIDDOT,
+                symbols::MIDDOT,
             ),
             colors::TEXT_MUTED,
             false,
