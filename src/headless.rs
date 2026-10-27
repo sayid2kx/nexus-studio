@@ -87,27 +87,28 @@ pub enum CliAction {
     Version,
 }
 
-/// Parse CLI args (`argv[1..]`).
+/// Parse CLI args (`argv[1..]`). Only the first argument is ever examined:
+/// every recognized flag returns immediately, so no looping occurs.
 pub fn parse_cli(args: &[String]) -> CliAction {
     let mut iter = args.iter();
-    while let Some(a) = iter.next() {
-        match a.as_str() {
-            "-h" | "--help" => return CliAction::Help,
-            "-V" | "--version" => return CliAction::Version,
-            "-p" | "--prompt" => {
-                // Inline value when present, non-empty and not another flag
-                // or `-`; anything else reads the prompt from stdin.
-                match iter.next() {
-                    Some(v) if !v.is_empty() && v != "-" && !v.starts_with('-') => {
-                        return CliAction::Headless(Some(v.clone()))
-                    }
-                    _ => return CliAction::Headless(None), // read stdin
+    let Some(first) = iter.next() else {
+        return CliAction::Interactive;
+    };
+    match first.as_str() {
+        "-h" | "--help" => CliAction::Help,
+        "-V" | "--version" => CliAction::Version,
+        "-p" | "--prompt" => {
+            // Inline value when present, non-empty and not another flag
+            // or `-`; anything else reads the prompt from stdin.
+            match iter.next() {
+                Some(v) if !v.is_empty() && v != "-" && !v.starts_with('-') => {
+                    CliAction::Headless(Some(v.clone()))
                 }
+                _ => CliAction::Headless(None), // read stdin
             }
-            _ => return CliAction::Help, // unknown flag → help, not a silent TUI
         }
+        _ => CliAction::Help, // unknown flag → help, not a silent TUI
     }
-    CliAction::Interactive
 }
 
 pub const HELP_TEXT: &str = "◆ nexus — AI coding assistant & task harness (Gemini)\n\n\

@@ -95,6 +95,58 @@ pub fn get_current_branch(cwd: &Path) -> String {
     run_git(&["rev-parse", "--abbrev-ref", "HEAD"], cwd).unwrap_or_else(|_| "unknown".into())
 }
 
+/// One entry of the recent-commit picker (`/review` → "Pick a commit…").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommitSummary {
+    /// Full 40-hex SHA (used as the review target — always verified again).
+    pub hash: String,
+    /// Abbreviated SHA for display.
+    pub short: String,
+    pub author: String,
+    /// Short date (`--date=short`, e.g. `2026-10-27`).
+    pub date: String,
+    pub subject: String,
+}
+
+/// Recent commits for the interactive review picker (newest first).
+/// `%x1f` (unit separator) delimits fields so subjects containing spaces,
+/// pipes or colons parse losslessly.
+pub fn recent_commits(cwd: &Path, limit: u32) -> anyhow::Result<Vec<CommitSummary>> {
+    let limit_arg = format!("-{limit}");
+    let log = run_git(
+        &["log", "--date=short", &limit_arg, "--format=%H%x1f%h%x1f%an%x1f%ad%x1f%s"],
+        cwd,
+    )?;
+    Ok(log
+        .split('\n')
+        .filter(|l| !l.is_empty())
+        .filter_map(|line| {
+            let mut f = line.splitn(5, '\x1f');
+            Some(CommitSummary {
+                hash: f.next()?.to_string(),
+                short: f.next()?.to_string(),
+                author: f.next()?.to_string(),
+                date: f.next()?.to_string(),
+                subject: f.next()?.to_string(),
+            })
+        })
+        .collect())
+}
+
+/// Local branch names for the interactive review picker (`/review` →
+/// "Pick a branch…"). `--format` emits bare refnames — no `* HEAD` marker
+/// rows to filter, detached or not.
+pub fn list_branches(cwd: &Path) -> Vec<String> {
+    run_git(&["branch", "--format=%(refname:short)"], cwd)
+        .map(|out| {
+            out.split('\n')
+                .map(|b| b.trim().to_string())
+                .filter(|b| !b.is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// `String.slice(3)` on a porcelain status line (byte-safe: first 3 bytes are
 /// the ASCII status columns).
 fn slice3(line: &str) -> &str {
@@ -424,6 +476,13 @@ fn gather_by_type(
 
 /// Builds the full review prompt for the model (markdown, ported verbatim).
 pub fn build_review_prompt(data: &GitReviewData) -> String {
+    build_review_prompt_with_focus(data, None)
+}
+
+/// `build_review_prompt` plus a user-supplied focus hint (`/review <focus>`):
+/// the model must prioritize the focus area in every review section while
+/// still flagging anything critical outside it.
+pub fn build_review_prompt_with_focus(data: &GitReviewData, focus: Option<&str>) -> String {
     if !data.has_changes {
         return format!(
             "The user requested a code review for {}, but no diff or changes were found.\n\
@@ -436,6 +495,9 @@ pub fn build_review_prompt(data: &GitReviewData) -> String {
 
     let clean_diff = truncate_diff(&data.diff);
     let clean_stat = truncate_output(&data.stat_summary, MAX_STAT_CHARS);
+    let focus_section = focus
+        .map(|f| format!("### 🎯 Review Focus\n{f}\n\n"))
+        .unwrap_or_default();
 
     format!(
         "Please perform an expert, production-grade Code Review for the following changes.\n\n\
@@ -444,6 +506,7 @@ pub fn build_review_prompt(data: &GitReviewData) -> String {
 {author_line}\n\
 {date_line}\n\
 {message_line}\n\n\
+{focus_section}\
 ### 📊 Changed Files & Statistics\n\
 ```\n\
 {stat}\n\
@@ -454,12 +517,13 @@ pub fn build_review_prompt(data: &GitReviewData) -> String {
 ```\n\n\
 ---\n\n\
 ### Review Instructions\n\
+{focus_directive}\
 Please analyze these changes and structure your review with the following sections:\n\n\
 1. **Executive Summary**: High-level synthesis of what these changes accomplish and their architectural intent.\n\
 2. **Quality & Correctness**: Verify logic, edge cases, error handling, null/undefined safety, and typing.\n\
 3. **Potential Bugs & Security**: Flag any critical issues, security vulnerabilities, unintended side-effects, or race conditions.\n\
 4. **Performance & Clean Code**: Note any performance regressions, unneeded allocations, code smells, or style inconsistencies.\n\
-5. **Concrete Recommendations**: Provide actionable code snippets (```typescript ... ```) showing how to fix any issues identified.\n\
+5. **Concrete Recommendations**: Provide actionable fenced code snippets showing how to fix any issues identified.\n\
 6. **Verdict**: One of [✅ Ready to merge], [⚠️ Needs minor improvements], or [❌ Needs revision before merging].",
         target = data.target_description,
         branch = data.branch,
@@ -478,6 +542,14 @@ Please analyze these changes and structure your review with the following sectio
             .as_ref()
             .map(|m| format!("- **Commit Message:** `{m}`"))
             .unwrap_or_default(),
+        focus_section = focus_section,
+        focus_directive = focus
+            .map(|_| {
+                "**The user named a specific focus for this review — treat it as the top priority.**\n\
+                  Pay special attention to the Review Focus area in EVERY section below; still flag \
+                  anything critical you notice outside it.\n"
+            })
+            .unwrap_or(""),
         stat = clean_stat,
         diff = clean_diff
     )
@@ -485,59 +557,79 @@ Please analyze these changes and structure your review with the following sectio
 
 /// `/review [commit <ref>|last <n>|branch <name>|staged|changes]`
 pub fn parse_review_args(arg_string: &str) -> GitReviewTarget {
-    let parts: Vec<&str> = arg_string.trim().split_whitespace().collect();
+    split_review_args(arg_string).0
+}
+
+/// A leading token that names a commit ref on its own (`HEAD~1`, `abc1234`,
+/// full SHAs) — `/review abc1234 <focus text>` reviews that commit.
+fn looks_like_commit_ref(token: &str) -> bool {
+    let char_len = token.chars().count();
+    let hex_like = (4..=40).contains(&char_len) && token.chars().all(|c| c.is_ascii_hexdigit());
+    let lower = token.to_ascii_lowercase();
+    hex_like || lower.starts_with("head") || token.contains('~') || token.contains('^')
+}
+
+/// Extended `/review` invocation parser: a recognized target spec is
+/// consumed first, and EVERYTHING after it becomes the focus text — a
+/// natural-language hint the model must prioritize (e.g.
+/// `/review last 3 keep tests in mind`, `/review focus on the auth module`).
+/// Returns `(target, focus)`; unrecognized leading words are the whole
+/// focus (reviewing the default uncommitted changes).
+pub fn split_review_args(arg_string: &str) -> (GitReviewTarget, Option<String>) {
+    let trimmed = arg_string.trim();
+    let parts: Vec<&str> = trimmed.split_whitespace().collect();
     if parts.is_empty() {
-        return GitReviewTarget::default(); // working_tree
+        return (GitReviewTarget::default(), None);
     }
 
-    let raw_sub = parts[0];
-    let sub = raw_sub.to_ascii_lowercase();
+    let sub = parts[0].to_ascii_lowercase();
+    let (consumed, target) = match sub.as_str() {
+        "staged" | "cached" => (
+            1,
+            GitReviewTarget { target_type: ReviewTargetType::Staged, ..Default::default() },
+        ),
+        "commit" | "c" => (
+            parts.len().min(2),
+            GitReviewTarget {
+                target_type: ReviewTargetType::Commit,
+                commit_hash: parts.get(1).map(|s| s.to_string()).or(Some("HEAD".into())),
+                ..Default::default()
+            },
+        ),
+        "last" | "commits" | "recent" => (
+            parts.len().min(2),
+            GitReviewTarget {
+                target_type: ReviewTargetType::LastCommits,
+                count: Some(
+                    js_parse_int(parts.get(1).copied().unwrap_or("2")).unwrap_or(2) as u32
+                ),
+                ..Default::default()
+            },
+        ),
+        "branch" | "b" => (
+            parts.len().min(2),
+            GitReviewTarget {
+                target_type: ReviewTargetType::Branch,
+                branch_name: parts.get(1).map(|s| s.to_string()).or(Some("main".into())),
+                ..Default::default()
+            },
+        ),
+        _ => {
+            if looks_like_commit_ref(parts[0]) {
+                (1, GitReviewTarget {
+                    target_type: ReviewTargetType::Commit,
+                    commit_hash: Some(parts[0].to_string()),
+                    ..Default::default()
+                })
+            } else {
+                // Free text → focus on the default (uncommitted) review.
+                return (GitReviewTarget::default(), Some(trimmed.to_string()));
+            }
+        }
+    };
 
-    if sub == "staged" || sub == "cached" {
-        return GitReviewTarget {
-            target_type: ReviewTargetType::Staged,
-            ..Default::default()
-        };
-    }
-
-    if sub == "commit" || sub == "c" {
-        return GitReviewTarget {
-            target_type: ReviewTargetType::Commit,
-            commit_hash: parts.get(1).map(|s| s.to_string()).or(Some("HEAD".into())),
-            ..Default::default()
-        };
-    }
-
-    if sub == "last" || sub == "commits" || sub == "recent" {
-        return GitReviewTarget {
-            target_type: ReviewTargetType::LastCommits,
-            count: Some(js_parse_int(parts.get(1).copied().unwrap_or("2")).unwrap_or(2) as u32),
-            ..Default::default()
-        };
-    }
-
-    if sub == "branch" || sub == "b" {
-        return GitReviewTarget {
-            target_type: ReviewTargetType::Branch,
-            branch_name: parts.get(1).map(|s| s.to_string()).or(Some("main".into())),
-            ..Default::default()
-        };
-    }
-
-    // If user passed a git commit hash or ref directly: e.g. `/review HEAD~1`
-    // or `/review abc1234`
-    let char_len = raw_sub.chars().count();
-    let hex_like = (4..=40).contains(&char_len)
-        && raw_sub.chars().all(|c| c.is_ascii_hexdigit());
-    if hex_like || sub.starts_with("head") || sub.contains('~') || sub.contains('^') {
-        return GitReviewTarget {
-            target_type: ReviewTargetType::Commit,
-            commit_hash: Some(raw_sub.to_string()),
-            ..Default::default()
-        };
-    }
-
-    GitReviewTarget::default() // working_tree
+    let focus = parts[consumed..].join(" ");
+    (target, (!focus.is_empty()).then_some(focus))
 }
 
 /// `parseInt(s, 10)`: leading (optionally signed) integer digits only.
@@ -668,6 +760,61 @@ mod tests {
     fn last_with_junk_count_falls_back_to_two() {
         assert_eq!(parse_review_args("last junk").count, Some(2));
         assert_eq!(parse_review_args("last 5abc").count, Some(5));
+    }
+
+    // ── Focus-aware invocation parsing ───────────────
+
+    #[test]
+    fn split_review_args_keeps_target_and_extracts_focus() {
+        let (t, focus) = split_review_args("last 3 keep tests in mind");
+        assert!(matches!(t.target_type, ReviewTargetType::LastCommits));
+        assert_eq!(t.count, Some(3));
+        assert_eq!(focus.as_deref(), Some("keep tests in mind"));
+
+        let (t, focus) = split_review_args("commit abc1234 check the auth module");
+        assert!(matches!(t.target_type, ReviewTargetType::Commit));
+        assert_eq!(t.commit_hash.as_deref(), Some("abc1234"));
+        assert_eq!(focus.as_deref(), Some("check the auth module"));
+
+        let (t, focus) = split_review_args("branch develop compare error handling");
+        assert!(matches!(t.target_type, ReviewTargetType::Branch));
+        assert_eq!(t.branch_name.as_deref(), Some("develop"));
+        assert_eq!(focus.as_deref(), Some("compare error handling"));
+
+        // Bare keyword → no focus.
+        assert!(split_review_args("staged").1.is_none());
+        assert!(split_review_args("").1.is_none());
+        assert!(split_review_args("").0.target_type == ReviewTargetType::WorkingTree);
+    }
+
+    #[test]
+    fn split_review_args_treats_free_text_as_focus_on_default_target() {
+        let (t, focus) = split_review_args("focus on the auth module");
+        assert!(matches!(t.target_type, ReviewTargetType::WorkingTree));
+        assert_eq!(focus.as_deref(), Some("focus on the auth module"));
+
+        // A leading ref with a trailing focus still parses as the commit.
+        let (t, focus) = split_review_args("HEAD~1 careful with the migration");
+        assert!(matches!(t.target_type, ReviewTargetType::Commit));
+        assert_eq!(t.commit_hash.as_deref(), Some("HEAD~1"));
+        assert_eq!(focus.as_deref(), Some("careful with the migration"));
+    }
+
+    #[test]
+    fn review_prompt_embeds_focus_section_and_directive() {
+        let prompt = build_review_prompt_with_focus(&sample_data(), Some("check the race in save()"));
+        assert!(prompt.contains("### 🎯 Review Focus\ncheck the race in save()"));
+        assert!(prompt.contains("top priority"));
+        assert!(prompt.contains("still flag anything critical"));
+        // Language-neutral snippet instruction.
+        assert!(prompt.contains("actionable fenced code snippets"));
+        assert!(!prompt.contains("```typescript"));
+
+        // No focus → section absent, directive absent, sections intact.
+        let plain = build_review_prompt(&sample_data());
+        assert!(!plain.contains("Review Focus"));
+        assert!(plain.contains("Executive Summary"));
+        assert!(plain.contains("Verdict"));
     }
 
     // ── Prompt builder (pure) ─────────────────────────
@@ -875,5 +1022,33 @@ mod tests {
             format!("Last 2 commits on branch {}", data.branch)
         );
         assert!(data.stat_summary.contains("initial commit"));
+    }
+
+    // ── Interactive picker helpers (recent commits / branches) ──
+
+    #[test]
+    fn recent_commits_lists_newest_first_with_parsed_fields() {
+        let dir = setup_fixture("pickcommits");
+        std::fs::write(dir.join("b.txt"), "two\n").unwrap();
+        for args in [vec!["add", "."], vec!["commit", "-q", "-m", "second: with spaces & :colons"]] {
+            let st = ChildCommand::new("git").args(&args).current_dir(&dir).output().unwrap();
+            assert!(st.status.success());
+        }
+        let commits = recent_commits(&dir, 10).unwrap();
+        assert_eq!(commits.len(), 2);
+        assert_eq!(commits[0].subject, "second: with spaces & :colons");
+        assert_eq!(commits[1].subject, "initial commit");
+        assert_eq!(commits[0].hash.len(), 40);
+        assert!(!commits[0].short.is_empty());
+        assert!(!commits[0].author.is_empty());
+        // Short date shape (--date=short).
+        assert!(commits[0].date.chars().next().is_some_and(|c| c.is_ascii_digit()));
+    }
+
+    #[test]
+    fn list_branches_lists_local_branches() {
+        let dir = setup_fixture("pickbranches");
+        let branches = list_branches(&dir);
+        assert!(branches.contains(&"master".to_string()) || branches.contains(&"main".to_string()));
     }
 }

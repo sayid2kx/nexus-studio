@@ -77,6 +77,10 @@ pub mod symbols {
     pub const MIDDOT: &str = "·";
     /// Terminal prompt chevron — the input's identity mark.
     pub const CHEVRON: &str = "❯";
+    /// Attachment chip mark (draft @refs & message chips).
+    pub const PAPERCLIP: &str = "📎";
+    /// Thinking-time chip (real model reasoning time, header & footer).
+    pub const HOURGLASS: &str = "⏳";
     /// Thin left rail (selected rows, alerts).
     pub const RAIL: &str = "▎";
     pub const PIPE: &str = "│";

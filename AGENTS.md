@@ -311,5 +311,37 @@ surface (texts, caps, string-locks) untouched. Version bumped 0.1.0 → 0.2.0.
   (`ui/streaming.rs` test).
 - `cargo test` = **436 unit + 7 integration green, zero warnings**.
 
+### UX refinements — thinking time, code collapse, review picker & attachment detach (2026-10-27)
+
+- **Long-code collapse**: `markdown_view::render_code_block` caps bodies at
+  `CODE_BLOCK_MAX_LINES = 20` + dim `… +N more lines` footer (highlighting on
+  the shown slice only); `streaming.rs` height estimates match the cap.
+- **Real thinking time**: `GeminiClient::stream_generate` emits
+  `StreamChunk::{Text, Thought}` (thoughts never pollute answer text);
+  `thinking_ms` = first thought → first answer token (tool-only rounds:
+  thought → round end; `None` without thoughts). `ChatEvent::ThoughtDelta`
+  drives a live dim preview in the zone; committed messages show
+  `· ⏳ {d} think` in the assistant header and a footer chip before the
+  model (`theme::HOURGLASS` added).
+- **Tool perf**: `ChatEvent::ToolCallsUpdated(Arc<Vec<ToolCallEntry>>)`
+  (was a deep clone per broadcast); `tcp_nodelay(true)` on the HTTP client.
+- **`/review` picker + focus**: bare `/review` opens a scope picker
+  (`PickerKind::{Review, ReviewCommit, ReviewBranch}`, commits/branches
+  prefetched on the blocking pool); `split_review_args(arg)` consumes the
+  target and passes the rest as focus to `build_review_prompt_with_focus`
+  (`### 🎯 Review Focus` section); review snippet instruction made
+  language-neutral ("actionable fenced code snippets").
+- **Attachment detach**: `file_attachments::attachment_ref_spans` (byte
+  spans + display refs, deduped — chips are the draft's single source of
+  truth); `InputState::{attachment_spans, detach_attachment,
+  attachment_chip_lines}` + `Alt+1..9` key arm; chips render above the
+  input in the zone.
+- **System prompt**: "Terminal output economy" section in
+  `BASE_INSTRUCTIONS` (long code → files via tools; inline code < ~20 lines).
+- Headless `parse_cli` restructured for clippy `never_loop` (semantics
+  unchanged).
+- `cargo test` = **450 unit + 7 integration green**; `cargo check` clean,
+  clippy deny-clean.
+
 *Agents: finish by reporting files changed, tests added/passing (`cargo test`),
 and any interface gaps or deviations.*

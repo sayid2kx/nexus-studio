@@ -48,8 +48,14 @@ pub fn estimate_block_rows(block: &ContentBlock, columns: usize) -> usize {
 
     match block {
         ContentBlock::CodeBlock { content, .. } => {
-            // code body + 2 box border rows + 1 spacing row + 1 safety
-            content.split('\n').count() + 4
+            // code body (collapse-capped) + footer + 2 box border rows + 1
+            // spacing row + 1 safety — long code blocks render only their
+            // first CODE_BLOCK_MAX_LINES lines plus a `… +N more lines` row.
+            content
+                .split('\n')
+                .count()
+                .min(crate::ui::markdown_view::CODE_BLOCK_MAX_LINES + 1)
+                + 4
         }
         ContentBlock::Table { rows, .. } => {
             // header + separator + rows + border/spacing (content empty)

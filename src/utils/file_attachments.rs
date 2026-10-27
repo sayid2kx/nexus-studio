@@ -246,6 +246,55 @@ pub fn strip_attachment_refs(text: &str) -> String {
     ATTACHMENT_REF_REMOVE_REGEX.replace_all(text, "").trim().to_string()
 }
 
+/// Byte spans `(start, end, display_ref)` of each distinct `@<path>` token in
+/// `input` — the UI's single source of truth for attachment chips and
+/// `Alt+1..9` detachment (no dual state, no filesystem IO).
+///
+/// The span covers the full typed token (`@` + path, quotes included, plus
+/// the trailing sentence punctuation the matcher allows on unquoted refs) so
+/// removal leaves no residue. `display_ref` matches
+/// [`extract_attachment_refs`] (punctuation stripped) and is deduplicated on
+/// it, mirroring the attach-time resolved-path dedupe: a file referenced
+/// twice is ONE chip, and the first occurrence's span is the one detached.
+pub fn attachment_ref_spans(input: &str) -> Vec<(usize, usize, String)> {
+    if !input.contains('@') {
+        return Vec::new();
+    }
+    let mut out: Vec<(usize, usize, String)> = Vec::new();
+    for capture in AT_FILE_REGEX.captures_iter(input) {
+        let m = match capture.get(0) {
+            Some(m) => m,
+            None => continue,
+        };
+        let (raw, unquoted): (&str, bool) = if let Some(g1) = capture.get(1) {
+            (g1.as_str(), false)
+        } else if let Some(g2) = capture.get(2) {
+            (g2.as_str(), false)
+        } else if let Some(g3) = capture.get(3) {
+            (g3.as_str(), true)
+        } else {
+            continue;
+        };
+
+        // Same punctuation strip as extract_attachment_refs so the chip
+        // label and detach behavior agree on what "one attachment" is.
+        let display = if unquoted {
+            raw.trim_end_matches(ATTACHMENT_REF_STRIP)
+        } else {
+            raw
+        };
+        if display.is_empty() || out.iter().any(|(_, _, r)| *r == display) {
+            continue;
+        }
+
+        // The regex match starts at the boundary char (`^`, space, `(`…);
+        // the `@` sits right after it (the boundary class can never be `@`).
+        let start = m.start() + m.as_str().find('@').unwrap_or(0);
+        out.push((start, m.end(), display.to_string()));
+    }
+    out
+}
+
 // ─────────────────────────────────────────────
 // Workspace Index (one shared walk per cwd)
 // ─────────────────────────────────────────────
@@ -1411,6 +1460,47 @@ mod tests {
         // TS parity: `,` is NOT part of the @ref path class, so it survives
         // the removal and only whitespace gets trimmed.
         assert_eq!(strip_attachment_refs("before @a.md,"), "before,");
+    }
+
+    // ── attachment_ref_spans (UI chips + Alt+N detach source of truth) ──
+    #[test]
+    fn ref_spans_cover_the_at_token_byte_range() {
+        let input_text = "@README.md and text";
+        // "@README.md" at the start: span [0, 10), display without `@`.
+        let spans = attachment_ref_spans(input_text);
+        assert_eq!(spans.len(), 1);
+        let (start, end, display) = &spans[0];
+        assert_eq!((0, 10), (*start, *end));
+        assert_eq!("README.md", display);
+        assert_eq!(&input_text[*start..*end], "@README.md");
+    }
+
+    #[test]
+    fn ref_spans_exclude_boundary_but_include_glued_punctuation() {
+        let input_text = "(@summary.md) and @app.tsx. done";
+        let spans = attachment_ref_spans(input_text);
+        let (s1, e1, d1) = (spans[0].0, spans[0].1, spans[0].2.as_str());
+        assert_eq!(&input_text[s1..e1], "@summary.md"); // `(` boundary excluded
+        assert_eq!(d1, "summary.md");
+        let (s2, e2, d2) = (spans[1].0, spans[1].1, spans[1].2.as_str());
+        // Trailing `.` is glued to the token — removal takes it along.
+        assert_eq!(&input_text[s2..e2], "@app.tsx.");
+        assert_eq!(d2, "app.tsx");
+    }
+
+    #[test]
+    fn ref_spans_dedupe_and_keep_quoted_refs_whole() {
+        let input_text = "@a.md then @a.md again and @\"b c.txt\" end";
+        let spans = attachment_ref_spans(input_text);
+        // Same ref twice → ONE chip (first occurrence's span).
+        assert_eq!(spans.len(), 2);
+        assert_eq!(&input_text[spans[0].0..spans[0].1], "@a.md");
+        assert_eq!(spans[0].2, "a.md");
+        assert_eq!(&input_text[spans[1].0..spans[1].1], "@\"b c.txt\"");
+        assert_eq!(spans[1].2, "b c.txt");
+        // No @refs → no chips.
+        assert!(attachment_ref_spans("email user@example.com stays").is_empty());
+        assert!(attachment_ref_spans("").is_empty());
     }
 
     // ── file-attachments.fixes.test.ts ports ──

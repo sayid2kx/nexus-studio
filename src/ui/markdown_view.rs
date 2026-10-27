@@ -492,6 +492,12 @@ fn token_span(tok: &Token) -> Span<'static> {
 /// the border uses `theme::colors::BORDER_DIM` and the interior band is
 /// painted with `theme::colors::CODE_BG`, while TS CodeBlock.tsx uses
 /// `colors.border` and no background.
+/// Long code blocks collapse: only the first [`CODE_BLOCK_MAX_LINES`] lines
+/// render (the owner preference — a 1000-line dump in the transcript is
+/// unreadable); the rest is summarized by a dim footer row. The full code
+/// still lives in the session store and, for real edits, in the file itself.
+pub const CODE_BLOCK_MAX_LINES: usize = 20;
+
 pub fn render_code_block(code: &str, language: Option<&str>, width: usize) -> Vec<Line<'static>> {
     let full = width.max(2);
     let inner = full - 2; // border characters both sides
@@ -500,7 +506,16 @@ pub fn render_code_block(code: &str, language: Option<&str>, width: usize) -> Ve
     let bg = theme::colors::CODE_BG;
 
     let line_count = code.split('\n').count();
-    let highlighted = crate::utils::syntax::highlight_all(code, language);
+    // Collapse BEFORE highlighting — highlighting 1000 lines to show 20 is
+    // the expensive part; the hidden tail never reaches the tokenizer.
+    let shown_count = line_count.min(CODE_BLOCK_MAX_LINES);
+    let shown_code = if shown_count == line_count {
+        code.to_string()
+    } else {
+        code.split('\n').take(shown_count).collect::<Vec<_>>().join("\n")
+    };
+    let hidden = line_count - shown_count;
+    let highlighted = crate::utils::syntax::highlight_all(&shown_code, language);
 
     let has_gutter = line_count > 1;
     let gutter_w = if has_gutter { line_count.to_string().len() + 1 } else { 0 };
@@ -512,7 +527,7 @@ pub fn render_code_block(code: &str, language: Option<&str>, width: usize) -> Ve
         .add_modifier(Modifier::DIM);
     let badge_style = Style::new().fg(theme::colors::ACCENT).bg(bg).add_modifier(Modifier::BOLD);
 
-    let mut out: Vec<Line<'static>> = Vec::with_capacity(line_count + 3);
+    let mut out: Vec<Line<'static>> = Vec::with_capacity(shown_count + 4);
 
     let mut edge = String::with_capacity(full);
     edge.push_str(theme::symbols::BOX_TL);
@@ -524,7 +539,7 @@ pub fn render_code_block(code: &str, language: Option<&str>, width: usize) -> Ve
     let badge_text = format!("{} {}", theme::symbols::TRIANGLE, language.unwrap_or("text"));
     out.push(code_inner_row(vec![Span::styled(badge_text, badge_style)], content_w, bg, border));
 
-    for i in 0..line_count {
+    for i in 0..shown_count {
         let tokens: &[Token] = highlighted.get(i).map(Vec::as_slice).unwrap_or(&[]);
         let is_empty = tokens.iter().all(|t| t.text.trim().is_empty());
         let gutter_span = has_gutter.then(|| {
@@ -556,6 +571,23 @@ pub fn render_code_block(code: &str, language: Option<&str>, width: usize) -> Ve
             mid.extend(row);
             out.push(code_inner_row(mid, content_w, bg, border));
         }
+    }
+
+    // Collapse footer (dim, gutter-aligned): `… +805 more lines`.
+    if hidden > 0 {
+        let pad = " ".repeat(gutter_total);
+        out.push(code_inner_row(
+            vec![Span::styled(
+                format!("{pad}… +{hidden} more lines"),
+                Style::new()
+                    .fg(theme::colors::TEXT_MUTED)
+                    .bg(bg)
+                    .add_modifier(Modifier::DIM),
+            )],
+            content_w,
+            bg,
+            border,
+        ));
     }
 
     let mut edge = String::with_capacity(full);
@@ -967,7 +999,7 @@ pub fn wrap_text(text: &str, width: usize) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{render_block, render_block_at, render_blockquote, render_code_block, render_markdown, render_table, wrap_runs, wrap_text, wrap_with_prefix, st, Run};
+    use super::{render_block, render_block_at, render_blockquote, render_code_block, render_markdown, render_table, wrap_runs, wrap_text, wrap_with_prefix, st, CODE_BLOCK_MAX_LINES, Run};
     use crate::types::ContentBlock;
     use crate::ui::theme;
     use ratatui::style::{Color, Modifier};
@@ -1308,6 +1340,37 @@ mod tests {
         assert_eq!(lines[2].spans[2].content, " 1 │ ");
         assert_eq!(lines[2].spans[2].style.fg, Some(theme::colors::CODE_LINE_NUM));
         assert_eq!(lines[3].spans[2].content, " 2 │ ");
+    }
+
+    #[test]
+    fn code_block_collapses_long_bodies_with_footer() {
+        // 35 logical lines → first 20 shown, footer names the hidden tail.
+        let code: String = (1..=35).map(|i| format!("line{i}")).collect::<Vec<_>>().join("\n");
+        let lines = render_code_block(&code, Some("rs"), 60);
+        // top + badge + 20 rows + footer + bottom
+        assert_eq!(lines.len(), 2 + 20 + 1 + 1);
+        let texts: Vec<String> = lines.iter().map(|l| line_text(l)).collect();
+        // First line rendered, line 21 does not.
+        assert!(texts.iter().any(|t| t.contains(" line1")));
+        assert!(!texts.iter().any(|t| t.contains("line21")));
+        // Collapse footer inside the box, before the bottom border.
+        assert!(texts[texts.len() - 2].contains("… +15 more lines"));
+        // Bottom border is still the last row.
+        assert!(texts[texts.len() - 1].starts_with("╰"));
+    }
+
+    #[test]
+    fn code_block_at_cap_shows_every_line_without_footer() {
+        let code: String = (1..=CODE_BLOCK_MAX_LINES)
+            .map(|i| format!("l{i}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let lines = render_code_block(&code, None, 50);
+        // top + badge + 20 rows + bottom — no footer row
+        assert_eq!(lines.len(), 2 + CODE_BLOCK_MAX_LINES + 1);
+        let last = line_text(&lines[lines.len() - 2]);
+        assert!(last.contains(&format!("l{}", CODE_BLOCK_MAX_LINES)));
+        assert!(!last.contains("more lines"));
     }
 }
 

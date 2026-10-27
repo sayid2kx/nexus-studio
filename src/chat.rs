@@ -12,7 +12,7 @@ use crate::config::gemini::{
     get_api_key, DEFAULT_MAX_OUTPUT_TOKENS, DEFAULT_TEMPERATURE, DEFAULT_TOP_P,
 };
 use crate::config::modes::{get_mode_config, get_system_prompt, EnvironmentContext};
-use crate::gemini::client::GeminiClient;
+use crate::gemini::client::{GeminiClient, StreamChunk};
 use crate::gemini::history::build_gemini_history_opts;
 use crate::gemini::types::{Content, FunctionCallWire, GenerateRequest, GenerateRound, Part};
 use crate::services::permission::PermissionService;
@@ -50,8 +50,14 @@ pub struct SendMessageOptions {
 pub enum ChatEvent {
     HistoryCommitted(HistoryItem),
     StreamDelta(String),
+    /// A reasoning-summary delta streamed by the model (`thought: true`
+    /// part) — the app previews live thinking while the spinner runs.
+    ThoughtDelta(String),
     Thinking(bool),
-    ToolCallsUpdated(Vec<ToolCallEntry>),
+    /// Snapshot of the live tool-call list. `Arc` so the per-call status
+    /// broadcasts never deep-clone every entry's (potentially 50k-char)
+    /// output into the UI — the clone happens once, at the sender.
+    ToolCallsUpdated(std::sync::Arc<Vec<ToolCallEntry>>),
     TokensUpdated(i64),
     PermissionRequested(Box<PermissionRequest>),
     GoalUpdated(Box<GoalState>),
@@ -488,7 +494,9 @@ impl ChatEngine {
                 &req,
                 &[Content::user_text(&format!("{COMPACT_USER_HEADER}\n\n{transcript}"))],
                 &cancel,
-                &mut |chunk: &str| text.push_str(chunk),
+                &mut |chunk: StreamChunk| match chunk {
+                    StreamChunk::Text(s) | StreamChunk::Thought(s) => text.push_str(s),
+                },
             )
             .await
             .map_err(|e| anyhow!("compaction request failed: {e:#}"))?;
@@ -762,7 +770,9 @@ impl ChatEngine {
                     };
                     batch.push((idx, entry));
                 }
-                let _ = self.events.send(ChatEvent::ToolCallsUpdated(slots.read().clone()));
+                let snapshot: std::sync::Arc<Vec<ToolCallEntry>> =
+                    Arc::new(slots.read().clone());
+                let _ = self.events.send(ChatEvent::ToolCallsUpdated(snapshot));
 
                 // Partition: ungated read-only calls run concurrently; gated
                 // calls sequential (single-slot permission prompt).
@@ -848,7 +858,7 @@ impl ChatEngine {
 
         let _ = self.events.send(ChatEvent::Thinking(false));
         if any_tool_calls {
-            let _ = self.events.send(ChatEvent::ToolCallsUpdated(Vec::new()));
+            let _ = self.events.send(ChatEvent::ToolCallsUpdated(Arc::new(Vec::new())));
         }
         *self.token_count.write() = context_tokens;
         let _ = self.events.send(ChatEvent::TokensUpdated(context_tokens));
@@ -891,7 +901,7 @@ impl ChatEngine {
                 if needs_prompt { ToolStatus::Awaiting } else { ToolStatus::Running };
             slot.started_at = Some(now_ms());
         }
-        let _ = engine.events.send(ChatEvent::ToolCallsUpdated(slots.read().clone()));
+        let _ = engine.events.send(ChatEvent::ToolCallsUpdated(Arc::new(slots.read().clone())));
 
         // Checkpoint (SOTA `/undo`): snapshot the target before every gated
         // file mutation. Best-effort — a snapshot failure never blocks the
@@ -941,13 +951,16 @@ impl ChatEngine {
             slot.error = result.error.clone();
             slot.duration_ms = Some(started.elapsed().as_millis() as u64);
         }
-        let _ = engine.events.send(ChatEvent::ToolCallsUpdated(slots.read().clone()));
+        let _ = engine.events.send(ChatEvent::ToolCallsUpdated(Arc::new(slots.read().clone())));
     }
 
-    /// Streams one round; forwards chunk text to the UI (first token also
-    /// flips the thinking flag). Returns the round + first-token latency.
-    /// Bound to the engine's per-turn token so an Esc interrupt reaches the
-    /// SSE stream (client returns the partial round; caller sees the cancel).
+    /// Streams one round; forwards chunks to the UI. Answer text flips the
+    /// thinking flag off at the FIRST text token; reasoning summaries stream
+    /// as `ThoughtDelta` and measure the *actual* thinking phase (first
+    /// thought → first text token — not the turn-start timer, which mostly
+    /// measures network + queueing). Bound to the engine's per-turn token so
+    /// an Esc interrupt reaches the SSE stream (client returns the partial
+    /// round; caller sees the cancel).
     async fn stream_round(
         &self,
         client: &GeminiClient,
@@ -956,23 +969,53 @@ impl ChatEngine {
     ) -> Result<RoundReport> {
         let cancel = self.turn_cancel.lock().clone();
         let events = self.events.clone();
-        let first: Arc<Mutex<Option<std::time::Instant>>> = Arc::new(Mutex::new(None));
+        let first_text: Arc<Mutex<Option<std::time::Instant>>> = Arc::new(Mutex::new(None));
+        let first_thought: Arc<Mutex<Option<std::time::Instant>>> = Arc::new(Mutex::new(None));
         let started = std::time::Instant::now();
-        let first_ref = first.clone();
+        let text_ref = first_text.clone();
+        let thought_ref = first_thought.clone();
         let round = client
-            .stream_generate(req, contents, &cancel, &mut move |chunk: &str| {
-                let mut f = first_ref.lock();
-                if f.is_none() {
-                    *f = Some(std::time::Instant::now());
-                    drop(f);
-                    let _ = events.send(ChatEvent::Thinking(false));
-                } else {
-                    drop(f);
+            .stream_generate(req, contents, &cancel, &mut move |chunk: StreamChunk| {
+                match chunk {
+                    StreamChunk::Thought(s) => {
+                        let mut t = thought_ref.lock();
+                        if t.is_none() {
+                            *t = Some(std::time::Instant::now());
+                        }
+                        drop(t);
+                        let _ = events.send(ChatEvent::ThoughtDelta(s.to_string()));
+                    }
+                    StreamChunk::Text(s) => {
+                        let mut f = text_ref.lock();
+                        let is_first = f.is_none();
+                        if is_first {
+                            *f = Some(std::time::Instant::now());
+                        }
+                        drop(f);
+                        if is_first {
+                            // First answer token: the thinking phase is over.
+                            let _ = events.send(ChatEvent::Thinking(false));
+                        }
+                        let _ = events.send(ChatEvent::StreamDelta(s.to_string()));
+                    }
                 }
-                let _ = events.send(ChatEvent::StreamDelta(chunk.to_string()));
             })
             .await?;
-        let thinking_ms = first.lock().map(|t| (t - started).as_millis() as i64);
+        let ended = std::time::Instant::now();
+        let thinking_ms = match (&*first_thought.lock(), &*first_text.lock()) {
+            // Real thinking phase: first reasoning byte → first answer token.
+            // (`duration_since` saturates to zero if the instants are out of
+            // order — thoughts cannot legitimately trail the first answer.)
+            (Some(t), Some(x)) => Some(x.duration_since(*t).as_millis() as i64),
+            // Round ended in tool calls only: thinking ran until the round did.
+            (Some(t), None) => Some(ended.duration_since(*t).as_millis() as i64),
+            // No reasoning summaries streamed → nothing measured as thinking
+            // (first-token latency would only echo the network, not thought).
+            _ => {
+                let _ = started;
+                None
+            }
+        };
         Ok(RoundReport { round, thinking_ms })
     }
 

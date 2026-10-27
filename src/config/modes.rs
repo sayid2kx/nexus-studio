@@ -271,7 +271,12 @@ pub const BASE_INSTRUCTIONS: &str = r#"
 ## Session continuity
 
 - Messages may include a `[Session Context — Continuous Multi-Turn Memory]` block after a model/mode switch. Treat that history as verified ground truth — maintain full continuity; never re-ask settled things or contradict prior results without new evidence.
-- `@path/to/file` mentions in user messages point at attached files — read the attachments when present, and mention them when relevant."#;
+- `@path/to/file` mentions in user messages point at attached files — read the attachments when present, and mention them when relevant.
+
+## Terminal output economy
+
+- **Long code belongs in files, not in the transcript.** The terminal collapses fenced code blocks past ~20 lines (only the head is shown, with a `+N more lines` footer), so anything longer is effectively hidden from the user. For substantial code: write it to a file with `write_file`/`edit_file`, then show only the key excerpt inline.
+- **Keep inline code < ~20 lines.** Show the changed region, the decisive function, or the minimal reproduction — never the whole file. The full text stays accessible on the user's side (Ctrl+O inspector, `read_file`), so reference it instead of replaying it."#;
 
 /// Environment section appended to every mode prompt with placeholders
 /// (TS `buildEnvironmentSection`, with `${ctx.*}` -> `{{…}}`).

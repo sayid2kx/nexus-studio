@@ -16,7 +16,7 @@ the full interactive command picker (paged, 10 per page).
 | Command | Syntax | Description |
 |---|---|---|
 | **`/new`** | `/new` | Start a fresh session and reset the screen. |
-| **`/review`** | `/review [target]` | Code review on uncommitted changes, staged files, commits, or branches. |
+| **`/review`** | `/review [target] [focus]` | Code review on uncommitted changes, staged files, commits, or branches — bare `/review` opens an interactive scope picker; text after the target becomes a focus prompt. |
 | **`/goal`** | `/goal <objective>` | Multi-turn autonomous task with planning, tools, and verification; `Esc` aborts. |
 | **`/sessions`** | `/sessions [subcommand]` | Interactive MongoDB session picker, or `list` / `load <id>` / `delete <id>` / `clear` subcommands. |
 | **`/model`** | `/model [model-id]` | Switch Gemini model (`gemini-flash-lite-latest` default, `gemini-flash-latest`); context preserved. |
@@ -39,6 +39,18 @@ changes (`/review`, `/review changes`), `staged`, `commit [hash]`,
 `last [N]`, `branch [name]`. Review structure and verdict brackets
 (`[✅ Ready to merge]` / `[⚠️ Needs minor improvements]` / `[❌ Needs revision]`)
 are verbatim TS strings — covered by string-lock tests.
+
+**Choosing a scope**: bare `/review` opens an interactive picker —
+`Changes` / `Staged` / `HEAD commit` / `Last 3 commits` / `Pick a commit…`
+(30 recent commits prefetched) / `Pick a branch…` — so any commit or branch
+in the log can be reviewed, not just the working tree.
+
+**Focus prompts**: everything typed after the target is a focus hint —
+`/review last 3 keep the migration edge cases in mind` adds a
+`### 🎯 Review Focus` section to the prompt; the model prioritizes it in
+every review section while still flagging anything critical outside it.
+Free text with no recognized target (`/review focus on the auth module`)
+reviews the working tree with that focus.
 
 ---
 
@@ -87,6 +99,12 @@ Inspect @"path with spaces/file.txt"
   index (`utils::file_attachments`) — `WalkDir`-built, `RwLock`-cached,
   explicit invalidation, skipping `node_modules`, `.git`, `target`, `dist`,
   `venv`, dotfiles.
+- **Draft chips + detach**: while typing, every distinct `@ref` in the draft
+  renders as a numbered chip row above the input
+  (`📎 1· src/main.rs · 📎 2· README.md · Alt+1..9 detach`) — derived straight
+  from the draft text (single source of truth, no filesystem IO).
+  `Alt+1..9` removes the nth token from the draft before sending; the caret
+  stays on its visible character.
 - Attachment chips render size, line count, and truncation indicators
   (`[📎 name · 1.0 KB · 12L]` in the frost transcript style).
 - Oversized files truncate with informative notices; attachment content is
@@ -155,6 +173,7 @@ Same persona overlays, prompt cores, icons and descriptions as the TS app
 | `Ctrl+A / Ctrl+E` | Jump to input start / end |
 | `Ctrl+U / Ctrl+K` | Kill to input start / end |
 | `Ctrl+W` | Kill the previous word |
+| `Alt+1..9` | Detach the nth `@`-attachment from the draft |
 | `Esc` | **Interrupt the running turn** (mid-stream or mid-tool loop); abort a `/goal`; otherwise dismiss suggestions, close overlay |
 
 Pasted text is handled via bracketed paste (`\x1b[?2004h/l`) — newlines inside a
@@ -167,6 +186,21 @@ streamed is committed as the assistant message (a `⏹ Response stopped.`
 notice if nothing arrived), a pending permission prompt resolves to *No*, and
 input re-enables immediately — never rendered as a pipeline error, never
 waiting on a retry backoff.
+
+### Real thinking time & long-code collapse
+
+- **Thinking-time chips** — assistant headers and turn footers show the
+  model's *actual* thinking time, measured from the first streamed reasoning
+  byte to the first answer token (`StreamChunk::Thought → StreamChunk::Text`
+  in `gemini::client`; for tool-only rounds it spans thought → round end, and
+  with no thoughts streamed no chip appears — never a turn-start timer
+  posing as thinking). Header: `◆ nexus · 14:02 · ⏳ 840ms think`; footer:
+  `▸ 2.5s · ⏳ 840ms think · ⚙ model · ⚡ Coding`. While thinking, streamed
+  reasoning summaries render live as a dim, tail-capped preview.
+- **Long-code collapse** — fenced code blocks longer than **20 lines**
+  collapse in the transcript to the head plus a dim `… +N more lines` footer
+  (syntax highlighting runs on the shown slice only — a real render win for
+  100–1000-line dumps; the full code lives in the file it came from).
 
 ### Output inspector (`Ctrl+O`)
 

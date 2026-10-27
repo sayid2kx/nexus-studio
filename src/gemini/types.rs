@@ -132,6 +132,9 @@ pub struct GenerateRound {
     pub text: String,
     pub function_calls: Vec<FunctionCall>,
     pub total_tokens: Option<i64>,
+    /// Char count of the reasoning summaries streamed this round
+    /// (`thought: true` parts) — > 0 proves the model actually thought.
+    pub thought_chars: usize,
     /// `thoughtSignature` of the last text part carrying one in this round —
     /// replayed on this round's text Part when the turn is continued.
     pub text_signature: Option<String>,

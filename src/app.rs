@@ -26,7 +26,10 @@ use crate::config::gemini::{get_api_key, get_model_detail, MODEL_DETAILS};
 use crate::config::modes::get_mode_config;
 use crate::gemini::client::GeminiClient;
 use crate::services::checkpoints;
-use crate::services::git_review::{build_review_prompt, gather_git_review_data, parse_review_args};
+use crate::services::git_review::{
+    build_review_prompt_with_focus, gather_git_review_data, list_branches, recent_commits,
+    split_review_args, CommitSummary,
+};
 use crate::services::goal_engine::{run_goal_engine, GoalRunnerCallbacks, RunGoalOptions};
 use crate::services::project_context;
 use crate::types::{
@@ -88,6 +91,36 @@ pub fn spinner_line(elapsed_ms: u64, label: &str) -> Line<'static> {
             fg(colors::TEXT_MUTED),
         ),
     ])
+}
+
+/// Live thinking preview under the spinner: the model's streamed reasoning
+/// summaries, dim, tail-capped to [`THINKING_PREVIEW_LINES`] wrapped rows so
+/// long thoughts scroll instead of pushing the transcript off-screen.
+const THINKING_PREVIEW_LINES: usize = 5;
+
+fn thinking_preview_lines(text: &str, width: usize) -> Vec<Line<'static>> {
+    use crate::ui::theme::{colors, symbols};
+    let budget = width.saturating_sub(4).max(12);
+    let mut wrapped: Vec<String> = Vec::new();
+    for raw in text.split('\n') {
+        for piece in crate::ui::markdown_view::wrap_text(raw, budget) {
+            wrapped.push(piece);
+        }
+    }
+    let start = wrapped.len().saturating_sub(THINKING_PREVIEW_LINES);
+    wrapped[start..]
+        .iter()
+        .map(|l| {
+            Line::from(vec![
+                Span::raw("  "),
+                Span::styled(symbols::RAIL.to_string(), Style::new().fg(colors::BORDER)),
+                Span::styled(
+                    format!(" {l}"),
+                    fg(colors::TEXT_MUTED).add_modifier(Modifier::DIM),
+                ),
+            ])
+        })
+        .collect()
 }
 
 // ─────────────────────────────────────────────
@@ -198,6 +231,12 @@ enum PickerKind {
     Mode,
     Command,
     Sessions,
+    /// `/review` with no argument — choose the review scope interactively.
+    Review,
+    /// Second-stage picker listing recent commits (Review → "Pick a commit…").
+    ReviewCommit,
+    /// Second-stage picker listing local branches (Review → "Pick a branch…").
+    ReviewBranch,
 }
 
 /// Idle tick; powers the spinner animation refreshes.
@@ -226,7 +265,10 @@ pub struct App {
     thinking: bool,
     thinking_started: Instant,
     stream: Option<crate::types::Message>,
-    tool_calls: Vec<crate::types::ToolCallEntry>,
+    /// Live reasoning-summary preview (`ThoughtDelta` accumulation) shown
+    /// under the thinking spinner until the first answer token arrives.
+    thought: Option<String>,
+    tool_calls: Arc<Vec<crate::types::ToolCallEntry>>,
     goal: Option<GoalState>,
     goal_cancel: Option<CancellationToken>,
     permission: Option<(PermissionPrompt, usize)>,
@@ -237,6 +279,9 @@ pub struct App {
     /// Live `!` shell passthrough run (`command`, started tick) — renders a
     /// spinner in the zone until the process exits.
     passthrough: Option<(String, Instant)>,
+    /// Prefetched for the `/review` sub-pickers (opened instantly on select).
+    review_commits: Vec<CommitSummary>,
+    review_branches: Vec<String>,
     quit: bool,
     dirty: bool,
     pending_submit: Option<String>,
@@ -262,7 +307,8 @@ impl App {
             thinking: false,
             thinking_started: Instant::now(),
             stream: None,
-            tool_calls: Vec::new(),
+            thought: None,
+            tool_calls: Arc::new(Vec::new()),
             goal: None,
             goal_cancel: None,
             permission: None,
@@ -271,6 +317,8 @@ impl App {
             input: InputState::new(),
             tokens: 0,
             passthrough: None,
+            review_commits: Vec::new(),
+            review_branches: Vec::new(),
             quit: false,
             dirty: true,
             pending_submit: None,
@@ -315,8 +363,9 @@ impl App {
         let mut help = String::from(
             "### ⚡ Available Slash Commands\n\
              - `/new` — Start a fresh chat conversation and reset screen\n\
-             - `/review` — Review current uncommitted git changes\n\
-             - `/review [commit|last|branch|staged]` — Review specific commits, recent changes, or branches\n\
+             - `/review` — Interactive review picker: uncommitted / staged / a commit / recent commits / a base branch\n\
+             - `/review [commit|last|branch|staged] [focus text]` — Review a specific scope, with optional focus:\n\
+               e.g. `/review last 3 keep tests in mind` or `/review focus on the auth module`\n\
              - `/goal <objective>` — Run autonomous multi-step goal engine to achieve complex tasks\n\
              - `/compact` — Summarize the conversation to free context-window space (auto-runs at 85%)\n\
              - `/init` — Analyze the repository and generate `NEXUS.md` project memory\n\
@@ -337,7 +386,8 @@ impl App {
              - `Esc` — Stop the current turn / abort a goal / dismiss suggestions\n\
              - `Ctrl+O` — Inspect recent tool output · `Ctrl+L` — clear screen\n\
              - `↑/↓` — history & suggestion navigation · `Tab` — autocomplete\n\
-             - `Ctrl+A/E` — line start/end · `Ctrl+U/K` — clear before/after caret · `Ctrl+W` — delete word\n\n\
+             - `Ctrl+A/E` — line start/end · `Ctrl+U/K` — clear before/after caret · `Ctrl+W` — delete word\n\
+              - `Alt+1..9` — detach the nth `@`-attachment from the draft\n\n\
              ### 📎 File Attachments (@ operator)\n\
              Attach any file on this device by prefixing its path with `@`:\n\
              - **Supported formats**: `.md`, `.json`, `.txt`, `.csv`, code files (`.ts`, `.py`, `.js`, etc.), and any text file\n\
@@ -345,7 +395,8 @@ impl App {
              - **Absolute paths**: `@/home/sayid2kx/data.csv`, `@/tmp/output.txt`\n\
              - **Home directory**: `@~/Documents/notes.md`\n\
              - **Paths with spaces**: `@\"data/my report.csv\"`\n\
-             - **Tab Autocomplete**: Type `@` or `/` in input and press `Tab` to autocomplete!\n\n\
+             - **Tab Autocomplete**: Type `@` or `/` in input and press `Tab` to autocomplete!\n\
+              - **Remove**: `Alt+1..9` deletes the nth attachment token from your draft before sending\n\n\
              ### 🧠 Project Memory\n\
              - Nexus auto-loads `NEXUS.md` (fallbacks: `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`) from this directory or its parents into every turn\n\
              - Run `/init` to generate one, `/memory` to inspect the loaded file\n\n\
@@ -602,6 +653,17 @@ impl App {
             zone.push(Line::default()); // marginBottom = 1
         }
 
+        // Live thinking preview: reasoning summaries streamed by the model
+        // while it thinks (dim, tail-capped). Hidden the moment answer text
+        // starts streaming — the answer replaces it.
+        let stream_empty = self.stream.as_ref().map(|m| m.content.is_empty()).unwrap_or(true);
+        if stream_empty {
+            if let Some(text) = &self.thought {
+                zone.extend(thinking_preview_lines(text, w));
+                zone.push(Line::default());
+            }
+        }
+
         // `!` shell passthrough run
         if let Some((cmd, started)) = &self.passthrough {
             let elapsed = started.elapsed().as_millis() as u64;
@@ -645,6 +707,10 @@ impl App {
         if self.picker.is_none() && self.inspector.is_none() {
             zone.push(Line::default()); // marginTop 1 before the input area
             self.input.is_disabled = self.is_working() || self.goal.is_some();
+            // Draft attachment chips (📎n ref · Alt+n detach) above the input.
+            if !self.input.is_disabled {
+                zone.extend(self.input.attachment_chip_lines(w));
+            }
             zone.extend(self.input.render_lines(w));
             if self.input.has_suggestions() && self.permission.is_none() {
                 zone.extend(self.input.render_suggestions(w));
@@ -895,6 +961,35 @@ impl App {
                     self.pending_submit = Some(format!("/sessions load {id}"));
                 }
             }
+            PickerKind::Review => match id.as_str() {
+                "__changes__" => self.start_review(String::new()),
+                "__staged__" => self.start_review("staged".into()),
+                "__head__" => self.start_review("commit HEAD".into()),
+                "__last3__" => self.start_review("last 3".into()),
+                "__pickcommit__" => {
+                    if self.review_commit_options().is_empty() {
+                        self.engine
+                            .add_system_message("⚠️ No commits found to review.");
+                    } else {
+                        self.open_picker(PickerKind::ReviewCommit, self.review_commit_options(), 0);
+                    }
+                }
+                "__pickbranch__" => {
+                    if self.review_branch_options().is_empty() {
+                        self.engine.add_system_message("⚠️ No branches found.");
+                    } else {
+                        self.open_picker(PickerKind::ReviewBranch, self.review_branch_options(), 0);
+                    }
+                }
+                _ => {}
+            },
+            PickerKind::ReviewCommit => {
+                // The id is the verified 40-hex SHA from `git log`.
+                self.start_review(format!("commit {id}"));
+            }
+            PickerKind::ReviewBranch => {
+                self.start_review(format!("branch {id}"));
+            }
         }
     }
 
@@ -946,6 +1041,101 @@ impl App {
             .position(|m| *m == *self.engine.mode.read())
             .unwrap_or(0)
     }
+
+    /// `/review` scope options (bare `/review`). Focus text belongs to the
+    /// typed form (`/review <focus>`), the picker just picks the target.
+    fn review_options(&self) -> Vec<PickerOption> {
+        let mut options = vec![
+            PickerOption {
+                id: "__changes__".to_string(),
+                label: "Uncommitted changes".to_string(),
+                icon: Some("📝".to_string()),
+                description: Some("Working tree: staged + unstaged + untracked".to_string()),
+                badge: None,
+                is_current: false,
+            },
+            PickerOption {
+                id: "__staged__".to_string(),
+                label: "Staged changes".to_string(),
+                icon: Some("📦".to_string()),
+                description: Some("Only what `git add` staged".to_string()),
+                badge: None,
+                is_current: false,
+            },
+            PickerOption {
+                id: "__head__".to_string(),
+                label: "Latest commit (HEAD)".to_string(),
+                icon: Some("🔖".to_string()),
+                description: Some("The most recent commit's diff".to_string()),
+                badge: None,
+                is_current: false,
+            },
+            PickerOption {
+                id: "__last3__".to_string(),
+                label: "Recent commits (last 3)".to_string(),
+                icon: Some("🧵".to_string()),
+                description: Some("Combined diff of HEAD~2..HEAD".to_string()),
+                badge: None,
+                is_current: false,
+            },
+        ];
+        if !self.review_commits.is_empty() {
+            options.push(PickerOption {
+                id: "__pickcommit__".to_string(),
+                label: format!("Pick a commit… ({} recent)", self.review_commits.len()),
+                icon: Some("⏎".to_string()),
+                description: Some("Choose any of the last 30 commits".to_string()),
+                badge: None,
+                is_current: false,
+            });
+        }
+        if !self.review_branches.is_empty() {
+            options.push(PickerOption {
+                id: "__pickbranch__".to_string(),
+                label: "Pick a base branch…".to_string(),
+                icon: Some("⎇".to_string()),
+                description: Some("Review HEAD against a branch diff".to_string()),
+                badge: None,
+                is_current: false,
+            });
+        }
+        options
+    }
+
+    fn review_commit_options(&self) -> Vec<PickerOption> {
+        self.review_commits
+            .iter()
+            .map(|c| PickerOption {
+                id: c.hash.clone(),
+                label: format!("{} {}", c.short, c.subject),
+                icon: Some("🔖".to_string()),
+                description: Some(format!("{} · {}", c.author, c.date)),
+                badge: None,
+                is_current: false,
+            })
+            .collect()
+    }
+
+    fn review_branch_options(&self) -> Vec<PickerOption> {
+        let current = crate::services::git_review::get_current_branch(&self.cwd);
+        self.review_branches
+            .iter()
+            .map(|b| PickerOption {
+                id: b.clone(),
+                label: b.clone(),
+                icon: Some("⎇".to_string()),
+                description: Some(format!("Diff HEAD against `{b}`")),
+                badge: None,
+                is_current: *b == current,
+            })
+            .collect()
+    }
+
+    /// Fire a review turn for an explicit target spec (`commit <hash>`,
+    /// `branch <name>`, …) chosen through the pickers.
+    fn start_review(&self, spec: String) {
+        tokio::spawn(review_task(self.engine.clone(), self.cwd.clone(), spec));
+    }
 }
 
 fn kind_title(kind: PickerKind) -> &'static str {
@@ -954,6 +1144,9 @@ fn kind_title(kind: PickerKind) -> &'static str {
         PickerKind::Mode => "Select Task Harness Mode",
         PickerKind::Command => "Select Slash Command",
         PickerKind::Sessions => "Select Stored Chat Session",
+        PickerKind::Review => "Review What?",
+        PickerKind::ReviewCommit => "Pick a Commit to Review",
+        PickerKind::ReviewBranch => "Pick a Base Branch (review HEAD vs it)",
     }
 }
 fn kind_icon(kind: PickerKind) -> &'static str {
@@ -962,6 +1155,9 @@ fn kind_icon(kind: PickerKind) -> &'static str {
         PickerKind::Mode => "⚡",
         PickerKind::Command => "⚡",
         PickerKind::Sessions => "💬",
+        PickerKind::Review => "🔍",
+        PickerKind::ReviewCommit => "🔖",
+        PickerKind::ReviewBranch => "⎇",
     }
 }
 
@@ -1109,7 +1305,26 @@ impl App {
             }
 
             "/review" => {
-                tokio::spawn(review_task(self.engine.clone(), self.cwd.clone(), arg));
+                if arg.is_empty() {
+                    // Interactive scope picker; the commit/branch sub-lists
+                    // are prefetched now so choosing "Pick a commit…"
+                    // opens instantly (two fast git calls, blocking pool).
+                    let cwd = self.cwd.clone();
+                    let (commits, branches) =
+                        tokio::task::spawn_blocking(move || {
+                            (
+                                recent_commits(&cwd, 30).unwrap_or_default(),
+                                list_branches(&cwd),
+                            )
+                        })
+                        .await
+                        .unwrap_or_default();
+                    self.review_commits = commits;
+                    self.review_branches = branches;
+                    self.open_picker(PickerKind::Review, self.review_options(), 0);
+                } else {
+                    tokio::spawn(review_task(self.engine.clone(), self.cwd.clone(), arg));
+                }
             }
 
             "/compact" => {
@@ -1529,7 +1744,10 @@ async fn with_prompt_bridge(engine: Arc<ChatEngine>, cwd: PathBuf, prompt: Strin
     engine.send_message(processed.clean_text, options).await;
 }
 
-/// `/review <arg>` (App.handleReviewCommand port).
+/// `/review <arg>` (App.handleReviewCommand port + focus extension).
+/// `arg` splits into a target spec (`staged`, `commit <ref>`, `last <n>`,
+/// `branch <name>`, a raw ref) and an optional free-text focus hint that the
+/// model must prioritize: `/review last 3 watch the migration edge cases`.
 async fn review_task(engine: Arc<ChatEngine>, cwd: PathBuf, arg: String) {
     if get_api_key().is_none() {
         engine.add_system_message(
@@ -1537,7 +1755,7 @@ async fn review_task(engine: Arc<ChatEngine>, cwd: PathBuf, arg: String) {
         );
         return;
     }
-    let target = parse_review_args(&arg);
+    let (target, focus) = split_review_args(&arg);
     let data = {
         let cwd = cwd.clone();
         tokio::task::spawn_blocking(move || gather_git_review_data(&target, &cwd))
@@ -1575,11 +1793,13 @@ async fn review_task(engine: Arc<ChatEngine>, cwd: PathBuf, arg: String) {
         ));
         return;
     }
-    let review_prompt = build_review_prompt(&data);
+    let review_prompt = build_review_prompt_with_focus(&data, focus.as_deref());
+    let focus_note = focus.map(|f| format!(" · 🎯 {f}")).unwrap_or_default();
     let user_summary = format!(
-        "🔍 /review {} — {}",
-        if arg.is_empty() { "changes".to_string() } else { arg },
-        data.target_description
+        "🔍 /review {} — {}{}",
+        if arg.is_empty() { "changes".to_string() } else { arg.clone() },
+        data.target_description,
+        focus_note
     );
     let options = SendMessageOptions {
         prompt_for_model: Some(review_prompt),
@@ -1595,6 +1815,7 @@ impl App {
                 if let HistoryItem::Message(m) = &item {
                     if m.role == Role::Assistant {
                         self.stream = None;
+                        self.thought = None;
                     }
                 }
                 self.transcript.push(item);
@@ -1609,9 +1830,15 @@ impl App {
                 msg.content.push_str(&delta);
                 self.dirty = true;
             }
+            ChatEvent::ThoughtDelta(delta) => {
+                let t = self.thought.get_or_insert_with(String::new);
+                t.push_str(&delta);
+                self.dirty = true;
+            }
             ChatEvent::Thinking(active) => {
                 if active {
                     self.thinking_started = Instant::now();
+                    self.thought = None; // fresh turn → fresh thinking preview
                 }
                 self.thinking = active;
                 self.dirty = true;
@@ -1644,7 +1871,8 @@ impl App {
             ChatEvent::TurnFinished => {
                 self.thinking = false;
                 self.stream = None;
-                self.tool_calls.clear();
+                self.thought = None;
+                self.tool_calls = Arc::new(Vec::new());
                 self.dirty = true;
             }
             ChatEvent::PassthroughDone => {

@@ -7,7 +7,9 @@
 > behavioral source of truth (see [`AGENTS.md`](AGENTS.md)).
 > **v0.2.0** adds Claude-Code-class harness features on top of the 1:1 port:
 > project memory, context compaction, checkpoints, shell passthrough and a
-> headless mode.
+> headless mode. Recent refinements: real thinking-time chips, long-code
+> collapse, an interactive `/review` scope picker with focus prompts, and
+> `Alt+1..9` attachment detach.
 
 ---
 
@@ -59,7 +61,15 @@ regex behaviors, error strings and ordering:
 - 💬 **Markdown rendering**: headings, wrapped paragraphs, lists (✔/☐), tables
   with proportional scaling, blockquote alerts (NOTE / TIP / IMPORTANT /
   WARNING / CAUTION), bordered code blocks with syntax highlighting + gutters
-- 📎 **`@file` attachments** with Tab autocomplete and workspace indexing
+- 📎 **`@file` attachments** with Tab autocomplete and workspace indexing;
+  numbered draft chips (`📎 1· file.rs · 📎 2· notes.md`) above the input and
+  `Alt+1..9` to detach an attachment before sending
+- ⏳ **Real thinking time**: assistant headers and footers show the model's
+  actual reasoning time (first streamed thought → first answer token), with a
+  live dim preview while it thinks
+- 📜 **Long-code collapse**: fenced code blocks longer than 20 lines render
+  as the head + a dim `+N more lines` footer (highlighting runs on the shown
+  slice only)
 - 🔍 **Ctrl+O output inspector**, 📊 **token tracking**, 💬 **MongoDB session
   persistence** (resilient — the app keeps running when the DB is offline)
 - 📝 **Turn lifecycle polish**: the answer streams chunk-by-chunk into the
@@ -154,7 +164,7 @@ tool-output ring buffers with the TS caps, cached workspace index behind a
 
 ## Testing
 
-- `cargo test` — 436 unit tests (every ported `*.test.ts` counterpart + the
+- `cargo test` — 450 unit tests (every ported `*.test.ts` counterpart + the
   v0.2.0 harness features) + 7 end-to-end integration tests (offline engine
   lifecycle, binary smoke test, full UI pipeline composition), zero compiler
   warnings. MongoDB-live tests are `#[ignore]`d by default (they need a local

@@ -7,7 +7,7 @@
 //! user(functionResponses)`), since the Rust client is a stateless streaming
 //! call instead of the TS SDK's stateful `Chat`.
 
-use crate::gemini::client::GeminiClient;
+use crate::gemini::client::{GeminiClient, StreamChunk};
 use crate::gemini::types::{Content, FunctionCallWire, GenerateRequest, GenerateRound, Part};
 use crate::types::{
     GeminiModel, GoalState, GoalStatus, GoalStep, PermissionDecision, PermissionGate,
@@ -197,11 +197,16 @@ async fn stream_once(
     callbacks: &mut GoalRunnerCallbacks,
     iteration_text: &mut String,
 ) -> anyhow::Result<GenerateRound> {
-    let mut on_chunk = |text: &str| {
-        iteration_text.push_str(text);
-        if let Some(f) = callbacks.on_chunk.as_mut() {
-            f(text);
+    let mut on_chunk = |chunk: StreamChunk| match chunk {
+        StreamChunk::Text(text) => {
+            iteration_text.push_str(text);
+            if let Some(f) = callbacks.on_chunk.as_mut() {
+                f(text);
+            }
         }
+        // Reasoning summaries are never aggregated into the iteration text
+        // (mirrors the chat engine's Text/Thought split).
+        StreamChunk::Thought(_) => {}
     };
     client.stream_generate(req, history, cancel, &mut on_chunk).await
 }

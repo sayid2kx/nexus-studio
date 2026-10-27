@@ -121,6 +121,48 @@ TS-parity surface stays untouched:
   `Ctrl+A/E/U/K/W`; rich welcome header (`cwd · git ⎇ branch · mode · key ·
   🧠 memory`, hidden below 60 cols).
 
+### v0.2.1 — thinking time, code collapse, review picker & attachment detach (2026-10-27)
+
+Daily-use UX gaps closed on top of the frozen parity surface; the engine
+shell, texts and caps stay untouched.
+
+- **Long-code collapse** (`ui/markdown_view.rs`) — fenced code blocks longer
+  than `CODE_BLOCK_MAX_LINES = 20` render the head plus a dim `… +N more
+  lines` footer; syntax highlighting runs on the shown slice only (a genuine
+  render win for 100–1000-line dumps). `streaming.rs` height estimates cap to
+  match, so the layout never over-reserves for a body that will be collapsed.
+- **Real thinking time** — `GeminiClient::stream_generate` now emits
+  `StreamChunk::{Text, Thought}`: reasoning summaries stream as `Thought`
+  deltas and never pollute the answer text. `chat.rs` measures thinking as
+  **first reasoning byte → first answer token** (tool-only rounds: thought →
+  round end; no thoughts streamed → no chip — never a turn-start timer
+  posing as thinking). `ChatEvent::ThoughtDelta` drives a live dim preview
+  in the dynamic zone; committed messages show `· ⏳ {d} think` in the
+  header and a footer chip before the model (`theme::HOURGLASS`).
+- **Tool-call broadcast perf** — `ChatEvent::ToolCallsUpdated` carries
+  `Arc<Vec<ToolCallEntry>>` instead of a deep clone per broadcast, and the
+  HTTP client sets `tcp_nodelay(true)` (the user chose Rust for performance).
+- **Interactive `/review`** — bare `/review` opens a scope picker
+  (`Changes` / `Staged` / `HEAD commit` / `Last 3 commits` / `Pick a commit…`
+  / `Pick a branch…`) with 30 recent commits and branches prefetched on the
+  blocking pool; `split_review_args` consumes the target and hands
+  everything after it to a `### 🎯 Review Focus` prompt section (free text
+  on the default target works too; the user summary gains `· 🎯 {focus}`).
+  The review snippet instruction is now language-neutral ("actionable fenced
+  code snippets").
+- **Attachment detach** — chips derive from the draft's `@refs`
+  (`file_attachments::attachment_ref_spans`: byte spans + display refs,
+  deduped like attach-time; no dual state, no filesystem IO) and render
+  above the input (`📎 1· a.rs · 📎 2· b.ts · Alt+1..9 detach`);
+  `Alt+1..9` splices the nth token out (`InputState::detach_attachment`) —
+  the grapheme-indexed caret stays on its visible character.
+- **System prompt** — a "Terminal output economy" section in
+  `BASE_INSTRUCTIONS` tells the model that long code belongs in files
+  (`write_file`/`edit_file`) and inline code stays under ~20 lines,
+  matching the renderer's collapse cap.
+- **Headless CLI parser** — `parse_cli` restructured (clippy `never_loop`
+  deny-lint; semantics unchanged: only the first argument is examined).
+
 ---
 
 ## 2. Benchmark & Performance Notes (port debt paid)
@@ -144,7 +186,7 @@ The port exists to remove the TS runtime's costs; the contract lives in
 
 ## 3. Testing
 
-- **436 unit tests + 7 integration tests** green (`cargo test`), zero
+- **450 unit tests + 7 integration tests** green (`cargo test`), zero
   compiler warnings: engine lifecycle offline, binary smoke test, full UI
   pipeline composition.
 - 4 MongoDB-live tests remain `#[ignore]`d (need `localhost:27017`).

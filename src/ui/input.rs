@@ -28,7 +28,9 @@ use unicode_width::UnicodeWidthStr;
 use crate::config::commands::find_matching_commands;
 use crate::types::Suggestion;
 use crate::ui::theme::{colors, symbols};
-use crate::utils::file_attachments::{find_matching_files, resolve_file_path, FileSuggestion};
+use crate::utils::file_attachments::{
+    attachment_ref_spans, find_matching_files, resolve_file_path, FileSuggestion,
+};
 
 /// Placeholder shown when the input is empty (port verbatim).
 pub const PLACEHOLDER: &str = "Type a message, /command, or @file...";
@@ -390,6 +392,17 @@ impl InputState {
                 InputAction::None
             }
 
+            // Alt+1..9 — detach the nth `@`-attachment from the draft
+            // (chip UI; before the plain-text arm so it never types a digit).
+            KeyCode::Char(c @ '1'..='9') if key.modifiers == KeyModifiers::ALT => {
+                let n = c.to_digit(10).unwrap_or(1) as usize;
+                if self.detach_attachment(n - 1) {
+                    InputAction::Navigate
+                } else {
+                    InputAction::None
+                }
+            }
+
             // Plain printable text — multi-grapheme pastes should arrive via
             // `paste()` (bracketed paste), not keystrokes.
             KeyCode::Char(c) if plain => {
@@ -660,6 +673,49 @@ impl InputState {
         }
     }
 
+    // ── Attachment chips (draft @refs) ──────────────────────
+
+    /// Byte spans of the `@`-attachment tokens in the current draft.
+    /// Chips, `Alt+1..9` detachment and the final submission all derive
+    /// from this — the draft text is the single source of truth (no
+    /// duplicated attachment state to keep in sync).
+    pub fn attachment_spans(&self) -> Vec<(usize, usize, String)> {
+        attachment_ref_spans(&self.value)
+    }
+
+    /// Remove the nth (0-based) `@`-attachment token from the draft — the
+    /// `Alt+1..9` detach action. The caret is a grapheme index, so the
+    /// byte span maps back to graphemes: the caret stays on its visible
+    /// character, clamped into the removed token's slot when it sat inside
+    /// it. Returns whether a token was removed (out-of-range → false).
+    pub fn detach_attachment(&mut self, index: usize) -> bool {
+        let Some((byte_start, byte_end, _)) =
+            attachment_ref_spans(&self.value).get(index).cloned()
+        else {
+            return false;
+        };
+        // Grapheme bookkeeping BEFORE splicing (offsets refer to the
+        // current value).
+        let gstart = self
+            .value
+            .grapheme_indices(true)
+            .take_while(|(off, _)| *off < byte_start)
+            .count();
+        let removed = self.value[byte_start..byte_end].graphemes(true).count();
+
+        let mut next = String::with_capacity(self.value.len() - (byte_end - byte_start));
+        next.push_str(&self.value[..byte_start]);
+        next.push_str(&self.value[byte_end..]);
+        self.value = next;
+        // Caret bookkeeping: before the token → untouched; inside it →
+        // clamped to its start slot; after it → shifted back by its width.
+        if self.cursor > gstart {
+            self.cursor = self.cursor.saturating_sub(removed).max(gstart);
+        }
+        self.on_text_changed();
+        true
+    }
+
     // ── Rendering ───────────────────────────────────────────
 
     /// Rendered input rows (prompt `❯` + wrapped text + reverse-video caret)
@@ -736,6 +792,45 @@ impl InputState {
             lines.push(Line::from(row));
         }
         lines
+    }
+
+    /// Attachment chip row shown above the input while the draft carries
+    /// `@`-refs (up to 9 — the `Alt+1..9` detach range). Single row,
+    /// chips separated by fine middots, each chip `📎n ref` so the detach
+    /// key is visible; the trailing hint advertises the keys. Derived
+    /// straight from [`Self::attachment_spans`] — no filesystem IO.
+    pub fn attachment_chip_lines(&self, width: usize) -> Vec<Line<'static>> {
+        let refs = self.attachment_spans();
+        if refs.is_empty() {
+            return Vec::new();
+        }
+        let chip_fg = fg(colors::PRIMARY_BRIGHT);
+        let mut spans: Vec<Span<'static>> = vec![Span::raw("  ")];
+        spans.push(Span::styled(symbols::PAPERCLIP, chip_fg));
+        for (i, (_, _, display)) in refs.iter().take(9).enumerate() {
+            // Long workspace paths stay one chip-row tall.
+            let name = if display.chars().count() > 40 {
+                let cut: String = display.chars().take(39).collect();
+                format!("{cut}…")
+            } else {
+                display.clone()
+            };
+            spans.push(Span::styled(
+                format!(" {}{}", i + 1, symbols::MIDDOT),
+                fg(colors::TEXT_MUTED),
+            ));
+            spans.push(Span::styled(format!(" {name} "), chip_fg));
+            if i + 1 < refs.len().min(9) {
+                spans.push(Span::styled(symbols::MIDDOT, fg(colors::BORDER)));
+            }
+        }
+        if refs.len() <= 9 && width.saturating_sub(2) > 24 {
+            spans.push(Span::styled(
+                format!(" {} Alt+1..{} detach", symbols::MIDDOT, refs.len()),
+                fg(colors::TEXT_MUTED),
+            ));
+        }
+        vec![Line::from(spans)]
     }
 
     /// Suggestion popup rows shown above the input when active
@@ -1537,6 +1632,84 @@ mod tests {
         // Plain 'w' still types.
         s.handle_key(key(KeyCode::Char('w')));
         assert_eq!(s.value, "one w");
+    }
+
+    // ── Attachment detach (Alt+1..9) & chips ─────────────────
+
+    fn key_alt(code: KeyCode) -> KeyEvent {
+        KeyEvent::new(code, KeyModifiers::ALT)
+    }
+
+    #[test]
+    fn alt_digit_detaches_the_nth_attachment_token() {
+        let mut s = state();
+        s.set_value("compare @a.md with @b.md and @c.md".into());
+        assert_eq!(s.attachment_spans().len(), 3);
+
+        // Alt+2 removes the SECOND token only.
+        assert!(s.handle_key(key_alt(KeyCode::Char('2'))) != InputAction::None);
+        assert_eq!(s.value, "compare @a.md with  and @c.md");
+        assert_eq!(s.attachment_spans().len(), 2);
+
+        // Chip numbering stays dense: Alt+2 now targets the former third.
+        assert!(s.handle_key(key_alt(KeyCode::Char('2'))) != InputAction::None);
+        assert_eq!(s.value, "compare @a.md with  and ");
+        assert_eq!(s.attachment_spans().len(), 1);
+
+        // Alt+3 with one chip left → nothing happens, value untouched.
+        assert_eq!(s.handle_key(key_alt(KeyCode::Char('3'))), InputAction::None);
+        assert_eq!(s.value, "compare @a.md with  and ");
+    }
+
+    #[test]
+    fn detach_keeps_the_caret_on_the_same_visible_character() {
+        let mut s = state();
+        s.set_value("@one.md two @three.md four".into());
+        // Caret inside the second token (after "@three"): grapheme 14.
+        let mid = "@one.md two @three".graphemes(true).count();
+        s.cursor = mid;
+
+        assert!(s.detach_attachment(1));
+        assert_eq!(s.value, "@one.md two  four");
+        // Clamped into the removed token's slot, never past it.
+        assert_eq!(s.cursor, "@one.md two ".graphemes(true).count());
+
+        // Caret strictly BEFORE the token is untouched.
+        s.set_value("@one.md x @three.md four".into());
+        s.cursor = 0;
+        assert!(s.detach_attachment(1));
+        assert_eq!(s.value, "@one.md x  four");
+        assert_eq!(s.cursor, 0);
+
+        // Caret AFTER the removed token shifts back by its grapheme count.
+        s.set_value("@one.md tail".into());
+        s.cursor = "@one.md tail".graphemes(true).count(); // end
+        assert!(s.detach_attachment(0));
+        assert_eq!(s.value, " tail");
+        assert_eq!(s.cursor, " tail".graphemes(true).count());
+
+        // Out-of-range detach is a no-op.
+        assert!(!s.detach_attachment(5));
+        assert_eq!(s.value, " tail");
+    }
+
+    #[test]
+    fn attachment_chips_render_with_detachable_hint() {
+        let mut s = state();
+        assert!(s.attachment_chip_lines(80).is_empty());
+
+        s.set_value("@src/main.rs and @README.md".into());
+        let lines = s.attachment_chip_lines(80);
+        assert_eq!(lines.len(), 1);
+        let flat: String = lines[0]
+            .spans
+            .iter()
+            .map(|sp| sp.content.as_ref())
+            .collect();
+        assert!(flat.contains("📎"), "paperclip: {flat}");
+        assert!(flat.contains("1· src/main.rs"), "numbered chip: {flat}");
+        assert!(flat.contains("2· README.md"), "second chip: {flat}");
+        assert!(flat.contains("Alt+1..2 detach"), "hint: {flat}");
     }
 }
 

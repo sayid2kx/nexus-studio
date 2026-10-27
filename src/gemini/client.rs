@@ -23,6 +23,16 @@ use tokio_util::sync::CancellationToken;
 use super::types::{Content, FunctionCall, GenerateRequest, GenerateRound};
 use crate::utils::model_text::sanitize_model_text;
 
+/// One streamed part handed to the caller's callback. Reasoning summaries
+/// (`"thought": true` parts) arrive as [`StreamChunk::Thought`] — the chat
+/// engine measures the real thinking phase from them (and can surface them
+/// live), while answer text arrives as [`StreamChunk::Text`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StreamChunk<'a> {
+    Thought(&'a str),
+    Text(&'a str),
+}
+
 const BASE_URL: &str = "https://generativelanguage.googleapis.com/v1beta";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// TS `AI_CLIENT_CACHE_LIMIT` — bounded per-API-key shared HTTP client cache.
@@ -42,14 +52,16 @@ impl GeminiClient {
     }
 
     /// Streams one round. `contents` = full history INCLUDING the new user
-    /// turn. Calls `on_chunk` for every incremental text piece (like
-    /// `collectStream`'s onChunk). Cancellation token aborts the stream.
+    /// turn. Calls `on_chunk` for every incremental piece (answer text as
+    /// [`StreamChunk::Text`], reasoning summaries as [`StreamChunk::Thought`]
+    /// — like `collectStream`'s onChunk, plus thought visibility).
+    /// Cancellation token aborts the stream.
     pub async fn stream_generate(
         &self,
         req: &GenerateRequest,
         contents: &[Content],
         cancel: &CancellationToken,
-        on_chunk: &mut (dyn FnMut(&str) + Send),
+        on_chunk: &mut (dyn FnMut(StreamChunk) + Send),
     ) -> Result<GenerateRound> {
         let url = format!(
             "{BASE_URL}/models/{}:streamGenerateContent?alt=sse",
@@ -164,6 +176,9 @@ fn build_http_client() -> reqwest::Client {
         .connect_timeout(CONNECT_TIMEOUT)
         // Long-lived streams must never hit a total timeout.
         .gzip(true)
+        // SSE chunks must not sit in Nagle's buffer — deliver each byte
+        // burst as soon as it arrives (first-token latency).
+        .tcp_nodelay(true)
         .build()
         .expect("reqwest client build cannot fail (no per-request settings)")
 }
@@ -320,8 +335,11 @@ impl SseParser {
 /// Interprets one `data:` payload (a GenerateContentResponse chunk):
 /// - `usageMetadata.totalTokenCount` (camelCase wire) — last value wins;
 /// - `candidates[0].content.parts` text → sanitized, aggregated AND reported
-///   through `on_chunk` (thought parts excluded, empty-after-sanitize
+///   through `on_chunk` as [`StreamChunk::Text`] (empty-after-sanitize
 ///   skipped), exactly like `collectStream`;
+/// - `thought: true` parts → sanitized and reported as
+///   [`StreamChunk::Thought`] (reasoning summaries — never aggregated into
+///   the answer text), so the engine can measure the real thinking phase;
 /// - parts with `functionCall` → collected in order (with their
 ///   `thoughtSignature` preserved — required when the turn is replayed),
 ///   consecutive identical repeats (same name + args) suppressed defensively;
@@ -331,7 +349,7 @@ pub(crate) fn apply_payload(
     round: &mut GenerateRound,
     usage: &mut i64,
     payload: &[u8],
-    on_chunk: &mut dyn FnMut(&str),
+    on_chunk: &mut dyn FnMut(StreamChunk),
 ) -> Result<()> {
     let chunk: Value = serde_json::from_slice(payload)
         .map_err(|e| anyhow!("Gemini stream: malformed SSE payload: {e}"))?;
@@ -379,15 +397,24 @@ pub(crate) fn apply_payload(
         }
 
         // Thought parts are reasoning summaries — the SDK's `.text` getter
-        // never exposes them, so they must not reach on_chunk/text either.
+        // never exposes them, so they must not reach on_chunk as answer text
+        // either. They stream to the caller as `Thought` chunks so the engine
+        // can measure (and preview) the real thinking phase.
         if part.get("thought").and_then(Value::as_bool).unwrap_or(false) {
+            if let Some(t) = part.get("text").and_then(Value::as_str) {
+                let safe = sanitize_model_text(t);
+                if !safe.is_empty() {
+                    round.thought_chars += safe.chars().count();
+                    on_chunk(StreamChunk::Thought(&safe));
+                }
+            }
             continue;
         }
         if let Some(t) = part.get("text").and_then(Value::as_str) {
             let safe = sanitize_model_text(t);
             if !safe.is_empty() {
                 round.text.push_str(&safe);
-                on_chunk(&safe);
+                on_chunk(StreamChunk::Text(&safe));
                 // The signature (room-bound) rides on the part that produced
                 // it; the last text-part signature wins for this round.
                 if thought_signature.is_some() {
@@ -603,7 +630,7 @@ mod tests {
             &mut round,
             &mut 0,
             payload.to_string().as_bytes(),
-            &mut |s| chunks.push(s.to_string()),
+            &mut |s| if let StreamChunk::Text(t) = s { chunks.push(t.to_string()) },
         )
         .unwrap();
         // Aggregation plumbing: every non-empty sanitized part went through
@@ -611,6 +638,39 @@ mod tests {
         // through the SAME sanitizer the client uses (sanitizer-agnostic).
         assert_eq!(chunks.len(), 2);
         assert_eq!(round.text, chunks.concat());
+    }
+
+    /// Reasoning summaries stream as `Thought` chunks (never as answer text)
+    /// and are counted in `round.thought_chars` — the engine measures the
+    /// real thinking phase from them.
+    #[test]
+    fn apply_payload_streams_thought_chunks_without_polluting_text() {
+        let mut round = GenerateRound::default();
+        let mut thoughts = Vec::new();
+        let mut texts = Vec::new();
+        let payload = json!({ "candidates": [{ "content": { "parts": [
+            { "text": "weighing options…", "thought": true },
+            { "text": "Answer body" },
+            { "text": " more reasoning", "thought": true }
+        ]}}]});
+        apply_payload(
+            &mut round,
+            &mut 0,
+            payload.to_string().as_bytes(),
+            &mut |s| match s {
+                StreamChunk::Thought(t) => thoughts.push(t.to_string()),
+                StreamChunk::Text(t) => texts.push(t.to_string()),
+            },
+        )
+        .unwrap();
+        assert_eq!(thoughts, vec!["weighing options…", " more reasoning"]);
+        assert_eq!(texts, vec!["Answer body"]);
+        assert_eq!(round.text, "Answer body"); // thoughts never aggregate
+        assert!(round.thought_chars > 0);
+        assert_eq!(
+            round.thought_chars,
+            "weighing options…".chars().count() + " more reasoning".chars().count()
+        );
     }
 
     /// Gemini ≥3 enforcement wire: `thoughtSignature` on both function-call

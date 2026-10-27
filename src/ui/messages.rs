@@ -89,8 +89,9 @@ fn assistant_header_spans(message: &Message) -> Vec<Span<'static>> {
     if let Some(thinking_ms) = message.thinking_ms && thinking_ms > 0 {
         spans.push(Span::styled(
             format!(
-                " {} {} think",
+                " {} {} {} think",
                 symbols::MIDDOT,
+                symbols::HOURGLASS,
                 format_duration(thinking_ms.max(0))
             ),
             fg(colors::TEXT_MUTED).add_modifier(Modifier::DIM),
@@ -216,6 +217,18 @@ fn footer_spans(message: &Message, now_ms: i64) -> Option<Vec<Span<'static>>> {
     if let Some(model_id) = &message.model_id {
         spans.push(Span::styled(
             format!(" {} {} {}", symbols::MIDDOT, symbols::GEAR, model_id),
+            muted,
+        ));
+    }
+    // Real thinking time chip (first reasoning byte → first answer token).
+    if let Some(thinking_ms) = message.thinking_ms && thinking_ms > 0 {
+        spans.push(Span::styled(
+            format!(
+                " {} {} {} think",
+                symbols::MIDDOT,
+                symbols::HOURGLASS,
+                format_duration(thinking_ms.max(0))
+            ),
             muted,
         ));
     }
