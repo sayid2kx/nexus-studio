@@ -21,6 +21,10 @@ the full interactive command picker (paged, 10 per page).
 | **`/sessions`** | `/sessions [subcommand]` | Interactive MongoDB session picker, or `list` / `load <id>` / `delete <id>` / `clear` subcommands. |
 | **`/model`** | `/model [model-id]` | Switch Gemini model (`gemini-flash-lite-latest` default, `gemini-flash-latest`); context preserved. |
 | **`/mode`** | `/mode [mode-name]` | Switch task harness mode (`Coding`, `Architect`, `Debugger`, `General`, `Creative`); context preserved. |
+| **`/compact`** | `/compact` | Compact the transcript into a summary; auto-runs at 85% context usage. |
+| **`/init`** | `/init` | Ask the model to generate a `NEXUS.md` project-memory file and write it on approval. |
+| **`/memory`** | `/memory` | Open `NEXUS.md` in `$EDITOR`; the cache reloads when saved. |
+| **`/undo`** | `/undo [list]` | Restore the last file checkpoint (toggle); `list` shows the snapshot ring. |
 | **`/clear`** | `/clear` (or `Ctrl+L`) | Clear transcript and start fresh. |
 | **`/help`** | `/help` | Full documentation for commands, modes, tools, attachments. |
 | **`/exit`** | `/exit` (or `Ctrl+C`) | Graceful shutdown. |
@@ -148,7 +152,13 @@ Same persona overlays, prompt cores, icons and descriptions as the TS app
 | `PgUp / PgDn` | Jump first/last page in pickers; page-scroll in the inspector |
 | `← / →` | Flip pages in paginated pickers (e.g. `/sessions`) |
 | `Tab` | Autocomplete the highlighted suggestion |
+| `Ctrl+A / Ctrl+E` | Jump to input start / end |
+| `Ctrl+U / Ctrl+K` | Kill to input start / end |
+| `Ctrl+W` | Kill the previous word |
 | `Esc` | **Interrupt the running turn** (mid-stream or mid-tool loop); abort a `/goal`; otherwise dismiss suggestions, close overlay |
+
+Pasted text is handled via bracketed paste (`\x1b[?2004h/l`) — newlines inside a
+paste stay literal instead of submitting the draft.
 
 ### Turn interrupt (`Esc`)
 
@@ -167,7 +177,68 @@ input is preserved while it is open.
 
 ---
 
-## 9. Visual Identity
+## 10. Shell Passthrough (`!`)
+
+```bash
+! cargo test --lib chat::
+! git diff --stat
+```
+
+`! <command>` runs the command in the project directory immediately. Combined
+stdout+stderr (with the exit status) is shown inline — capped at 4k display
+chars — and committed as the *next model turn's* context (8k cap), so you can
+paste a failing test right to the assistant. Terminal escape sequences are
+sanitized before display.
+
+---
+
+## 11. Project Memory (`NEXUS.md`)
+
+At startup the engine looks for `NEXUS.md` in the working directory, then the
+parent chain up to the git root, falling back to `AGENTS.md` → `CLAUDE.md` →
+`GEMINI.md`. The first hit is cached and injected into the system prompt of
+every turn, so repository conventions steer the model automatically. `/init`
+generates one from the codebase (write gated through the permission prompt);
+`/memory` edits it in `$EDITOR`; successful writes invalidate the cache.
+
+---
+
+## 12. Context Window Management
+
+The status rail shows live context usage (`✦ 8.4k · 1% ctx`) against the
+1,048,576-token window. At **80%** a one-shot warning notice appears; at
+**85%** the transcript is compacted automatically — the model summarizes the
+conversation, the summary rides in the system prompt, and the visible
+transcript plus persisted session remain untouched. `/compact` forces a manual
+compaction.
+
+---
+
+## 13. Checkpoints & Undo
+
+Every gated file write/edit (`write_file`, `edit_file`) first snapshots the
+previous bytes to `~/.nexus-cli/checkpoints/` (collision-proof names
+`{millis}_{uuid8}_{basename}`, ring-pruned to 50). `/undo` restores the most
+recent snapshot — re-snapshotting the current state first, so a second `/undo`
+toggles back. `/undo list` shows the snapshots.
+
+---
+
+## 14. Headless Mode
+
+```bash
+nexus -p "Summarize src/chat.rs"      # one-shot turn → stdout
+nexus -p -                            # prompt from stdin (pipe-friendly)
+nexus --version | nexus --help
+```
+
+Runs the same `ChatEngine` against the real API with all tools auto-approved —
+each gated call resolves `Once` and is never persisted as a grant. Streamed
+answer text goes to stdout; system notices go to stderr; failures exit `1`.
+
+---
+
+## 15. Visual Identity
 
 The UI uses the **Obsidian frost** design system (`ui/theme.rs`): deep-slate
 neutral field, frost-teal primary, frosted-violet secondary, warm amber accent;

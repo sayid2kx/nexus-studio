@@ -198,9 +198,10 @@ mod tests {
         let ContentBlock::Paragraph { content, .. } = &blocks[blocks.len() - 1] else { panic!() };
         assert!(content.contains("Paragraph 59"));
 
-        // Height estimate sanity: the single giant block won't underflow.
+        // Height estimate sanity: the single giant block won't underflow —
+        // `hidden` saturates at the block count and never wraps.
         let fit_big = fit_streaming_tail_blocks(&blocks, 100, 100);
-        assert!(fit_big.hidden >= 0);
+        assert!(fit_big.hidden <= blocks.len());
     }
 
     #[test]

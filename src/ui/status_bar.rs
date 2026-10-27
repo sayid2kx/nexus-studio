@@ -115,8 +115,22 @@ pub fn render_status_bar_block(
     ]
 }
 
-/// The bottom rail: `◆ nexus · ⚙ model · ⚡ Coding · ✦ 5.2k tokens`
-/// (mode chip never hidden ≥55, tokens only from 80 columns).
+/// Context-pressure color for a usage percentage: frost amber past the
+/// 80% warning line, frost ember past 92% (approaching auto-compact).
+pub fn context_color(pct: i64) -> Color {
+    if pct >= 92 {
+        colors::ERROR
+    } else if pct >= 80 {
+        colors::WARNING
+    } else {
+        colors::ACCENT_BRIGHT
+    }
+}
+
+/// The bottom rail: `◆ nexus · ⚙ model · ⚡ Coding · ✦ 5.2k · 1%`
+/// (mode chip never hidden ≥55, context readout only from 80 columns).
+/// The percentage shows how much of the 1M-token model window the session
+/// occupies — SOTA context-pressure awareness at a glance.
 pub fn render_status_bar_spans(
     model: GeminiModel,
     token_count: i64,
@@ -172,13 +186,20 @@ pub fn render_status_bar_spans(
     ));
 
     if token_count > 0 && show_tokens {
+        let pct = crate::chat::context_usage_pct(token_count);
+        let pct_text = if pct < 1 { "<1%".to_string() } else { format!("{pct}%") };
         spans.push(Span::styled(
             format!(" {} ", symbols::MIDDOT),
             fg(colors::TEXT_MUTED),
         ));
         spans.push(Span::styled(
-            format!("{} {} tokens", symbols::SPARKLE, format_tokens(token_count)),
-            fg(colors::ACCENT_BRIGHT),
+            format!(
+                "{} {} · {} ctx",
+                symbols::SPARKLE,
+                format_tokens(token_count),
+                pct_text
+            ),
+            fg(context_color(pct)),
         ));
     }
 
@@ -222,7 +243,7 @@ mod tests {
         // Chip color carries the mode; no `mode:` label on the frost rail.
         assert!(!text.contains("mode:"));
         // tokenCount == 0 → no token segment
-        assert!(!text.contains("tokens"));
+        assert!(!text.contains("ctx"));
     }
 
     #[test]
@@ -237,10 +258,22 @@ mod tests {
     #[test]
     fn tokens_only_from_80_columns() {
         let narrow = render_status_bar(GeminiModel::FlashLiteLatest, 5_200, TaskMode::Code, "⚡", 60);
-        assert!(!spans_text(&narrow).contains("tokens"));
+        assert!(!spans_text(&narrow).contains("ctx"));
         let wide = render_status_bar(GeminiModel::FlashLiteLatest, 5_200, TaskMode::Code, "⚡", 80);
         let text = spans_text(&wide);
-        assert!(text.contains("✦ 5.2k tokens"));
+        // Sub-1% usage renders as `<1%`.
+        assert!(text.contains("✦ 5.2k · <1% ctx"));
+    }
+
+    #[test]
+    fn context_pressure_changes_color() {
+        assert_eq!(context_color(0), colors::ACCENT_BRIGHT);
+        assert_eq!(context_color(50), colors::ACCENT_BRIGHT);
+        assert_eq!(context_color(85), colors::WARNING);
+        assert_eq!(context_color(95), colors::ERROR);
+        // Rendered readout switches to the pressure color past the warn line.
+        let hot = render_status_bar(GeminiModel::FlashLiteLatest, 900_000, TaskMode::Code, "⚡", 80);
+        assert!(spans_text(&hot).contains("86% ctx"));
     }
 
     #[test]

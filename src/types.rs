@@ -288,6 +288,15 @@ pub struct WelcomeInfo {
     pub has_api_key: bool,
     pub mode: String,
     pub mode_icon: String,
+    /// Workspace path (home-abbreviated) shown on the context line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    /// Current git branch when the workspace is a repository.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git_branch: Option<String>,
+    /// Auto-loaded project memory file (`NEXUS.md`, `AGENTS.md`, …).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_file: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

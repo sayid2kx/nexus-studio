@@ -273,5 +273,43 @@ group/goal/permission/input/status) → `main.rs` real entry → full `cargo tes
   semantics, arrow/page keys, per-page number mapping, small-list parity)
   — `cargo test` = 401 unit + 7 integration green.
 
+### SOTA harness upgrade — v0.2.0 (2026-10-27)
+
+Claude-Code-class harness features layered on the 1:1 port; the TS-parity
+surface (texts, caps, string-locks) untouched. Version bumped 0.1.0 → 0.2.0.
+
+- **Project memory (`services/project_context.rs`)**: `NEXUS.md` discovered
+  (fallbacks `AGENTS.md`/`CLAUDE.md`/`GEMINI.md`, then git root), cached and
+  injected into the system prompt each turn; `/init` generates it (write gated
+  through the permission prompt), `/memory` edits it in `$EDITOR` and reloads
+  the cache on save. NEXUS.md `write_file`s invalidate the cache.
+- **Context compaction (`chat.rs`)**: `CONTEXT_WINDOW_TOKENS = 1_048_576`;
+  status rail shows `ctx %` (amber ≥80%, red ≥92%); one-shot warn at 80%,
+  auto-compact at 85% (`/compact` manual). Summary rides in the system prompt
+  (`compact_summary` field) — history/transcript/sessions untouched.
+  `build_gemini_history_opts(messages, keep_trailing_user)` added: the plain
+  builder pruned the compaction/shell-carrier trailing user turn.
+- **Checkpoints + `/undo` (`services/checkpoints.rs`)**: gated file
+  write/edits snapshot previous bytes to `~/.nexus-cli/checkpoints/`
+  (`{millis}_{uuid8}_{basename}`, ring-pruned to 50); `/undo` re-snapshots
+  current state before restore so it toggles; `/undo list`.
+- **Shell passthrough**: `! cmd` runs via the executor machinery, combined
+  streams + status, 8k model / 4k display caps, sanitized; committed as one
+  user message (`! cmd` content, output in `model_prompt`) + system notice;
+  new `ChatEvent::PassthroughDone` drives the app spinner.
+- **Headless (`src/headless.rs`)**: `-p/--prompt` (incl. `-` = stdin),
+  `--version`, `--help`; `set_auto_approve` → `UiGate` resolves every gated
+  call `Once` (never persisted as grant); streamed answer → stdout, notices →
+  stderr, failure exit 1. `main.rs` routes CLI vs interactive.
+- **Terminal polish**: bracketed paste (`\x1b[?2004h/l`, `Event::Paste`);
+  readline keys `Ctrl+A/E/U/K/W` (`ui/input.rs`); rich welcome header with
+  cwd/git branch/mode/key/🧠 context file (hidden < 60 cols). Slash catalog
+  grew to 14 commands; `/help` rewritten.
+- Warnings cleaned: unnecessary `unsafe` env read (`config/gemini.rs` test),
+  unused `mut` (`ui/picker.rs` test), unused `Style` import
+  (`ui/markdown_view.rs` test), useless signed comparison
+  (`ui/streaming.rs` test).
+- `cargo test` = **436 unit + 7 integration green, zero warnings**.
+
 *Agents: finish by reporting files changed, tests added/passing (`cargo test`),
 and any interface gaps or deviations.*

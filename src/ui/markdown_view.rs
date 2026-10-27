@@ -970,7 +970,7 @@ mod tests {
     use super::{render_block, render_block_at, render_blockquote, render_code_block, render_markdown, render_table, wrap_runs, wrap_text, wrap_with_prefix, st, Run};
     use crate::types::ContentBlock;
     use crate::ui::theme;
-    use ratatui::style::{Color, Modifier, Style};
+    use ratatui::style::{Color, Modifier};
     use ratatui::text::Span;
 
     fn plain(text: &str) -> Run {

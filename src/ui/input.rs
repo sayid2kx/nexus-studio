@@ -365,6 +365,31 @@ impl InputState {
                 InputAction::None
             }
 
+            // Readline classics (Ctrl only — plain letters fall through to
+            // text insertion below):
+            // Ctrl+A/E → line start/end, Ctrl+U/K → kill before/after caret,
+            // Ctrl+W → delete word before (same as Ctrl+Backspace).
+            KeyCode::Char('a') if key.modifiers == KeyModifiers::CONTROL => {
+                self.home();
+                InputAction::None
+            }
+            KeyCode::Char('e') if key.modifiers == KeyModifiers::CONTROL => {
+                self.end();
+                InputAction::None
+            }
+            KeyCode::Char('u') if key.modifiers == KeyModifiers::CONTROL => {
+                self.kill_to_start();
+                InputAction::None
+            }
+            KeyCode::Char('k') if key.modifiers == KeyModifiers::CONTROL => {
+                self.kill_to_end();
+                InputAction::None
+            }
+            KeyCode::Char('w') if key.modifiers == KeyModifiers::CONTROL => {
+                self.delete_word_before();
+                InputAction::None
+            }
+
             // Plain printable text — multi-grapheme pastes should arrive via
             // `paste()` (bracketed paste), not keystrokes.
             KeyCode::Char(c) if plain => {
@@ -372,8 +397,8 @@ impl InputState {
                 InputAction::None
             }
 
-            // Unknown combos (Ctrl+U/K/W/A/D/E, Alt+…) are not part of the TS
-            // keymap → ignored, never echoed into the text.
+            // Remaining unknown combos (Alt+…, Ctrl+D/Z/L — L is app-level)
+            // are not part of the keymap → ignored, never echoed into text.
             _ => InputAction::None,
         }
     }
@@ -494,6 +519,24 @@ impl InputState {
         if to < from {
             self.splice_graphemes(to, from, "");
             self.cursor = to;
+            self.on_text_changed();
+        }
+    }
+
+    /// `Ctrl+U` — kill everything before the caret (readline `unix-line-discard`).
+    fn kill_to_start(&mut self) {
+        if self.cursor > 0 {
+            self.splice_graphemes(0, self.cursor, "");
+            self.cursor = 0;
+            self.on_text_changed();
+        }
+    }
+
+    /// `Ctrl+K` — kill everything from the caret to the end (readline `kill-line`).
+    fn kill_to_end(&mut self) {
+        let max = self.value.graphemes(true).count();
+        if self.cursor < max {
+            self.splice_graphemes(self.cursor, max, "");
             self.on_text_changed();
         }
     }
@@ -1447,6 +1490,53 @@ mod tests {
         s.set_suggestions(sample_commands());
         s.handle_key(key(KeyCode::Esc));
         assert!(s.render_suggestions(80).is_empty());
+    }
+
+    // ── Readline keys (Ctrl+A/E/U/K/W) ──────────────────────────────
+
+    #[test]
+    fn ctrl_a_and_e_move_caret() {
+        let mut s = state();
+        s.set_value("hello world".into());
+        s.handle_key(key_ctrl(KeyCode::Char('a')));
+        assert_eq!(s.cursor, 0);
+        s.handle_key(key_ctrl(KeyCode::Char('e')));
+        assert_eq!(s.cursor, s.value.graphemes(true).count());
+        // Plain 'a' still types.
+        s.handle_key(key(KeyCode::Char('a')));
+        assert_eq!(s.value, "hello worlda");
+    }
+
+    #[test]
+    fn ctrl_u_kills_to_start() {
+        let mut s = state();
+        s.set_value("keep this".into());
+        s.cursor = 5; // after "keep "
+        s.handle_key(key_ctrl(KeyCode::Char('u')));
+        assert_eq!(s.value, "this");
+        assert_eq!(s.cursor, 0);
+    }
+
+    #[test]
+    fn ctrl_k_kills_to_end() {
+        let mut s = state();
+        s.set_value("kill from here".into());
+        s.cursor = 10; // after "kill from "
+        s.handle_key(key_ctrl(KeyCode::Char('k')));
+        assert_eq!(s.value, "kill from ");
+    }
+
+    #[test]
+    fn ctrl_w_deletes_word_before() {
+        let mut s = state();
+        s.set_value("one two three".into());
+        s.handle_key(key_ctrl(KeyCode::Char('w')));
+        assert_eq!(s.value, "one two ");
+        s.handle_key(key_ctrl(KeyCode::Char('w')));
+        assert_eq!(s.value, "one ");
+        // Plain 'w' still types.
+        s.handle_key(key(KeyCode::Char('w')));
+        assert_eq!(s.value, "one w");
     }
 }
 

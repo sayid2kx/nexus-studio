@@ -20,13 +20,15 @@
 //! DECSET 2026 "Synchronized Output" so supporting terminals never display
 //! a partially erased frame.
 
-use crate::chat::{ChatEngine, ChatEvent, SendMessageOptions};
+use crate::chat::{ChatEngine, ChatEvent, ShellRunReport, SendMessageOptions};
 use crate::config::commands::get_picker_commands;
 use crate::config::gemini::{get_api_key, get_model_detail, MODEL_DETAILS};
 use crate::config::modes::get_mode_config;
 use crate::gemini::client::GeminiClient;
+use crate::services::checkpoints;
 use crate::services::git_review::{build_review_prompt, gather_git_review_data, parse_review_args};
 use crate::services::goal_engine::{run_goal_engine, GoalRunnerCallbacks, RunGoalOptions};
+use crate::services::project_context;
 use crate::types::{
     GeminiModel, GoalState, GoalStatus, HistoryItem, PickerOption, Role, TaskMode,
 };
@@ -37,7 +39,7 @@ use crate::ui::picker::OptionPicker;
 use crate::ui::permission_prompt::{PermissionPrompt};
 use crate::ui::status_bar::render_status_bar;
 use crate::ui::tool_group::render_tool_calls;
-use crate::ui::welcome::render_welcome;
+use crate::ui::welcome::render_welcome_ctx;
 
 use crossterm::event::{Event, EventStream, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use crossterm::terminal::disable_raw_mode;
@@ -157,6 +159,35 @@ fn move_to(out: &mut dyn Write, row0: u16) {
     let _ = write!(out, "\x1b[{};1H", row0 + 1);
 }
 
+/// `~/Documents/x` — home-abbreviated path for the welcome context line.
+pub fn abbreviate_home(path: &std::path::Path) -> String {
+    let text = path.to_string_lossy();
+    match dirs::home_dir() {
+        Some(home) if path.starts_with(&home) => {
+            let rel = path.strip_prefix(&home).unwrap_or(path);
+            let rel_text = rel.to_string_lossy();
+            if rel_text.is_empty() {
+                "~".into()
+            } else {
+                format!("~/{rel_text}")
+            }
+        }
+        _ => text.into(),
+    }
+}
+
+/// Git branch when `cwd` is inside a repository (best-effort, one cheap
+/// `git` spawn at welcome time).
+fn git_branch_hint(cwd: &std::path::Path) -> Option<String> {
+    if crate::services::git_review::is_git_repository(cwd) {
+        let branch = crate::services::git_review::get_current_branch(cwd);
+        if !branch.is_empty() {
+            return Some(branch);
+        }
+    }
+    None
+}
+
 // ─────────────────────────────────────────────
 // App
 // ─────────────────────────────────────────────
@@ -203,6 +234,9 @@ pub struct App {
     inspector: Option<OutputInspector>,
     input: InputState,
     tokens: i64,
+    /// Live `!` shell passthrough run (`command`, started tick) — renders a
+    /// spinner in the zone until the process exits.
+    passthrough: Option<(String, Instant)>,
     quit: bool,
     dirty: bool,
     pending_submit: Option<String>,
@@ -236,6 +270,7 @@ impl App {
             inspector: None,
             input: InputState::new(),
             tokens: 0,
+            passthrough: None,
             quit: false,
             dirty: true,
             pending_submit: None,
@@ -255,20 +290,17 @@ impl App {
                 has_api_key: get_api_key().is_some(),
                 mode: cfg.name.to_string(),
                 mode_icon: cfg.icon.to_string(),
+                cwd: Some(abbreviate_home(&self.cwd)),
+                git_branch: git_branch_hint(&self.cwd),
+                context_file: project_context::load(&self.cwd)
+                    .map(|c| c.file_name.clone()),
             }));
     }
 
     fn static_lines_for(&self, item: &HistoryItem) -> Vec<Line<'static>> {
         let w = self.width as usize;
         match item {
-            HistoryItem::Welcome(info) => render_welcome(
-                &info.model,
-                &info.model_id,
-                info.has_api_key,
-                &info.mode,
-                &info.mode_icon,
-                w,
-            ),
+            HistoryItem::Welcome(info) => render_welcome_ctx(info, w),
             HistoryItem::Message(m) => match m.role {
                 Role::User => render_user_message(m, w),
                 Role::System => render_system_message(m, w),
@@ -286,6 +318,10 @@ impl App {
              - `/review` — Review current uncommitted git changes\n\
              - `/review [commit|last|branch|staged]` — Review specific commits, recent changes, or branches\n\
              - `/goal <objective>` — Run autonomous multi-step goal engine to achieve complex tasks\n\
+             - `/compact` — Summarize the conversation to free context-window space (auto-runs at 85%)\n\
+             - `/init` — Analyze the repository and generate `NEXUS.md` project memory\n\
+             - `/memory` — Show the auto-loaded project memory file\n\
+             - `/undo [list]` — Restore the last agent-modified file from its checkpoint\n\
              - `/sessions` — Interactive session browser (stored in MongoDB)\n\
              - `/sessions [new|list|load|delete|clear]` — Manage persistent chat sessions\n\
              - `/commands` or `/` — Interactive slash command picker popup\n\
@@ -296,6 +332,12 @@ impl App {
              - `/clear` or `Ctrl+L` — Clear conversation transcript & reset terminal screen\n\
              - `/help` — Show this help message\n\
              - `/exit` or `Ctrl+C` — Exit Nexus CLI\n\n\
+             ### ⌨️ Keyboard\n\
+             - `!` + command — Run a shell command directly (`!cargo test`); results enter the model context\n\
+             - `Esc` — Stop the current turn / abort a goal / dismiss suggestions\n\
+             - `Ctrl+O` — Inspect recent tool output · `Ctrl+L` — clear screen\n\
+             - `↑/↓` — history & suggestion navigation · `Tab` — autocomplete\n\
+             - `Ctrl+A/E` — line start/end · `Ctrl+U/K` — clear before/after caret · `Ctrl+W` — delete word\n\n\
              ### 📎 File Attachments (@ operator)\n\
              Attach any file on this device by prefixing its path with `@`:\n\
              - **Supported formats**: `.md`, `.json`, `.txt`, `.csv`, code files (`.ts`, `.py`, `.js`, etc.), and any text file\n\
@@ -304,6 +346,9 @@ impl App {
              - **Home directory**: `@~/Documents/notes.md`\n\
              - **Paths with spaces**: `@\"data/my report.csv\"`\n\
              - **Tab Autocomplete**: Type `@` or `/` in input and press `Tab` to autocomplete!\n\n\
+             ### 🧠 Project Memory\n\
+             - Nexus auto-loads `NEXUS.md` (fallbacks: `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`) from this directory or its parents into every turn\n\
+             - Run `/init` to generate one, `/memory` to inspect the loaded file\n\n\
              ### ♊ Gemini Models\n\
              - **gemini-flash-lite-latest** — Ultra-lightweight, lowest latency & maximum throughput (Default)\n\
              - **gemini-flash-latest** — High-speed, multimodal, intelligent model for coding & complex tasks\n\n",
@@ -350,10 +395,12 @@ impl App {
             || self.stream.is_some()
             || !self.tool_calls.is_empty()
             || self.permission.is_some()
+            || self.passthrough.is_some()
     }
 
     fn anim_active(&self) -> bool {
         self.thinking
+            || self.passthrough.is_some()
             || self
                 .tool_calls
                 .iter()
@@ -376,7 +423,10 @@ impl App {
         let interactive = std::io::stdin().is_terminal();
         if interactive {
             crossterm::terminal::enable_raw_mode().ok();
-            self.out.write_all(b"\x1b[?25l").ok(); // hide cursor (inline caret)
+            // Hide the caret (inline input) and enable bracketed paste so
+            // multi-line pastes arrive as one `Event::Paste` instead of a
+            // storm of key events (a pasted newline would submit otherwise).
+            self.out.write_all(b"\x1b[?25l\x1b[?2004h").ok();
             self.out.flush().ok();
         }
 
@@ -437,7 +487,7 @@ impl App {
 
         if interactive {
             disable_raw_mode().ok();
-            self.out.write_all(b"\x1b[?25h\r\n").ok();
+            self.out.write_all(b"\x1b[?2004l\x1b[?25h\r\n").ok();
             self.out.flush().ok();
         }
         Ok(())
@@ -552,6 +602,13 @@ impl App {
             zone.push(Line::default()); // marginBottom = 1
         }
 
+        // `!` shell passthrough run
+        if let Some((cmd, started)) = &self.passthrough {
+            let elapsed = started.elapsed().as_millis() as u64;
+            zone.push(spinner_line(elapsed, &format!("Running !{cmd}")));
+            zone.push(Line::default());
+        }
+
         // Live tool calls
         if !self.tool_calls.is_empty() {
             zone.extend(render_tool_calls(&self.tool_calls, w, now_ms));
@@ -637,6 +694,17 @@ impl App {
     }
 
     fn handle_event(&mut self, ev: Event) {
+        // Bracketed paste: one event per paste (newline-safe — the input
+        // flattens `\r?\n` to spaces exactly like the TS `usePaste` handler).
+        if let Event::Paste(text) = ev {
+            let before = self.input.value.clone();
+            self.input.paste(&text);
+            if self.input.value != before {
+                self.input.refresh_suggestions(&self.cwd);
+            }
+            self.dirty = true;
+            return;
+        }
         let Event::Key(key) = ev else {
             // Terminal resize: repaint immediately so the erased-viewport
             // geometry (anchors, area widths) is recomputed on the new size.
@@ -907,6 +975,21 @@ impl App {
         if trimmed.is_empty() {
             return;
         }
+        // `!` shell passthrough: run the command directly (no model turn);
+        // the result is committed to history so the model sees it next turn.
+        if let Some(rest) = trimmed.strip_prefix('!') {
+            let command = rest.trim().to_string();
+            if command.is_empty() {
+                self.engine
+                    .add_system_message("Usage: `!<command>` — run a shell command directly (e.g. `!cargo test`).");
+                self.dirty = true;
+                return;
+            }
+            self.passthrough = Some((command.clone(), Instant::now()));
+            tokio::spawn(shell_passthrough(self.engine.clone(), self.cwd.clone(), command));
+            self.dirty = true;
+            return;
+        }
         if trimmed.starts_with('/') {
             let parts: Vec<&str> = trimmed.split_whitespace().collect();
             let cmd = parts.first().copied().unwrap_or("").to_lowercase();
@@ -1027,6 +1110,56 @@ impl App {
 
             "/review" => {
                 tokio::spawn(review_task(self.engine.clone(), self.cwd.clone(), arg));
+            }
+
+            "/compact" => {
+                let engine = self.engine.clone();
+                tokio::spawn(async move {
+                    // compact_history commits its own user-facing notices
+                    // (nothing to compact / failure reasons included).
+                    if let Err(e) = engine.compact_history().await {
+                        engine.add_system_message(format!("⚠️ **Compaction failed:** {e:#}"));
+                    }
+                });
+            }
+
+            "/init" => {
+                let Some(_api_key) = get_api_key() else {
+                    self.engine.add_system_message(
+                        "⚠️ **GEMINI_API_KEY not set.** Configure it in your `.env` to run `/init`.",
+                    );
+                    self.dirty = true;
+                    return;
+                };
+                let prompt = project_context::init_prompt(&self.cwd);
+                self.engine.add_system_message(format!(
+                    "🌱 **Initializing project memory** — analyzing the repository and writing `{}`…",
+                    project_context::CONTEXT_FILE_NAME
+                ));
+                // Display content stays short (`/init`); the analysis
+                // instructions ride on `prompt_for_model`.
+                let engine = self.engine.clone();
+                tokio::spawn(async move {
+                    engine
+                        .send_message(
+                            "/init".to_string(),
+                            SendMessageOptions {
+                                prompt_for_model: Some(prompt),
+                                ..Default::default()
+                            },
+                        )
+                        .await;
+                });
+            }
+
+            "/memory" => {
+                let ctx = project_context::load(&self.cwd);
+                self.engine
+                    .add_system_message(project_context::memory_report(ctx.as_deref()));
+            }
+
+            "/undo" => {
+                self.undo_command(arg);
             }
 
             "/goal" => {
@@ -1179,6 +1312,67 @@ impl App {
         self.dirty = true;
     }
 
+    /// `/undo [list]` — restore the most recent checkpointed file (or list
+    /// the session's checkpoint stack).
+    fn undo_command(&mut self, arg: String) {
+        let session = self.engine.session_id.read().clone();
+        if arg == "list" || arg == "-l" {
+            let list = checkpoints::list(&session);
+            if list.is_empty() {
+                self.engine.add_system_message(
+                    "No checkpoints yet. Nexus snapshots every file before `write_file` / `edit_file` touches it — run `/undo` to restore the latest.",
+                );
+                self.dirty = true;
+                return;
+            }
+            let mut body = String::from("### ↩️ Checkpoints (newest first)\n");
+            for cp in list.iter().take(15) {
+                use std::fmt::Write as _;
+                let time = cp.at.with_timezone(&chrono::Local).format("%b %e %l:%M:%S");
+                let _ = writeln!(
+                    body,
+                    "- `{}` — by **{}** at {} ({} B)",
+                    cp.original, cp.tool, time, cp.bytes
+                );
+            }
+            body.push_str("\nRun `/undo` to restore the most recent entry.");
+            self.engine.add_system_message(body);
+            self.dirty = true;
+            return;
+        }
+        let engine = self.engine.clone();
+        let cwd = self.cwd.clone();
+        tokio::spawn(async move {
+            let sess = session.clone();
+            let popped = tokio::task::spawn_blocking(move || checkpoints::pop_latest(&sess))
+                .await
+                .unwrap_or(None);
+            match popped {
+                None => engine.add_system_message(
+                    "Nothing to undo — no checkpoints in this session yet. Checkpoints are captured before every `write_file` / `edit_file` call.",
+                ),
+                Some(cp) => {
+                    let result =
+                        tokio::task::spawn_blocking(move || checkpoints::restore(&cp, &session))
+                            .await
+                            .unwrap_or_else(|e| Err(format!("undo task failed: {e}")));
+                    match result {
+                        Ok(msg) => {
+                            engine.add_system_message(msg);
+                            // Restored content may add/remove files — the
+                            // @-autocomplete index must not serve stale paths.
+                            crate::utils::file_attachments::invalidate_workspace_index(&cwd);
+                        }
+                        Err(e) => {
+                            engine.add_system_message(format!("⚠️ **Undo failed:** {e}"))
+                        }
+                    }
+                }
+            }
+        });
+        self.dirty = true;
+    }
+
     fn start_goal(&mut self, arg: String) {
         let Some(api_key) = get_api_key() else {
             self.engine.add_system_message(
@@ -1262,6 +1456,37 @@ impl App {
 // ─────────────────────────────────────────────
 // Long-running spawns (engine-only side effects)
 // ─────────────────────────────────────────────
+
+/// `!` shell passthrough: run the raw command through the executor's
+/// process runner (same safety rails as `run_command` — timeout, output
+/// caps, sanitization), then commit the result so the model sees it.
+async fn shell_passthrough(engine: Arc<ChatEngine>, cwd: PathBuf, command: String) {
+    let started = std::time::Instant::now();
+    let opts = crate::tools::executor::ProcessOpts {
+        cwd: Some(cwd),
+        timeout_ms: 120_000,
+        ..Default::default()
+    };
+    let run = crate::tools::executor::run_process(&["bash", "-c", command.as_str()], &opts).await;
+    let report = match run {
+        Ok(r) => Some(ShellRunReport {
+            command,
+            stdout: r.stdout,
+            stderr: r.stderr,
+            exit_code: r.exit_code,
+            timed_out: r.timed_out,
+            duration_ms: started.elapsed().as_millis() as u64,
+        }),
+        Err(e) => {
+            engine.add_system_message(format!("⚠️ Shell command failed to start: {e:#}"));
+            None
+        }
+    };
+    if let Some(report) = report {
+        engine.commit_shell_command(&report);
+    }
+    let _ = engine.events.send(ChatEvent::PassthroughDone);
+}
 
 /// `processAndSendPrompt` port (attachments + permission flow).
 async fn process_and_send_prompt(engine: Arc<ChatEngine>, cwd: PathBuf, text: String) {
@@ -1420,6 +1645,10 @@ impl App {
                 self.thinking = false;
                 self.stream = None;
                 self.tool_calls.clear();
+                self.dirty = true;
+            }
+            ChatEvent::PassthroughDone => {
+                self.passthrough = None;
                 self.dirty = true;
             }
         }

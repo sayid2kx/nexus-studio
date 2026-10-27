@@ -10,6 +10,7 @@ pub mod app;
 pub mod chat;
 pub mod config;
 pub mod gemini;
+pub mod headless;
 pub mod services;
 pub mod tools;
 pub mod types;

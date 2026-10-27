@@ -18,6 +18,15 @@ const TRUNCATION_SUFFIX: &str = "... [output truncated]";
 /// (same-role messages merged as extra parts), trailing unfulfilled user
 /// turns pruned, no empty parts, tool-call results serialized to text.
 pub fn build_gemini_history(messages: &[Message]) -> Vec<Content> {
+    build_gemini_history_opts(messages, false)
+}
+
+/// Variant with the trailing-prune rule opt-out. `keep_trailing_user = true`
+/// is for callers that immediately append the fresh user prompt after
+/// building (the send-message path): a carrier user turn right before it —
+/// e.g. the compaction summary or `!` shell output — must survive instead of
+/// being pruned as "unfulfilled".
+pub fn build_gemini_history_opts(messages: &[Message], keep_trailing_user: bool) -> Vec<Content> {
     let mut contents: Vec<Content> = Vec::new();
     // The wire role of the last `Content` already in `contents`
     // ("user" | "model"), or "" before the first one.
@@ -81,8 +90,11 @@ pub fn build_gemini_history(messages: &[Message]) -> Vec<Content> {
     }
 
     // 5. History before sending a user message must end with a model response.
-    while contents.last().is_some_and(|c| c.role != "model") {
-        contents.pop();
+    //    Skipped when the caller appends the fresh user prompt itself.
+    if !keep_trailing_user {
+        while contents.last().is_some_and(|c| c.role != "model") {
+            contents.pop();
+        }
     }
 
     contents

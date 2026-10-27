@@ -88,6 +88,39 @@ H1 `bottom-ui`, H2 `status-ui`) under the contract in
   (headers keep one-line ellipsis truncation); row separators appear only when
   wrapping occurs; single-line tables remain byte-identical to the TS render.
 
+### v0.2.0 — SOTA harness upgrade (2026-10-27)
+
+Claude-Code-class harness features layered on top of the 1:1 port; the
+TS-parity surface stays untouched:
+
+- **Project memory** (`services/project_context.rs`) — `NEXUS.md` discovery
+  (fallbacks `AGENTS.md`/`CLAUDE.md`/`GEMINI.md`, then git root), cached read
+  behind an explicit invalidation, system-prompt injection. `/init` asks the
+  model to generate the file (write gated through the permission prompt);
+  `/memory` opens it in `$EDITOR` and reloads the cache on save.
+- **Context compaction** — `CONTEXT_WINDOW_TOKENS = 1_048_576`; the status rail
+  shows `ctx %` (amber ≥80%, red ≥92%); a one-shot warning fires at 80% and the
+  transcript auto-compacts at 85% (`/compact` forces it). The summary rides in
+  the system prompt — history, visible transcript and persisted sessions are
+  untouched. `build_gemini_history_opts(messages, keep_trailing_user)` was
+  added because the builder pruned the compaction/shell-carrier user turn
+  otherwise.
+- **Checkpoints + `/undo`** (`services/checkpoints.rs`) — gated file
+  write/edits snapshot previous bytes to `~/.nexus-cli/checkpoints/`
+  (collision-proof `{millis}_{uuid8}_{basename}` names, ring-pruned to 50);
+  `/undo` toggles by re-snapshotting the current state before restore.
+- **Shell passthrough** — `! <command>` runs via the tool executor's command
+  machinery: combined streams + status, 8k model cap / 4k display cap,
+  sanitized output committed as the next turn's context.
+- **Headless mode** (`src/headless.rs`) — `-p/--prompt` (incl. `-` for stdin),
+  `--version`, `--help`; auto-approve gate resolves every gated call `Once`
+  (never persisted) so nothing parks without a UI; streamed answer → stdout,
+  notices → stderr, failures exit `1`.
+- **Terminal polish** — bracketed paste enable/disable around the TUI
+  lifetime (`\x1b[?2004h/l`) with an `Event::Paste` path; readline keys
+  `Ctrl+A/E/U/K/W`; rich welcome header (`cwd · git ⎇ branch · mode · key ·
+  🧠 memory`, hidden below 60 cols).
+
 ---
 
 ## 2. Benchmark & Performance Notes (port debt paid)
@@ -111,8 +144,9 @@ The port exists to remove the TS runtime's costs; the contract lives in
 
 ## 3. Testing
 
-- **401 unit tests + 7 integration tests** green (`cargo test`): engine
-  lifecycle offline, binary smoke test, full UI pipeline composition.
+- **436 unit tests + 7 integration tests** green (`cargo test`), zero
+  compiler warnings: engine lifecycle offline, binary smoke test, full UI
+  pipeline composition.
 - 4 MongoDB-live tests remain `#[ignore]`d (need `localhost:27017`).
 - Verbatim string-lock tests keep user-facing texts, caps and truncations
   pinned to TS parity — updating UI tokens intentionally edits them.

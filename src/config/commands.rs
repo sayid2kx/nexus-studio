@@ -18,11 +18,16 @@ pub struct SlashCommandDef {
 }
 
 /// Full command catalog, verbatim from TS `SLASH_COMMANDS`
-/// (order = canonical picker & suggestion order).
-pub static SLASH_COMMANDS: [SlashCommandDef; 10] = [
+/// (order = canonical picker & suggestion order) plus the SOTA harness
+/// commands (`/compact`, `/init`, `/memory`, `/undo`) added post-port.
+pub static SLASH_COMMANDS: [SlashCommandDef; 14] = [
     SlashCommandDef { id: "/new", name: "/new", syntax: "/new", icon: "✨", description: "Start a fresh conversation and reset screen", detailed_help: None, aliases: &[], show_in_picker: true },
     SlashCommandDef { id: "/review", name: "/review", syntax: "/review", icon: "🔍", description: "Review git diffs, commits, branches, or staged changes", detailed_help: Some("/review [commit|last|branch|staged]"), aliases: &[], show_in_picker: true },
     SlashCommandDef { id: "/goal", name: "/goal", syntax: "/goal", icon: "🎯", description: "Run autonomous multi-step goal engine to achieve complex tasks", detailed_help: Some("/goal <objective>"), aliases: &[], show_in_picker: true },
+    SlashCommandDef { id: "/compact", name: "/compact", syntax: "/compact", icon: "🗜️", description: "Summarize the conversation to free context window space", detailed_help: None, aliases: &[], show_in_picker: true },
+    SlashCommandDef { id: "/init", name: "/init", syntax: "/init", icon: "🌱", description: "Analyze the repo and generate NEXUS.md project memory", detailed_help: None, aliases: &[], show_in_picker: true },
+    SlashCommandDef { id: "/memory", name: "/memory", syntax: "/memory", icon: "🧠", description: "Show the auto-loaded project memory file (NEXUS.md)", detailed_help: None, aliases: &[], show_in_picker: true },
+    SlashCommandDef { id: "/undo", name: "/undo", syntax: "/undo", icon: "↩️", description: "Restore the last agent-modified file from its checkpoint", detailed_help: Some("/undo [list]"), aliases: &[], show_in_picker: true },
     SlashCommandDef { id: "/sessions", name: "/sessions", syntax: "/sessions", icon: "💬", description: "Browse, resume, or start chat sessions stored in MongoDB", detailed_help: Some("/sessions [new|list|load|delete|clear]"), aliases: &["/session"], show_in_picker: true },
     SlashCommandDef { id: "/commands", name: "/commands", syntax: "/commands", icon: "⚡", description: "Open interactive slash command picker", detailed_help: None, aliases: &["/"], show_in_picker: false },
     SlashCommandDef { id: "/model", name: "/model", syntax: "/model", icon: "⚙️", description: "Choose Gemini model or switch with prompt (context preserved)", detailed_help: Some("/model [lite|flash] [prompt]"), aliases: &[], show_in_picker: true },

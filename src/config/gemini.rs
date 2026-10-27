@@ -145,9 +145,10 @@ mod tests {
     /// the previous state.
     #[test]
     fn get_api_key_reads_and_clears_env_var() {
-        // SAFETY: plain single-threaded env-var read/set in a test; no other
-        // test in this module touches `GEMINI_API_KEY` concurrently.
-        let saved = unsafe { std::env::var("GEMINI_API_KEY").ok() };
+        // Env-var access here is single-threaded test usage; no other test
+        // in this module touches `GEMINI_API_KEY` concurrently. Only the
+        // mutating calls below need `unsafe` (edition 2024).
+        let saved = std::env::var("GEMINI_API_KEY").ok();
 
         // SAFETY: see above — serialized test usage of this variable.
         unsafe {

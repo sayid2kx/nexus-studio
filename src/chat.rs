@@ -13,7 +13,7 @@ use crate::config::gemini::{
 };
 use crate::config::modes::{get_mode_config, get_system_prompt, EnvironmentContext};
 use crate::gemini::client::GeminiClient;
-use crate::gemini::history::build_gemini_history;
+use crate::gemini::history::build_gemini_history_opts;
 use crate::gemini::types::{Content, FunctionCallWire, GenerateRequest, GenerateRound, Part};
 use crate::services::permission::PermissionService;
 use crate::services::session_store::{smart_title_from, SessionStore};
@@ -30,6 +30,7 @@ use std::iter::once;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::{mpsc, oneshot};
+use tokio_util::sync::CancellationToken;
 
 /// Options carried alongside a user submission (context bridge & overrides).
 #[derive(Debug, Clone, Default)]
@@ -55,6 +56,8 @@ pub enum ChatEvent {
     PermissionRequested(Box<PermissionRequest>),
     GoalUpdated(Box<GoalState>),
     TurnFinished,
+    /// A `!` shell-passthrough run finished (app-side task → UI loop).
+    PassthroughDone,
 }
 
 /// Truncate one tool output for the model-facing summary (char-wise like
@@ -95,11 +98,17 @@ fn now_ms() -> i64 {
 struct UiGate {
     events: mpsc::UnboundedSender<ChatEvent>,
     resolver: Mutex<Option<oneshot::Sender<PermissionDecision>>>,
+    /// Headless/scripted runs have no UI to answer prompts — when set,
+    /// every request is auto-approved once (never persisted as a grant).
+    auto_approve: RwLock<bool>,
 }
 
 #[async_trait::async_trait]
 impl crate::types::PermissionGate for UiGate {
     async fn request(&self, req: PermissionRequest) -> PermissionDecision {
+        if *self.auto_approve.read() {
+            return PermissionDecision::Once;
+        }
         let (tx, rx) = oneshot::channel();
         *self.resolver.lock() = Some(tx);
         let _ = self.events.send(ChatEvent::PermissionRequested(Box::new(req)));
@@ -137,6 +146,11 @@ pub struct ChatEngine {
     /// turn). Cancelling makes `stream_generate` return the partial round
     /// gracefully and unblocks a pending permission prompt.
     turn_cancel: Mutex<tokio_util::sync::CancellationToken>,
+    /// `/compact` 80% hint emitted at most once per session.
+    compact_warned: RwLock<bool>,
+    /// Structured handoff produced by `/compact` (rides on every turn's
+    /// system prompt — no alternation constraints apply there).
+    compact_summary: RwLock<Option<String>>,
 }
 
 #[derive(Default, Debug, Clone)]
@@ -149,13 +163,102 @@ const CLIENT_CACHE_LIMIT: usize = 4;
 const TOOL_LOOP_MAX_ITERATIONS: usize = 10;
 const TRANSIENT_RETRY_ATTEMPTS: usize = 3;
 
+// ── Context window management (SOTA: never let a session silently rot) ──
+
+/// Both supported Flash models expose a 1M-token context window.
+pub const CONTEXT_WINDOW_TOKENS: i64 = 1_048_576;
+/// Context pressure where the status rail turns amber and (once per
+/// session) a `/compact` hint is emitted.
+pub const CONTEXT_WARN_RATIO: f64 = 0.80;
+/// Context pressure where the next turn auto-compacts before running.
+pub const AUTO_COMPACT_RATIO: f64 = 0.85;
+
+/// Percent of the context window used by `tokens` (0–100+, clamped ≥ 0).
+pub fn context_usage_pct(tokens: i64) -> i64 {
+    if tokens <= 0 {
+        return 0;
+    }
+    ((tokens as f64 / CONTEXT_WINDOW_TOKENS as f64) * 100.0).round() as i64
+}
+
+/// Model-side truncation caps for the `!` shell passthrough commit.
+const SHELL_DISPLAY_CAP_CHARS: usize = 4_000;
+const SHELL_MODEL_CAP_CHARS: usize = 8_000;
+
+/// Summary-system prompt for `/compact` (structured handoff, facts only).
+const COMPACT_SYSTEM_PROMPT: &str = "You are the context compactor for an ongoing coding-assistant session. Summarize the conversation below into a durable handoff for a fresh assistant with NO access to the original transcript.\n\nProduce EXACTLY these markdown sections, preserving exact paths, commands, identifiers and code snippets:\n## Objectives\n## Decisions & Constraints\n## Files & Changes\n## Commands & Results\n## Current State & Next Steps\n\nRules: at most 500 words total. Facts only — no advice, no filler, no preamble.";
+
+const COMPACT_USER_HEADER: &str = "Summarize the conversation transcript below into the structured handoff described in your instructions.";
+
+const COMPACT_NOTICE: &str =
+    "🗜️ **Context compacted** — the earlier conversation was replaced with the structured summary below (the model sees the summary on every turn). Run `/compact` again at any time.";
+
+/// A finished `!` shell passthrough run (committed by the app layer).
+pub struct ShellRunReport {
+    pub command: String,
+    pub stdout: String,
+    pub stderr: String,
+    pub exit_code: i64,
+    pub timed_out: bool,
+    /// Wall-clock duration in milliseconds.
+    pub duration_ms: u64,
+}
+
+impl ShellRunReport {
+    /// Combined stdout+stderr view with the TS-style truncation footer.
+    fn combined_capped(&self, cap_chars: usize) -> String {
+        let mut body = self.stdout.clone();
+        if !self.stderr.trim().is_empty() {
+            if !body.is_empty() {
+                body.push_str("\n--- stderr ---\n");
+            }
+            body.push_str(&self.stderr);
+        }
+        let body = crate::utils::tool_output::sanitize_tool_bytes(&body);
+        cut_chars_with_marker(&body, cap_chars)
+    }
+
+    /// Status word for the transcript footer (`exit 0`, `exit 3`, `timed out`).
+    pub fn status_label(&self) -> String {
+        if self.timed_out {
+            "timed out".into()
+        } else {
+            format!("exit {}", self.exit_code)
+        }
+    }
+}
+
+/// Char-wise cap with a truncation marker (never splits a codepoint).
+fn cut_chars_with_marker(s: &str, cap: usize) -> String {
+    if s.chars().count() <= cap {
+        return s.to_string();
+    }
+    let cut: String = s.chars().take(cap).collect();
+    format!("{cut}… [output truncated]")
+}
+
+/// The post-compaction system-prompt section carrying the structured
+/// summary on every subsequent turn.
+fn compact_summary_section(summary: &str) -> String {
+    format!(
+        "---\n# Compacted Session Summary (auto-generated by `/compact`)\n\
+         The full conversation transcript was summarized to free context window space. \
+         This is the authoritative record of everything that happened before this point.\n\n\
+         {summary}\n---"
+    )
+}
+
 impl ChatEngine {
     pub fn new(events: mpsc::UnboundedSender<ChatEvent>) -> Self {
         Self {
             events: events.clone(),
             permission: Arc::new(PermissionService::new()),
             store: Arc::new(SessionStore::new()),
-            gate: Arc::new(UiGate { events, resolver: Mutex::new(None) }),
+            gate: Arc::new(UiGate {
+                events,
+                resolver: Mutex::new(None),
+                auto_approve: RwLock::new(false),
+            }),
             raw_history: RwLock::new(Vec::new()),
             model: RwLock::new(GeminiModel::default()),
             mode: RwLock::new(TaskMode::default()),
@@ -166,6 +269,8 @@ impl ChatEngine {
             clients: Mutex::new(HashMap::new()),
             client_order: Mutex::new(Vec::new()),
             turn_cancel: Mutex::new(tokio_util::sync::CancellationToken::new()),
+            compact_warned: RwLock::new(false),
+            compact_summary: RwLock::new(None),
         }
     }
 
@@ -200,6 +305,12 @@ impl ChatEngine {
     /// True when the call needs prompting (no "Always" grant for target).
     pub fn needs_permission(&self, req: &PermissionRequest) -> bool {
         !self.permission.has_grant(&req.tool, &req.target)
+    }
+
+    /// Headless mode: auto-approve every gated call (session-scoped `Once`,
+    /// never persisted) so scripted runs cannot hang on the UI prompt.
+    pub fn set_auto_approve(&self, enabled: bool) {
+        *self.gate.auto_approve.write() = enabled;
     }
 
     /// Record an "Always" grant for the request's target.
@@ -286,6 +397,8 @@ impl ChatEngine {
         *self.model.write() = stored.model;
         *self.mode.write() = stored.mode;
         *self.change_info.write() = ChangeInfo::default();
+        *self.compact_warned.write() = false;
+        *self.compact_summary.write() = None;
 
         let cfg = get_mode_config(stored.mode);
         let welcome = HistoryItem::Welcome(crate::types::WelcomeInfo {
@@ -294,6 +407,9 @@ impl ChatEngine {
             has_api_key: get_api_key().is_some(),
             mode: cfg.name.to_string(),
             mode_icon: cfg.icon.to_string(),
+            cwd: None,
+            git_branch: None,
+            context_file: None,
         });
         once(welcome)
             .chain(stored.messages.iter().cloned().map(HistoryItem::Message))
@@ -308,11 +424,136 @@ impl ChatEngine {
         *self.session_title.write() = "New Session".to_string();
         *self.token_count.write() = 0;
         *self.change_info.write() = ChangeInfo::default();
+        *self.compact_warned.write() = false;
+        *self.compact_summary.write() = None;
         id
     }
 
     pub fn token_count(&self) -> i64 {
         *self.token_count.read()
+    }
+
+    /// Percent of the model context window currently in use (status rail).
+    pub fn context_usage_pct(&self) -> i64 {
+        context_usage_pct(*self.token_count.read())
+    }
+
+    // ── Context compaction (`/compact` + auto at ≥85%) ────────────────
+
+    /// True when the recorded context tokens reach the auto-compact line.
+    pub fn should_auto_compact(&self) -> bool {
+        self.should_auto_compact_at_tokens(*self.token_count.read())
+    }
+
+    /// Threshold check for an explicit token count (testable variant).
+    pub fn should_auto_compact_at_tokens(&self, tokens: i64) -> bool {
+        tokens > 0 && tokens as f64 >= CONTEXT_WINDOW_TOKENS as f64 * AUTO_COMPACT_RATIO
+    }
+
+    /// Summarize the conversation via the model and replace raw history
+    /// with a structured-handoff carrier. User-facing notices are committed
+    /// by this method; the `Result` reports whether compaction succeeded.
+    pub async fn compact_history(self: &Arc<Self>) -> Result<()> {
+        let Some(api_key) = get_api_key() else {
+            self.add_system_message(
+                "⚠️ **GEMINI_API_KEY not set.** Context compaction needs API access.",
+            );
+            return Ok(());
+        };
+        let raw = self.snapshot_history();
+        let turns = raw.iter().filter(|m| m.role != Role::System).count();
+        if turns < 4 {
+            self.add_system_message(
+                "Nothing to compact yet — the conversation is too short.",
+            );
+            return Ok(());
+        }
+
+        // `format_previous_context` already budgets the transcript (20k
+        // chars / 2k per tool output) — exactly the summarizer input we want.
+        let transcript = crate::utils::context_bridge::format_previous_context(&raw);
+        let req = GenerateRequest {
+            model: *self.model.read(),
+            system_instruction: COMPACT_SYSTEM_PROMPT.to_string(),
+            tools: Vec::new(),
+            temperature: Some(0.2),
+            top_p: Some(DEFAULT_TOP_P),
+            max_output_tokens: Some(DEFAULT_MAX_OUTPUT_TOKENS),
+        };
+        let client = self.client_for_key(&api_key);
+        let cancel = CancellationToken::new();
+        let mut text = String::new();
+        let round = client
+            .stream_generate(
+                &req,
+                &[Content::user_text(&format!("{COMPACT_USER_HEADER}\n\n{transcript}"))],
+                &cancel,
+                &mut |chunk: &str| text.push_str(chunk),
+            )
+            .await
+            .map_err(|e| anyhow!("compaction request failed: {e:#}"))?;
+        let summary = crate::utils::model_text::sanitize_model_text(&text);
+        if summary.trim().is_empty() {
+            return Err(anyhow!("compaction produced an empty summary"));
+        }
+
+        // Replace raw history with a display notice carrying the (capped)
+        // summary; the full summary rides on `compact_summary` in the
+        // system prompt of every subsequent turn (no alternation rules to
+        // satisfy, never pruned by the history builder).
+        let display_summary = cut_chars_with_marker(&summary, 2_000);
+        {
+            let mut h = self.raw_history.write();
+            h.clear();
+            h.push(Message::new(
+                Role::System,
+                format!("{COMPACT_NOTICE}\n\n{display_summary}"),
+            ));
+        }
+        let _ = self.events.send(ChatEvent::HistoryCommitted(HistoryItem::Message(
+            Message::new(Role::System, format!("{COMPACT_NOTICE}\n\n{display_summary}")),
+        )));
+        *self.compact_summary.write() = Some(summary);
+        *self.compact_warned.write() = false;
+        if let Some(t) = round_total_tokens_opt(&round) {
+            *self.token_count.write() = t;
+            let _ = self.events.send(ChatEvent::TokensUpdated(t));
+        }
+        self.persist_model_mode();
+        Ok(())
+    }
+
+    /// Fire-and-forget persistence after internal history mutations
+    /// (compaction) — keeps MongoDB in step without a live turn.
+    fn persist_model_mode(self: &Arc<Self>) {
+        let model = *self.model.read();
+        let mode = *self.mode.read();
+        self.persist(model, mode);
+    }
+
+    // ── `!` shell passthrough commit ──────────────────────────────────
+
+    /// Commit a user-run shell command: display content `! cmd`, and a
+    /// `model_prompt` carrying the sanitized output so the model can build
+    /// on the result in the next turn. A compact system notice shows the
+    /// result inline.
+    pub fn commit_shell_command(&self, report: &ShellRunReport) {
+        let status = report.status_label();
+        let model_body = report.combined_capped(SHELL_MODEL_CAP_CHARS);
+        let mut msg = Message::new(Role::User, format!("! {}", report.command));
+        msg.model_prompt = Some(format!(
+            "[The user ran this shell command directly via nexus `!` passthrough.]\n\
+             Command: `{cmd}` — exit status: {status}.\n\
+             ```text\n{model_body}\n```",
+            cmd = report.command
+        ));
+        self.commit(msg);
+        self.add_system_message(format!(
+            "**`{}`** · {}\n```text\n{}\n```",
+            report.command,
+            status,
+            report.combined_capped(SHELL_DISPLAY_CAP_CHARS),
+        ));
     }
 
     pub fn session_id_snapshot(&self) -> String {
@@ -354,6 +595,20 @@ impl ChatEngine {
             let _ = self.events.send(ChatEvent::TurnFinished);
             return Ok(());
         };
+
+        // ── Auto-compaction: summarize & free context before the window
+        // chokes (SOTA behavior — long sessions never silently degrade) ──
+        if self.should_auto_compact() {
+            let tokens = *self.token_count.read();
+            self.add_system_message(format!(
+                "🗜️ **Auto-compacting context** — {}% of the model window in use ({} tokens). Summarizing the conversation…",
+                context_usage_pct(tokens),
+                crate::ui::status_bar::format_tokens(tokens),
+            ));
+            // A failed compaction must never kill the turn: the history is
+            // untouched and the notice above explains what happened.
+            let _ = self.compact_history().await;
+        }
 
         // ── Determine active model/mode for this turn ──
         let target_model = options.model_id.unwrap_or(*self.model.read());
@@ -417,18 +672,33 @@ impl ChatEngine {
         let cancel = self.turn_cancel.lock().clone();
 
         // ── GenerateRequest (port of TS createChat config) ──
+        // Project memory (`NEXUS.md` and friends) rides on every turn's
+        // system prompt so repo conventions survive session boundaries.
+        let cwd_path = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let base_system = get_system_prompt(
+            target_mode,
+            &EnvironmentContext {
+                cwd: cwd_path.to_string_lossy().into_owned(),
+                platform: std::env::consts::OS.into(),
+                date: chrono::Utc::now().format("%Y-%m-%d").to_string(),
+            },
+        );
+        let system_instruction = match crate::services::project_context::load(&cwd_path) {
+            Some(ctx) => format!(
+                "{base_system}\n\n{}",
+                crate::services::project_context::system_prompt_section(&ctx)
+            ),
+            None => base_system,
+        };
+        // Compacted-session summary (from `/compact` / auto-compaction)
+        // rides on the system prompt — never pruned by the history builder.
+        let system_instruction = match self.compact_summary.read().clone() {
+            Some(summary) => format!("{system_instruction}\n\n{}", compact_summary_section(&summary)),
+            None => system_instruction,
+        };
         let req = GenerateRequest {
             model: target_model,
-            system_instruction: get_system_prompt(
-                target_mode,
-                &EnvironmentContext {
-                    cwd: std::env::current_dir()
-                        .map(|p| p.to_string_lossy().into_owned())
-                        .unwrap_or_else(|_| ".".into()),
-                    platform: std::env::consts::OS.into(),
-                    date: chrono::Utc::now().format("%Y-%m-%d").to_string(),
-                },
-            ),
+            system_instruction,
             tools: crate::tools::definitions::tool_declarations(),
             temperature: get_mode_config(target_mode).temperature.or(Some(DEFAULT_TEMPERATURE)),
             top_p: Some(DEFAULT_TOP_P),
@@ -437,8 +707,11 @@ impl ChatEngine {
 
         // ── Validated alternating contents (excludes the just-pushed user
         // message — mirrors TS buildGeminiHistory(raw.slice(0, -1))) ──
+        // Trailing-user pruning is disabled here: this path immediately
+        // appends the fresh user prompt, so carrier turns right before it
+        // (compaction markers, `!` shell results) must survive.
         let raw = self.snapshot_history();
-        let mut conversation = build_gemini_history(&raw[..raw.len() - 1]);
+        let mut conversation = build_gemini_history_opts(&raw[..raw.len() - 1], true);
         conversation.push(Content::user_text(&effective_prompt));
 
         let client = self.client_for_key(&api_key);
@@ -579,6 +852,20 @@ impl ChatEngine {
         }
         *self.token_count.write() = context_tokens;
         let _ = self.events.send(ChatEvent::TokensUpdated(context_tokens));
+        // One-shot 80% hint: amber status rail + a `/compact` suggestion.
+        if !*self.compact_warned.read()
+            && context_tokens > 0
+            && context_tokens as f64 >= CONTEXT_WINDOW_TOKENS as f64 * CONTEXT_WARN_RATIO
+            && !self.should_auto_compact()
+        {
+            *self.compact_warned.write() = true;
+            self.add_system_message(format!(
+                "⚠️ **Context is {}% full** ({} / 1M tokens). Run `/compact` to summarize the conversation and free space — compaction also runs automatically at {}%.",
+                context_usage_pct(context_tokens),
+                crate::ui::status_bar::format_tokens(context_tokens),
+                (AUTO_COMPACT_RATIO * 100.0) as u32,
+            ));
+        }
         self.persist(target_model, target_mode);
         let _ = self.events.send(ChatEvent::TurnFinished);
         Ok(())
@@ -606,12 +893,44 @@ impl ChatEngine {
         }
         let _ = engine.events.send(ChatEvent::ToolCallsUpdated(slots.read().clone()));
 
+        // Checkpoint (SOTA `/undo`): snapshot the target before every gated
+        // file mutation. Best-effort — a snapshot failure never blocks the
+        // tool. The permission service resolves the exact absolute target.
+        if matches!(entry.name.as_str(), "write_file" | "edit_file") {
+            if let Some(req) = engine.permission.find_permission_request(&entry.name, &entry.args) {
+                let session = engine.session_id.read().clone();
+                let target = req.target;
+                let tool = entry.name.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    crate::services::checkpoints::snapshot_file(
+                        std::path::Path::new(&target),
+                        &tool,
+                        &session,
+                    )
+                })
+                .await;
+            }
+        }
+
         let started = std::time::Instant::now();
         let result = execute_tool(
             &crate::types::ToolCall { name: entry.name.clone(), args: entry.args.clone() },
             &ctx,
         )
         .await;
+
+        // Project memory hygiene: a successful write to NEXUS.md invalidates
+        // the cached context so the next turn picks up the new content.
+        if result.success
+            && entry.name == "write_file"
+            && entry.args.get("path").and_then(|p| p.as_str()).is_some_and(|p| {
+                std::path::Path::new(p)
+                    .file_name()
+                    .is_some_and(|f| f == crate::services::project_context::CONTEXT_FILE_NAME)
+            })
+        {
+            crate::services::project_context::invalidate(&ctx.cwd);
+        }
 
         {
             let mut w = slots.write();
@@ -800,6 +1119,157 @@ mod tests {
         assert!(rep.round.text.is_empty());
         assert!(rep.thinking_ms.is_none());
         assert!(started.elapsed().as_millis() < 500);
+    }
+
+    #[tokio::test]
+    async fn auto_approve_skips_the_ui_prompt() {
+        use crate::types::{PermissionGate, PermissionRequest};
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let engine = Arc::new(ChatEngine::new(tx));
+        engine.set_auto_approve(true);
+        // A gated call resolves immediately as a one-shot `Once` — the
+        // headless path never parks on the oneshot resolver.
+        let decision = engine
+            .gate
+            .request(PermissionRequest {
+                id: "h1".into(),
+                tool: "write_file".into(),
+                action: "write file".into(),
+                target: "/tmp/x".into(),
+                preview: None,
+            })
+            .await;
+        assert!(matches!(decision, PermissionDecision::Once));
+        // No grant persisted — the decision was per-call only.
+        assert!(!engine.permission.has_grant("write_file", "/tmp/x"));
+        // UI path back on: the resolver slot stays untouched for prompts.
+        engine.set_auto_approve(false);
+        assert!(!*engine.gate.auto_approve.read());
+    }
+
+    // ── Context-window management (SOTA) ─────────────────────────────
+
+    #[test]
+    fn context_usage_pct_boundaries() {
+        assert_eq!(context_usage_pct(0), 0);
+        assert_eq!(context_usage_pct(-5), 0);
+        assert_eq!(context_usage_pct(CONTEXT_WINDOW_TOKENS / 2), 50);
+        assert_eq!(context_usage_pct(CONTEXT_WINDOW_TOKENS), 100);
+        assert_eq!(context_usage_pct(CONTEXT_WINDOW_TOKENS * 2), 200);
+    }
+
+    #[test]
+    fn auto_compact_threshold_matches_ratio() {
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let engine = ChatEngine::new(tx);
+        assert!(!engine.should_auto_compact(), "empty session never auto-compacts");
+        assert!(!engine.should_auto_compact_at_tokens(0));
+        assert!(!engine.should_auto_compact_at_tokens((CONTEXT_WINDOW_TOKENS as f64 * 0.84) as i64));
+        assert!(engine.should_auto_compact_at_tokens((CONTEXT_WINDOW_TOKENS as f64 * 0.86) as i64));
+    }
+
+    #[test]
+    fn compacted_summary_section_carries_the_handoff() {
+        let section = compact_summary_section("## Objectives\nship it");
+        assert!(section.starts_with("---\n# Compacted Session Summary"));
+        assert!(section.contains("## Objectives\nship it"));
+        assert!(section.contains("authoritative record"));
+    }
+
+    #[tokio::test]
+    async fn start_new_session_clears_compaction_state() {
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let engine = ChatEngine::new(tx);
+        *engine.compact_summary.write() = Some("old summary".into());
+        *engine.compact_warned.write() = true;
+        engine.start_new_session();
+        assert!(engine.compact_summary.read().is_none());
+        assert!(!*engine.compact_warned.read());
+    }
+
+    // ── `!` shell passthrough commit ─────────────────────────────────
+
+    #[test]
+    fn shell_report_combines_streams_and_caps() {
+        let report = ShellRunReport {
+            command: "cargo test".into(),
+            stdout: "all green".into(),
+            stderr: "warning: something".into(),
+            exit_code: 0,
+            timed_out: false,
+            duration_ms: 12,
+        };
+        let body = report.combined_capped(1000);
+        assert!(body.contains("all green"));
+        assert!(body.contains("--- stderr ---"));
+        assert!(body.contains("warning: something"));
+
+        // Cap hits the marker, char-wise.
+        let long_report = ShellRunReport {
+            command: "yes".into(),
+            stdout: "y".repeat(3000),
+            stderr: String::new(),
+            exit_code: 0,
+            timed_out: false,
+            duration_ms: 1,
+        };
+        let capped = long_report.combined_capped(100);
+        assert_eq!(capped.chars().count(), 100 + "… [output truncated]".chars().count());
+        assert!(capped.ends_with("[output truncated]"));
+        assert!(!capped.contains('\u{FFFD}'), "never splits a codepoint");
+    }
+
+    #[test]
+    fn shell_report_status_label() {
+        let ok = ShellRunReport {
+            command: "ls".into(),
+            stdout: String::new(),
+            stderr: String::new(),
+            exit_code: 0,
+            timed_out: false,
+            duration_ms: 1,
+        };
+        assert_eq!(ok.status_label(), "exit 0");
+        let to = ShellRunReport { timed_out: true, exit_code: 124, ..ok };
+        assert_eq!(to.status_label(), "timed out");
+    }
+
+    #[tokio::test]
+    async fn commit_shell_command_enters_model_context() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let engine = Arc::new(ChatEngine::new(tx));
+        engine.commit_shell_command(&ShellRunReport {
+            command: "echo hi".into(),
+            stdout: "hi\n".into(),
+            stderr: String::new(),
+            exit_code: 0,
+            timed_out: false,
+            duration_ms: 2,
+        });
+        // Two commits: the carrier user message + the display system notice.
+        let user = match rx.recv().await {
+            Some(ChatEvent::HistoryCommitted(HistoryItem::Message(m))) => m,
+            _ => panic!("expected user message commit first"),
+        };
+        assert_eq!(user.role, Role::User);
+        assert_eq!(user.content, "! echo hi");
+        let prompt = user.model_prompt.as_deref().expect("model prompt carries output");
+        assert!(prompt.contains("echo hi"));
+        assert!(prompt.contains("hi\n"));
+        assert!(prompt.contains("exit status: exit 0"));
+        let _ = match rx.recv().await {
+            Some(ChatEvent::HistoryCommitted(HistoryItem::Message(m))) => m,
+            _ => panic!("expected system notice second"),
+        };
+        // The send-message path builds history from raw minus the fresh
+        // prompt with trailing-user pruning off — the shell carrier must
+        // survive so the model sees the output next turn.
+        let history = crate::gemini::history::build_gemini_history_opts(
+            &engine.snapshot_history(),
+            true,
+        );
+        assert_eq!(history.len(), 1);
+        assert!(history[0].parts[0].text.as_deref().unwrap().contains("hi\n"));
     }
 }
 

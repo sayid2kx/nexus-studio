@@ -525,7 +525,7 @@ mod tests {
 
     #[test]
     fn first_page_shows_ten_sessions_and_next_row() {
-        let mut p = multi_page_picker();
+        let p = multi_page_picker();
         assert_eq!(p.page, 0);
         assert_eq!(p.page_count(), 3);
         let lines = p.render_lines(90, 200);

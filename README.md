@@ -5,6 +5,9 @@
 > Built with **Rust** (edition 2024) · **tokio** · **ratatui** · **crossterm** · **Google Gemini**.
 > The TypeScript original lives in [`../nexus-cli`](../nexus-cli) and remains the
 > behavioral source of truth (see [`AGENTS.md`](AGENTS.md)).
+> **v0.2.0** adds Claude-Code-class harness features on top of the 1:1 port:
+> project memory, context compaction, checkpoints, shell passthrough and a
+> headless mode.
 
 ---
 
@@ -73,6 +76,32 @@ regex behaviors, error strings and ordering:
   `Esc` keeps its other meanings: abort a running goal first, dismiss the
   suggestion popup when idle
 
+### Harness features (v0.2.0 — SOTA upgrade)
+
+- 🧠 **Project memory**: `NEXUS.md` is discovered at startup (falling back to
+  `AGENTS.md` / `CLAUDE.md` / `GEMINI.md`, then the git root) and injected into
+  the system prompt with a cached read. `/init` asks the model to generate one
+  and writes it on approval; `/memory` opens it in `$EDITOR` and reloads the
+  cache when saved
+- 📉 **Context compaction**: the status rail shows live `ctx %` against the
+  1M-token window; at **80%** a one-shot warning appears and at **85%** the
+  transcript is auto-compacted into a summary that rides in the system prompt
+  (history and session persistence stay untouched). `/compact` forces it
+- ↩️ **Checkpoints + `/undo`**: every gated file write/edit snapshots the
+  previous bytes under `~/.nexus-cli/checkpoints/`; `/undo` restores the last
+  snapshot (re-snapshotting current state first, so `/undo` toggles) and
+  `/undo list` shows the ring
+- ⚡ **Shell passthrough**: `! <command>` runs any shell command directly —
+  combined stdout+stderr feeds the model for the next turn (8k cap) and is
+  displayed inline (4k cap)
+- 🖥️ **Headless mode**: `nexus -p "prompt"` (or `nexus -p -` / piped stdin) runs
+  one turn against the real API with all tools auto-approved (`Once` per call,
+  never persisted) and streams the answer to stdout — script- and CI-friendly.
+  `--version`, `--help`, non-zero exit on failure
+- ⌨️ **Terminal polish**: bracketed paste (pasted newlines stay literal),
+  readline keys (`Ctrl+A/E/U/K/W`), a rich welcome header with
+  `cwd · git branch · mode · context file`
+
 ### UI architecture (Ink ↔ ratatui mapping)
 
 | TS/Ink (nexus-cli) | Rust (nexus-rs) |
@@ -91,11 +120,26 @@ regex behaviors, error strings and ordering:
 | `/new` | Fresh chat session, reset screen |
 | `/review [target]` | Review uncommitted changes / commits / branches |
 | `/goal <objective>` | Autonomous multi-step goal engine (Esc aborts) |
-| `/sessions` | Interactive MongoDB session picker |
+| `/sessions` | Interactive MongoDB session picker (paged, 10 per page) |
 | `/model` / `/mode` | Interactive selectors or direct switch with context preserved |
+| `/compact` | Compact the transcript into a summary (auto at 85% ctx) |
+| `/init` | Generate a `NEXUS.md` project-memory file from the codebase |
+| `/memory` | Open `NEXUS.md` in `$EDITOR`, reload on save |
+| `/undo [list]` | Restore the last file checkpoint (toggle) / list snapshots |
+| `! <command>` | Run a shell command; output feeds the next model turn |
 | `/clear`, `Ctrl+L` | Reset transcript & screen |
 | `/help` | Full help message |
 | `/exit`, `Ctrl+C` | Exit |
+
+### Headless / CLI
+
+```bash
+nexus -p "Summarize the changes in src/chat.rs"   # one-shot turn → stdout
+nexus -p -                                        # read the prompt from stdin
+echo "Reply with PONG" | nexus -p -               # pipe-friendly, exit 0/1
+nexus --version                                   # print version & exit
+nexus --help                                      # usage & flags
+```
 
 ---
 
@@ -110,7 +154,8 @@ tool-output ring buffers with the TS caps, cached workspace index behind a
 
 ## Testing
 
-- `cargo test` — 388 unit tests (every ported `*.test.ts` counterpart) + 7
-  end-to-end integration tests (offline engine lifecycle, binary smoke test,
-  full UI pipeline composition). MongoDB-live tests are `#[ignore]`d by
-  default (they need a local MongoDB on `localhost:27017`).
+- `cargo test` — 436 unit tests (every ported `*.test.ts` counterpart + the
+  v0.2.0 harness features) + 7 end-to-end integration tests (offline engine
+  lifecycle, binary smoke test, full UI pipeline composition), zero compiler
+  warnings. MongoDB-live tests are `#[ignore]`d by default (they need a local
+  MongoDB on `localhost:27017`).
