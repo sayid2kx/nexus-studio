@@ -27,6 +27,19 @@ Dev loop: `cargo check` · `cargo test` · `cargo run`.
 
 ---
 
+## Documentation
+
+Docs live in [`docs/`](docs/) (modeled on the TS app's documents):
+
+| Doc | Contents |
+|---|---|
+| [`ARCHITECTURE.md`](docs/ARCHITECTURE.md) | System & module map, data flow, turn lifecycle, SSE client, storage engine |
+| [`DESIGN_PATTERNS.md`](docs/DESIGN_PATTERNS.md) | Rust idiomatic patterns: transcript zones, resilient store, cancel tokens, render discipline |
+| [`FEATURES.md`](docs/FEATURES.md) | Features catalog: slash commands, tools, modes, shortcuts, permission gate |
+| [`IMPROVEMENTS.md`](docs/IMPROVEMENTS.md) | Port changelog, performance contract, roadmap |
+
+---
+
 ## Feature parity
 
 The port is 1:1 with the TypeScript app — same texts, caps, truncations,

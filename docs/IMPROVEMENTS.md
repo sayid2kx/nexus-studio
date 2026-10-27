@@ -1,0 +1,133 @@
+# 📈 Improvements & Changelog — nexus-rs
+
+A record of the port's milestones, refinements beyond behavioral parity, and a
+roadmap. The behavioral baseline is the TypeScript original
+([`../nexus-cli`](../../nexus-cli)); where the two differ, this page explains
+why.
+
+---
+
+## 1. Changelog
+
+### Port landing — agents A–H2
+
+The port was executed module-by-module by eight agents (A `config`, B `tools`,
+C `utils-core`, D `attachments`, E `services`, F `gemini`, G `markdown-ui`,
+H1 `bottom-ui`, H2 `status-ui`) under the contract in
+[`AGENTS.md`](../AGENTS.md):
+
+- All `*.test.ts` counterparts became Rust `#[cfg(test)]` suites (string-locks
+  enforce verbatim texts, caps, and truncations).
+- Integration sequence landed the engine shell: turn lifecycle → event loop →
+  real entry (`main.rs`) → docs.
+
+### Post-integration fixes
+
+- **Live streaming** — prompt turns run as spawned tasks (previously awaited
+  inline, starving the event loop); the answer renders chunk-by-chunk, the
+  spinner stops at the first token, and `thinking_ms` reports genuine
+  first-token latency; the no-API-key path still emits `TurnFinished`.
+- **Suggestions** — `refresh_suggestions` runs whenever the input value
+  changes (plain typing used to skip it), so the `/`-command popup works while
+  value-change gating keeps arrow-key highlight manipulation intact.
+- **Thought signatures** — `Part.thoughtSignature` / round `text_signature`
+  are captured from SSE payloads and replayed on model turns, fixing Gemini ≥3
+  HTTP 400 `Function call is missing a thought_signature` in multi-round
+  tool loops.
+- **Esc-to-stop** — `ChatEngine.turn_cancel` (refreshed per turn,
+  `parking_lot::Mutex<CancellationToken>`) threads into
+  `GeminiClient::stream_generate`, which breaks the SSE loop gracefully and
+  returns the partial round as `Ok`; goals abort-check before the generic
+  iteration-error path. Cancellation is never rendered as a pipeline error.
+- **Non-TTY hardening** — input/terminal-raw handling gated behind
+  `stdin_is_terminal()` (parity with `process.stdin.isTTY`); piped runs render
+  and drain engine events instead of panicking.
+
+### Flicker-free paint & frame-stack elimination
+
+- `draw()` accumulates the frame in a `BufWriter` (line-buffered `Stdout`
+  previously flushed per `"\r\n"`, exposing mid-paint blanks) and brackets
+  frames with DECSET 2026 synchronized output.
+- Every painted row is hard-clipped to terminal width grapheme-wise — no
+  renderer can overflow into a wrap row and corrupt scroll accounting.
+- Anchors (`zone_top`, paint start) clamp to the viewport; queued engine
+  events coalesce into one frame per loop pass; `Event::Resize` marks the
+  frame dirty.
+
+### UI refinements
+
+- **Tool-call UI refresh** — category chips replaced by a single
+  risk-colored dot per row; multi-line args collapse (`(+N more lines)`); live
+  output preview caps at 3 rows (full output via `Ctrl+O`), error bodies dim
+  red.
+- **Permission prompt refresh** — divider + tool chip take the tool's danger
+  color; highlighted choice bold, unselected rows recede.
+- **Tips toast removed** — `ShortcutToast` is no longer wired into the frame
+  (module retained for the port record). The TS app shows shortcut hints; the
+  Rust UI intentionally stays calmer. Deviations from parity are recorded on
+  this page.
+- **Multiline tool args** — `edit_file` `old_text`/`new_text` and
+  `write_file` `content` render as labeled diff-style blocks capped at 3
+  lines; args pass `sanitize_tool_bytes` so escape sequences cannot inject
+  terminal control characters into a frame.
+- **Obsidian frost restyle** (`ui/theme.rs`) — new design system: deep-slate
+  field (`TEXT #D9E4F6`, `BORDER #2C3B55`), frost-teal `#45E3C8`,
+  frosted-violet `#B48CF2`, warm amber `#E9B45A`; `❯` chevron prompt, `◆ nexus`
+  rails, `·` separators, gradient wordmark. Engine shell, signatures, and
+  layout math untouched. (Ink client has no equivalent — Rust-side identity
+  pass.)
+- **Sessions picker pagination** (`ui/picker.rs`) — lists longer than 10
+  render one page at a time with `« Previous 10` / `Next 10 »` navigation rows,
+  `←/→` page flipping, `PgUp/PgDn` jumps, per-page number mapping, and a
+  `page x/y` header marker; small lists stay byte-identical. The interactive
+  `/sessions` picker loads up to 100 sessions (was 15); `/sessions list`
+  keeps its 15-row cap. Fixed `+ Start New Chat Session`, which used to
+  submit a pseudo-id that could never exist in MongoDB.
+- **Multi-row markdown tables** (`ui/markdown_view.rs`) — overflowing data
+  cells wrap onto extra physical lines with column structure preserved
+  (headers keep one-line ellipsis truncation); row separators appear only when
+  wrapping occurs; single-line tables remain byte-identical to the TS render.
+
+---
+
+## 2. Benchmark & Performance Notes (port debt paid)
+
+The port exists to remove the TS runtime's costs; the contract lives in
+[`AGENTS.md`](../AGENTS.md) §4 and is enforced in review:
+
+| Area | TS (nexus-cli) | Rust (nexus-rs) | Benefit |
+|---|---|---|---|
+| **Hot paths** | `concat`/string allocs per line | `String::with_capacity` + `push_str` | zero allocation in per-chunk/per-line loops |
+| **Regexes** | compiled at call sites | `once_cell::Lazy` precompiles | no re-compilation per call |
+| **SSE consumption** | per-chunk string concat in JS | raw `b'\n'` split, payload owned once, self-shrinking scratch | no re-copies, bounded memory |
+| **Tool output** | JS array caps | byte-level ring buffers with TS caps | bounded memory for unbounded stdout |
+| **Workspace index** | re-walks per render | `parking_lot::RwLock` + `once_cell::Lazy` cache, explicit invalidation | cheap repeats |
+| **Rendering** | React reconciler + Yoga layout | pure `(input, width[, now]) -> Vec<Frame>` functions, pre-measured via `unicode_width` | no framework overhead; no wall-clock reads |
+| **Frames** | per-line flushes | `BufWriter` + DECSET 2026 atomic paint | zero flicker, no mid-paint blanks |
+| **Tool batching** | `Promise.all` partition | `join_all` partition, same gate split | same latency win, native async |
+| **Binary size** | Bun runtime, node_modules | single static binary (`lto = "fat"`, strip, `panic="abort"`) | instant startup, no runtime dependency |
+
+---
+
+## 3. Testing
+
+- **401 unit tests + 7 integration tests** green (`cargo test`): engine
+  lifecycle offline, binary smoke test, full UI pipeline composition.
+- 4 MongoDB-live tests remain `#[ignore]`d (need `localhost:27017`).
+- Verbatim string-lock tests keep user-facing texts, caps and truncations
+  pinned to TS parity — updating UI tokens intentionally edits them.
+
+---
+
+## 4. Roadmap
+
+- **Model Context Protocol (MCP)** — connect external MCP servers to augment
+  the built-in tool set.
+- **`/export [format]`** — transcript export to Markdown/HTML.
+- **`/team` subagents** — background delegation for long-running research or
+  compilation.
+- **Interactive diff viewer** — inline tool diff review with patch selection.
+- **Full-screen alternate-buffer mode** — optional immersive UI; the inline
+  viewport stays the default.
+- **Shared BSON/serde doc snapshots** — further hardening TS↔Rust session
+  portability beyond the current `camelCase` mapping.
