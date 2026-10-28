@@ -18,6 +18,7 @@ the full interactive command picker (paged, 10 per page).
 | **`/new`** | `/new` | Start a fresh session and reset the screen. |
 | **`/review`** | `/review [target] [focus]` | Code review on uncommitted changes, staged files, commits, or branches — bare `/review` opens an interactive scope picker; text after the target becomes a focus prompt. |
 | **`/goal`** | `/goal <objective>` | Multi-turn autonomous task with planning, tools, and verification; `Esc` aborts. |
+| **`/redo`** | `/redo [what was wrong]` | Re-solve the last prompt from scratch with a corrected approach — the previous answer is branded flawed (alias `/retry`). |
 | **`/sessions`** | `/sessions [subcommand]` | Interactive MongoDB session picker, or `list` / `load <id>` / `delete <id>` / `clear` subcommands. |
 | **`/model`** | `/model [model-id]` | Switch Gemini model (`gemini-flash-lite-latest` default, `gemini-flash-latest`); context preserved. |
 | **`/mode`** | `/mode [mode-name]` | Switch task harness mode (`Coding`, `Architect`, `Debugger`, `General`, `Creative`); context preserved. |
@@ -115,7 +116,8 @@ Inspect @"path with spaces/file.txt"
 
 ## 6. Built-in Autonomous Tools
 
-Eight tools (`tools::definitions`, executor in `tools::executor`):
+Eight TS-parity tools (`tools::definitions`, executor in `tools::executor`) —
+plus one Rust-only **control tool**, `think_again`, documented below:
 
 | Tool | Category | Safety | Description |
 |---|---|---|---|
@@ -142,6 +144,34 @@ Behavioral guarantees (parity-tested from `*.test.ts`):
 - **Arg hygiene** — tool args pass `sanitize_tool_bytes`; multi-line diff
   bodies (edit/write) render as labeled `-`/`+` blocks capped at 3 lines with
   `… +M more lines` notes.
+
+### `think_again` — model-decided self-review (control tool, Rust-only)
+
+`think_again` is not in the TS original: the **model itself** decides how much
+a problem needs to be rethought — no user command, no depth guessing. Calling
+it grants one extra full agent round (native thinking + tools allowed) inside
+the same turn:
+
+- **When the model calls it** — complex or multi-part requirements it may have
+  missed or only partially implemented, tricky logic that must compile and run
+  correctly, or a suspected bug / better structure in its own draft. It must
+  *not* call it for simple questions, quick lookups, or answers it already
+  verified — finishing without a call means the answer is considered correct.
+- **The granted round** — re-reads the user's exact request, re-verifies every
+  requirement and edge case against the previous answer, and outputs the
+  **complete corrected solution** (full files/commands — never a change
+  summary alone) under a `♻ Rethink` header with a short `Changes:` list; if
+  everything holds it finishes plainly (optionally ending with `VERIFIED`).
+- **Budget** — up to 4 grants per turn (`chat::RETHINK_MAX_ROUNDS`); the ack
+  (`chat::rethink_response`) reports the round count and echoes the model's
+  one-line focus reason. Past the cap the ack flips to a finalize directive so
+  the loop cannot run away; the tool loop's own 10-iteration cap stays the
+  outer bound, and `Esc` interrupts mid-rethink like any other round.
+- **Ungated & instant** — the control tool never touches the filesystem; the
+  executor acks immediately and the chat engine rewrites the slot output with
+  the budget-aware text so the UI row and the function response agree.
+- **Goal engine rounds** (`/goal`) expose `think_again` too, letting the model
+  spend an extra self-review round on a milestone it is unsure about.
 
 ---
 

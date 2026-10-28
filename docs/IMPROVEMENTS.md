@@ -163,6 +163,48 @@ shell, texts and caps stay untouched.
 - **Headless CLI parser** — `parse_cli` restructured (clippy `never_loop`
   deny-lint; semantics unchanged: only the first argument is examined).
 
+### Model-decided self-review — `think_again` & `/redo` (2026-10-28)
+
+First deliberate **Rust-only** engine behavior beyond the frozen parity surface
+(like the v0.2.0 features). The gap: a single reasoning pass could commit an
+unverified draft, and a buggy answer required re-typing the prompt by hand. A
+first command-driven `/think n` prototype was fully reverted in favor of
+model-decided rethinking — no user command, no depth guessing.
+
+- **`think_again` control tool** (`CONTROL_TOOLS` in `tools/definitions.rs`) —
+  the model decides when its previous answer is not good enough (complex
+  multi-part requirements, tricky logic that must compile and run, a suspected
+  bug or a better structure) and calls it to grant one more full agent round
+  (thinking + tools) inside the same turn. Declared to turn drivers via
+  `tool_declarations_with_control()` (9 tools); the TS-parity
+  `tool_declarations()` (8) stays byte-identical to the port contract.
+- **Budget-aware ack** (`chat::rethink_response`) — each grant costs one extra
+  agent round; past `RETHINK_MAX_ROUNDS = 4` per turn the ack flips to a
+  finalize directive so the loop cannot run away. The model's one-line focus
+  `reason` is echoed back into the granted round. The executor acks the call
+  instantly, ungated (no filesystem access), and the chat engine rewrites the
+  slot output so the UI row and the function response agree. The tool loop's
+  10-iteration cap stays the outer bound; `Esc` interrupts mid-rethink.
+- **System prompt** — the `SELF_REVIEW` section in `config/modes.rs` gained
+  the think_again protocol: when to call, when *not* to call, and the
+  granted-round obligations (re-verify every requirement; output the complete
+  corrected solution under a `♻ Rethink` header + `Changes:` list, or finish
+  plainly / `VERIFIED`).
+- **Goal engine** — `/goal` rounds expose `think_again` too, letting the model
+  spend an extra self-review round on a milestone it is unsure about.
+- **`/redo [what was wrong]`** (alias `/retry`) — the user-facing complement
+  for answers already delivered: re-solves the most recent prompt from scratch
+  with the previous answer branded flawed and the user's feedback riding along
+  (`chat::last_exchange`, `build_redo_prompt`); slash catalog at 15 commands.
+- **Engine refactor** — the agent cycle extracted to `continue_with_tools`
+  (`ToolLoopEnv`: slots + tool context + cancel token) and bubble finalize to
+  `commit_assistant_bubble` (`TurnIdentity`); identical chat-canvas semantics
+  before/after the split.
+- **New tests** — executor `think_again_acks_without_touching_fs_or_gate`,
+  definitions `control_tool_declared_and_separate_from_ts_parity_surface`,
+  chat budget tests (`rethink_grant_includes_budget_and_focus`,
+  `rethink_grant_denies_past_the_cap`), catalog `redo_registered_with_alias`.
+
 ---
 
 ## 2. Benchmark & Performance Notes (port debt paid)
@@ -186,7 +228,7 @@ The port exists to remove the TS runtime's costs; the contract lives in
 
 ## 3. Testing
 
-- **450 unit tests + 7 integration tests** green (`cargo test`), zero
+- **460 unit tests + 7 integration tests** green (`cargo test`), zero
   compiler warnings: engine lifecycle offline, binary smoke test, full UI
   pipeline composition.
 - 4 MongoDB-live tests remain `#[ignore]`d (need `localhost:27017`).

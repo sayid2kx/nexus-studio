@@ -343,5 +343,38 @@ surface (texts, caps, string-locks) untouched. Version bumped 0.1.0 → 0.2.0.
 - `cargo test` = **450 unit + 7 integration green**; `cargo check` clean,
   clippy deny-clean.
 
+### Model-decided self-review — `think_again` & `/redo` (2026-10-28)
+
+The model now decides how much to think: a `think_again` control tool grants
+one extra full agent round per call (4/turn budget), replacing a first
+command-driven `/think n` prototype (fully reverted — `ui/status_bar.rs` again
+byte-identical to HEAD). `/redo [what was wrong]` re-solves a buggy delivered
+answer from scratch.
+
+- **`tools/definitions.rs`**: `CONTROL_TOOLS` catalog (Rust-only, outside the
+  TS map) + `tool_declarations_with_control()` (9 tools) for turn drivers;
+  TS-parity `tool_declarations()` stays at 8; `get_tool_info` resolves both
+  surfaces (UI rows get the ♻ icon).
+- **`tools/executor.rs`**: `think_again` acks instantly — ungated, no
+  filesystem access.
+- **`chat.rs`**: `RETHINK_MAX_ROUNDS = 4` + budget-aware
+  `rethink_response(ordinal, reason)` (round count, echoed focus reason,
+  finalize directive past the cap) rewritten into the tool-call slots inside
+  `continue_with_tools`; engine refactor — tool loop extracted to
+  `continue_with_tools` (`ToolLoopEnv`), finalize via `commit_assistant_bubble`
+  (`TurnIdentity`); `/redo` helpers (`last_exchange`, `build_redo_prompt`).
+- **`config/modes.rs`**: `SELF_REVIEW` extended with the think_again protocol
+  (when to call, when NOT to call, granted-round obligations).
+- **`services/goal_engine.rs`**: goal rounds expose `think_again` for
+  milestone re-verification.
+- **`app.rs` + `config/commands.rs`**: `/redo` slash arm (alias `/retry`);
+  15-command catalog.
+- Tests: `think_again_acks_without_touching_fs_or_gate`,
+  `control_tool_declared_and_separate_from_ts_parity_surface`,
+  `rethink_grant_includes_budget_and_focus`,
+  `rethink_grant_denies_past_the_cap`, `redo_registered_with_alias`.
+- `cargo test` = **460 unit + 7 integration green**; `cargo check` clean,
+  zero warnings; clippy too-many-args fixed via the parameter grouping.
+
 *Agents: finish by reporting files changed, tests added/passing (`cargo test`),
 and any interface gaps or deviations.*

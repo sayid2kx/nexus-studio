@@ -7,9 +7,9 @@
 > behavioral source of truth (see [`AGENTS.md`](AGENTS.md)).
 > **v0.2.0** adds Claude-Code-class harness features on top of the 1:1 port:
 > project memory, context compaction, checkpoints, shell passthrough and a
-> headless mode. Recent refinements: real thinking-time chips, long-code
-> collapse, an interactive `/review` scope picker with focus prompts, and
-> `Alt+1..9` attachment detach.
+> headless mode. Recent refinements: model-decided self-review (`think_again`)
+> with `/redo`, real thinking-time chips, long-code collapse, an interactive
+> `/review` scope picker with focus prompts, and `Alt+1..9` attachment detach.
 
 ---
 
@@ -112,6 +112,19 @@ regex behaviors, error strings and ordering:
   readline keys (`Ctrl+A/E/U/K/W`), a rich welcome header with
   `cwd · git branch · mode · context file`
 
+### Model-decided self-review (`think_again`) & `/redo`
+
+- ♻ **`think_again`**: the model autonomously decides when a problem needs
+  another reasoning round — complex requirements to re-verify, tricky logic
+  that must run, a suspected bug in its own draft. Each call grants one extra
+  full agent round (thinking + tools) that must output the *complete corrected
+  solution* (or a plain finish when everything already holds). No commands, no
+  depth guessing — thinking depth tracks the problem, capped at 4 rethink
+  rounds per turn; `Esc` interrupts any time
+- 🔁 **`/redo [what was wrong]`**: spotted a bug yourself after delivery?
+  Re-solves the most recent prompt from scratch with the previous answer
+  branded flawed and your feedback riding along (alias `/retry`)
+
 ### UI architecture (Ink ↔ ratatui mapping)
 
 | TS/Ink (nexus-cli) | Rust (nexus-rs) |
@@ -130,6 +143,7 @@ regex behaviors, error strings and ordering:
 | `/new` | Fresh chat session, reset screen |
 | `/review [target]` | Review uncommitted changes / commits / branches |
 | `/goal <objective>` | Autonomous multi-step goal engine (Esc aborts) |
+| `/redo [what was wrong]` | Re-solve the last prompt from scratch with a corrected approach |
 | `/sessions` | Interactive MongoDB session picker (paged, 10 per page) |
 | `/model` / `/mode` | Interactive selectors or direct switch with context preserved |
 | `/compact` | Compact the transcript into a summary (auto at 85% ctx) |
@@ -164,7 +178,7 @@ tool-output ring buffers with the TS caps, cached workspace index behind a
 
 ## Testing
 
-- `cargo test` — 450 unit tests (every ported `*.test.ts` counterpart + the
+- `cargo test` — 460 unit tests (every ported `*.test.ts` counterpart + the
   v0.2.0 harness features) + 7 end-to-end integration tests (offline engine
   lifecycle, binary smoke test, full UI pipeline composition), zero compiler
   warnings. MongoDB-live tests are `#[ignore]`d by default (they need a local

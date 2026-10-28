@@ -62,7 +62,7 @@ graph TD
 |---|---|---|
 | `src/main.rs` | `.env` load → tokio runtime → `ChatEngine` → `run_app`; non-TTY hardening (`stdin_is_terminal()`) | `src/cli.tsx` |
 | `src/types.rs` | Shared vocabulary: `Message`, `HistoryItem`, `ToolCall`, `ToolResult`, `PermissionRequest/Decision`, `PickerOption`… (serde `camelCase` for Mongo parity) | `src/types.ts` (inferred) |
-| `src/chat.rs` | Turn lifecycle, multi-round tool loop, context bridges, cancel token | `src/hooks/useChat.ts` |
+| `src/chat.rs` | Turn lifecycle, multi-round tool loop, self-review budget, context bridges, cancel token | `src/hooks/useChat.ts` |
 | `src/app.rs` | Event loop: input decode, slash ladder, pickers, inspector, frame math | `src/App.tsx` |
 | `src/config/` | Gemini model ids, task modes (TS-verbatim prompts), commands | `src/config/*.ts` |
 | `src/gemini/` | REST client + SSE parser + `Content`-history mapping | `@google/genai` + `useChat` history building |
@@ -179,10 +179,17 @@ enforces them:
 
 ### Tool expansion & batching
 
-- 8 tools declared in `tools/definitions.rs`, served by `tools::executor` with
-  the TS caps: ring-buffered outputs, process-group timeouts and
-  SIGTERM→SIGKILL escalation, `edit_file` uniqueness tiers, read-only tool set
-  eligible for concurrent batching (`join_all`), gated calls sequential.
+- 8 TS-parity tools declared in `tools/definitions.rs`, served by
+  `tools::executor` with the TS caps: ring-buffered outputs, process-group
+  timeouts and SIGTERM→SIGKILL escalation, `edit_file` uniqueness tiers,
+  read-only tool set eligible for concurrent batching (`join_all`), gated
+  calls sequential.
+- **`think_again` control tool** (Rust-only, model-decided self-review): turn
+  drivers declare 9 tools (`tool_declarations_with_control()`); the chat
+  engine enforces the per-turn rethink budget (`RETHINK_MAX_ROUNDS = 4`, the
+  ack rewritten in-place via `rethink_response` so the function response
+  reports the round count), and the agent cycle lives in
+  `continue_with_tools` (`ToolLoopEnv`).
 
 ---
 
