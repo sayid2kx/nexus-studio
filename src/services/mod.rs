@@ -2,6 +2,7 @@ pub mod permission;
 pub mod session_store;
 pub mod git_review;
 pub mod goal_engine;
+pub mod todo;
 pub mod project_context;
 pub mod checkpoints;
 

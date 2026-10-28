@@ -412,7 +412,13 @@ pub fn parse_inline(text: &str) -> Vec<InlineSegment> {
 
 // ── Block parser ───────────────────────────────────────────────────────────
 
-fn is_table_row(line: &str) -> bool {
+/// The one normalization both the parser and incremental consumers agree
+/// on: CRLF/CR folded to LF before any line splitting.
+pub(crate) fn normalize_markdown(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\r', "\n")
+}
+
+pub(crate) fn is_table_row(line: &str) -> bool {
     let trimmed = line.trim();
     trimmed.starts_with('|') && trimmed.ends_with('|') && trimmed.chars().count() > 2
 }
@@ -475,7 +481,7 @@ fn parse_row_cells(line: &str) -> Vec<String> {
         .collect()
 }
 
-fn is_table_delimiter(line: &str) -> bool {
+pub(crate) fn is_table_delimiter(line: &str) -> bool {
     let trimmed = line.trim();
     if !is_table_row(trimmed) {
         return false;
@@ -499,7 +505,7 @@ fn parse_alignment(cell: &str) -> TableAlign {
 }
 
 /// Port of `FENCE_RE = /^(`{3,})(.*)$/` on an already-trimmed line.
-fn fence_match(trimmed: &str) -> Option<(usize, &str)> {
+pub(crate) fn fence_match(trimmed: &str) -> Option<(usize, &str)> {
     let run = trimmed.chars().take_while(|&c| c == '`').count();
     if run < 3 {
         return None;
@@ -507,7 +513,7 @@ fn fence_match(trimmed: &str) -> Option<(usize, &str)> {
     Some((run, trimmed[run..].trim()))
 }
 
-fn is_block_start(line: &str, next_line: Option<&str>) -> bool {
+pub(crate) fn is_block_start(line: &str, next_line: Option<&str>) -> bool {
     let trimmed = line.trim();
     if trimmed.is_empty() {
         return false;
@@ -558,7 +564,7 @@ pub fn parse_markdown(text: &str) -> Vec<ContentBlock> {
     let mut blocks: Vec<ContentBlock> = Vec::new();
     // CRLF must be normalized before splitting: stray \r characters otherwise
     // leak into block content and corrupt terminal rendering.
-    let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+    let normalized = normalize_markdown(text);
     let lines: Vec<&str> = normalized.split('\n').collect();
     let len = lines.len();
     let mut i = 0usize;

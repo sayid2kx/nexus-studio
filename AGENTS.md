@@ -376,5 +376,208 @@ answer from scratch.
 - `cargo test` = **460 unit + 7 integration green**; `cargo check` clean,
   zero warnings; clippy too-many-args fixed via the parameter grouping.
 
+### Claude-class planning harness — `ask_user`, `todo_write`, `/plan` → `/go` — v0.3.0 (2026-10-28)
+
+Three harness features layered on the 1:1 port: structured clarification
+prompts (AskUserQuestion parity), a live task checklist (TodoWrite parity)
+and a visible plan mode with task-by-task execution. Version bumped
+0.2.1 → 0.3.0. TS-parity surface untouched.
+
+- **Control tools (`tools/definitions.rs`)**: `ask_user` (❓) and `todo_write`
+  (📋) join `think_again` — `tool_declarations_with_control()` = 11;
+  TS-parity `tool_declarations()` stays 8; `get_tool_info` resolves all
+  three for the UI rows.
+- **Shared types (`types.rs`)**: `QuestionOption` / `UserQuestion` /
+  `QuestionRequest` (serde derives, camelCase round-trip), `TodoStatus`
+  (`as_str` + `parse`) / `TodoItem`, trait
+  `QuestionGate { async fn ask(QuestionRequest) -> Option<Vec<String>> }`
+  (`None` = dismissed/headless), `ToolContext.questions:
+  Option<Arc<dyn QuestionGate>>`.
+- **`services/todo.rs`** (new): `parse_todo_args` (Claude TodoWrite shape;
+  cap `MAX_TODOS=20`, empty-list error, missing `activeForm`→`content`,
+  unknown status→pending — never panics), canonical `TODO_ACK`,
+  `render_prompt_state` (`1. [status] task`), `todos_from_plan`
+  (numbered-line decomposition, whitespace-after-number required),
+  `with_running` / `with_through` / `all_done` / `done_ratio` harness
+  helpers.
+- **`tools/executor.rs`**: `exec_ask_user` — shape validation FIRST (1–4
+  questions, 2–4 options, empty-label errors, 12-char header clip that
+  never splits a codepoint; malformed shapes error even in headless runs),
+  then the interactive pause through the question gate, then the compact
+  answer sheet (`- Header: answer`, `(skipped)`, "do not re-ask" directive);
+  missing gate degrades to "state your assumptions". `exec_todo_write` —
+  validate + canonical ack (state recorded by the engine).
+- **`chat.rs`** engine: `todos: RwLock<Vec<TodoItem>>` +
+  `update_todo_state` / `mark_todo_completed` / `clear_todo_state`
+  (each broadcasts `ChatEvent::TodoUpdated`); `UiQuestions` gate parking a
+  oneshot resolved by `resolve_question(answers)`, sharing one
+  `Arc<RwLock<bool>>` auto flag with `UiGate` (field renamed
+  `auto_approve`→`auto`; headless `ask` dismisses immediately);
+  `cancel_turn` also drops an open question resolver; `todo_write`
+  interception in `continue_with_tools` (settled calls mirror into state);
+  `ChatEvent::{TodoUpdated, QuestionAsked, PlanReady}` +
+  `PlanProposal { objective, plan_text }` in `pending_plan`; `plan_cancel`
+  token + `plan_running` flag with `cancel_plan` / `cancel_plan_token`;
+  `SendMessageOptions.plan_objective` flags plan turns (PLAN_MODE system
+  suffix; plan recorded after `TurnFinished` when not cancelled/empty).
+  Prompt builders `build_plan_prompt` / `build_plan_todo_prompt` /
+  `build_task_prompt` (per-task "pseudo plan" directive: decide the
+  approach internally, never print it, skip when trivial). `execute_plan`:
+  phase 1 = plan→todo conversion turn (fallback `todos_from_plan`), phase 2
+  = one focused round per task (`MAX_TASKS=8` conversion guidance) with
+  harness-enforced statuses, `**Error:` sniff per turn, Esc mid-task leaves
+  the task pending (stuck `in_progress` demoted on stop), resume via `/go`.
+- **System prompts (`config/modes.rs`)**: `HARNESS_PLAYBOOK` (ask_user
+  etiquette, todo_write truthfulness, silent per-task working plan)
+  inserted before `BASE_INSTRUCTIONS` in all 5 mode templates; `PLAN_MODE`
+  (read-only research, `Current State / Strategy / Tasks / Risks`,
+  forbidden-mutation rules, ends `Plan ready — run /go…`); TONE rule 4
+  rewritten to one `ask_user` batch; TASK_EXECUTION plan bullet now
+  references `todo_write`.
+- **UI (`ui/question_prompt.rs`, `ui/todo_display.rs` — new)**: question
+  modal (header chip `Question n of total · header`, wrapped question,
+  `[1]…[4]` shortcut rows + implicit `[n] Other — type your own answer`
+  free-text buffer, checkboxes on multi-select, `↑/↓`/`Tab` navigate,
+  `Enter` send (submits the checked set on multi-select), `Esc` skip
+  remaining keeping collected answers, pasted text lands in the Other
+  buffer); todo panel (`📋 Tasks · n/m done`, in_progress first with
+  activeForm + ▸, ✓ completed dim, □ pending, `… N more tasks` fold at 8
+  rows, hidden when empty or all-done).
+- **`app.rs` wiring**: modal question-key ownership (before permission),
+  paste routing, Esc priority goal → plan → turn; `PlanApprove` picker
+  (execute/refine/discard) opened from `PlanReady`; todo panel +
+  question block in the zone; input disabled while `plan_running`;
+  `/plan` (usage/status; planning turn spawned with
+  `plan_objective: Some(...)`), `/go`/`/implement`, `/todo [clear]` slash
+  arms; session/screen resets clear todos, questions and the pending plan.
+- **`config/commands.rs`**: catalog 15 → 18 (`/plan` 🧭, `/go` 🚀 with
+  `/implement` alias, `/todo` 📋); `/g` prefix intentionally matches both
+  `/goal` and `/go` (full command word disambiguates).
+- Tests: `todo_write_validates_and_acks_canonically`,
+  `ask_user_formats_answer_sheet_from_gate`,
+  `ask_user_validates_shapes_and_clips_headers`,
+  `question_gate_parks_and_resolves_answers`,
+  `question_gate_auto_mode_degrades_without_parking`,
+  `todo_state_updates_broadcast_mark_and_clear`,
+  `plan_state_lifecycle_record_cancel_clear`,
+  `plan_prompt_builders_shape_the_model_prompts`,
+  `plan_harness_commands_registered` + the new-module test suites
+  (`parse_valid_full_shape`, `single_select_digit_picks_and_submits`,
+  `esc_skips_with_collected_answers_preserved`,
+  `multi_select_space_toggles_then_enter_submits`, `header_shows_progress_ratio`,
+  `cap_folds_with_more_tasks_footer`, …).
+- `cargo test` = **486 unit + 7 integration green**; `cargo check` clean,
+  zero warnings; new modules clippy-clean (pre-existing nursery warnings in
+  other modules left as-is).
+
+### Command discovery & readiness — detailed `/commands` picker, `/help <command>`, `/doctor` (2026-10-28)
+
+Three discovery surfaces so "does this command work here?" is answerable
+without reading source: a self-explanatory command picker, per-command help
+cards, and an environment-aware readiness check. Catalog 18 → 19.
+
+- **`config/commands.rs`**: `/doctor` entry (🩺, alias `/diag`,
+  detailed_help `/doctor`); `get_picker_commands_detailed()` — same
+  TS-verbatim rows plus `description` + `[syntax]` badge per command (bare
+  `get_picker_commands()` untouched for parity); `command_requirement(id)`
+  (`GEMINI_API_KEY` / `MONGODB_URI` / `git repository` / `""`) driving the
+  readiness lines; `find_command(query)` resolving exact id/name/alias or
+  bare word, case-insensitive.
+- **`app.rs`**: `/commands` arm opens the detailed picker; the
+  `PickerKind::Command` select arm is now a pure launcher — EVERY cataloged
+  command re-enters through the same slash ladder as typed input
+  (`pending_submit`), fixing `/compact` `/init` `/memory` `/undo` `/redo`
+  being dead when selected from the picker (no per-command arms → nothing
+  to forget when the catalog grows); `/help <command>` renders
+  `command_help_card` (icon/name, `detailed_help`-based syntax, aliases,
+  description, live `**Ready:** ✅/⚠️` line); `/doctor`|`/diag` renders
+  `command_doctor` — catalog count + browse hints, then per-finding
+  ✅/⚠️ lines for GEMINI_API_KEY (gates `/plan` `/go` `/goal` `/init`
+  `/redo`), MONGODB_URI (fallback `mongodb://localhost:27017` stated), git
+  repository + `/undo` checkpoint count, project memory file; ends with the
+  always-ready command list and the limited set with reasons.
+- **Wiring guarantee (test)**:
+  `every_catalog_command_is_wired_in_the_dispatch_ladder` — `include_str!`
+  of `src/app.rs` asserts every `SLASH_COMMANDS` id appears as a string
+  literal in the dispatch ladder; a catalog entry without a ladder arm
+  (the "picker opens it but nothing happens" bug class) fails at test time.
+- Tests: `doctor_registered_with_alias_and_requirements`,
+  `detailed_picker_carries_descriptions_and_syntax`,
+  `find_command_resolves_ids_words_and_aliases`,
+  `every_catalog_command_is_wired_in_the_dispatch_ladder`,
+  `doctor_reports_catalog_and_environment_sections`,
+  `help_card_shows_syntax_aliases_and_readiness` (app-side, env-stable
+  assertions; cwd determines the git/memory branches).
+- `/doctor` intentionally checks only real state (no `$EDITOR` probe — the
+  `/memory` arm reports and does not edit).
+- `cargo test` = **492 unit + 7 integration green**; `cargo check` clean,
+  zero warnings; new code clippy-clean.
+
+### Session lifecycle, context pressure & perf pass — v0.4.0 (2026-10-29)
+
+Four user-facing features plus a perf sweep; the TS-parity surface
+(texts, caps, string-locks) stays byte-identical. Version 0.3.0 → 0.4.0.
+
+- **Context-window rail wording (`ui/status_bar.rs`)**: the readout the user
+  asked against (`✦ 5.2k · <1% ctx · 1.0M free`) dropped the cryptic `ctx`
+  text entirely — `✦ {used} used · {free} free` (used = recorded window
+  tokens, free = `CONTEXT_WINDOW_TOKENS - used`, both via TS
+  `format_tokens`); the pressure color (frost → amber ≥80% → ember ≥92%)
+  still carries the percentage without spelling it. Integration string-lock
+  updated to the new wording.
+- **85% auto-roll (`chat.rs`, `app.rs`)**: crossing the 85% context line no
+  longer just compacts in place — `auto_compact_if_needed()` compacts and
+  then **rolls into a fresh session** so the next turn runs on an empty
+  transcript: new session id, tokens cold (`roll_to_fresh_session`);
+  the engine todo list is intentionally kept (it IS the remaining work) and
+  re-broadcast; the compact handoff + remaining tasks ride the fresh
+  session's system prompt via `build_roll_carry` (`### Remaining work
+  (session was auto-rolled — continue from here)` section);
+  `ChatEvent::SessionReset` resets the dynamic zone like `/new` (event
+  order: SessionReset → carried TodoUpdated → system notice +
+  🚀 85% notice with the remaining-task count). Manual `/compact` keeps
+  its in-place semantics; failure/no-key paths never roll.
+- **Attachment bundle budget (`chat.rs` + `file_attachments.rs`)**: prompt
+  attachments are one combined bundle capped at
+  `min(200k tokens, remaining window − answer reserve)` (chars→tokens at 4
+  chars/token); rejections tell the user which budget bound them.
+- **Session rename/delete (`app.rs`, `session_store.rs`)**: `/sessions`
+  picker gains Manage/Delete kinds; rename pre-fills the input (Esc
+  cancels), delete-current re-opens fresh; Mongo `$set` rename + id delete.
+- **Auto context distillation (`chat.rs`)**: rolling digest every 3 turns —
+  after each completed exchange the pre-window history is distilled into
+  `compact_summary` and the model window starts at the next user turn, so
+  1M-token sessions stay small instead of growing forever.
+- **Streaming parse cache (`ui/streaming.rs`)**: `fit_streaming_tail` used
+  to re-parse the whole message every frame. `parse_markdown` is a pure
+  per-line parser whose only cross-line state is an open fence /
+  accumulating paragraph / table+quote runs, so a cache commits safe-cut
+  prefixes once (`STREAM_PARSE_CACHE`, updated only at line boundaries
+  where state is closed) and frames re-parse only the still-open tail.
+  Details fixed through a byte-prefix property test
+  (`incremental_stream_parse_matches_full_parse_at_every_prefix`):
+  the EOF commit requires a newline-terminated tail, block-head
+  terminators close an open paragraph, and an unterminated partial table
+  row (`|`) must keep the run open — the full parser consumes it as a row
+  once it grows (`| 1 |`), and committing it would splice mid-block.
+  `clear_stream_parse_cache()` at turn start (`Thinking(true)`).
+- **Perf sundries**: `edit_file` tier-3 replace-all rewritten to
+  back-to-back anchored splices (O(content + matches), precomputed
+  anchors + line starts, documented recreate-corner divergence from the
+  TS re-scan — covered by 3 new tests); gemini request body serialized in
+  one typed serde pass (`request_body_bytes`, f32 shortest-form nuance
+  documented; DOM builder now `#[cfg(test)]`); SessionStore incremental
+  saves (`save_plan` → `$push $each` tails / meta-only — Ok(false) falls
+  back to the full save, Err self-heals the cache; live parity test under
+  `#[ignore]`); welcome git-branch probe consolidated to ONE spawn
+  (`get_current_branch_raw` + App-side memoization); permission-grant
+  mtime cache; tool-group row-cache memoization; thought-preview tail
+  window.
+- Tests: this pass added ~33 tests (roll/carry/notice ×3, SessionReset
+  app-reset, attachment budget ×5, distillation ×7, session manage ×4,
+  picker pagination ×5, streaming parse ×5 incl. the property sweep).
+- `cargo test` = **525 unit + 7 integration green** (5 `#[ignore]` live
+  Mongo); `cargo check --tests` clean, zero warnings.
+
 *Agents: finish by reporting files changed, tests added/passing (`cargo test`),
 and any interface gaps or deviations.*

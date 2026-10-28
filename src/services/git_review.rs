@@ -95,6 +95,14 @@ pub fn get_current_branch(cwd: &Path) -> String {
     run_git(&["rev-parse", "--abbrev-ref", "HEAD"], cwd).unwrap_or_else(|_| "unknown".into())
 }
 
+/// Branch name straight from one `rev-parse --abbrev-ref HEAD` spawn:
+/// `Some(name)` on success, `None` when git fails (not a repo, unborn
+/// HEAD, …). The welcome header uses this single-spawn variant instead of
+/// pair-spawning [`is_git_repository`] + [`get_current_branch`].
+pub fn get_current_branch_raw(cwd: &Path) -> Option<String> {
+    run_git(&["rev-parse", "--abbrev-ref", "HEAD"], cwd).ok()
+}
+
 /// One entry of the recent-commit picker (`/review` → "Pick a commit…").
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommitSummary {

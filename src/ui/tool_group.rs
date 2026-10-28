@@ -5,6 +5,7 @@
 //! `catch_unwind` wrappers that fall back to a documented local minimum.
 //! Remove the fallbacks at integration (see each helper's doc comment).
 
+use once_cell::sync::Lazy;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -281,6 +282,7 @@ pub(crate) fn preview_fallback(raw: &str) -> (Vec<String>, usize) {
 
 /// Result of applying the TS display policy to a completed call's output
 /// (what the pill and the preview rows show).
+#[derive(Clone)]
 pub(crate) struct DisplayedPreview {
     pub lines: Vec<String>,
     pub hidden: usize,
@@ -381,36 +383,37 @@ fn block_marker(key: &str) -> (&'static str, Color) {
 
 /// `key (N lines):` + up to [`BLOCK_ARG_MAX_LINES`] wrapped `-`/`+` body
 /// rows + a `… +M more lines` note. Rows wrap with a hanging indent, so
-/// long diff lines stay fully readable at any terminal width.
+/// long diff lines stay fully readable at any terminal width. `total` is the
+/// uncapped line count of the arg (`lines` may already be a capped slice).
 fn push_multiline_arg_block(
     out: &mut Vec<Line<'static>>,
     key: &str,
-    lines: Vec<String>,
+    lines: &[String],
+    total: usize,
     width: usize,
 ) {
-    let total = lines.len();
     out.push(Line::from(vec![
         plain("  "),
         sp(format!("{key} ({total} lines):"), colors::ACCENT, false, false),
     ]));
-    let shown = total.min(BLOCK_ARG_MAX_LINES);
+    let shown_count = lines.len().min(BLOCK_ARG_MAX_LINES);
     let (marker, marker_color) = block_marker(key);
     let prefix = vec![
         plain("    "),
         sp(format!("{marker} "), marker_color, false, false),
     ];
-    for line in lines.iter().take(shown) {
+    for line in lines.iter().take(shown_count) {
         let runs = [Run {
             text: line.clone(),
             style: style_of(colors::TEXT_DIM, false, false),
         }];
         out.extend(wrap_with_prefix(prefix.clone(), &runs, width));
     }
-    if shown < total {
+    if shown_count < total {
         out.push(Line::from(vec![
             plain("      "),
             sp(
-                format!("… +{} more lines", total - shown),
+                format!("… +{} more lines", total - shown_count),
                 colors::TEXT_MUTED,
                 false,
                 true,
@@ -420,6 +423,115 @@ fn push_multiline_arg_block(
 }
 
 // ─── Rendering ────────────────────────────────
+
+// ── Per-call render memoization ───────────────
+//
+// A tool call's `output` + `args` are written once (later status transitions
+// only flag the state), yet the whole tool-call wall is re-rendered on every
+// animation tick (50 ms) while the wall is live — and committed transcripts
+// re-render once each. The O(output-size) work per row — regex sanitize over
+// up to 100k chars, the display-policy parse, the width-capped line list,
+// and the per-arg sanitize — was therefore paid every frame. Memoize it
+// per call id, invalidated on (status, output len, error len) so a later
+// output rewrite (e.g. the engine's think_again response swap) recomputes.
+
+/// Shared per-call-id render cache (bounded — cleared wholesale at 256 rows,
+/// recompute is cheap at that point).
+static ROW_CACHE: Lazy<std::sync::Mutex<std::collections::HashMap<String, CachedRow>>> =
+    Lazy::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+
+/// Cached, width-independent render inputs for one tool-call row.
+#[derive(Clone)]
+struct CachedRow {
+    tag: (ToolStatus, Option<usize>, Option<usize>),
+    preview: Option<DisplayedPreview>,
+    args: Vec<PreArg>,
+}
+
+/// One processed argument row (order mirrors the args map iteration).
+#[derive(Clone)]
+enum PreArg {
+    /// Multiline diff-style block: the ≤[`BLOCK_ARG_MAX_LINES`] shown lines
+    /// plus the uncapped total (the `key (N lines):` header needs it).
+    Block { key: String, total: usize, shown: Vec<String> },
+    /// One-line-scoped scalar value (`k: v` with the baked first-line
+    /// collapse, `(+N more lines)` suffix and 100-char clamp).
+    Scalar { key: String, display: String },
+}
+
+/// Renders + caches the width-independent parts of one tool-call row.
+fn cached_row(call: &ToolCallEntry) -> CachedRow {
+    let tag = (
+        call.status,
+        call.output.as_ref().map(|o| o.len()),
+        call.error.as_ref().map(|e| e.len()),
+    );
+
+    let mut cache = ROW_CACHE.lock().expect("row cache poisoned");
+    if cache.len() > 256 {
+        // Bounded wholesale rebuild: cleared map, then fall through to the
+        // insert path (the fresh row repopulates the cache).
+        cache.clear();
+    }
+    if let Some(hit) = cache.get(&call.id) {
+        if hit.tag == tag {
+            return hit.clone();
+        }
+    }
+    let row = build_cached_row(call, tag);
+    cache.insert(call.id.clone(), row.clone());
+    row
+}
+
+fn build_cached_row(
+    call: &ToolCallEntry,
+    tag: (ToolStatus, Option<usize>, Option<usize>),
+) -> CachedRow {
+    let preview = call
+        .output
+        .as_deref()
+        .map(|raw| displayed_preview(&call.name, raw));
+
+    let mut args: Vec<PreArg> = Vec::new();
+    if let serde_json::Value::Object(map) = &call.args {
+        for (k, v) in map {
+            let val = sanitize(&format_arg_value(v));
+            if let Some(all_lines) = block_arg_lines(k, &val) {
+                let total = all_lines.len();
+                let shown: Vec<String> = all_lines.into_iter().take(BLOCK_ARG_MAX_LINES).collect();
+                args.push(PreArg::Block { key: k.clone(), total, shown });
+                continue;
+            }
+            let extra_lines = val.split('\n').count().saturating_sub(1);
+            let mut display = match val.split_once('\n') {
+                // Trim the continuation text away, keeping the first line.
+                Some((first, _)) => first.trim_end().to_string(),
+                None => val,
+            };
+            if extra_lines > 0 {
+                display.push_str(&format!(
+                    " (+{} more line{})",
+                    extra_lines,
+                    if extra_lines != 1 { "s" } else { "" }
+                ));
+            }
+            // TS: valStr.length > 100 ? valStr.slice(0, 97) + '...' : valStr
+            if display.chars().count() > 100 {
+                let cut: String = display.chars().take(97).collect();
+                display = format!("{cut}...");
+            }
+            args.push(PreArg::Scalar { key: k.clone(), display });
+        }
+    }
+    CachedRow { tag, preview, args }
+}
+
+/// Render-cache invalidation hook (tests): resets the shared map so each
+/// test observes a cold cache regardless of sibling runs.
+#[cfg(test)]
+pub(crate) fn clear_row_cache() {
+    ROW_CACHE.lock().expect("row cache poisoned").clear();
+}
 
 /// One block of rows per tool call, plus the ⚙ header summary line
 /// (`render_tool_calls(calls, width, now_ms)`, pure — no wall clock).
@@ -519,12 +631,10 @@ pub fn render_tool_calls(calls: &[ToolCallEntry], width: usize, now_ms: u64) -> 
         let is_done = call.status == ToolStatus::Done;
         let is_awaiting = call.status == ToolStatus::Awaiting;
 
-        // Preview body (sanitized + policy-capped). TS builds it from
-        // `toolCall.output` regardless of status.
-        let preview = call
-            .output
-            .as_deref()
-            .map(|raw| displayed_preview(&call.name, raw));
+        // Preview body (sanitized + policy-capped) — width-independent work
+        // memoized per call id (see ROW_CACHE note).
+        let row_memo = cached_row(call);
+        let preview = row_memo.preview.as_ref();
         // Status pill: TS statusText uses `preview?.statusLabel ?? "completed"`.
         let pill_status = if is_done {
             preview
@@ -606,52 +716,31 @@ pub fn render_tool_calls(calls: &[ToolCallEntry], width: usize, now_ms: u64) -> 
         }
         out.push(two_column(left, right, width));
 
-        // Arguments rows (paddingLeft 2). Scalar keys render `k: v` —
-        // values capped at 100 chars. Multiline text fields (edit_file
-        // old_text/new_text, write_file content) render as labeled diff
-        // blocks with `-`/`+` markers and wrapped body lines instead of a
-        // wall of clipped text (UI/UX upgrade over the TS collapse).
-        if let serde_json::Value::Object(map) = &call.args {
-            for (k, v) in map {
-                let val = sanitize(&format_arg_value(v));
-                if let Some(lines) = block_arg_lines(k, &val) {
-                    push_multiline_arg_block(&mut out, k, lines, width);
-                    continue;
+        // Arguments rows (paddingLeft 2) — width-independent parts pulled
+        // from the memoized row (sanitize + collapse happen once per call).
+        for arg in &row_memo.args {
+            match arg {
+                PreArg::Block { key, total, shown } => {
+                    push_multiline_arg_block(&mut out, key, shown, *total, width);
                 }
-                let extra_lines = val.split('\n').count().saturating_sub(1);
-                let mut display = match val.split_once('\n') {
-                    // Trim the continuation text away, keeping the first line.
-                    Some((first, _)) => first.trim_end().to_string(),
-                    None => val,
-                };
-                if extra_lines > 0 {
-                    display.push_str(&format!(
-                        " (+{} more line{})",
-                        extra_lines,
-                        if extra_lines != 1 { "s" } else { "" }
-                    ));
+                PreArg::Scalar { key, display } => {
+                    let budget = width.saturating_sub(2);
+                    let mut row: Vec<Span<'static>> = Vec::with_capacity(3);
+                    row.push(plain("  "));
+                    row.push(sp(format!("{key}: "), colors::ACCENT, false, false));
+                    if display.width() > budget.saturating_sub(key.chars().count() + 2) {
+                        let name_w = key.chars().count() + 2;
+                        row.push(sp(
+                            truncate_w(display, budget.saturating_sub(name_w)),
+                            colors::TEXT_DIM,
+                            false,
+                            false,
+                        ));
+                    } else {
+                        row.push(sp(display.clone(), colors::TEXT_DIM, false, false));
+                    }
+                    out.push(Line::from(row));
                 }
-                // TS: valStr.length > 100 ? valStr.slice(0, 97) + '...' : valStr
-                if display.chars().count() > 100 {
-                    let cut: String = display.chars().take(97).collect();
-                    display = format!("{cut}...");
-                }
-                let budget = width.saturating_sub(2);
-                let mut row: Vec<Span<'static>> = Vec::with_capacity(3);
-                row.push(plain("  "));
-                row.push(sp(format!("{k}: "), colors::ACCENT, false, false));
-                if display.width() > budget.saturating_sub(k.chars().count() + 2) {
-                    let name_w = k.chars().count() + 2;
-                    row.push(sp(
-                        truncate_w(&display, budget.saturating_sub(name_w)),
-                        colors::TEXT_DIM,
-                        false,
-                        false,
-                    ));
-                } else {
-                    row.push(sp(display, colors::TEXT_DIM, false, false));
-                }
-                out.push(Line::from(row));
             }
         }
 
@@ -1019,5 +1108,82 @@ mod tests {
         assert_eq!(sanitize_fallback("a\r\nb\x00\x07c"), "a\nbc");
         assert_eq!(sanitize_fallback("tab\there\t"), "tab\there\t");
         assert_eq!(sanitize_fallback("\x1b"), "");
+    }
+
+    // ── Row render memoization (ROW_CACHE) ────────────────────────────
+    // NOTE: unit tests run on threads, so these assertions stay on render
+    // *values* — never on cache occupancy or call counts (which other tests
+    // could interleave with). `clear_row_cache()` re-arms determinism.
+
+    #[test]
+    fn row_cache_tag_only_invalidates_on_status_or_size_change() {
+        clear_row_cache();
+        let mut call = entry("read_file", json!({"path": "src/main.rs"}), ToolStatus::Running);
+        // Same (status, out_len, err_len) → stable cached row.
+        let first = cached_row(&call);
+        let again = cached_row(&call);
+        assert_eq!(first.tag, again.tag);
+        // Output appearing moves the out_len part of the tag → rebuild.
+        call.output = Some(String::from("line of output"));
+        let rebuilt = cached_row(&call);
+        assert_ne!(first.tag, rebuilt.tag, "out_len change must invalidate");
+        // Error appearing (same out size) moves the err_len part → rebuild.
+        let mut errored = call.clone();
+        errored.error = Some(String::from("boom with 11 chars"));
+        let err_row = cached_row(&errored);
+        assert_ne!(rebuilt.tag, err_row.tag, "err_len change must invalidate");
+        // A status flip with identical sizes still differs (status member).
+        let done = entry_with_status(call.clone(), ToolStatus::Done);
+        assert_ne!(cached_row(&done).tag, cached_row(&call).tag, "status change must invalidate");
+        clear_row_cache();
+    }
+
+    #[test]
+    fn render_is_byte_identical_warm_vs_cold_cache() {
+        clear_row_cache();
+        let calls = vec![
+            entry("read_file", json!({"path": "a.rs"}), ToolStatus::Done),
+            {
+                let mut c = entry(
+                    "edit_file",
+                    json!({"old_text": "fn a() {}\nfn b() {}\nfn c() {}", "new_text": "fn z() {}\nfn q() { x }\n"}),
+                    ToolStatus::Done,
+                );
+                c.output = Some("patched 2 hunks\n".repeat(20));
+                c
+            },
+            entry("run_command", json!({"cmd": "cargo check"}), ToolStatus::Running),
+        ];
+        let cold = render_tool_calls(&calls, 100, 0);
+        // Warm-up pass (fill the cache), then a second full render.
+        let _ = render_tool_calls(&calls, 100, 0);
+        let warm = render_tool_calls(&calls, 100, 0);
+        let strip = |ls: &[Line<'_>]| -> Vec<String> { ls.iter().map(line_text).collect() };
+        assert_eq!(strip(&cold), strip(&warm), "cache must be render-transparent");
+        clear_row_cache();
+    }
+
+    #[test]
+    fn stale_cache_row_rebuilds_with_new_output() {
+        clear_row_cache();
+        let mut call = entry("run_command", json!({"cmd": "t"}), ToolStatus::Error);
+        call.error = Some(String::from("alpha result"));
+        let before = render_tool_calls(&[call.clone()], 100, 0);
+        cached_row(&call); // prime the cache with the alpha row
+        // Engine-swap: same id, new error body (different size) → recompute.
+        call.error = Some(String::from("beta refreshed output"));
+        let after = render_tool_calls(&[call], 100, 0);
+        let strip = |ls: &[Line<'_>]| -> Vec<String> { ls.iter().map(line_text).collect() };
+        let (b, a) = (strip(&before), strip(&after));
+        assert!(b.iter().any(|t| t.contains("alpha result")), "{b:?}");
+        assert!(a.iter().any(|t| t.contains("beta refreshed output")), "{a:?}");
+        assert!(!a.iter().any(|t| t.contains("alpha result")), "{a:?}");
+        clear_row_cache();
+    }
+
+    /// `entry` with an explicit status override (same id).
+    fn entry_with_status(mut call: ToolCallEntry, status: ToolStatus) -> ToolCallEntry {
+        call.status = status;
+        call
     }
 }

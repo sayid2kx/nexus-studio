@@ -303,10 +303,15 @@ pub fn attachment_ref_spans(input: &str) -> Vec<(usize, usize, String)> {
 // (suggestion size/extension display); the locked `FileSuggestion` stub can't
 // carry them yet — allow dead code rather than lose parity.
 #[allow(dead_code)]
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 struct IndexedFile {
     file_name: String,
     file_name_lower: String,
+    /// `cwd`-relative display path (TS `relativePath`), precomputed at index
+    /// build so per-keystroke filtering never re-derives it.
+    rel_path: String,
+    /// `rel_path.to_lowercase()` — precomputed for the substring filter.
+    rel_lower: String,
     full_path: PathBuf,
     ext: String,
     size: u64,
@@ -315,7 +320,10 @@ struct IndexedFile {
 struct WorkspaceIndex {
     built_at: Instant,
     root_mtime: Option<SystemTime>,
-    entries: Vec<IndexedFile>,
+    /// Reference-counted so the cached path hands out an `Arc` clone instead
+    /// of deep-copying up to `MAX_INDEXED_ENTRIES` × 4-String entries per
+    /// keystroke (`@` suggestions re-filter on every input change).
+    entries: std::sync::Arc<Vec<IndexedFile>>,
 }
 
 const WORKSPACE_INDEX_TTL: Duration = Duration::from_secs(60);
@@ -335,8 +343,10 @@ fn root_mtime(root: &Path) -> Option<SystemTime> {
 /// Port of the TS `buildWorkspaceIndex`: BFS walk (max depth 5, max 20_000
 /// entries), skipping hidden files and [`IGNORED_DIRS`], binary extensions and
 /// symlinks. Unreadable directories are skipped silently. Uses the shared
-/// cache when fresh (60s TTL + root mtime equality).
-fn build_workspace_index(cwd: &Path) -> Vec<IndexedFile> {
+/// cache when fresh (60s TTL + root mtime equality). Returns the shared
+/// `Arc` of entries — callers iterate by reference, never re-indexing per
+/// keystroke.
+fn build_workspace_index(cwd: &Path) -> std::sync::Arc<Vec<IndexedFile>> {
     let mtime = root_mtime(cwd);
     {
         let cache = WORKSPACE_INDEX_CACHE.read();
@@ -344,7 +354,7 @@ fn build_workspace_index(cwd: &Path) -> Vec<IndexedFile> {
             && cached.built_at.elapsed() < WORKSPACE_INDEX_TTL
             && cached.root_mtime == mtime
         {
-            return cached.entries.clone();
+            return std::sync::Arc::clone(&cached.entries);
         }
     }
 
@@ -394,9 +404,13 @@ fn build_workspace_index(cwd: &Path) -> Vec<IndexedFile> {
             // Broken symlink / vanished file: keep entry, size stays 0
             let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
 
+            let rel_path = path_relative_string(cwd, &full_path);
+            let rel_lower = rel_path.to_lowercase();
             entries.push(IndexedFile {
                 file_name_lower: name.to_lowercase(),
                 file_name: name.into_owned(),
+                rel_path,
+                rel_lower,
                 full_path,
                 ext: if ext.is_empty() { "text".to_string() } else { ext },
                 size,
@@ -404,10 +418,14 @@ fn build_workspace_index(cwd: &Path) -> Vec<IndexedFile> {
         }
     }
 
-    let index = WorkspaceIndex { built_at: Instant::now(), root_mtime: mtime, entries };
+    let index = WorkspaceIndex {
+        built_at: Instant::now(),
+        root_mtime: mtime,
+        entries: std::sync::Arc::new(entries),
+    };
     let mut cache = WORKSPACE_INDEX_CACHE.write();
     cache.insert(cwd.to_path_buf(), index);
-    cache.get(cwd).expect("just inserted").entries.clone()
+    std::sync::Arc::clone(&cache.get(cwd).expect("just inserted").entries)
 }
 
 /// Test/manually-refresh hook: drops the cached workspace index for a cwd.
@@ -427,9 +445,9 @@ pub fn invalidate_all_workspace_indexes() {
 fn search_workspace_by_basename(target_name: &str, base_dir: &Path) -> Option<PathBuf> {
     let target = target_name.to_lowercase();
     build_workspace_index(base_dir)
-        .into_iter()
+        .iter()
         .find(|entry| entry.file_name_lower == target)
-        .map(|entry| entry.full_path)
+        .map(|entry| entry.full_path.clone())
 }
 
 // ─────────────────────────────────────────────
@@ -790,6 +808,34 @@ pub struct ProcessedPrompt {
     pub prompt_for_model: Option<String>,
     pub attachments: Vec<AttachedFileInfo>,
     pub errors: Vec<String>,
+    /// Estimated token size of each *attached* file (same order as
+    /// [`Self::attachments`]). The caller validates the COMBINED bundle
+    /// against the context-window budget — see [`estimate_tokens`].
+    pub attachment_tokens: Vec<AttachmentTokens>,
+}
+
+/// Estimated token size of one attached file (chars / 4 heuristic).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttachmentTokens {
+    pub file_name: String,
+    pub tokens: usize,
+}
+
+// ── Token budgeting ────────────────────────────────────────────────────────
+
+/// ~4 characters per token — the standard estimate for code/English content
+/// (we precheck client-side, the API is the final arbiter).
+pub const CHARS_PER_TOKEN_ESTIMATE: usize = 4;
+
+/// Hard ceiling for the COMBINED attachments of one submit, in tokens
+/// (~200k tokens ≈ 800 KB of text), taken from the context budget when the
+/// window's remaining room is smaller: `allowed = min(cap, remaining)` —
+/// enforced by the send paths (they know the live token count), not here.
+pub const ATTACHMENT_BUNDLE_TOKEN_MAX: usize = 200_000;
+
+/// `ceil(chars / CHARS_PER_TOKEN_ESTIMATE)`.
+pub fn estimate_tokens(chars: usize) -> usize {
+    (chars + CHARS_PER_TOKEN_ESTIMATE - 1) / CHARS_PER_TOKEN_ESTIMATE
 }
 
 /// Parse & inline all `@path` (quote-aware) references in a prompt.
@@ -807,11 +853,13 @@ pub async fn parse_attachments_from_prompt(prompt: &str, cwd: &Path) -> Processe
             prompt_for_model: None,
             attachments: Vec::new(),
             errors: Vec::new(),
+            attachment_tokens: Vec::new(),
         };
     }
 
     let mut attachments: Vec<AttachedFile> = Vec::new();
     let mut errors: Vec<String> = Vec::new();
+    let mut token_sizes: Vec<AttachmentTokens> = Vec::new();
     let mut seen_resolved: HashSet<String> = HashSet::new();
 
     for raw_ref in matches {
@@ -821,6 +869,10 @@ pub async fn parse_attachments_from_prompt(prompt: &str, cwd: &Path) -> Processe
                 // do not attach the same file twice.
                 let resolved_path = file.info.file_path.clone();
                 if seen_resolved.insert(resolved_path) {
+                    token_sizes.push(AttachmentTokens {
+                        file_name: file.info.file_name.clone(),
+                        tokens: estimate_tokens(att_content_chars(&file)),
+                    });
                     attachments.push(file);
                 }
             }
@@ -857,7 +909,13 @@ pub async fn parse_attachments_from_prompt(prompt: &str, cwd: &Path) -> Processe
         prompt_for_model,
         attachments: attachments.into_iter().map(|a| a.info).collect(),
         errors,
+        attachment_tokens: token_sizes,
     }
+}
+
+/// Character count of the model-facing content of one attached file.
+fn att_content_chars(att: &AttachedFile) -> usize {
+    att.formatted_content.chars().count()
 }
 
 // ─────────────────────────────────────────────
@@ -969,21 +1027,22 @@ pub fn find_matching_files_max(query: &str, cwd: &Path, max_results: usize) -> V
 
     let results: Vec<FileSuggestion> = if search_base == cwd {
         // Common case: pure in-memory filter over the shared workspace index.
-        // No directory walking per keystroke.
+        // No directory walking per keystroke, no per-entry re-derivation of
+        // relative paths or lowercased copies — all precomputed at index build.
         let index = build_workspace_index(cwd);
         let lower_filter = filter_prefix.to_lowercase();
+        let empty_filter = filter_prefix.is_empty();
         let mut out: Vec<FileSuggestion> = Vec::new();
-        for entry in &index {
+        for entry in index.iter() {
             if out.len() >= max_results {
                 break;
             }
-            let rel_path = path_relative_string(cwd, &entry.full_path);
-            let is_match = lower_filter.is_empty()
+            let is_match = empty_filter
                 || entry.file_name_lower.contains(&lower_filter)
-                || rel_path.to_lowercase().contains(&lower_filter);
+                || entry.rel_lower.contains(&lower_filter);
             if is_match {
                 out.push(FileSuggestion {
-                    name: rel_path.clone(),
+                    name: entry.rel_path.clone(),
                     path: entry.full_path.to_string_lossy().into_owned(),
                 });
             }

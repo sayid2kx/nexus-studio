@@ -432,6 +432,9 @@ pub async fn run_goal_engine(options: RunGoalOptions) -> GoalState {
             let ctx = ToolContext {
                 cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
                 prompt: Arc::new(AllowAllGate) as Arc<dyn PermissionGate>,
+                // Goal rounds have no interactive TUI — `ask_user` degrades
+                // to "proceed on assumptions" instead of hanging.
+                questions: None,
             };
 
             while !current_calls.is_empty() && tool_rounds < MAX_TOOL_ROUNDS {

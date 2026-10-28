@@ -21,7 +21,9 @@
 //! a partially erased frame.
 
 use crate::chat::{ChatEngine, ChatEvent, ShellRunReport, SendMessageOptions};
-use crate::config::commands::get_picker_commands;
+use crate::config::commands::{
+    command_requirement, find_command, get_picker_commands_detailed,
+};
 use crate::config::gemini::{get_api_key, get_model_detail, MODEL_DETAILS};
 use crate::config::modes::get_mode_config;
 use crate::gemini::client::GeminiClient;
@@ -33,13 +35,14 @@ use crate::services::git_review::{
 use crate::services::goal_engine::{run_goal_engine, GoalRunnerCallbacks, RunGoalOptions};
 use crate::services::project_context;
 use crate::types::{
-    GeminiModel, GoalState, GoalStatus, HistoryItem, PickerOption, Role, TaskMode,
+    GeminiModel, GoalState, GoalStatus, HistoryItem, PickerOption, Role, TaskMode, TodoItem,
 };
 use crate::ui::input::{InputAction, InputState};
 use crate::ui::inspector::OutputInspector;
 use crate::ui::messages::{render_assistant_message, render_system_message, render_user_message};
 use crate::ui::picker::OptionPicker;
 use crate::ui::permission_prompt::{PermissionPrompt};
+use crate::ui::question_prompt::QuestionUi;
 use crate::ui::status_bar::render_status_bar;
 use crate::ui::tool_group::render_tool_calls;
 use crate::ui::welcome::render_welcome_ctx;
@@ -209,16 +212,19 @@ pub fn abbreviate_home(path: &std::path::Path) -> String {
     }
 }
 
-/// Git branch when `cwd` is inside a repository (best-effort, one cheap
-/// `git` spawn at welcome time).
+/// Git branch when `cwd` is inside a repository (best-effort). ONE child
+/// spawn total (`rev-parse --abbrev-ref HEAD`) instead of the earlier
+/// `is_git_repository` + branch double-spawn, and memoized on the App so
+/// every welcome re-push (startup, /new, /clear, load) pays spawn only
+/// once per process. Not-a-repo (and unborn HEAD, indistinguishable by
+/// exit code) → `None` — the welcome line simply omits the branch.
 fn git_branch_hint(cwd: &std::path::Path) -> Option<String> {
-    if crate::services::git_review::is_git_repository(cwd) {
-        let branch = crate::services::git_review::get_current_branch(cwd);
-        if !branch.is_empty() {
-            return Some(branch);
-        }
+    let branch =
+        crate::services::git_review::get_current_branch_raw(cwd);
+    match branch {
+        Some(b) if !b.is_empty() && b != "unknown" => Some(b),
+        _ => None,
     }
-    None
 }
 
 // ─────────────────────────────────────────────
@@ -237,6 +243,12 @@ enum PickerKind {
     ReviewCommit,
     /// Second-stage picker listing local branches (Review → "Pick a branch…").
     ReviewBranch,
+    /// `/plan` finished — approve the pending plan (execute / refine / discard).
+    PlanApprove,
+    /// Second-stage picker: load / rename / delete one stored session.
+    SessionsManage,
+    /// Confirm step of the manage flow (delete is destructive).
+    SessionsDelete,
 }
 
 /// Idle tick; powers the spinner animation refreshes.
@@ -274,6 +286,10 @@ pub struct App {
     permission: Option<(PermissionPrompt, usize)>,
     picker: Option<(PickerKind, OptionPicker)>,
     inspector: Option<OutputInspector>,
+    /// Model-maintained todo checklist (`todo_write`) — mirrors the engine.
+    todos: Vec<TodoItem>,
+    /// Open `ask_user` prompt (modal keys owner) while questions are pending.
+    questions: Option<QuestionUi>,
     input: InputState,
     tokens: i64,
     /// Live `!` shell passthrough run (`command`, started tick) — renders a
@@ -285,6 +301,19 @@ pub struct App {
     quit: bool,
     dirty: bool,
     pending_submit: Option<String>,
+    /// Manage-flow target: (Mongo id, display title) while the session
+    /// manage/delete picker stack is open.
+    sessions_manage_target: Option<(String, String)>,
+    /// Active rename flow — the next submitted input value becomes the new
+    /// title of this session (set from the manage picker; cleared on
+    /// submit, Esc, new-session and load flows).
+    rename_pending: Option<String>,
+    /// Cache of the last interactive `/sessions` list so the manage
+    /// picker resolves ids → titles without another Mongo round-trip.
+    sessions_cache: Vec<crate::types::StoredSessionSummary>,
+    /// Memoized `git_branch_hint(&cwd)` (never changes mid-process;
+    /// `None`-outer = not evaluated yet, inner `None` = no branch).
+    branch_hint: Option<Option<String>>,
 }
 
 impl App {
@@ -314,6 +343,8 @@ impl App {
             permission: None,
             picker: None,
             inspector: None,
+            todos: Vec::new(),
+            questions: None,
             input: InputState::new(),
             tokens: 0,
             passthrough: None,
@@ -322,6 +353,10 @@ impl App {
             quit: false,
             dirty: true,
             pending_submit: None,
+            sessions_manage_target: None,
+            rename_pending: None,
+            sessions_cache: Vec::new(),
+            branch_hint: None,
         }
     }
 
@@ -331,6 +366,13 @@ impl App {
         let model = *self.engine.model.read();
         let mode = *self.engine.mode.read();
         let cfg = get_mode_config(mode);
+        // The branch is a process property (cwd never changes mid-session)
+        // — memoized so re-pushes (new session, /clear, load) don't spawn.
+        if self.branch_hint.is_none() {
+            let hint = git_branch_hint(&self.cwd);
+            self.branch_hint = Some(hint);
+        }
+        let branch = self.branch_hint.clone().flatten();
         self.transcript
             .push(HistoryItem::Welcome(crate::types::WelcomeInfo {
                 model: get_model_detail(model).name.to_string(),
@@ -339,7 +381,7 @@ impl App {
                 mode: cfg.name.to_string(),
                 mode_icon: cfg.icon.to_string(),
                 cwd: Some(abbreviate_home(&self.cwd)),
-                git_branch: git_branch_hint(&self.cwd),
+                git_branch: branch,
                 context_file: project_context::load(&self.cwd)
                     .map(|c| c.file_name.clone()),
             }));
@@ -367,6 +409,10 @@ impl App {
              - `/review [commit|last|branch|staged] [focus text]` — Review a specific scope, with optional focus:\n\
                e.g. `/review last 3 keep tests in mind` or `/review focus on the auth module`\n\
              - `/goal <objective>` — Run autonomous multi-step goal engine to achieve complex tasks\n\
+             - `/plan <objective>` — Plan mode: read-only codebase research → implementation plan → approve\n\
+             - `/go [focus]` — Execute the approved plan task-by-task (todo checklist live; `Esc` stops)\n\
+             - `/todo [clear]` — Show the current todo checklist (`clear` resets it)\n\
+             - `/doctor` — Command readiness check: full catalog + environment diagnostics (API key, MongoDB, git, checkpoints, project memory)\n\
              - `/redo [what was wrong]` — Re-solve the last prompt from scratch with a corrected approach (spot a bug → re-solve)\n\
              - `/compact` — Summarize the conversation to free context-window space (auto-runs at 85%)\n\
              - `/init` — Analyze the repository and generate `NEXUS.md` project memory\n\
@@ -380,11 +426,12 @@ impl App {
              - `/mode` — Interactive task harness selector\n\
              - `/mode [code|debug|creative|architect|general]` — Switch mode directly and optionally run prompt with session context preserved\n\
              - `/clear` or `Ctrl+L` — Clear conversation transcript & reset terminal screen\n\
-             - `/help` — Show this help message\n\
+             - `/help` — Show this help message · `/help <command>` — focused card for one command (syntax, aliases, readiness)\n\
              - `/exit` or `Ctrl+C` — Exit Nexus CLI\n\n\
              ### ⌨️ Keyboard\n\
              - `!` + command — Run a shell command directly (`!cargo test`); results enter the model context\n\
-             - `Esc` — Stop the current turn / abort a goal / dismiss suggestions\n\
+             - `Esc` — Stop the current turn / abort a goal / stop plan execution / dismiss suggestions\n\
+             - `Esc` in a question prompt — skip remaining questions (answered ones stay)\n\
              - `Ctrl+O` — Inspect recent tool output · `Ctrl+L` — clear screen\n\
              - `↑/↓` — history & suggestion navigation · `Tab` — autocomplete\n\
              - `Ctrl+A/E` — line start/end · `Ctrl+U/K` — clear before/after caret · `Ctrl+W` — delete word\n\
@@ -416,9 +463,153 @@ impl App {
         }
         help.push_str(
             "\n### 🛠️ Built-in Tools\n\
-             Nexus can autonomously call tools: `read_file`, `write_file`, `edit_file`, `list_directory`, `search_files`, `run_command`, `grep`, `glob`.",
+             Nexus can autonomously call tools: `read_file`, `write_file`, `edit_file`, `list_directory`, `search_files`, `run_command`, `grep`, `glob`.\n\
+             Harness control tools: `ask_user` (structured clarification prompts), `todo_write` (live task checklist), `think_again` (model self-review).",
         );
         self.engine.add_system_message(help);
+    }
+
+    /// `/doctor` — command readiness diagnostics (SOTA addition): the full
+    /// catalog is wired (compile-time-tested) — this reports what each
+    /// command needs from the ENVIRONMENT right now (API key, MongoDB, git,
+    /// checkpoints, project memory) with ✅/⚠️ per finding, so "does this
+    /// command work here?" is answerable in one line each.
+    fn command_doctor(&self) {
+        use crate::services::git_review::is_git_repository;
+        let total = crate::config::commands::SLASH_COMMANDS.len();
+        let mut s = format!(
+            "### 🩺 Doctor — {total} slash commands registered, all wired to the ladder\n\n\
+             Browse them: type `/` for live suggestions · `/commands` for the picker with descriptions · \
+             `/help <command>` for one command's card · `/doctor` re-runs this check.\n"
+        );
+        let mut ready: Vec<&'static str> = Vec::new();
+        let mut blocked: Vec<String> = Vec::new();
+
+        // Model turns (the engine's own key check mirrors send_message).
+        match get_api_key() {
+            Some(_) => {
+                ready.push("/plan");
+                ready.push("/go");
+                ready.push("/goal");
+                ready.push("/init");
+                ready.push("/redo");
+                s.push_str("- ✅ **GEMINI_API_KEY set** — model turns, `/plan`, `/go`, `/goal`, `/init`, `/redo` ready\n");
+            }
+            None => {
+                blocked.push("`/plan` `/go` `/goal` `/init` `/redo` — blocked (GEMINI_API_KEY missing; set it in `.env`)".into());
+                s.push_str("- ⚠️ **GEMINI_API_KEY missing** — `/plan`, `/go`, `/goal`, `/init`, `/redo` blocked; plain prompts show the setup hint\n");
+            }
+        }
+
+        // Sessions persistence.
+        match std::env::var("MONGODB_URI") {
+            Ok(uri) => s.push_str(&format!("- ✅ **MONGODB_URI configured** — `/sessions` persists to {uri}\n")),
+            Err(_) => s.push_str(
+                "- ⚠️ **MONGODB_URI not set** — `/sessions` falls back to `mongodb://localhost:27017` (needs a local mongod; offline runs degrade gracefully instead of crashing)\n",
+            ),
+        }
+
+        // Git-dependent commands + checkpoints.
+        if is_git_repository(&self.cwd) {
+            ready.push("/review");
+            ready.push("/undo");
+            let checkpoints = crate::services::checkpoints::list(&self.engine.session_id_snapshot());
+            if checkpoints.is_empty() {
+                s.push_str(
+                    "- ✅ **Git repository detected** — `/review` ready; `/undo` activates after the first gated file write/edit (no checkpoints yet)\n",
+                );
+            } else {
+                s.push_str(&format!(
+                    "- ✅ **Git repository detected** — `/review` ready; `{n}` checkpoint snapshot(s) stored → `/undo [list]` restores\n",
+                    n = checkpoints.len()
+                ));
+            }
+        } else {
+            blocked.push("`/review` `/undo` — unavailable (not a git repository)".into());
+            s.push_str("- ⚠️ **Not a git repository** — `/review` and `/undo` unavailable in this directory\n");
+        }
+
+        // Project memory.
+        match project_context::load(&self.cwd) {
+            Some(ctx) => s.push_str(&format!(
+                "- ✅ **Project memory** — `{}` auto-loads every turn → `/memory` inspects it, `/init` regenerates\n",
+                ctx.file_name
+            )),
+            None => s.push_str(
+                "- ⚠️ **Project memory missing** — runs without it; `/init` generates `NEXUS.md`\n",
+            ),
+        }
+
+        // Always-available surface, stated compactly.
+        ready.extend([
+            "/new", "/clear", "/help", "/commands", "/model", "/mode", "/compact", "/memory",
+            "/sessions", "/todo", "/doctor",
+        ]);
+        s.push_str(&format!(
+            "\n**✅ Always ready:** {}\n",
+            ready.iter().map(|c| format!("`{c}`")).collect::<Vec<_>>().join(" ")
+        ));
+        if !blocked.is_empty() {
+            s.push_str("**⚠️ Limited here:** ");
+            s.push_str(&blocked.join(" · "));
+            s.push('\n');
+        }
+        self.engine.add_system_message(s);
+    }
+
+    /// `/help <command>` — focused card for a single command: icon+name,
+    /// syntax, aliases, description, and a live readiness line (what the
+    /// command needs from the environment, checked right now). Unknown
+    /// names point back to the catalog instead of erroring.
+    fn command_help_card(&self, query: &str) {
+        let Some(cmd) = find_command(query) else {
+            self.engine.add_system_message(format!(
+                "No command named `{query}` — `/help` lists all {} commands, \
+                 `/commands` opens the picker with descriptions.",
+                crate::config::commands::SLASH_COMMANDS.len()
+            ));
+            return;
+        };
+        let usage = cmd.detailed_help.unwrap_or(cmd.syntax);
+        let mut s = format!(
+            "### {icon} `{id}`\n**Syntax:** `{usage}`",
+            icon = cmd.icon,
+            id = cmd.id,
+            usage = usage
+        );
+        if !cmd.aliases.is_empty() {
+            s.push_str(&format!(
+                " · **Aliases:** {}",
+                cmd.aliases.iter().map(|a| format!("`{a}`")).collect::<Vec<_>>().join(" ")
+            ));
+        }
+        s.push_str(&format!("\n{desc}\n", desc = cmd.description));
+        // Live readiness: check the command's requirement against the env.
+        match command_requirement(cmd.id) {
+            "GEMINI_API_KEY" => {
+                if get_api_key().is_some() {
+                    s.push_str("**Ready:** ✅ (GEMINI_API_KEY set)\n");
+                } else {
+                    s.push_str("**Ready:** ⚠️ blocked — GEMINI_API_KEY missing (set it in `.env`)\n");
+                }
+            }
+            "MONGODB_URI" => {
+                if std::env::var("MONGODB_URI").is_ok() {
+                    s.push_str("**Ready:** ✅ (MONGODB_URI configured)\n");
+                } else {
+                    s.push_str("**Ready:** ⚠️ MONGODB_URI unset — falls back to `mongodb://localhost:27017` (needs a local mongod)\n");
+                }
+            }
+            "git repository" => {
+                if crate::services::git_review::is_git_repository(&self.cwd) {
+                    s.push_str("**Ready:** ✅ (git repository detected)\n");
+                } else {
+                    s.push_str("**Ready:** ⚠️ not a git repository\n");
+                }
+            }
+            _ => s.push_str("**Ready:** ✅ (no environment requirements)\n"),
+        }
+        self.engine.add_system_message(s);
     }
 
     // ── inspector dependency (App useMemo recentToolCalls) ──
@@ -448,6 +639,7 @@ impl App {
             || !self.tool_calls.is_empty()
             || self.permission.is_some()
             || self.passthrough.is_some()
+            || self.engine.plan_running()
     }
 
     fn anim_active(&self) -> bool {
@@ -689,9 +881,21 @@ impl App {
             ));
         }
 
+        // Todo checklist (`todo_write`) — hidden when empty or all done.
+        if !self.todos.is_empty() && !crate::services::todo::all_done(&self.todos) {
+            zone.extend(crate::ui::todo_display::render_todo_panel(&self.todos, w));
+            zone.push(Line::default());
+        }
+
         // Permission prompt
         if let Some((prompt, selection)) = &self.permission {
             zone.extend(prompt.render_lines_with(w, *selection));
+            zone.push(Line::default());
+        }
+
+        // Structured question prompt (`ask_user`) — modal like permission.
+        if let Some(q) = &self.questions {
+            zone.extend(q.render_lines(w));
             zone.push(Line::default());
         }
 
@@ -705,7 +909,10 @@ impl App {
             let rows = (h.saturating_sub(12)).max(6).min(16);
             zone.extend(inspector.render_lines(w, rows));
         }
-        if self.picker.is_none() && self.inspector.is_none() {
+        if self.picker.is_none()
+            && self.inspector.is_none()
+            && self.questions.is_none()
+        {
             zone.push(Line::default()); // marginTop 1 before the input area
             self.input.is_disabled = self.is_working() || self.goal.is_some();
             // Draft attachment chips (📎n ref · Alt+n detach) above the input.
@@ -747,6 +954,9 @@ impl App {
         self.printed = 0;
         self.painted_h = 0;
         self.zone_top = 0;
+        self.todos.clear();
+        self.questions = None;
+        self.cancel_rename_flow();
         self.engine.start_new_session();
         self.push_welcome();
         self.dirty = true;
@@ -754,16 +964,34 @@ impl App {
 
     /// Fresh `<Static>` mount for session resets (`sessionKey ++`).
     fn reset_transcript(&mut self) {
+        self.cancel_rename_flow();
         self.transcript.clear();
         self.printed = 0;
+        self.todos.clear();
+        self.questions = None;
         self.push_welcome();
         self.dirty = true;
+    }
+
+    /// Tear down any in-flight session-rename flow (new/load/reset cleared
+    /// the session it targeted). The draft input text is the user's.
+    fn cancel_rename_flow(&mut self) {
+        if self.rename_pending.take().is_some() {
+            self.sessions_manage_target = None;
+        }
     }
 
     fn handle_event(&mut self, ev: Event) {
         // Bracketed paste: one event per paste (newline-safe — the input
         // flattens `\r?\n` to spaces exactly like the TS `usePaste` handler).
         if let Event::Paste(text) = ev {
+            // An open question prompt owns pasted text: it lands in the
+            // free-text "Other" buffer only.
+            if let Some(q) = &mut self.questions {
+                q.push_text(&text);
+                self.dirty = true;
+                return;
+            }
             let before = self.input.value.clone();
             self.input.paste(&text);
             if self.input.value != before {
@@ -785,6 +1013,17 @@ impl App {
         }
         if self.is_quit_key(&key) {
             self.quit = true;
+            return;
+        }
+
+        // Structured question prompt (`ask_user`) owns every key while open —
+        // modal like the permission prompt above the picker.
+        if let Some(q) = &mut self.questions {
+            if let Some(answers) = q.handle_key(key) {
+                self.engine.resolve_question(answers);
+                self.questions = None;
+            }
+            self.dirty = true;
             return;
         }
 
@@ -853,7 +1092,15 @@ impl App {
                 }
                 return;
             }
-            // Priority B: interrupt the in-flight model turn (Esc-to-stop).
+            // Priority B: stop a running plan execution (`/go` task loop).
+            // Cancels the plan token (stops the remaining task rounds) and
+            // the in-flight model turn; completed tasks stay marked.
+            if self.engine.plan_running() {
+                self.engine.cancel_plan();
+                self.dirty = true;
+                return;
+            }
+            // Priority C: interrupt the in-flight model turn (Esc-to-stop).
             // The engine cancels its stream token at the next chunk boundary
             // and resolves a pending permission prompt as `No`; the turn then
             // finalizes gracefully with whatever streamed so far. Note the
@@ -865,6 +1112,16 @@ impl App {
                 self.dirty = true;
                 return;
             }
+            // Priority D: cancel an active rename flow (set from the session
+            // manage picker). Idle-only by construction — the input is
+            // disabled while a turn is working, so it never races one.
+            if self.rename_pending.take().is_some() {
+                self.sessions_manage_target = None;
+                self.engine
+                    .add_system_message("✏️ Rename cancelled — the title is unchanged.");
+                self.dirty = true;
+                return;
+            }
             // Idle: fall through — Esc still dismisses the suggestion popup.
         }
 
@@ -873,6 +1130,16 @@ impl App {
         let value_before = self.input.value.clone();
         match self.input.handle_key(key) {
             InputAction::Submit(value) => {
+                // Active session-rename flow: this submission IS the new
+                // title — never a prompt, a slash command or history entry.
+                if let Some(id) = self.rename_pending.take() {
+                    self.sessions_manage_target = None;
+                    let title = value.trim().to_string();
+                    self.input.value.clear();
+                    self.input.cursor = 0;
+                    self.finish_rename(id, title);
+                    return;
+                }
                 self.input.push_history_entry(value.clone());
                 self.input.value.clear();
                 self.input.cursor = 0;
@@ -921,36 +1188,16 @@ impl App {
                 ));
                 self.dirty = true;
             }
-            PickerKind::Command => match id.as_str() {
-                "/new" => {
-                    self.engine.start_new_session();
-                    self.reset_transcript();
-                    self.engine.add_system_message("✨ Started a **new chat session**.");
-                }
-                "/review" => {
-                    self.pending_submit = Some("/review".into());
-                }
-                "/goal" => {
-                    self.pending_submit = Some("/goal".into());
-                }
-                "/sessions" => {
-                    self.pending_submit = Some("/sessions".into());
-                }
-                "/model" => {
-                    self.open_picker(
-                        PickerKind::Model,
-                        self.model_options(),
-                        self.model_index(),
-                    );
-                }
-                "/mode" => {
-                    self.open_picker(PickerKind::Mode, self.mode_options(), self.mode_index());
-                }
-                "/clear" => self.clear_screen(),
-                "/help" => self.show_help(),
-                "/exit" => self.quit = true,
-                _ => {}
-            },
+            PickerKind::Command => {
+                // The command picker is a pure launcher: every cataloged
+                // command re-enters through the SAME slash ladder as typed
+                // input (bare, no args — `/model` / `/mode` / `/review` then
+                // open their sub-pickers; `/compact` / `/init` / `/memory` /
+                // `/undo` / `/redo` run directly). No per-command arms →
+                // nothing to forget to wire when the catalog grows, and what
+                // you pick is exactly what you would have typed.
+                self.pending_submit = Some(id.clone());
+            }
             PickerKind::Sessions => {
                 if id == "__new__" {
                     self.engine.start_new_session();
@@ -959,8 +1206,66 @@ impl App {
                         .add_system_message("✨ Started a **new chat session**.");
                     self.dirty = true;
                 } else {
-                    self.pending_submit = Some(format!("/sessions load {id}"));
+                    let title = self
+                        .sessions_cache
+                        .iter()
+                        .find(|s| s.id == id)
+                        .map(|s| {
+                            if s.title.is_empty() {
+                                "Untitled Session".to_string()
+                            } else {
+                                s.title.clone()
+                            }
+                        })
+                        .unwrap_or_else(|| id.clone());
+                    self.sessions_manage_target = Some((id, title.clone()));
+                    self.open_picker(
+                        PickerKind::SessionsManage,
+                        self.sessions_manage_options(&title),
+                        0,
+                    );
                 }
+            }
+            PickerKind::SessionsManage => {
+                let Some((sid, title)) = self.sessions_manage_target.clone() else {
+                    return;
+                };
+                match id.as_str() {
+                    "__load__" => self.pending_submit = Some(format!("/sessions load {sid}")),
+                    "__rename__" => {
+                        self.rename_pending = Some(sid);
+                        // Prefill the input with the current title for
+                        // in-place editing; the next submit is the title.
+                        self.input.value.clear();
+                        self.input.value.push_str(&title);
+                        self.input.cursor = self.input.value.chars().count();
+                        self.engine.add_system_message(format!(
+                            "✏️ **Renaming “{title}”** — edit the title below and press `Enter` (⚠️ `Esc` cancels)."
+                        ));
+                    }
+                    "__delete__" => {
+                        self.open_picker(
+                            PickerKind::SessionsDelete,
+                            self.sessions_delete_options(&title),
+                            0,
+                        );
+                    }
+                    "__back__" => self.pending_submit = Some("/sessions".to_string()),
+                    _ => {}
+                }
+            }
+            PickerKind::SessionsDelete => {
+                if id == "__confirm__" {
+                    let Some((sid, _)) = self.sessions_manage_target.take() else {
+                        return;
+                    };
+                    self.sessions_cache.retain(|s| s.id != sid);
+                    self.pending_submit = Some(format!("/sessions delete {sid}"));
+                } else {
+                    // Any other choice backs out — keep the session.
+                    self.sessions_manage_target = None;
+                }
+                self.dirty = true;
             }
             PickerKind::Review => match id.as_str() {
                 "__changes__" => self.start_review(String::new()),
@@ -991,6 +1296,24 @@ impl App {
             PickerKind::ReviewBranch => {
                 self.start_review(format!("branch {id}"));
             }
+            PickerKind::PlanApprove => match id.as_str() {
+                "__execute__" => {
+                    let engine = self.engine.clone();
+                    tokio::spawn(async move { engine.execute_plan(None).await });
+                }
+                "__refine__" => {
+                    // The plan stays pending — the user keeps chatting and
+                    // can `/plan` a refined objective or `/go` later.
+                    self.engine.add_system_message(
+                        "✍️ Plan kept for refinement — continue the discussion (or run `/plan` again), then `/go` when ready.",
+                    );
+                }
+                "__discard__" => {
+                    self.engine.clear_pending_plan();
+                    self.engine.add_system_message("🗑️ Plan discarded — nothing was executed.");
+                }
+                _ => {}
+            },
         }
     }
 
@@ -1145,9 +1468,12 @@ fn kind_title(kind: PickerKind) -> &'static str {
         PickerKind::Mode => "Select Task Harness Mode",
         PickerKind::Command => "Select Slash Command",
         PickerKind::Sessions => "Select Stored Chat Session",
+        PickerKind::SessionsManage => "Manage Stored Session",
+        PickerKind::SessionsDelete => "Delete This Session Permanently?",
         PickerKind::Review => "Review What?",
         PickerKind::ReviewCommit => "Pick a Commit to Review",
         PickerKind::ReviewBranch => "Pick a Base Branch (review HEAD vs it)",
+        PickerKind::PlanApprove => "Execute this plan?",
     }
 }
 fn kind_icon(kind: PickerKind) -> &'static str {
@@ -1156,9 +1482,12 @@ fn kind_icon(kind: PickerKind) -> &'static str {
         PickerKind::Mode => "⚡",
         PickerKind::Command => "⚡",
         PickerKind::Sessions => "💬",
+        PickerKind::SessionsManage => "🔧",
+        PickerKind::SessionsDelete => "🗑️",
         PickerKind::Review => "🔍",
         PickerKind::ReviewCommit => "🔖",
         PickerKind::ReviewBranch => "⎇",
+        PickerKind::PlanApprove => "🧭",
     }
 }
 
@@ -1299,10 +1628,18 @@ impl App {
                 }
             }
 
-            "/help" | "/h" | "/?" => self.show_help(),
+            "/help" | "/h" | "/?" => {
+                // `/help <command>` → focused card for one command
+                // (syntax, aliases, description, live readiness).
+                if arg.is_empty() {
+                    self.show_help();
+                } else {
+                    self.command_help_card(&arg);
+                }
+            }
 
             "/" | "/commands" => {
-                self.open_picker(PickerKind::Command, get_picker_commands(), 0);
+                self.open_picker(PickerKind::Command, get_picker_commands_detailed(), 0);
             }
 
             "/review" => {
@@ -1387,6 +1724,87 @@ impl App {
                 tokio::spawn(redo_task(engine, arg));
             }
 
+            "/plan" => {
+                if arg.is_empty() {
+                    // Status report: current pending plan or usage hint.
+                    match self.engine.pending_plan() {
+                        Some(plan) => self.engine.add_system_message(format!(
+                            "🧭 **Pending plan** for “{}” — run `/go` to execute it task-by-task, or `/plan <objective>` to research a new one.",
+                            plan.objective
+                        )),
+                        None => self.engine.add_system_message(
+                            "Usage: `/plan <objective>` — research the codebase read-only and propose an implementation plan, then approve it and `/go`.",
+                        ),
+                    }
+                } else if self.engine.plan_running() {
+                    self.engine.add_system_message(
+                        "⚠️ A plan is currently executing — press `Esc` to stop it before planning another.",
+                    );
+                } else {
+                    let objective = arg.clone();
+                    let prompt = crate::chat::build_plan_prompt(&arg);
+                    self.engine.add_system_message(format!(
+                        "🧭 **Planning mode** — researching the codebase for “{objective}” (read-only; nothing changes)."
+                    ));
+                    let engine = self.engine.clone();
+                    tokio::spawn(async move {
+                        engine
+                            .send_message(
+                                format!("🧭 /plan: {objective}"),
+                                SendMessageOptions {
+                                    prompt_for_model: Some(prompt),
+                                    plan_objective: Some(objective),
+                                    ..Default::default()
+                                },
+                            )
+                            .await;
+                    });
+                }
+            }
+
+            "/go" | "/implement" => {
+                let engine = self.engine.clone();
+                let focus = if arg.is_empty() { None } else { Some(arg) };
+                tokio::spawn(async move { engine.execute_plan(focus).await });
+            }
+
+            "/todo" => {
+                if arg.trim().eq_ignore_ascii_case("clear") {
+                    self.engine.clear_todo_state();
+                    self.todos.clear();
+                    self.engine
+                        .add_system_message("🧹 Todo list cleared.");
+                } else {
+                    let todos = self.engine.todos();
+                    if todos.is_empty() {
+                        self.engine.add_system_message(
+                            "📋 No todo list yet — the model maintains one via `todo_write` during multi-step work, or `/plan` + `/go` for planned execution.",
+                        );
+                    } else {
+                        let (done, total) = crate::services::todo::done_ratio(&todos);
+                        let mut body = format!("### 📋 Todo list — {done}/{total} done\n");
+                        for t in &todos {
+                            use std::fmt::Write as _;
+                            let _ = writeln!(
+                                body,
+                                "- {} {} — _{}_",
+                                match t.status {
+                                    crate::types::TodoStatus::Completed => "✅",
+                                    crate::types::TodoStatus::InProgress => "🔄",
+                                    crate::types::TodoStatus::Pending => "⬜",
+                                },
+                                t.content,
+                                t.active_form
+                            );
+                        }
+                        body.push_str("\n`/todo clear` resets the list.");
+                        self.engine.add_system_message(body);
+                    }
+                }
+            }
+
+            "/doctor" | "/diag" => self.command_doctor(),
+
             "/sessions" | "/session" => {
                 self.sessions_subcommand(arg).await;
             }
@@ -1400,6 +1818,100 @@ impl App {
         self.dirty = true;
     }
 
+    /// Options for the second-stage `/sessions` manage picker.
+    fn sessions_manage_options(&self, title: &str) -> Vec<PickerOption> {
+        vec![
+            PickerOption {
+                id: "__load__".to_string(),
+                label: "📥 Load This Session".to_string(),
+                icon: Some("📂".to_string()),
+                description: Some("Restore its transcript as the active chat".to_string()),
+                badge: None,
+                is_current: false,
+            },
+            PickerOption {
+                id: "__rename__".to_string(),
+                label: "✏️ Rename This Session".to_string(),
+                icon: Some("✏️".to_string()),
+                description: Some(format!("Currently titled “{title}” — then type a new one")),
+                badge: None,
+                is_current: false,
+            },
+            PickerOption {
+                id: "__delete__".to_string(),
+                label: "🗑️ Delete This Session".to_string(),
+                icon: Some("🗑️".to_string()),
+                description: Some("Permanently removes it from MongoDB (asks to confirm)".to_string()),
+                badge: None,
+                is_current: false,
+            },
+            PickerOption {
+                id: "__back__".to_string(),
+                label: "↩ Back to the Session List".to_string(),
+                icon: Some("↩".to_string()),
+                description: Some("Return to the `/sessions` picker".to_string()),
+                badge: None,
+                is_current: false,
+            },
+        ]
+    }
+
+    /// Confirmation rows for the destructive delete step.
+    fn sessions_delete_options(&self, title: &str) -> Vec<PickerOption> {
+        vec![
+            PickerOption {
+                id: "__confirm__".to_string(),
+                label: "🗑️ Delete Permanently".to_string(),
+                icon: Some("🗑️".to_string()),
+                description: Some(format!(
+                    "Removes “{title}” from MongoDB — cannot be undone"
+                )),
+                badge: None,
+                is_current: false,
+            },
+            PickerOption {
+                id: "__cancel__".to_string(),
+                label: "↩ Keep This Session".to_string(),
+                icon: Some("↩".to_string()),
+                description: Some("Back out — the session is untouched".to_string()),
+                badge: None,
+                is_current: false,
+            },
+        ]
+    }
+
+    /// Complete the rename flow: the current session's title is adopted
+    /// synchronously (the next turn's save persists it); Mongo receives the
+    /// rename on the background task chain.
+    fn finish_rename(&mut self, id: String, title: String) {
+        self.dirty = true;
+        if title.is_empty() {
+            self.engine.add_system_message("✏️ Rename cancelled — empty title.");
+            return;
+        }
+        let is_current = id == self.engine.session_id.read().clone();
+        if is_current {
+            self.engine.set_session_title(title.clone());
+            self.sessions_cache.retain(|s| s.id != id);
+        }
+        let engine = self.engine.clone();
+        let store = self.engine.store.clone();
+        let notice_title = title.clone();
+        tokio::spawn(async move {
+            let ok = store.rename_session(&id, &notice_title).await.unwrap_or(false);
+            match (ok, is_current) {
+                (true, _) => engine
+                    .add_system_message(format!("✏️ Session renamed to **{notice_title}**.")),
+                (false, true) => engine.add_system_message(format!(
+                    "✅ Title set to **{notice_title}** locally — MongoDB is offline; it persists with the next turn."
+                )),
+                (false, false) => engine.add_system_message(format!(
+                    "⚠️ Renaming failed — no session `{id}` in MongoDB."
+                )),
+            }
+        });
+    }
+
     // `/sessions` subcommand ladder (verbatim TS texts).
     async fn sessions_subcommand(&mut self, arg: String) {
         let sub = arg
@@ -1411,10 +1923,12 @@ impl App {
         let sub_arg = arg[sub.len().min(arg.len())..].trim().to_string();
         match sub.as_str() {
             "new" => {
+                self.cancel_rename_flow();
                 self.engine.start_new_session();
                 self.engine.add_system_message("✨ Started a **new session**.");
             }
             "clear" | "clean" => {
+                self.cancel_rename_flow();
                 let cleared = self.engine.store.clear_all_sessions().await.unwrap_or(0);
                 self.engine.start_new_session();
                 self.engine
@@ -1425,14 +1939,34 @@ impl App {
                     self.engine.add_system_message("Usage: `/sessions delete <session-id>`");
                     return;
                 }
+                let is_current = sub_arg == self.engine.session_id.read().clone();
                 let deleted = self.engine.store.delete_session(&sub_arg).await.unwrap_or(false);
                 if deleted {
-                    self.engine
-                        .add_system_message(format!("🗑️ Deleted session `{sub_arg}`."));
+                    self.sessions_cache.retain(|s| s.id != sub_arg);
+                    if is_current {
+                        // The engine would re-upsert the deleted document on
+                        // the next save — start a truly fresh session.
+                        self.engine.start_new_session();
+                        self.reset_transcript();
+                        self.engine
+                            .add_system_message(format!("🗑️ Deleted session `{sub_arg}` — started a fresh session."));
+                    } else {
+                        self.engine
+                            .add_system_message(format!("🗑️ Deleted session `{sub_arg}`."));
+                    }
                 } else {
                     self.engine
                         .add_system_message(format!("Session `{sub_arg}` not found in MongoDB."));
                 }
+            }
+            "rename" => {
+                if sub_arg.is_empty() {
+                    self.engine
+                        .add_system_message("Usage: `/sessions rename <new title>` — renames the current session.");
+                    return;
+                }
+                let id = self.engine.session_id.read().clone();
+                self.finish_rename(id, sub_arg);
             }
             "load" => {
                 if sub_arg.is_empty() {
@@ -1445,6 +1979,7 @@ impl App {
                         let count = stored.messages.len();
                         let items = self.engine.load_stored_session(&stored);
                         // Static remount replaces the printed block.
+                        self.cancel_rename_flow();
                         self.transcript.clear();
                         self.printed = 0;
                         self.transcript.extend(items);
@@ -1493,6 +2028,8 @@ impl App {
                 // 10 entries per page with Previous/Next rows).
                 match self.engine.store.list_sessions(100).await {
                     Ok(list) => {
+                        // Cache for the manage flow (ids → titles).
+                        self.sessions_cache = list.clone();
                         let mut options = vec![PickerOption {
                             id: "__new__".to_string(),
                             label: "+ Start New Chat Session".to_string(),
@@ -1722,6 +2259,16 @@ async fn process_and_send_prompt(engine: Arc<ChatEngine>, cwd: PathBuf, text: St
             return;
         }
     }
+    // Context-window budget for the attachment bundle: the COMBINED size of
+    // every `@` file must fit `min(200k tokens, remaining window)` — a 1M
+    // model window never gets silently overfilled by fat attachments.
+    let bundle = ChatEngine::attachment_bundle_tokens(&processed);
+    if let Err(notice) =
+        ChatEngine::check_attachment_budget(engine.remaining_context_tokens(), bundle)
+    {
+        engine.add_system_message(notice);
+        return;
+    }
     let options = SendMessageOptions {
         prompt_for_model: processed.prompt_for_model.clone(),
         attachments: processed.attachments,
@@ -1742,6 +2289,14 @@ async fn with_prompt_bridge(engine: Arc<ChatEngine>, cwd: PathBuf, prompt: Strin
         if processed.attachments.is_empty() && remaining.is_empty() {
             return;
         }
+    }
+    // Combined-attachment context budget (same rule as plain submits).
+    let bundle = ChatEngine::attachment_bundle_tokens(&processed);
+    if let Err(notice) =
+        ChatEngine::check_attachment_budget(engine.remaining_context_tokens(), bundle)
+    {
+        engine.add_system_message(notice);
+        return;
     }
     options.prompt_for_model = options
         .prompt_for_model
@@ -1874,12 +2429,29 @@ impl App {
             ChatEvent::ThoughtDelta(delta) => {
                 let t = self.thought.get_or_insert_with(String::new);
                 t.push_str(&delta);
+                // Bounded tail window: reasoning summaries can be far longer
+                // than the 5 preview rows — keep just the last slice (the
+                // UI renders the tail) so unbounded turns can't grow the
+                // buffer nor re-wrap megabytes every repaint. Trimmed at
+                // whole deltas (deferred past 2×tail) to amortize the
+                // memmove away from per-delta hot path.
+                const THOUGHT_TAIL_CHARS: usize = 4_096;
+                if t.len() > THOUGHT_TAIL_CHARS * 2 {
+                    let mut start = t.len() - THOUGHT_TAIL_CHARS;
+                    while !t.is_char_boundary(start) {
+                        start += 1;
+                    }
+                    t.replace_range(..start, "");
+                }
                 self.dirty = true;
             }
             ChatEvent::Thinking(active) => {
                 if active {
                     self.thinking_started = Instant::now();
                     self.thought = None; // fresh turn → fresh thinking preview
+                    // Fresh turn → fresh stream-parse cache (the stream
+                    // buffer never spans turn boundaries).
+                    crate::ui::streaming::clear_stream_parse_cache();
                 }
                 self.thinking = active;
                 self.dirty = true;
@@ -1909,6 +2481,51 @@ impl App {
                 }
                 self.dirty = true;
             }
+            ChatEvent::TodoUpdated(todos) => {
+                self.todos = (*todos).clone();
+                self.dirty = true;
+            }
+            ChatEvent::QuestionAsked(req) => {
+                self.questions = Some(QuestionUi::new(*req));
+                self.dirty = true;
+            }
+            ChatEvent::PlanReady(plan) => {
+                // Approval picker opens while idle (fired after TurnFinished).
+                // The plan text itself is already committed in the transcript
+                // as the planning turn's answer — announce + offer execution.
+                let objective = plan.objective.clone();
+                let options = vec![
+                    PickerOption {
+                        id: "__execute__".into(),
+                        label: "🚀 Execute with /go".into(),
+                        description: Some("Convert the plan into the todo list and run each task as its own focused round".into()),
+                        badge: None,
+                        icon: None,
+                        is_current: true,
+                    },
+                    PickerOption {
+                        id: "__refine__".into(),
+                        label: "✍️ Refine first".into(),
+                        description: Some("Keep the plan; ask follow-up changes in chat and `/plan` again when ready".into()),
+                        badge: None,
+                        icon: None,
+                        is_current: false,
+                    },
+                    PickerOption {
+                        id: "__discard__".into(),
+                        label: "🗑️ Discard".into(),
+                        description: Some("Drop the plan without executing".into()),
+                        badge: None,
+                        icon: None,
+                        is_current: false,
+                    },
+                ];
+                self.engine.add_system_message(format!(
+                    "🧭 **Plan ready:** {objective}\n\nRun `/go` to execute it task-by-task, or choose below."
+                ));
+                self.open_picker(PickerKind::PlanApprove, options, 0);
+                self.dirty = true;
+            }
             ChatEvent::TurnFinished => {
                 self.thinking = false;
                 self.stream = None;
@@ -1919,6 +2536,14 @@ impl App {
             ChatEvent::PassthroughDone => {
                 self.passthrough = None;
                 self.dirty = true;
+            }
+            ChatEvent::SessionReset => {
+                // Engine-driven fresh-session roll (auto-compaction at the
+                // 85% line): re-mount a clean `<Static>` exactly like
+                // `/new`. The carried todo list arrives in the follow-up
+                // `TodoUpdated`, the fresh-session notice in a follow-up
+                // `HistoryCommitted`.
+                self.reset_transcript();
             }
         }
     }
@@ -1932,4 +2557,253 @@ impl App {
 /// `send_message`; here we simply run the app against the given engine.
 pub async fn run_app(engine: Arc<ChatEngine>, cwd: PathBuf, rx: mpsc::UnboundedReceiver<ChatEvent>) -> anyhow::Result<()> {
     App::new(engine, rx, cwd).run().await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// App for command-discovery tests: no TUI touched, cwd passed in.
+    /// (App owns the receiver; the test inspects committed messages through
+    /// the engine's history snapshot instead.)
+    pub(super) fn discovery_app(cwd: PathBuf) -> App {
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let engine = Arc::new(ChatEngine::new(tx));
+        App::new(engine, _rx, cwd)
+    }
+
+    fn last_committed_system(app: &App) -> String {
+        let history = app.engine.snapshot_history();
+        history
+            .iter()
+            .rev()
+            .find(|m| m.role == Role::System)
+            .map(|m| m.content.clone())
+            .unwrap_or_default()
+    }
+
+    #[tokio::test]
+    async fn doctor_reports_catalog_and_environment_sections() {
+        let app = discovery_app(PathBuf::from("."));
+        app.command_doctor();
+        let body = last_committed_system(&app);
+        // Stable substrings regardless of ambient env (key/mongo may or may
+        // not be set on the machine running tests).
+        assert!(body.contains("🩺 Doctor — 19 slash commands registered, all wired"), "{body}");
+        assert!(body.contains("`/commands` for the picker with descriptions"), "{body}");
+        assert!(body.contains("`/help <command>`"), "{body}");
+        assert!(body.contains("MONGODB"), "{body}");
+        assert!(body.contains("Project memory"), "{body}");
+        assert!(body.contains("**✅ Always ready:**"), "{body}");
+        assert!(body.contains("`/doctor`"), "{body}");
+        // The limited section only appears when something is blocked.
+        if !body.contains("**⚠️ Limited here:**") {
+            assert!(body.contains("✅ **GEMINI_API_KEY set**"), "{body}");
+        }
+    }
+
+    #[test]
+    fn session_reset_event_remounts_transcript_and_recarries_todos() {
+        let mut app = discovery_app(PathBuf::from("."));
+        app.push_welcome();
+        // Pre-roll transcript (welcome + a committed notice) and a live todo.
+        app.on_chat_event(ChatEvent::HistoryCommitted(HistoryItem::Message(
+            crate::types::Message::new(Role::System, "old session notice"),
+        )));
+        assert_eq!(app.transcript.len(), 2);
+        app.on_chat_event(ChatEvent::TodoUpdated(Arc::new(vec![TodoItem {
+            content: "Wire the toggle".into(),
+            active_form: "Wiring the toggle".into(),
+            status: crate::types::TodoStatus::InProgress,
+        }])));
+        assert_eq!(app.todos.len(), 1);
+
+        // The engine's roll sequence: `SessionReset` → carried `TodoUpdated`
+        // → fresh-session notice.
+        app.on_chat_event(ChatEvent::SessionReset);
+        assert!(app.dirty);
+        assert_eq!(app.transcript.len(), 1, "fresh `<Static>`: welcome only");
+        assert!(app.todos.is_empty(), "todos cleared until the re-carry");
+        app.on_chat_event(ChatEvent::TodoUpdated(Arc::new(vec![TodoItem {
+            content: "Wire the toggle".into(),
+            active_form: "Wiring the toggle".into(),
+            status: crate::types::TodoStatus::InProgress,
+        }])));
+        assert_eq!(app.todos.len(), 1, "remaining work rides the roll");
+    }
+
+    #[tokio::test]
+    async fn help_card_shows_syntax_aliases_and_readiness() {
+        let app = discovery_app(PathBuf::from("."));
+        app.command_help_card("/plan");
+        let plan = last_committed_system(&app);
+        assert!(plan.contains("### 🧭 `/plan`"), "{plan}");
+        assert!(plan.contains("**Syntax:** `/plan <objective>`"), "{plan}");
+        assert!(plan.contains("read-only codebase research"), "{plan}");
+        assert!(plan.starts_with("### 🧭 `/plan`\n**Syntax:**"), "{plan}");
+        assert!(plan.contains("**Ready:** "), "{plan}");
+
+        // Alias resolution routes to the /go card.
+        app.command_help_card("implement");
+        let go = last_committed_system(&app);
+        assert!(go.contains("### 🚀 `/go`"), "{go}");
+        assert!(go.contains("**Aliases:** `/implement`"), "{go}");
+
+        // Unknown command points back to the catalog, no error.
+        app.command_help_card("/nope");
+        let unknown = last_committed_system(&app);
+        assert!(unknown.contains("No command named `/nope`"), "{unknown}");
+        assert!(unknown.contains("`/commands`"), "{unknown}");
+    }
+
+    // ── Session rename & delete (manage picker + `/sessions` arms) ──────
+
+    fn seed_session_cache(app: &mut App, id: &str, title: &str) {
+        app.sessions_cache
+            .push(crate::types::StoredSessionSummary {
+                id: id.to_string(),
+                title: title.to_string(),
+                model: GeminiModel::default(),
+                mode: TaskMode::default(),
+                created_at: chrono::Utc::now(),
+                updated_at: chrono::Utc::now(),
+                message_count: 3,
+                token_count: 10,
+            });
+    }
+
+    fn picker_ids(app: &App) -> Vec<String> {
+        app.picker
+            .as_ref()
+            .map(|(_, picker)| picker.options.iter().map(|o| o.id.clone()).collect())
+            .unwrap_or_default()
+    }
+
+    fn press(key: KeyCode) -> Event {
+        Event::Key(KeyEvent::new(key, KeyModifiers::empty()))
+    }
+
+    fn key(key: KeyCode) -> KeyEvent {
+        KeyEvent::new(key, KeyModifiers::empty())
+    }
+
+    /// Route a picker selection exactly the way the live event loop does
+    /// (`handle_event` clears the open picker before dispatching; calling
+    /// `on_picker_select` directly keeps the picker around and its key
+    /// gate would swallow follow-up keys).
+    fn pick(app: &mut App, kind: PickerKind, id: &str) {
+        app.picker = None;
+        app.on_picker_select(&key(KeyCode::Enter), kind, id.to_string());
+    }
+
+    #[tokio::test]
+    async fn sessions_manage_picker_offers_load_rename_delete() {
+        let mut app = discovery_app(PathBuf::from("."));
+        seed_session_cache(&mut app, "sess-42", "Refactor the parser");
+        // Picking a stored session now opens the manage flow (not the
+        // load-only shortcut).
+        pick(&mut app, PickerKind::Sessions, "sess-42".into());
+        let Some((kind, _)) = &app.picker else {
+            panic!("manage picker should open");
+        };
+        assert_eq!(*kind, PickerKind::SessionsManage);
+        assert_eq!(
+            picker_ids(&app),
+            vec!["__load__", "__rename__", "__delete__", "__back__"]
+        );
+        assert_eq!(
+            app.sessions_manage_target,
+            Some(("sess-42".into(), "Refactor the parser".into()))
+        );
+        // Choosing delete promotes to the confirm picker (destructive step).
+        pick(&mut app, PickerKind::SessionsManage, "__delete__".into());
+        assert_eq!(app.picker.as_ref().map(|(k, _)| *k), Some(PickerKind::SessionsDelete));
+        assert_eq!(picker_ids(&app), vec!["__confirm__", "__cancel__"]);
+        // Backing out keeps the session.
+        pick(&mut app, PickerKind::SessionsDelete, "__cancel__".into());
+        assert!(app.sessions_manage_target.is_none());
+        assert!(app.pending_submit.is_none());
+        // The old shortcut still exists as an explicit manifest choice.
+        app.sessions_manage_target = Some(("sess-42".into(), "t".into()));
+        pick(&mut app, PickerKind::SessionsManage, "__load__".into());
+        assert_eq!(app.pending_submit, Some("/sessions load sess-42".to_string()));
+    }
+
+    #[tokio::test]
+    async fn rename_flow_prefills_and_intercepts_submit() {
+        let mut app = discovery_app(PathBuf::from("."));
+        seed_session_cache(&mut app, "sess-42", "Refactor the parser");
+        *app.engine.session_id.write() = "sess-42".to_string(); // renamed = current
+        pick(&mut app, PickerKind::Sessions, "sess-42".into());
+        pick(&mut app, PickerKind::SessionsManage, "__rename__".into());
+        // Input is prefilled with the current title, cursor at the end.
+        assert_eq!(app.rename_pending, Some("sess-42".to_string()));
+        assert_eq!(app.input.value, "Refactor the parser");
+        assert_eq!(app.input.cursor, "Refactor the parser".chars().count());
+
+        // Enter submits the (edited) title instead of dispatching a prompt.
+        app.input.value.clear();
+        app.input.value.push_str("Rewrite the parser");
+        app.handle_event(press(KeyCode::Enter));
+        assert!(app.rename_pending.is_none());
+        assert!(app.sessions_manage_target.is_none());
+        assert!(app.input.value.is_empty());
+        assert_eq!(app.engine.session_title(), "Rewrite the parser");
+        // The title never became a prompt/command: no user turn committed.
+        assert!(
+            !app.engine.snapshot_history().iter().any(|m| m.role == Role::User),
+            "rename must not commit a user message",
+        );
+        // Nothing further was queued for the slash ladder either.
+        assert!(app.pending_submit.is_none());
+    }
+
+    #[tokio::test]
+    async fn esc_cancels_rename_and_new_sessions_dissolve_it() {
+        let mut app = discovery_app(PathBuf::from("."));
+        seed_session_cache(&mut app, "sess-42", "t");
+        pick(&mut app, PickerKind::Sessions, "sess-42".into());
+        pick(&mut app, PickerKind::SessionsManage, "__rename__".into());
+        app.handle_event(press(KeyCode::Esc));
+        assert!(app.rename_pending.is_none());
+        assert!(app.sessions_manage_target.is_none());
+        assert_eq!(last_committed_system(&app), "✏️ Rename cancelled — the title is unchanged.");
+        // A session reset dissolves a rename flow silently: the next
+        // submit is a prompt again, not a title.
+        pick(&mut app, PickerKind::Sessions, "sess-42".into());
+        pick(&mut app, PickerKind::SessionsManage, "__rename__".into());
+        assert!(app.rename_pending.is_some());
+        app.handle_submit("/sessions new".into()).await;
+        assert!(app.rename_pending.is_none(), "dissolved by a session reset");
+        // …and the fresh session accepts prompts normally.
+        assert!(app.pending_submit.is_none());
+    }
+
+    #[tokio::test]
+    async fn sessions_rename_and_delete_text_arms_report_correctly() {
+        let mut app = discovery_app(PathBuf::from("."));
+        // Empty args keep the actionable usage texts.
+        app.handle_submit("/sessions rename".into()).await;
+        assert_eq!(
+            last_committed_system(&app),
+            "Usage: `/sessions rename <new title>` — renames the current session.",
+        );
+        app.engine
+            .session_id
+            .write()
+            .clone_from(&"sess-1".to_string());
+        // Deleting a non-existent (offline) id keeps the TS parity text.
+        app.handle_submit("/sessions delete dead-id".into()).await;
+        assert_eq!(
+            last_committed_system(&app),
+            "Session `dead-id` not found in MongoDB.",
+        );
+        // `/sessions rename <title>` renames the CURRENT session engine-side
+        // even though MongoDB is offline (it persists with the next save).
+        app.handle_submit("/sessions rename Better Title".into()).await;
+        assert_eq!(app.engine.session_title(), "Better Title");
+        // Non-current renames never touch the active session's title.
+        app.finish_rename("other-sess".into(), "Unrelated".into());
+        assert_eq!(app.engine.session_title(), "Better Title");
+    }
 }

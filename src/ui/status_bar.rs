@@ -127,10 +127,11 @@ pub fn context_color(pct: i64) -> Color {
     }
 }
 
-/// The bottom rail: `◆ nexus · ⚙ model · ⚡ Coding · ✦ 5.2k · 1%`
+/// The bottom rail: `◆ nexus · ⚙ model · ⚡ Coding · ✦ 5.2k used · 1.0M free`
 /// (mode chip never hidden ≥55, context readout only from 80 columns).
-/// The percentage shows how much of the 1M-token model window the session
-/// occupies — SOTA context-pressure awareness at a glance.
+/// Context-window readout: what the session already occupies out of the
+/// 1M-token model window and the still-free headroom, pressure-colored
+/// (frost → amber ≥80% → ember ≥92%).
 pub fn render_status_bar_spans(
     model: GeminiModel,
     token_count: i64,
@@ -187,17 +188,17 @@ pub fn render_status_bar_spans(
 
     if token_count > 0 && show_tokens {
         let pct = crate::chat::context_usage_pct(token_count);
-        let pct_text = if pct < 1 { "<1%".to_string() } else { format!("{pct}%") };
+        let free = (crate::chat::CONTEXT_WINDOW_TOKENS - token_count).max(0);
         spans.push(Span::styled(
             format!(" {} ", symbols::MIDDOT),
             fg(colors::TEXT_MUTED),
         ));
         spans.push(Span::styled(
             format!(
-                "{} {} · {} ctx",
+                "{} {} used · {} free",
                 symbols::SPARKLE,
                 format_tokens(token_count),
-                pct_text
+                format_tokens(free),
             ),
             fg(context_color(pct)),
         ));
@@ -258,11 +259,13 @@ mod tests {
     #[test]
     fn tokens_only_from_80_columns() {
         let narrow = render_status_bar(GeminiModel::FlashLiteLatest, 5_200, TaskMode::Code, "⚡", 60);
-        assert!(!spans_text(&narrow).contains("ctx"));
+        assert!(!spans_text(&narrow).contains("used"));
         let wide = render_status_bar(GeminiModel::FlashLiteLatest, 5_200, TaskMode::Code, "⚡", 80);
         let text = spans_text(&wide);
-        // Sub-1% usage renders as `<1%`.
-        assert!(text.contains("✦ 5.2k · <1% ctx"));
+        // Used + free both spelled out; no percent wording (the pressure
+        // color carries the %).
+        assert!(text.contains("✦ 5.2k used · 1.0M free"), "{text}");
+        assert!(!text.contains("ctx"), "{text}");
     }
 
     #[test]
@@ -273,7 +276,9 @@ mod tests {
         assert_eq!(context_color(95), colors::ERROR);
         // Rendered readout switches to the pressure color past the warn line.
         let hot = render_status_bar(GeminiModel::FlashLiteLatest, 900_000, TaskMode::Code, "⚡", 80);
-        assert!(spans_text(&hot).contains("86% ctx"));
+        let text = spans_text(&hot);
+        assert!(text.contains("900.0k used · 148.6k free"), "{text}");
+        assert!(!text.contains("ctx"), "{text}");
     }
 
     #[test]

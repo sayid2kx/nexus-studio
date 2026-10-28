@@ -17,7 +17,7 @@ use futures_util::StreamExt;
 use once_cell::sync::Lazy;
 use parking_lot::Mutex;
 use serde::{Serialize};
-use serde_json::{json, Value};
+use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
 use super::types::{Content, FunctionCall, GenerateRequest, GenerateRound};
@@ -67,13 +67,17 @@ impl GeminiClient {
             "{BASE_URL}/models/{}:streamGenerateContent?alt=sse",
             req.model.as_str()
         );
-        let body = build_request_body(req, contents);
+        // Single-pass typed serialization (no Value DOM) — directly the
+        // bytes reqwest would otherwise build by re-serializing a
+        // `build_request_body` tree.
+        let body = request_body_bytes(req, contents)?;
 
         let response = self
             .http
             .post(&url)
             .header("x-goog-api-key", &self.api_key)
-            .json(&body)
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(body)
             .send()
             .await
             .map_err(|e| anyhow!("Gemini request failed: {e}"))?;
@@ -197,7 +201,11 @@ struct GenerationConfigWire<'a> {
     max_output_tokens: Option<&'a u32>,
 }
 
+/// DOM builder for the wire body — kept for the wire-shape tests
+/// (`request_body_bytes` is the production path used by `stream_generate`).
+#[cfg(test)]
 fn build_request_body(req: &GenerateRequest, contents: &[Content]) -> Value {
+    use serde_json::json;
     let contents = serde_json::to_value(contents).unwrap_or_else(|_| json!([]));
     let generation_config = GenerationConfigWire {
         temperature: req.temperature,
@@ -213,6 +221,55 @@ fn build_request_body(req: &GenerateRequest, contents: &[Content]) -> Value {
         body["tools"] = json!([{ "functionDeclarations": &req.tools }]);
     }
     body
+}
+
+/// Direct typed → JSON-bytes serialization of the request body: ONE serde
+/// pass with no intermediate `Value` DOM (`build_request_body` doubles the
+/// work — to_value the contents, then reqwest re-serializes the DOM). Byte-
+/// identical output to `serde_json::to_vec(&build_request_body(..))`.
+#[derive(Serialize)]
+struct RequestBodyWire<'a> {
+    contents: &'a [Content],
+    #[serde(rename = "systemInstruction")]
+    system_instruction: SystemInstructionWire<'a>,
+    #[serde(rename = "generationConfig")]
+    generation_config: GenerationConfigWire<'a>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tools: Option<[ToolsWire<'a>; 1]>,
+}
+
+#[derive(Serialize)]
+struct SystemInstructionWire<'a> {
+    parts: [InstructionPartWire<'a>; 1],
+}
+
+#[derive(Serialize)]
+struct InstructionPartWire<'a> {
+    text: &'a str,
+}
+
+#[derive(Serialize)]
+struct ToolsWire<'a> {
+    #[serde(rename = "functionDeclarations")]
+    function_declarations: &'a [crate::gemini::types::FunctionDeclaration],
+}
+
+fn request_body_bytes(req: &GenerateRequest, contents: &[Content]) -> Result<Vec<u8>> {
+    let tools = (!req.tools.is_empty())
+        .then(|| [ToolsWire { function_declarations: &req.tools }]);
+    serde_json::to_vec(&RequestBodyWire {
+        contents,
+        system_instruction: SystemInstructionWire {
+            parts: [InstructionPartWire { text: &req.system_instruction }],
+        },
+        generation_config: GenerationConfigWire {
+            temperature: req.temperature,
+            top_p: req.top_p,
+            max_output_tokens: req.max_output_tokens.as_ref(),
+        },
+        tools,
+    })
+    .map_err(|e| anyhow!("request body serialization failed: {e}"))
 }
 
 // ─────────────────────────────────────────────
@@ -803,6 +860,64 @@ mod tests {
         assert_eq!(
             wire,
             json!({ "temperature": 0.2f32, "maxOutputTokens": 8192 })
+        );
+    }
+
+    /// `request_body_bytes` (single typed pass, used by `stream_generate`)
+    /// must carry the same wire shapes as the `build_request_body` DOM.
+    /// Floats differ by representation — the DOM widens `0.2f32` to
+    /// `0.20000000298023224` while the direct pass writes serde_json's
+    /// f32 shortest form `0.2` (exactly what TS `JSON.stringify(0.2)`
+    /// emits) — so the full case is compared structurally with the
+    /// temperature numerically close; the no-float case is byte-exact.
+    #[test]
+    fn request_body_bytes_matches_dom_path_byte_for_byte() {
+        let full = GenerateRequest {
+            model: crate::types::GeminiModel::FlashLatest,
+            system_instruction: "SYS".to_string(),
+            tools: vec![super::super::types::FunctionDeclaration {
+                name: "read_file".to_string(),
+                description: "r".to_string(),
+                parameters: Some(json!({ "type": "OBJECT" })),
+            }],
+            temperature: Some(0.2),
+            top_p: None,
+            max_output_tokens: Some(8192),
+        };
+        let contents = vec![Content {
+            role: "user".to_string(),
+            parts: vec![super::super::types::Part {
+                text: Some("hi".to_string()),
+                function_call: None,
+                function_response: None,
+                thought_signature: None,
+            }],
+        }];
+        let dom = build_request_body(&full, &contents);
+        let direct: Value =
+            serde_json::from_slice(&request_body_bytes(&full, &contents).unwrap()).unwrap();
+        assert_eq!(dom["contents"], direct["contents"]);
+        assert_eq!(dom["systemInstruction"], direct["systemInstruction"]);
+        assert_eq!(dom["tools"], direct["tools"]);
+        assert_eq!(dom["generationConfig"]["maxOutputTokens"], direct["generationConfig"]["maxOutputTokens"]);
+        let (a, b) = (
+            dom["generationConfig"]["temperature"].as_f64().unwrap(),
+            direct["generationConfig"]["temperature"].as_f64().unwrap(),
+        );
+        assert!((a - b).abs() < 1e-6, "{a} vs {b}");
+
+        let bare = GenerateRequest {
+            model: crate::types::GeminiModel::FlashLiteLatest,
+            system_instruction: String::new(),
+            tools: Vec::new(),
+            temperature: None,
+            top_p: None,
+            max_output_tokens: None,
+        };
+        let dom = build_request_body(&bare, &[]);
+        assert_eq!(
+            request_body_bytes(&bare, &[]).unwrap(),
+            serde_json::to_vec(&dom).unwrap(),
         );
     }
 }

@@ -44,11 +44,27 @@ impl crate::types::PermissionGate for TestGate {
     }
 }
 
+/// Fire-and-forget gate for control-tool tests (never consulted — control
+/// tools are ungated; the context just requires a non-None prompt).
+struct AlwaysGate;
+
+#[async_trait]
+impl crate::types::PermissionGate for AlwaysGate {
+    async fn request(&self, _req: PermissionRequest) -> PermissionDecision {
+        PermissionDecision::Once
+    }
+}
+
 fn gate_ctx(cwd: &Path, decision: u8) -> (ToolContext, Arc<AtomicUsize>) {
     let prompted = Arc::new(AtomicUsize::new(0));
     let gate = TestGate { decision, prompted: Arc::clone(&prompted) };
     (
-        ToolContext { cwd: cwd.to_path_buf(), prompt: Arc::new(gate) },
+        ToolContext {
+            cwd: cwd.to_path_buf(),
+            prompt: Arc::new(gate),
+            // Control-tool tests never surface questions (no gate needed).
+            questions: None,
+        },
         prompted,
     )
 }
@@ -87,6 +103,191 @@ async fn think_again_acks_without_touching_fs_or_gate() {
     // Args are optional for the static ack (the engine rewrites them anyway).
     let bare = run_tool("think_again", json!({})).await;
     assert!(bare.success);
+}
+
+// ─── todo_write (task-list control tool) ──────────────────────────────
+
+/// `todo_write` validates the list shape and returns the canonical ack; the
+/// chat engine intercepts settled calls for state, so the executor itself
+/// stays filesystem-free and ungated.
+#[tokio::test]
+async fn todo_write_validates_and_acks_canonically() {
+    let (ctx, prompted) = gate_ctx(Path::new("/definitely/not/a/real/dir"), ONCE);
+    let result = execute_tool(
+        &ToolCall {
+            name: "todo_write".into(),
+            args: json!({
+                "todos": [
+                    { "content": "Fix SSE parser", "status": "completed", "activeForm": "Fixing SSE parser" },
+                    { "content": "Add regression test", "status": "in_progress" },
+                ]
+            }),
+        },
+        &ctx,
+    )
+    .await;
+    assert!(result.success, "{:?}", result.error);
+    assert_eq!(
+        result.output.as_deref(),
+        Some(crate::services::todo::TODO_ACK),
+        "the model must see the exact canonical ack"
+    );
+    assert_eq!(prompted.load(Ordering::SeqCst), 0, "control tool is ungated");
+
+    // Shape errors are descriptive tool errors (the model retries).
+    let missing = run_tool("todo_write", json!({})).await;
+    assert!(!missing.success);
+    assert!(missing.error.as_deref().unwrap_or_default().contains("`todos` array"));
+
+    let empty = run_tool("todo_write", json!({ "todos": [] })).await;
+    assert!(!empty.success);
+    assert!(empty.error.as_deref().unwrap_or_default().contains("empty"));
+
+    let no_content = run_tool("todo_write", json!({ "todos": [{ "status": "pending" }] })).await;
+    assert!(!no_content.success);
+    assert!(no_content.error.as_deref().unwrap_or_default().contains("item 0"));
+}
+
+// ─── ask_user (structured clarification control tool) ─────────────────
+
+/// A parked question gate resolves with the user's picks and the executor
+/// formats them into the compact answer sheet the model builds on.
+#[tokio::test]
+async fn ask_user_formats_answer_sheet_from_gate() {
+    use crate::types::QuestionGate;
+    struct ParkedGate;
+    #[async_trait]
+    impl QuestionGate for ParkedGate {
+        async fn ask(&self, _req: crate::types::QuestionRequest) -> Option<Vec<String>> {
+            Some(vec!["Postgres".into(), "".into()])
+        }
+    }
+    let ctx = ToolContext {
+        cwd: Path::new("/tmp").to_path_buf(),
+        prompt: Arc::new(AlwaysGate),
+        questions: Some(Arc::new(ParkedGate)),
+    };
+    let result = execute_tool(
+        &ToolCall {
+            name: "ask_user".into(),
+            args: json!({
+                "questions": [
+                    {
+                        "header": "Database",
+                        "question": "Which database should the app use?",
+                        "options": [
+                            { "label": "SQLite", "description": "zero-config, embedded" },
+                            { "label": "Postgres", "description": "production-grade" },
+                        ],
+                    },
+                    {
+                        "header": "Deploy",
+                        "question": "Where should it deploy?",
+                        "options": [
+                            { "label": "Fly.io", "description": "containers" },
+                            { "label": "Vercel", "description": "edge" },
+                        ],
+                        "multiSelect": false,
+                    },
+                ]
+            }),
+        },
+        &ctx,
+    )
+    .await;
+    assert!(result.success, "{:?}", result.error);
+    let out = result.output.as_deref().unwrap_or_default();
+    assert!(out.contains("answered 2 of 2"), "{out}");
+    assert!(out.contains("- Database: Postgres"), "{out}");
+    assert!(out.contains("- Deploy: (skipped)"), "{out}");
+    assert!(out.contains("do not re-ask"), "{out}");
+}
+
+/// Shape rejections: missing array, >4 questions, <2 options, empty labels —
+/// each a descriptive error the model can correct. Headers clip at 12 chars.
+#[tokio::test]
+async fn ask_user_validates_shapes_and_clips_headers() {
+    let ctx = ToolContext {
+        cwd: Path::new("/tmp").to_path_buf(),
+        prompt: Arc::new(AlwaysGate),
+        questions: None,
+    };
+
+    // No gate at all (headless) → graceful degrade, never a hang.
+    let degraded = execute_tool(
+        &ToolCall {
+            name: "ask_user".into(),
+            args: json!({ "questions": [{ "header": "X", "question": "q?", "options": [{ "label": "a" }, { "label": "b" }] }] }),
+        },
+        &ctx,
+    )
+    .await;
+    assert!(degraded.success);
+    assert!(degraded
+        .output
+        .as_deref()
+        .unwrap_or_default()
+        .contains("State your assumptions explicitly"));
+
+    let (ctx, prompted) = gate_ctx(Path::new("/tmp"), ONCE);
+    async fn ask(args: serde_json::Value, ctx: &ToolContext) -> ToolResult {
+        execute_tool(&ToolCall { name: "ask_user".into(), args }, ctx).await
+    }
+
+    let missing = ask(json!({}), &ctx).await;
+    assert!(!missing.success);
+    assert!(missing.error.as_deref().unwrap_or_default().contains("`questions` array"));
+
+    let empty = ask(json!({ "questions": [] }), &ctx).await;
+    assert!(!empty.success);
+    assert!(empty.error.as_deref().unwrap_or_default().contains("at least one question"));
+
+    // 5 questions exceed the 4-question cap.
+    let five: Vec<serde_json::Value> = (0..5)
+        .map(|i| json!({ "header": format!("Q{i}"), "question": format!("q{i}?"), "options": [{ "label": "a" }, { "label": "b" }] }))
+        .collect();
+    let too_many = ask(json!({ "questions": five }), &ctx).await;
+    assert!(!too_many.success);
+    assert!(too_many.error.as_deref().unwrap_or_default().contains("at most 4"));
+
+    // One option is not a choice.
+    let one_opt = ask(json!({ "questions": [{ "header": "X", "question": "q?", "options": [{ "label": "only" }] }] }), &ctx).await;
+    assert!(!one_opt.success);
+    assert!(one_opt.error.as_deref().unwrap_or_default().contains("2-4"));
+
+    // Empty label → itemized error.
+    let empty_label = ask(json!({ "questions": [{ "header": "X", "question": "q?", "options": [{ "label": "  " }, { "label": "b" }] }] }), &ctx).await;
+    assert!(!empty_label.success);
+    assert!(empty_label.error.as_deref().unwrap_or_default().contains("option 0"));
+
+    // Header clips to 12 chars (never splits a codepoint).
+    struct CaptureGate(Arc<parking_lot::Mutex<Option<crate::types::QuestionRequest>>>);
+    #[async_trait]
+    impl crate::types::QuestionGate for CaptureGate {
+        async fn ask(&self, req: crate::types::QuestionRequest) -> Option<Vec<String>> {
+            *self.0.lock() = Some(req);
+            Some(vec!["a".into()])
+        }
+    }
+    let captured = Arc::new(parking_lot::Mutex::new(None));
+    let cap_ctx = ToolContext {
+        cwd: Path::new("/tmp").to_path_buf(),
+        prompt: Arc::new(AlwaysGate),
+        questions: Some(Arc::new(CaptureGate(captured.clone()))),
+    };
+    let long_header = "This header is way too long for a chip";
+    let clipped = execute_tool(
+        &ToolCall {
+            name: "ask_user".into(),
+            args: json!({ "questions": [{ "header": long_header, "question": "q?", "options": [{ "label": "a" }, { "label": "b" }] }] }),
+        },
+        &cap_ctx,
+    )
+    .await;
+    assert!(clipped.success, "{:?}", clipped.error);
+    let req = captured.lock().clone().expect("gate captured the request");
+    assert_eq!(req.questions[0].header.chars().count(), 12);
+    assert_eq!(prompted.load(Ordering::SeqCst), 0, "ask_user is ungated");
 }
 
 // ─── write_file / read_file ────────────────────────────────────────────
@@ -535,6 +736,82 @@ async fn edit_replace_all_replaces_every_occurrence() {
     let out = read.output.as_deref().unwrap_or("");
     assert!(!out.contains("reset();"));
     assert!(out.contains("purge();"));
+}
+
+// ── Tier 3: trailing-whitespace-tolerant replace_all (back-to-front splice
+// replaces every ORIGINAL anchor exactly once) ─────────────────────────────
+
+#[tokio::test]
+async fn edit_replace_all_trailing_ws_multi_anchor() {
+    let f = AgenticFixture::new();
+    let file = f.base.join("ws-multi.txt");
+    // Three anchors, each with a different trailing-whitespace flavour —
+    // the clean pattern matches nothing exactly, forcing tier 3.
+    let content = "const a = 1;  \nmid();\nconst a = 1;\t\nmid();\nconst a = 1; \nmid();\n";
+    std::fs::write(&file, content).unwrap();
+
+    let res = run_tool("edit_file", json!({
+        "path": file,
+        "old_text": "const a = 1;\nmid();",
+        "new_text": "const b = 2;\nmid2();",
+        "replace_all": true,
+    })).await;
+    assert!(res.success, "{:?}", res.error);
+    let out = res.output.as_deref().unwrap_or("");
+    assert!(out.contains("replaced 3 occurrence(s) (replace_all, 3 occurrence(s))"), "{out}");
+    assert!(out.contains("with trailing whitespace tolerance"), "{out}");
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "const b = 2;\nmid2();\nconst b = 2;\nmid2();\nconst b = 2;\nmid2();\n",
+    );
+}
+
+#[tokio::test]
+async fn edit_replace_all_single_stripped_anchor() {
+    let f = AgenticFixture::new();
+    let file = f.base.join("ws-one.txt");
+    std::fs::write(&file, "before\nconst a = 1;\t\nmid();\nafter\n").unwrap();
+
+    let res = run_tool("edit_file", json!({
+        "path": file,
+        "old_text": "const a = 1;\nmid();",
+        "new_text": "const b = 2;\nmid2();",
+    })).await;
+    assert!(res.success, "{:?}", res.error);
+    let out = res.output.as_deref().unwrap_or("");
+    assert!(out.contains("replaced 1 occurrence(s)"), "{out}");
+    assert!(out.contains("with trailing whitespace tolerance"), "{out}");
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "before\nconst b = 2;\nmid2();\nafter\n",
+    );
+}
+
+#[tokio::test]
+async fn edit_replace_all_anchor_sharing_is_replaced_exactly_once() {
+    // Corner (fixed, documented over the TS sequential re-scan): the
+    // replacement re-creates the stripped `old_text`, so the sequential
+    // scan used to re-consume the freshly inserted pattern and skip the
+    // SECOND original anchor (leaving its trailing whitespace + stray
+    // blank line). Back-to-front original-anchored splices replace each
+    // anchor exactly once.
+    let f = AgenticFixture::new();
+    let file = f.base.join("ws-recreate.txt");
+    std::fs::write(&file, "a \nb\na\t\nb\n").unwrap();
+
+    let res = run_tool("edit_file", json!({
+        "path": file,
+        "old_text": "a\nb",
+        "new_text": "a\nb\n",
+        "replace_all": true,
+    })).await;
+    assert!(res.success, "{:?}", res.error);
+    let out = res.output.as_deref().unwrap_or("");
+    assert!(out.contains("replaced 2 occurrence(s) (replace_all, 2 occurrence(s))"), "{out}");
+    // Each original anchor replaced exactly once (anchor 1's replacement
+    // ["a","b",""] then anchor 2's); the sequential re-scan used to
+    // re-consume the re-created first pattern and leave `a\t\nb` raw.
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "a\nb\n\na\nb\n\n");
 }
 
 #[tokio::test]

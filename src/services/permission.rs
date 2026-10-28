@@ -22,6 +22,17 @@ struct GrantFile {
 /// In-memory session grants (same behavior as persisted ones).
 pub struct PermissionService {
     grants: Mutex<BTreeSet<String>>,
+    /// Persisted-grant mirror with an mtime guard: the grants JSON is re-read
+    /// only when the file's mtime changed (external edit / another instance).
+    /// A gated tool call formerly did a `read_to_string` + JSON parse on every
+    /// check — now it's one `metadata` stat on the hot path.
+    persisted: Mutex<GrantMirror>,
+}
+
+#[derive(Default)]
+struct GrantMirror {
+    seen_mtime: Option<std::time::SystemTime>,
+    keys: BTreeSet<String>,
 }
 
 impl Default for PermissionService {
@@ -32,7 +43,10 @@ impl Default for PermissionService {
 
 impl PermissionService {
     pub fn new() -> Self {
-        Self { grants: Mutex::new(BTreeSet::new()) }
+        Self {
+            grants: Mutex::new(BTreeSet::new()),
+            persisted: Mutex::new(GrantMirror::default()),
+        }
     }
 
     pub fn grants_file_path(&self) -> PathBuf {
@@ -61,6 +75,20 @@ impl PermissionService {
         }
     }
 
+    /// Persisted grants through the mtime-guarded mirror: one `stat` when the
+    /// mirror is fresh, full re-read only when the file changed on disk.
+    fn cached_persistent_grants(&self) -> BTreeSet<String> {
+        let mtime = std::fs::metadata(self.grants_file_path())
+            .ok()
+            .and_then(|m| m.modified().ok());
+        let mut mirror = self.persisted.lock();
+        if mirror.seen_mtime != mtime {
+            mirror.keys = self.read_grant_file().into_iter().collect();
+            mirror.seen_mtime = mtime;
+        }
+        mirror.keys.clone()
+    }
+
     fn write_grant_file(&self, keys: &[String]) {
         if let Some(parent) = self.grants_file_path().parent() {
             let _ = std::fs::create_dir_all(parent);
@@ -68,12 +96,23 @@ impl PermissionService {
         let payload = serde_json::to_string_pretty(&GrantFile { grants: keys.to_vec() })
             .unwrap_or_default();
         let _ = std::fs::write(self.grants_file_path(), payload); // best-effort
+        // Keep the mirror consistent with the bytes we just wrote (the mtime
+        // we record must reflect the file, so re-stat is skipped next call).
+        let mtime = std::fs::metadata(self.grants_file_path())
+            .ok()
+            .and_then(|m| m.modified().ok());
+        let mut mirror = self.persisted.lock();
+        mirror.keys = keys.iter().cloned().collect();
+        mirror.seen_mtime = mtime;
     }
 
     /// True when the target already has an "Always" grant (session or persisted).
     pub fn has_grant(&self, tool: &str, target: &str) -> bool {
         let key = self.key_for(tool, target);
-        self.grants.lock().contains(&key) || self.read_grant_file().contains(&key)
+        if self.grants.lock().contains(&key) {
+            return true;
+        }
+        self.cached_persistent_grants().contains(&key)
     }
 
     /// Record an "Always" grant for the target (session + persisted).
@@ -94,14 +133,14 @@ impl PermissionService {
 
     /// List every persisted "Always" grant key.
     pub fn list_persistent_grants(&self) -> Vec<String> {
-        self.read_grant_file()
+        self.cached_persistent_grants().into_iter().collect()
     }
 
     /// Remove a single persisted grant key.
     pub fn revoke_grant(&self, tool: &str, target: &str) -> bool {
         let key = self.key_for(tool, target);
         self.grants.lock().remove(&key);
-        let persisted = self.read_grant_file();
+        let persisted: Vec<String> = self.cached_persistent_grants().into_iter().collect();
         let next: Vec<String> = persisted.iter().filter(|k| **k != key).cloned().collect();
         if next.len() != persisted.len() {
             self.write_grant_file(&next);

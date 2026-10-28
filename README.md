@@ -125,6 +125,69 @@ regex behaviors, error strings and ordering:
   Re-solves the most recent prompt from scratch with the previous answer
   branded flawed and your feedback riding along (alias `/retry`)
 
+### Claude-class planning harness (`ask_user`, `todo_write`, `/plan` → `/go`)
+
+- ❓ **`ask_user`** (AskUserQuestion parity): when a request under-specifies a
+  decision that changes what gets built, the model pauses once with 1–4
+  structured multiple-choice questions (2–4 concrete options each, one-line
+  trade-offs, short header chips) rendered as an interactive modal —
+  `↑/↓` navigate · `Enter` send · `1-4` quick-pick · `Space` toggles on
+  multi-select · an implicit **Other** row takes free text · `Esc` skips the
+  remaining questions, keeping what you already answered. Skipped questions
+  mean *"proceed with your best default"* — never re-asked
+- 📋 **`todo_write`** (TodoWrite parity): multi-step work is tracked in a
+  live checklist panel (`n/m done`, exactly one task `in_progress` while
+  working, completed rows checked off as they are verified — statuses are
+  harness-enforced so the panel never drifts from reality). `/todo` inspects
+  the list, `/todo clear` resets it
+- 🧭 **`/plan <objective>`**: visible plan mode — the model researches the
+  codebase **read-only** (no edits, no state changes), reports the current
+  condition, commits to a strategy, and emits a task-by-task plan
+  (`Current State / Strategy / Tasks / Risks`). Questions ride `ask_user`;
+  the answer records as a pending plan and an approval picker opens
+  (execute / refine / discard)
+- 🚀 **`/go [focus]`**: executes the approved plan — the plan converts into
+  the todo list, then each task runs as its own focused agent round with the
+  checklist flipping live. Each task decides its approach *internally*
+  ("pseudo plan": never printed, skipped when trivial) — the user sees work,
+  not plans. `Esc` stops between or during tasks; completed tasks stay
+  marked and `/go` resumes the rest. Alias `/implement`
+- 🩺 **Command discovery & readiness**: the `/commands` picker now carries a
+  description + `[syntax]` badge on every row (pick = exactly what you would
+  have typed), `/help <command>` renders a focused card (syntax, aliases,
+  live readiness against the current environment), and `/doctor`
+  (alias `/diag`) reports the full catalog — all 19 commands verified wired
+  by a compile-time ladder test — with ✅/⚠️ per environment finding
+  (GEMINI_API_KEY, MongoDB, git + checkpoints, project memory). Typing `/`
+  still shows the live suggestions popup
+
+### Session lifecycle & context pressure (v0.4.0)
+
+- 🚦 **Context rail reads pressure plainly**: `✦ 5.2k used · 1.0M free`
+  (the percentage shows through the rail color — frost → amber ≥80% →
+  ember ≥92%, no `ctx` label)
+- 🚀 **85% auto-roll**: at the 85% line the session auto-compacts and then
+  rolls into a **fresh session** — new id, empty transcript, and the
+  compaction handoff plus the harness's remaining tasks (`/todo`) riding
+  the new session's system prompt. The user sees a 🚀 notice with how many
+  tasks carried; manual `/compact` stays in-place; failures never roll
+- 📉 **Rolling distillation**: every 3 completed exchanges the older
+  history distills into a digest so long sessions keep the model window
+  small (the 1M-token budget stays genuinely 1M)
+- 🗂️ **Session management**: `/sessions` picker pages through up to 100
+  stored sessions (10 per page) and covers rename (pre-filled input) and
+  delete (deleting the current one opens a fresh session)
+- 📎 **Attachment budget**: one submit's attachments are budgeted as a
+  single bundle — `min(200k tokens, remaining window)`, rejections say
+  which bound was hit
+- ⚙️ **Performance pass**: incremental stream rendering (completed
+  markdown block prefixes parse once per stream, each frame re-parses
+  only the open tail — triple-checked against a byte-prefix property
+  test), one-pass gemini request serialization, incremental MongoDB saves
+  (`$push`-tail / meta-only), `edit_file` replace-all as anchored
+  back-to-front splices, single git-branch spawn for the welcome header,
+  tool-group row memoization
+
 ### UI architecture (Ink ↔ ratatui mapping)
 
 | TS/Ink (nexus-cli) | Rust (nexus-rs) |
@@ -143,6 +206,11 @@ regex behaviors, error strings and ordering:
 | `/new` | Fresh chat session, reset screen |
 | `/review [target]` | Review uncommitted changes / commits / branches |
 | `/goal <objective>` | Autonomous multi-step goal engine (Esc aborts) |
+| `/plan <objective>` | Plan mode: read-only research → implementation plan → approve |
+| `/go [focus]` | Execute the approved plan task-by-task (alias `/implement`) |
+| `/todo [clear]` | Show the live todo checklist / reset it |
+| `/doctor` | Command readiness check: full catalog + environment diagnostics (alias `/diag`) |
+| `/help <command>` | Focused card for one command: syntax, aliases, live readiness |
 | `/redo [what was wrong]` | Re-solve the last prompt from scratch with a corrected approach |
 | `/sessions` | Interactive MongoDB session picker (paged, 10 per page) |
 | `/model` / `/mode` | Interactive selectors or direct switch with context preserved |

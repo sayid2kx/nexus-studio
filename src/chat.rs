@@ -20,7 +20,8 @@ use crate::services::session_store::{smart_title_from, SessionStore};
 use crate::tools::executor::execute_tool;
 use crate::types::{
     AttachedFileInfo, GeminiModel, GoalState, HistoryItem, Message, PermissionDecision,
-    PermissionRequest, Role, TaskMode, ToolCallEntry, ToolStatus,
+    PermissionRequest, QuestionRequest, Role, TaskMode, TodoItem, TodoStatus, ToolCallEntry,
+    ToolStatus,
 };
 use anyhow::{anyhow, Result};
 use parking_lot::{Mutex, RwLock};
@@ -44,9 +45,14 @@ pub struct SendMessageOptions {
     pub from_mode: Option<TaskMode>,
     pub to_mode: Option<TaskMode>,
     pub force_context_bridge: bool,
+    /// Set on `/plan` turns: turns the turn into a read-only planning pass,
+    /// appends [`crate::config::modes::PLAN_MODE`] to the system prompt, and
+    /// records the answer as a pending plan (`PlanReady` event) once done.
+    pub plan_objective: Option<String>,
 }
 
 /// Events flowing from the chat engine to the UI event loop.
+#[derive(Debug)]
 pub enum ChatEvent {
     HistoryCommitted(HistoryItem),
     StreamDelta(String),
@@ -61,22 +67,55 @@ pub enum ChatEvent {
     TokensUpdated(i64),
     PermissionRequested(Box<PermissionRequest>),
     GoalUpdated(Box<GoalState>),
+    /// The model replaced the todo list (`todo_write` settled) — the UI
+    /// renders the checklist live.
+    TodoUpdated(std::sync::Arc<Vec<TodoItem>>),
+    /// The model is waiting for the user's structured answers (`ask_user`).
+    QuestionAsked(Box<QuestionRequest>),
+    /// A `/plan` turn finished and recorded its pending plan — the app opens
+    /// the approval picker (execute / refine / discard).
+    PlanReady(Box<PlanProposal>),
     TurnFinished,
     /// A `!` shell-passthrough run finished (app-side task → UI loop).
     PassthroughDone,
+    /// Engine-driven transcript reset: auto-compaction crossed the 85%
+    /// context line and rolled into a fresh session. The app re-mounts a
+    /// clean `<Static>` (e.g. on `/new`); the carried todo list and the
+    /// fresh-session notice follow in subsequent events.
+    SessionReset,
+}
+
+/// A recorded plan from a `/plan` turn, waiting for approval (`/go` / picker).
+#[derive(Debug, Clone)]
+pub struct PlanProposal {
+    pub objective: String,
+    pub plan_text: String,
 }
 
 /// Truncate one tool output for the model-facing summary (char-wise like
 /// JS `slice(0, 2000)`; keep the suffix byte-identical with the history
 /// builder's own truncation).
 fn cut_for_history(out: &str) -> String {
-    if out.chars().count() <= 2000 {
+    // Single char scan: collect the first 2000 chars while detecting
+    // overflow, instead of counting the whole string and then re-iterating.
+    let mut cut = String::with_capacity(2048);
+    let mut count = 0usize;
+    let mut iter = out.chars();
+    while count < 2000 {
+        match iter.next() {
+            Some(c) => {
+                count += 1;
+                cut.push(c);
+            }
+            None => break,
+        }
+    }
+    if iter.next().is_none() {
         return out.to_string();
     }
-    let cut: String = out.chars().take(2000).collect();
-    format!("{cut}... [output truncated]")
+    cut.push_str("... [output truncated]");
+    cut
 }
-
 /// Serialized tool-call summaries for the assistant turn — matches the
 /// history builder's `[Executed …]` shape, exported for parity tests.
 pub fn tool_call_summaries(entries: &[ToolCallEntry]) -> String {
@@ -106,13 +145,14 @@ struct UiGate {
     resolver: Mutex<Option<oneshot::Sender<PermissionDecision>>>,
     /// Headless/scripted runs have no UI to answer prompts — when set,
     /// every request is auto-approved once (never persisted as a grant).
-    auto_approve: RwLock<bool>,
+    /// Shared with the question gate (one flag covers both modals).
+    auto: std::sync::Arc<RwLock<bool>>,
 }
 
 #[async_trait::async_trait]
 impl crate::types::PermissionGate for UiGate {
     async fn request(&self, req: PermissionRequest) -> PermissionDecision {
-        if *self.auto_approve.read() {
+        if *self.auto.read() {
             return PermissionDecision::Once;
         }
         let (tx, rx) = oneshot::channel();
@@ -121,6 +161,32 @@ impl crate::types::PermissionGate for UiGate {
         match rx.await {
             Ok(d) => d,
             Err(_) => PermissionDecision::No, // UI gone — deny safely
+        }
+    }
+}
+
+/// Interactive question gate (`ask_user`): parks a oneshot resolver in the
+/// engine API surface (`resolve_question`) while the TUI renders the
+/// question prompt. Headless runs share the auto-approve flag: ask
+/// immediately degrades so the model proceeds on stated assumptions.
+struct UiQuestions {
+    events: mpsc::UnboundedSender<ChatEvent>,
+    resolver: Mutex<Option<oneshot::Sender<Vec<String>>>>,
+    auto: std::sync::Arc<RwLock<bool>>,
+}
+
+#[async_trait::async_trait]
+impl crate::types::QuestionGate for UiQuestions {
+    async fn ask(&self, req: QuestionRequest) -> Option<Vec<String>> {
+        if *self.auto.read() {
+            return None; // headless: proceed on assumptions, never hang
+        }
+        let (tx, rx) = oneshot::channel();
+        *self.resolver.lock() = Some(tx);
+        let _ = self.events.send(ChatEvent::QuestionAsked(Box::new(req)));
+        match rx.await {
+            Ok(answers) => Some(answers),
+            Err(_) => None, // UI dropped the prompt — dismissed
         }
     }
 }
@@ -157,6 +223,23 @@ pub struct ChatEngine {
     /// Structured handoff produced by `/compact` (rides on every turn's
     /// system prompt — no alternation constraints apply there).
     compact_summary: RwLock<Option<String>>,
+    /// Model-maintained todo list (latest `todo_write` call of the session).
+    todos: RwLock<Vec<TodoItem>>,
+    /// Interactive question gate for `ask_user` (pause → answers).
+    question_gate: Arc<UiQuestions>,
+    /// Plan recorded by a `/plan` turn, pending `/go` execution.
+    pending_plan: RwLock<Option<PlanProposal>>,
+    /// Interrupt token for an in-flight plan execution (`/go` task loop).
+    plan_cancel: Mutex<CancellationToken>,
+    /// True while the plan executor runs task turns — app Esc routes to
+    /// `cancel_plan` between (and during) task turns.
+    plan_running: RwLock<bool>,
+    /// Completed user turns since the last auto-distillation (cadence).
+    distill_turns: RwLock<u32>,
+    /// Raw-history index where the verbatim recent window starts; turns
+    /// before it are carried by the rolling digest. [`NO_DISTILL_BOUNDARY`]
+    /// means no distillation has happened yet.
+    distill_boundary: RwLock<usize>,
 }
 
 #[derive(Default, Debug, Clone)]
@@ -199,6 +282,30 @@ const COMPACT_USER_HEADER: &str = "Summarize the conversation transcript below i
 const COMPACT_NOTICE: &str =
     "🗜️ **Context compacted** — the earlier conversation was replaced with the structured summary below (the model sees the summary on every turn). Run `/compact` again at any time.";
 
+// ── Auto context distillation (rolling digest) ─────────────────────────
+// Every few completed turns the turns that fell out of the recent window
+// are folded into a rolling digest which rides the system prompt — the
+// model works from digest + live tail instead of the whole raw transcript.
+// Non-destructive: `raw_history` (UI transcript, MongoDB payload) is kept.
+
+/// Distillation cadence: fold older turns every N completed user turns.
+pub const DISTILL_EVERY_N_TURNS: u32 = 3;
+/// Recent raw messages kept verbatim in the model window (≈ 4 exchanges).
+const DISTILL_KEEP_RECENT_MESSAGES: usize = 8;
+/// Raw-history index sentinel meaning "no distillation boundary yet".
+pub const NO_DISTILL_BOUNDARY: usize = usize::MAX;
+
+/// Rolling-digest system prompt — a summarizer that MERGES new older turns
+/// into the existing digest ([`COMPACT_SYSTEM_PROMPT`], by contrast,
+/// rebuilds the handoff from scratch for the destructive `/compact`).
+const DIGEST_SYSTEM_PROMPT: &str = "You are the context curator for an ongoing coding-assistant session. You maintain a ROLLING DIGEST of the most important information from older conversation turns, so the working assistant can rely on it without the full raw transcript.\n\nProduce the merged digest as EXACTLY these markdown sections, preserving exact paths, commands, identifiers and code snippets:\n## Objectives\n## Decisions & Constraints\n## Files & Changes\n## Commands & Results\n## Current State & Next Steps\n\nMerge rules: start from the existing digest (may be empty), fold in the facts of the new transcript slice, drop trivia and stale intermediate state, and resolve contradictions in favor of the newest information. At most 700 words total. Facts only — no advice, no filler, no preamble.";
+
+const DIGEST_USER_HEADER: &str =
+    "Merge the transcript slice below into the rolling digest described in your instructions.";
+
+const DIGEST_NOTICE: &str =
+    "🫧 **Context distilled** — older turns were folded into the rolling digest; the model now works from the digest plus the most recent messages.";
+
 /// A finished `!` shell passthrough run (committed by the app layer).
 pub struct ShellRunReport {
     pub command: String,
@@ -236,11 +343,23 @@ impl ShellRunReport {
 
 /// Char-wise cap with a truncation marker (never splits a codepoint).
 fn cut_chars_with_marker(s: &str, cap: usize) -> String {
-    if s.chars().count() <= cap {
+    let mut cut = String::with_capacity(cap + 24);
+    let mut count = 0usize;
+    let mut iter = s.chars();
+    while count < cap {
+        match iter.next() {
+            Some(c) => {
+                count += 1;
+                cut.push(c);
+            }
+            None => break,
+        }
+    }
+    if iter.next().is_none() {
         return s.to_string();
     }
-    let cut: String = s.chars().take(cap).collect();
-    format!("{cut}… [output truncated]")
+    cut.push_str("… [output truncated]");
+    cut
 }
 
 /// The post-compaction system-prompt section carrying the structured
@@ -252,6 +371,65 @@ fn compact_summary_section(summary: &str) -> String {
          This is the authoritative record of everything that happened before this point.\n\n\
          {summary}\n---"
     )
+}
+
+// ─────────────────────────────────────────────
+// 85% auto-roll: auto-compact → fresh session carrying the remaining work
+// ─────────────────────────────────────────────
+
+/// True when the todo item still needs work (carried across the roll).
+fn todo_pending(t: &TodoItem) -> bool {
+    t.status != TodoStatus::Completed
+}
+
+/// The model-facing handoff for a fresh-session roll: the compaction
+/// digest plus the remaining (non-completed) work the harness kept, so the
+/// fresh session resumes instead of starting from nothing. `None` when
+/// there is genuinely nothing to carry (no summary, no open tasks).
+pub fn build_roll_carry(summary: Option<&str>, todos: &[TodoItem]) -> Option<String> {
+    let summary = summary.map(str::trim).unwrap_or("");
+    let remaining: Vec<&TodoItem> = todos.iter().filter(|t| todo_pending(t)).collect();
+    if summary.is_empty() && remaining.is_empty() {
+        return None;
+    }
+    let mut carry = String::with_capacity(summary.len() + remaining.len() * 64 + 128);
+    if !summary.is_empty() {
+        carry.push_str(summary);
+    }
+    if !remaining.is_empty() {
+        if !carry.is_empty() {
+            carry.push_str("\n\n");
+        }
+        carry.push_str("### Remaining work (session was auto-rolled — continue from here)\n");
+        for (i, t) in remaining.iter().enumerate() {
+            carry.push_str(&format!("{}. [{}] {}\n", i + 1, t.status.as_str(), t.content));
+        }
+        while carry.ends_with('\n') {
+            carry.pop();
+        }
+    }
+    Some(carry)
+}
+
+/// The user-facing notice committed into the fresh transcript after a roll.
+fn auto_roll_notice(remaining: usize) -> String {
+    if remaining == 1 {
+        "🚀 **85% context use** — auto-compacted and rolled into a **fresh session**.\n\n\
+         The compaction handoff and the 1 remaining task now ride this session — \
+         continue with the work (`/todo` to see it)."
+            .to_string()
+    } else if remaining > 1 {
+        format!(
+            "🚀 **85% context use** — auto-compacted and rolled into a **fresh session**.\n\n\
+             The compaction handoff and **{remaining} remaining tasks** now ride this \
+             session — continue with the work (`/todo` to see the list)."
+        )
+    } else {
+        "🚀 **85% context use** — auto-compacted and rolled into a **fresh session**.\n\n\
+         The compaction handoff now rides this session's system prompt — continue \
+         where the previous session left off."
+            .to_string()
+    }
 }
 
 // ─────────────────────────────────────────────
@@ -291,6 +469,246 @@ pub fn rethink_response(ordinal: usize, reason: &str) -> String {
         s.push_str(focus);
     }
     s
+}
+
+// ─────────────────────────────────────────────
+// `/plan` → `/go` — read-only plan, then task-by-task execution
+// ─────────────────────────────────────────────
+
+/// `/plan <objective>` model prompt (the PLAN_MODE section rides on the
+/// system prompt): research the codebase read-only, clarify through
+/// `ask_user` when needed, emit the plan sections.
+pub fn build_plan_prompt(objective: &str) -> String {
+    let mut s = String::with_capacity(560 + objective.len());
+    s.push_str(
+        "Create an implementation plan for the objective below. You are in plan \
+mode: research the codebase read-only first, then produce the plan in the \
+exact sections your instructions define.\n\n## Objective\n",
+    );
+    s.push_str(&cut_chars_with_marker(objective, 4_000));
+    s.push_str(
+        "\n\nThis turn changes nothing — no writes, no installs, no state \
+changes. Ask `ask_user` questions first when key decisions are undecidable, \
+then ground every task in the real codebase condition.",
+    );
+    s
+}
+
+/// `/go` phase 1 — convert the approved plan into the working todo list
+/// (one `todo_write` call, then stop; implementation starts next turn).
+pub fn build_plan_todo_prompt(plan: &PlanProposal, focus: Option<&str>) -> String {
+    let mut s = String::with_capacity(700 + plan.plan_text.len());
+    s.push_str(
+        "The implementation plan below is APPROVED for execution. Convert it \
+into the working todo list now.\n\n## Objective\n",
+    );
+    s.push_str(&cut_chars_with_marker(&plan.objective, 2_000));
+    s.push_str("\n\n## Approved plan (verbatim)\n");
+    s.push_str(&cut_chars_with_marker(&plan.plan_text, 12_000));
+    if let Some(focus) = focus.map(str::trim).filter(|f| !f.is_empty()) {
+        s.push_str("\n\n## Execution focus (user)\n");
+        s.push_str(&cut_chars_with_marker(focus, 2_000));
+        s.push('\n');
+    }
+    s.push_str(
+        "\n\nTask: call `todo_write` ONCE with the complete task list derived \
+from the plan's `### Tasks` section (3 recommended, at most \
+__MAX__): imperative one-liners, file-targeted where possible, sequenced so \
+the project stays buildable between tasks, each independently verifiable. \
+This round records the list and does nothing else — no implementation, no \
+edits, further rounds handle the tasks one by one.",
+    );
+    s.replace("__MAX__", &MAX_TASKS.to_string())
+}
+
+/// `/go` phase 2 — the per-task round prompt. Each task gets its own
+/// focused agent round; the internal approach ("pseudo plan") is decided
+/// silently and never printed to the user (Harness Playbook).
+pub fn build_task_prompt(
+    objective: &str,
+    plan_text: &str,
+    queue: &[TodoItem],
+    task_idx: usize,
+) -> String {
+    let n = queue.len();
+    let task = &queue[task_idx.min(n.saturating_sub(1))];
+    let mut s = String::with_capacity(900 + plan_text.len());
+    s.push_str("## Objective\n");
+    s.push_str(&cut_chars_with_marker(objective, 2_000));
+    s.push_str("\n\n## Approved plan\n");
+    s.push_str(&cut_chars_with_marker(plan_text, 12_000));
+    s.push_str(
+        "\n\n## Todo list state (harness-tracked)\n",
+    );
+    s.push_str(&crate::services::todo::render_prompt_state(
+        &crate::services::todo::with_running(queue, task_idx),
+    ));
+    s.push_str(&format!(
+        "\n\n## Now executing task {i} of {n} (IN PROGRESS)\n{i_content}\n\n\
+Protocol for this round:\n\
+1. Decide the approach internally before touching code: exact files, edits, \
+verification. Never print this working plan — the user sees execution, not a \
+plan; skip the decision entirely when the task is trivial.\n\
+2. Implement ONLY this task. Adjacent issues are mentioned at the end as \
+notes, never expanded into extra edits.\n\
+3. Verify with the project's own machinery (build/tests for the touched \
+code); an unverified change is not done.\n\
+4. When verified, call `todo_write` marking this task `completed` (send the \
+full list). Finish with a 1-3 line receipt — files changed + evidence.",
+        i = task_idx + 1,
+        n = n,
+        i_content = task.content,
+    ));
+    if !task.active_form.is_empty() && task.active_form != task.content {
+        s.push_str(&format!("\nDisplayed while this task runs: “{}”.", task.active_form));
+    }
+    s
+}
+
+/// Recommended maximum tasks converted from one plan.
+pub const MAX_TASKS: usize = 8;
+
+impl ChatEngine {
+    /// `/go` — execute the pending plan: convert it into the todo list
+    /// (one focused turn), then run ONE dedicated agent round per task,
+    /// flipping the checklist as it proceeds (per-task statuses are
+    /// harness-enforced so the panel never drifts from reality). Esc stops
+    /// the loop (`cancel_plan`); the next `/go` re-executes only what is
+    /// still pending on the list.
+    pub async fn execute_plan(self: &Arc<Self>, focus: Option<String>) {
+        if get_api_key().is_none() {
+            self.add_system_message(
+                "⚠️ **GEMINI_API_KEY not set.** Please configure it in your `.env` to execute plans.",
+            );
+            return;
+        }
+        let Some(plan) = self.pending_plan() else {
+            self.add_system_message(
+                "No pending plan — run `/plan <objective>` first to research & propose one, then `/go` to execute it.",
+            );
+            return;
+        };
+        self.clear_pending_plan();
+        self.refresh_plan_token();
+        self.set_plan_running(true);
+        self.add_system_message(format!(
+            "🧭 **Executing plan**{} — converting it into the todo list first; \
+each task then runs as its own focused round. Press `Esc` anytime to stop.",
+            if focus.is_some() { " (with focus)" } else { "" }
+        ));
+
+        // ── Phase 1: plan → todo list ──
+        let todo_prompt = build_plan_todo_prompt(&plan, focus.as_deref());
+        self.send_message(
+            "🧭 /go · recording tasks".to_string(),
+            SendMessageOptions { prompt_for_model: Some(todo_prompt), ..Default::default() },
+        )
+        .await;
+        if matches!(
+            snapshot_history_last(self.snapshot_history()).map(|m| m.content.starts_with("**Error:")),
+            Some(true)
+        ) {
+            self.set_plan_running(false);
+            self.add_system_message(
+                "⚠️ **Task recording errored** — the plan stays on hold. Run `/go` to retry.",
+            );
+            return;
+        }
+        if self.plan_loop_should_stop(None) {
+            self.set_plan_running(false);
+            self.add_system_message(
+                "🛑 **Plan execution stopped** before the task list was recorded. Run `/go` again to resume.",
+            );
+            return;
+        }
+        let mut queue = self.todos();
+        if queue.is_empty() {
+            queue = crate::services::todo::todos_from_plan(&plan.plan_text, &plan.objective);
+            self.update_todo_state(queue.clone());
+            self.add_system_message(format!(
+                "📋 The model did not record a todo list — decomposed the plan into {} task(s) automatically.",
+                queue.len()
+            ));
+        }
+        let n = queue.len();
+
+        // ── Phase 2: one focused round per task ──
+        for idx in 0..n {
+            let content = queue[idx].content.clone();
+            if self.plan_loop_should_stop(Some(&queue)) {
+                break;
+            }
+            self.update_todo_state(crate::services::todo::with_running(&queue, idx));
+            let prompt = build_task_prompt(&plan.objective, &plan.plan_text, &queue, idx);
+            let display: String = content.chars().take(64).collect();
+            self.send_message(
+                format!("🧭 task {}/{n}: {display}", idx + 1),
+                SendMessageOptions { prompt_for_model: Some(prompt), ..Default::default() },
+            )
+            .await;
+            if matches!(
+                snapshot_history_last(self.snapshot_history()).map(|m| m.content.starts_with("**Error:")),
+                Some(true)
+            ) {
+                // The task turn errored (bad API case). Leave the task
+                // unmarked and stop — the user can inspect and resume.
+                self.add_system_message(format!(
+                    "⚠️ **Plan task {}/{} errored** — execution stopped; the task stays pending. Fix the issue and run `/go` to resume.",
+                    idx + 1,
+                    n
+                ));
+                break;
+            }
+            // Esc mid-task: the turn finalised with partial work — the task
+            // is NOT done, stop before any completion marking.
+            if self.plan_loop_should_stop(None) {
+                break;
+            }
+            // Harness enforcement: the model was told to mark the task via
+            // todo_write; if it restructured/renamed instead, force the
+            // queue-normalised state so the panel always reflects reality.
+            if !self.mark_todo_completed(&content) {
+                self.update_todo_state(crate::services::todo::with_through(&queue, idx));
+            }
+        }
+
+        self.set_plan_running(false);
+        if self.plan_cancel.lock().is_cancelled() {
+            // Demote a half-finished in_progress row to pending — the stop
+            // notice promises "the rest are pending", the panel matches.
+            let mut todos = self.todos();
+            let mut demoted = false;
+            for t in todos.iter_mut() {
+                if t.status == TodoStatus::InProgress {
+                    t.status = TodoStatus::Pending;
+                    demoted = true;
+                }
+            }
+            if demoted {
+                self.update_todo_state(todos);
+            }
+            self.add_system_message(
+                "🛑 **Plan execution stopped** — completed tasks stay marked, the rest are pending. Run `/go` to resume.",
+            );
+        } else {
+            let todos = self.todos();
+            let (done, total) = crate::services::todo::done_ratio(&todos);
+            self.add_system_message(format!(
+                "✅ **Plan executed** — {done}/{total} todo tasks complete. Verify with `git diff` / the project's checks.",
+            ));
+        }
+    }
+
+    /// Stop conditions shared by the plan loop: Esc (`plan_running` flipped
+    /// off), plan token cancelled, or all tasks done.
+    fn plan_loop_should_stop(&self, _queue: Option<&[TodoItem]>) -> bool {
+        !self.plan_running() || self.plan_cancel.lock().is_cancelled()
+    }
+}
+
+/// Last raw-history message (for the post-turn failure sniff above).
+fn snapshot_history_last(messages: Vec<Message>) -> Option<Message> {
+    messages.into_iter().next_back()
 }
 
 // ─────────────────────────────────────────────
@@ -350,14 +768,15 @@ pub fn build_redo_prompt(user_request: &str, previous_answer: &str, focus: &str)
 
 impl ChatEngine {
     pub fn new(events: mpsc::UnboundedSender<ChatEvent>) -> Self {
+        let auto_flag = Arc::new(RwLock::new(false));
         Self {
             events: events.clone(),
             permission: Arc::new(PermissionService::new()),
             store: Arc::new(SessionStore::new()),
             gate: Arc::new(UiGate {
-                events,
+                events: events.clone(),
                 resolver: Mutex::new(None),
-                auto_approve: RwLock::new(false),
+                auto: auto_flag.clone(),
             }),
             raw_history: RwLock::new(Vec::new()),
             model: RwLock::new(GeminiModel::default()),
@@ -371,6 +790,17 @@ impl ChatEngine {
             turn_cancel: Mutex::new(tokio_util::sync::CancellationToken::new()),
             compact_warned: RwLock::new(false),
             compact_summary: RwLock::new(None),
+            todos: RwLock::new(Vec::new()),
+            question_gate: Arc::new(UiQuestions {
+                events,
+                resolver: Mutex::new(None),
+                auto: auto_flag.clone(),
+            }),
+            pending_plan: RwLock::new(None),
+            plan_cancel: Mutex::new(CancellationToken::new()),
+            plan_running: RwLock::new(false),
+            distill_turns: RwLock::new(0),
+            distill_boundary: RwLock::new(NO_DISTILL_BOUNDARY),
         }
     }
 
@@ -378,16 +808,46 @@ impl ChatEngine {
     /// the next SSE chunk boundary and unblocks a pending permission prompt
     /// (resolved as `No`) so the tool loop unwinds promptly. The turn then
     /// finalizes gracefully — partial text is committed as the assistant
-    /// message and `TurnFinished` still fires (input re-enables).
+    /// message and `TurnFinished` still fires (input re-enables). An open
+    /// question prompt (`ask_user`) is dropped the same way: the awaiting
+    /// tool sees "dismissed" and the model is told to proceed.
     pub fn cancel_turn(&self) {
         self.turn_cancel.lock().cancel();
         if let Some(tx) = self.gate.resolver.lock().take() {
             let _ = tx.send(PermissionDecision::No);
         }
+        // Dropping the sender resolves `UiQuestions::ask` with `Err` → the
+        // executor's "dismissed" message — no dangling oneshot either way.
+        self.question_gate.resolver.lock().take();
     }
 
     fn turn_cancelled(&self) -> bool {
         self.turn_cancel.lock().is_cancelled()
+    }
+
+    /// `plan_running` + an interrupt token for the `/go` task loop: stops the
+    /// remaining plan tasks (Esc between/below task turns) and cancels the
+    /// in-flight model round through `cancel_turn`.
+    pub fn cancel_plan(&self) {
+        *self.plan_running.write() = false;
+        self.plan_cancel.lock().cancel();
+        self.cancel_turn();
+    }
+
+    pub fn cancel_plan_token(&self) -> CancellationToken {
+        self.plan_cancel.lock().clone()
+    }
+
+    pub fn plan_running(&self) -> bool {
+        *self.plan_running.read()
+    }
+
+    fn set_plan_running(&self, running: bool) {
+        *self.plan_running.write() = running;
+    }
+
+    fn refresh_plan_token(&self) {
+        *self.plan_cancel.lock() = CancellationToken::new();
     }
 
     /// Snapshot of the raw history (clone-on-read, like TS refs).
@@ -402,15 +862,87 @@ impl ChatEngine {
         }
     }
 
+    /// Resolve an open question prompt (`ask_user`) with the user's answer
+    /// sheet — one entry per question, `""` for skipped. Returns `false` when
+    /// no prompt was pending.
+    pub fn resolve_question(&self, answers: Vec<String>) -> bool {
+        match self.question_gate.resolver.lock().take() {
+            Some(tx) => {
+                let _ = tx.send(answers);
+                true
+            }
+            None => false,
+        }
+    }
+
+    // ── Todo list state (`todo_write` interception + `/go` executor) ──
+
+    /// Snapshot of the model-maintained todo list.
+    pub fn todos(&self) -> Vec<TodoItem> {
+        self.todos.read().clone()
+    }
+
+    /// Replace + broadcast the todo list (the `todo_write` interception and
+    /// the plan executor funnel through this).
+    pub fn update_todo_state(&self, todos: Vec<TodoItem>) {
+        *self.todos.write() = todos;
+        let snapshot: Arc<Vec<TodoItem>> = Arc::new(self.todos.read().clone());
+        let _ = self.events.send(ChatEvent::TodoUpdated(snapshot));
+    }
+
+    /// Mark the item whose content matches `content` as completed (returns
+    /// false when the model restructured the list and the entry is gone).
+    fn mark_todo_completed(&self, content: &str) -> bool {
+        let mut current = self.todos.write();
+        if let Some(pos) = current.iter().position(|t| t.content == content) {
+            current[pos].status = TodoStatus::Completed;
+            drop(current);
+            let snapshot: Arc<Vec<TodoItem>> = Arc::new(self.todos.read().clone());
+            let _ = self.events.send(ChatEvent::TodoUpdated(snapshot));
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Wipe + broadcast an empty list (`/todo clear`, session resets).
+    pub fn clear_todo_state(&self) {
+        *self.todos.write() = Vec::new();
+        let _ = self.events.send(ChatEvent::TodoUpdated(Arc::new(Vec::new())));
+    }
+
+    // ── Pending plan (`/plan` → approval → `/go`) ────────────────────
+
+    pub fn pending_plan(&self) -> Option<PlanProposal> {
+        self.pending_plan.read().clone()
+    }
+
+    pub fn clear_pending_plan(&self) {
+        *self.pending_plan.write() = None;
+    }
+
+    fn record_plan(&self, objective: String, plan_text: String) {
+        *self.pending_plan.write() = Some(PlanProposal { objective, plan_text });
+        if let Some(plan) = self.pending_plan.read().clone() {
+            let _ = self.events.send(ChatEvent::PlanReady(Box::new(plan)));
+        }
+    }
+
     /// True when the call needs prompting (no "Always" grant for target).
     pub fn needs_permission(&self, req: &PermissionRequest) -> bool {
         !self.permission.has_grant(&req.tool, &req.target)
     }
 
     /// Headless mode: auto-approve every gated call (session-scoped `Once`,
-    /// never persisted) so scripted runs cannot hang on the UI prompt.
+    /// never persisted) so scripted runs cannot hang on the UI prompt. The
+    /// same flag degrades `ask_user` to "proceed on assumptions".
     pub fn set_auto_approve(&self, enabled: bool) {
-        *self.gate.auto_approve.write() = enabled;
+        *self.gate.auto.write() = enabled;
+    }
+
+    /// True while headless auto-approval is on (both modals degrade).
+    pub fn auto_mode(&self) -> bool {
+        *self.gate.auto.read()
     }
 
     /// Record an "Always" grant for the request's target.
@@ -499,6 +1031,9 @@ impl ChatEngine {
         *self.change_info.write() = ChangeInfo::default();
         *self.compact_warned.write() = false;
         *self.compact_summary.write() = None;
+        self.reset_distill_state();
+        *self.pending_plan.write() = None;
+        self.clear_todo_state();
 
         let cfg = get_mode_config(stored.mode);
         let welcome = HistoryItem::Welcome(crate::types::WelcomeInfo {
@@ -526,6 +1061,9 @@ impl ChatEngine {
         *self.change_info.write() = ChangeInfo::default();
         *self.compact_warned.write() = false;
         *self.compact_summary.write() = None;
+        self.reset_distill_state();
+        *self.pending_plan.write() = None;
+        self.clear_todo_state();
         id
     }
 
@@ -538,6 +1076,57 @@ impl ChatEngine {
         context_usage_pct(*self.token_count.read())
     }
 
+    /// Tokens reserved for the model's answer (+ round-trip slack) before a
+    /// submit is accepted — attachments must fit inside the window minus
+    /// this reserve, or the request would come back truncated.
+    pub const RESPONSE_RESERVE_TOKENS: i64 = 24_000;
+
+    /// Free input tokens for the NEXT request: window − (already used) −
+    /// answer reserve. Never negative.
+    pub fn remaining_context_tokens(&self) -> i64 {
+        (CONTEXT_WINDOW_TOKENS
+            - Self::RESPONSE_RESERVE_TOKENS
+            - *self.token_count.read())
+        .max(0)
+    }
+
+    /// Attachments are budgeted as ONE combined bundle (never per-file):
+    /// `allowed = min(bundle cap, remaining window)`. The bundle cap lives
+    /// in the attachment module ([`ATTACHMENT_BUNDLE_TOKEN_MAX`]).
+    pub fn attachment_bundle_tokens(processed: &crate::utils::file_attachments::ProcessedPrompt) -> usize {
+        processed.attachment_tokens.iter().map(|t| t.tokens).sum()
+    }
+
+    /// Combined-bundle check for a pending submit: `Ok(())` or the rejection
+    /// notice the UI commits. Empty bundles always pass.
+    pub fn check_attachment_budget(
+        remaining_window_tokens: i64,
+        bundle_tokens: usize,
+    ) -> Result<(), String> {
+        use crate::utils::file_attachments::ATTACHMENT_BUNDLE_TOKEN_MAX;
+        if bundle_tokens == 0 {
+            return Ok(());
+        }
+        let allowed = ATTACHMENT_BUNDLE_TOKEN_MAX.min(remaining_window_tokens.max(0) as usize);
+        if bundle_tokens as usize <= allowed {
+            return Ok(());
+        }
+        if remaining_window_tokens < ATTACHMENT_BUNDLE_TOKEN_MAX as i64 {
+            Err(format!(
+                "⚠️ **Attachments won't fit the context window** — the combined attachments need ≈{bundle_tokens} tokens, \
+                 but only {remaining_window_tokens} of the 1M-token window are free \
+                 ({} reserved for the answer). \
+                 Attach fewer/smaller files or run `/compact`, then resubmit.",
+                Self::RESPONSE_RESERVE_TOKENS
+            ))
+        } else {
+            Err(format!(
+                "⚠️ **Attachments exceed the token budget** — the combined attachments need ≈{bundle_tokens} tokens; \
+                 the cap for one submit is 200,000 tokens. Attach fewer/smaller files, then resubmit."
+            ))
+        }
+    }
+
     // ── Context compaction (`/compact` + auto at ≥85%) ────────────────
 
     /// True when the recorded context tokens reach the auto-compact line.
@@ -548,6 +1137,66 @@ impl ChatEngine {
     /// Threshold check for an explicit token count (testable variant).
     pub fn should_auto_compact_at_tokens(&self, tokens: i64) -> bool {
         tokens > 0 && tokens as f64 >= CONTEXT_WINDOW_TOKENS as f64 * AUTO_COMPACT_RATIO
+    }
+
+    /// Auto path taken before every prompt turn at the 85% line. Compacts,
+    /// then rolls into a fresh session so the turn runs on an empty
+    /// transcript with the handoff riding the system prompt. When
+    /// compaction could not produce a summary (no API key / too short /
+    /// request failed — the method only prints a notice there) the session
+    /// is kept and a later turn retries.
+    pub async fn auto_compact_if_needed(self: &Arc<Self>) {
+        if !self.should_auto_compact() {
+            return;
+        }
+        let tokens = *self.token_count.read();
+        self.add_system_message(format!(
+            "🗜️ **Auto-compacting context** — {}% of the model window in use ({} tokens). Summarizing the conversation…",
+            context_usage_pct(tokens),
+            crate::ui::status_bar::format_tokens(tokens),
+        ));
+        // A failed compaction must never kill the turn: the history is
+        // untouched and the notice above explains what happened.
+        let _ = self.compact_history().await;
+        // Roll only on a real handoff — the no-key / too-short paths above
+        // never set the summary.
+        let summary = self.compact_summary.read().clone();
+        let Some(summary) = summary else {
+            return;
+        };
+        let todos = self.todos.read().clone();
+        if let Some(carry) = build_roll_carry(Some(&summary), &todos) {
+            self.roll_to_fresh_session(Some(carry));
+        }
+    }
+
+    /// Roll into a fresh session after auto-compaction: wipe history + new
+    /// id, keep the engine todo list (remaining-work detail), swap the
+    /// compact handoff for `carry`. Event order to the UI: `SessionReset`
+    /// (transcript re-mount) → `TodoUpdated` (carried list) → system
+    /// notice. Returns the new session id.
+    pub fn roll_to_fresh_session(self: &Arc<Self>, carry: Option<String>) -> String {
+        self.raw_history.write().clear();
+        let id = uuid::Uuid::new_v4().to_string();
+        *self.session_id.write() = id.clone();
+        *self.session_title.write() = "New Session".to_string();
+        *self.token_count.write() = 0;
+        *self.change_info.write() = ChangeInfo::default();
+        *self.compact_warned.write() = false;
+        // The handoff (summary + remaining work) supplies the fresh session
+        // with everything it must know about the rolled one.
+        *self.compact_summary.write() = carry;
+        self.reset_distill_state();
+        *self.pending_plan.write() = None;
+        // Todos intentionally survive the roll — they ARE the remaining
+        // work; re-broadcast so the panel re-renders on the blank screen.
+        let _ = self.events.send(ChatEvent::SessionReset);
+        let todos: Arc<Vec<TodoItem>> = Arc::new(self.todos.read().clone());
+        let _ = self.events.send(ChatEvent::TodoUpdated(todos));
+        self.add_system_message(auto_roll_notice(
+            self.todos.read().iter().filter(|t| todo_pending(t)).count(),
+        ));
+        id
     }
 
     /// Summarize the conversation via the model and replace raw history
@@ -617,6 +1266,8 @@ impl ChatEngine {
         )));
         *self.compact_summary.write() = Some(summary);
         *self.compact_warned.write() = false;
+        // A shortened raw history invalidates the old window boundary.
+        self.reset_distill_state();
         if let Some(t) = round_total_tokens_opt(&round) {
             *self.token_count.write() = t;
             let _ = self.events.send(ChatEvent::TokensUpdated(t));
@@ -631,6 +1282,202 @@ impl ChatEngine {
         let model = *self.model.read();
         let mode = *self.mode.read();
         self.persist(model, mode);
+    }
+
+    // ── Auto context distillation (rolling digest) ─────────────────────
+
+    /// Clear the distill cadence + window boundary (new session, loaded
+    /// session, destructive compaction — points where raw history itself
+    /// resets).
+    fn reset_distill_state(&self) {
+        *self.distill_turns.write() = 0;
+        *self.distill_boundary.write() = NO_DISTILL_BOUNDARY;
+    }
+
+    /// First raw-history index to send verbatim: the distillation boundary
+    /// advanced to the next user turn (a valid alternation start for the
+    /// builder). No boundary / no reachable user turn → `0` (the whole
+    /// history rides). Appends never invalidate the index; destructive
+    /// history resets clear it.
+    fn model_window_start(&self, raw: &[Message]) -> usize {
+        let boundary = (*self.distill_boundary.read()).min(raw.len());
+        if boundary == 0 {
+            return 0;
+        }
+        let mut i = boundary;
+        while i < raw.len() && raw[i].role != Role::User {
+            i += 1;
+        }
+        if i < raw.len() {
+            i
+        } else {
+            0
+        }
+    }
+
+    /// Select the slice for one distillation pass over `raw`: the turns
+    /// between the stored boundary and the fresh recent-window cut. The
+    /// cut lands on the first user turn at or after
+    /// [`DISTILL_KEEP_RECENT_MESSAGES`]'s tail so the builder sees a valid
+    /// alternation start. Yields `(new_boundary, transcript)` only when
+    /// real undigested turns exist (≥ 2 non-system messages, non-empty
+    /// transcript). Already-folded turns stay inside the digest text
+    /// itself; `format_previous_context` budgets the input (20k chars /
+    /// 2k per tool output).
+    fn prepare_distill(&self, raw: &[Message]) -> Option<(usize, String)> {
+        let stored = match *self.distill_boundary.read() {
+            NO_DISTILL_BOUNDARY => 0, // nothing folded yet: the slice is open-ended
+            b => b.min(raw.len()),
+        };
+        let tail = raw.len().saturating_sub(DISTILL_KEEP_RECENT_MESSAGES);
+        let mut fresh_cut = tail;
+        while fresh_cut < raw.len() && raw[fresh_cut].role != Role::User {
+            fresh_cut += 1;
+        }
+        if fresh_cut >= raw.len() {
+            return None; // no user turn to anchor the kept window
+        }
+        let slice = &raw[stored.min(fresh_cut)..fresh_cut];
+        if slice.iter().filter(|m| m.role != Role::System).count() < 2 {
+            return None; // nothing substantial older than the window yet
+        }
+        let transcript = crate::utils::context_bridge::format_previous_context(slice);
+        if transcript.trim().is_empty() {
+            return None;
+        }
+        Some((fresh_cut, transcript))
+    }
+
+    /// User payload for the digest merge round: [`DIGEST_USER_HEADER`], the
+    /// existing digest (or `(none)`) above the new transcript slice.
+    pub fn digest_user_payload(existing: Option<&str>, transcript: &str) -> String {
+        let mut s = String::with_capacity(transcript.len() + existing.map_or(0, str::len) + 128);
+        s.push_str(DIGEST_USER_HEADER);
+        s.push_str("\n\nEXISTING DIGEST (may be empty):\n");
+        match existing.filter(|d| !d.trim().is_empty()) {
+            Some(d) => s.push_str(d),
+            None => s.push_str("(none)"),
+        }
+        s.push_str("\n\nNEW TRANSCRIPT SLICE (older turns, newest last):\n");
+        s.push_str(transcript);
+        s
+    }
+
+    /// Cheap chars/4 estimate of what the next turn would actually send
+    /// (recent-window texts + rolling digest). Refreshed after a digest
+    /// lands so a stale pre-distill count can't fire auto-compaction on a
+    /// turn whose real context is already small; the next modeled round
+    /// reports true usage and takes over.
+    pub fn estimate_model_context_tokens(&self) -> i64 {
+        let mut chars: usize = {
+            let raw = self.raw_history.read();
+            let start = self.model_window_start(&raw);
+            raw[start.min(raw.len())..]
+                .iter()
+                // System notices ride the transcript but never the model
+                // context (the builder skips them).
+                .filter(|m| m.role != Role::System)
+                .map(|m| match m.model_prompt.as_deref() {
+                    Some(p) if !p.is_empty() => p.len(),
+                    _ => m.content.len(),
+                })
+                .sum()
+        };
+        if let Some(d) = self.compact_summary.read().as_deref() {
+            chars += d.len();
+        }
+        crate::utils::file_attachments::estimate_tokens(chars) as i64
+    }
+
+    /// End-of-turn hook: advance the cadence counter and, every
+    /// [`DISTILL_EVERY_N_TURNS`] turns, merge the turns that fell out of
+    /// the recent window into the rolling digest (rides the system prompt).
+    /// Failures degrade to a notice and retry after the next turn;
+    /// plan-internal or interrupted turns reset the cadence (plan/task
+    /// state lives in the plan/todos, and a cancelled turn shouldn't shape
+    /// what the model will remember).
+    pub async fn maybe_run_distill(self: &Arc<Self>, allow: bool) {
+        if !allow {
+            self.reset_distill_state();
+            return;
+        }
+        let due = {
+            let mut turns = self.distill_turns.write();
+            *turns = turns.saturating_add(1);
+            *turns >= DISTILL_EVERY_N_TURNS
+        };
+        if !due {
+            return;
+        }
+        self.reset_distill_state();
+        let Some(api_key) = get_api_key() else {
+            return;
+        };
+        let Some((boundary, transcript)) = ({
+            let history = self.raw_history.read();
+            self.prepare_distill(&history)
+        }) else {
+            return; // history still short of the window cut
+        };
+        let existing = self.compact_summary.read().clone();
+        let req = GenerateRequest {
+            model: *self.model.read(),
+            system_instruction: DIGEST_SYSTEM_PROMPT.to_string(),
+            tools: Vec::new(),
+            temperature: Some(0.2),
+            top_p: Some(DEFAULT_TOP_P),
+            max_output_tokens: Some(DEFAULT_MAX_OUTPUT_TOKENS),
+        };
+        let client = self.client_for_key(&api_key);
+        let cancel = CancellationToken::new();
+        let mut text = String::new();
+        let merged = match client
+            .stream_generate(
+                &req,
+                &[Content::user_text(&Self::digest_user_payload(
+                    existing.as_deref(),
+                    &transcript,
+                ))],
+                &cancel,
+                &mut |chunk: StreamChunk| match chunk {
+                    StreamChunk::Text(s) | StreamChunk::Thought(s) => text.push_str(s),
+                },
+            )
+            .await
+        {
+            Ok(_) => {
+                let summary = crate::utils::model_text::sanitize_model_text(&text);
+                if summary.trim().is_empty() {
+                    Err(anyhow!("distillation produced an empty digest"))
+                } else {
+                    Ok(summary)
+                }
+            }
+            Err(e) => Err(anyhow!("distillation request failed: {e:#}")),
+        };
+        match merged {
+            Ok(summary) => self.apply_digest(boundary, summary).await,
+            Err(err) => {
+                self.add_system_message(format!(
+                    "⚠️ Context distillation failed ({err}) — the full history stays; \
+                     retrying after the next turn."
+                ));
+                // Due again on the very next completed turn.
+                *self.distill_turns.write() = DISTILL_EVERY_N_TURNS - 1;
+            }
+        }
+    }
+
+    /// Landing of one digest: swap `compact_summary`, move the send window,
+    /// commit the notice, and refresh the token rail with the (approx)
+    /// actually-sent estimate.
+    async fn apply_digest(self: &Arc<Self>, boundary: usize, summary: String) {
+        *self.compact_summary.write() = Some(summary);
+        *self.distill_boundary.write() = boundary;
+        self.add_system_message(DIGEST_NOTICE);
+        let est = self.estimate_model_context_tokens();
+        *self.token_count.write() = est;
+        let _ = self.events.send(ChatEvent::TokensUpdated(est));
     }
 
     // ── `!` shell passthrough commit ──────────────────────────────────
@@ -666,6 +1513,13 @@ impl ChatEngine {
         self.session_title.read().clone()
     }
 
+    /// Adopt a new title for the active session (`/sessions rename`). Only
+    /// Mongo mutations decide the *stored* title for past sessions; the
+    /// current session's title is engine state (persisted by the next save).
+    pub fn set_session_title(&self, title: String) {
+        *self.session_title.write() = title;
+    }
+
     // ── Main entry (port of sendMessage) ─────────────
 
     pub async fn send_message(self: &Arc<Self>, content: String, options: SendMessageOptions) {
@@ -698,19 +1552,11 @@ impl ChatEngine {
             return Ok(());
         };
 
-        // ── Auto-compaction: summarize & free context before the window
-        // chokes (SOTA behavior — long sessions never silently degrade) ──
-        if self.should_auto_compact() {
-            let tokens = *self.token_count.read();
-            self.add_system_message(format!(
-                "🗜️ **Auto-compacting context** — {}% of the model window in use ({} tokens). Summarizing the conversation…",
-                context_usage_pct(tokens),
-                crate::ui::status_bar::format_tokens(tokens),
-            ));
-            // A failed compaction must never kill the turn: the history is
-            // untouched and the notice above explains what happened.
-            let _ = self.compact_history().await;
-        }
+        // ── Auto-compaction at the 85% line, then a fresh-session roll
+        // with the handoff carried over — the turn itself runs on an empty
+        // transcript (SOTA behavior — long sessions restart clean instead
+        // of silently degrading) ──
+        self.auto_compact_if_needed().await;
 
         // ── Determine active model/mode for this turn ──
         let target_model = options.model_id.unwrap_or(*self.model.read());
@@ -798,6 +1644,12 @@ impl ChatEngine {
             Some(summary) => format!("{system_instruction}\n\n{}", compact_summary_section(&summary)),
             None => system_instruction,
         };
+        // `/plan` turns switch to the read-only planning doctrine.
+        let system_instruction = if options.plan_objective.is_some() {
+            format!("{system_instruction}\n\n{}", crate::config::modes::PLAN_MODE)
+        } else {
+            system_instruction
+        };
         let req = GenerateRequest {
             model: target_model,
             system_instruction,
@@ -813,7 +1665,10 @@ impl ChatEngine {
         // appends the fresh user prompt, so carrier turns right before it
         // (compaction markers, `!` shell results) must survive.
         let raw = self.snapshot_history();
-        let mut conversation = build_gemini_history_opts(&raw[..raw.len() - 1], true);
+        // Distilled window: only the recent slice rides verbatim; older
+        // turns are carried by the rolling digest on the system prompt.
+        let window_start = self.model_window_start(&raw).min(raw.len().saturating_sub(1));
+        let mut conversation = build_gemini_history_opts(&raw[window_start..raw.len() - 1], true);
         conversation.push(Content::user_text(&effective_prompt));
 
         let client = self.client_for_key(&api_key);
@@ -833,6 +1688,7 @@ impl ChatEngine {
             tool_ctx: crate::types::ToolContext {
                 cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
                 prompt: self.gate.clone(),
+                questions: Some(self.question_gate.clone()),
             },
             cancel: cancel.clone(),
         };
@@ -897,22 +1753,40 @@ impl ChatEngine {
                 (AUTO_COMPACT_RATIO * 100.0) as u32,
             ));
         }
+        // ── Auto context distillation (every few completed turns) ──
+        // Skipped on plan-internal turns (`/plan` research + `/go` task
+        // rounds) and cancelled turns — the cadence resets instead.
+        let distill_allowed = !options.plan_objective.is_some()
+            && !cancel.is_cancelled()
+            && !*self.plan_running.read();
+        self.maybe_run_distill(distill_allowed).await;
+
         self.persist(target_model, target_mode);
         let _ = self.events.send(ChatEvent::TurnFinished);
+        // `/plan` turns: capture the final answer as the pending plan and
+        // invite approval. Emitted AFTER `TurnFinished` so the app opens the
+        // approval picker while idle (never over a working spinner).
+        if let Some(objective) = options.plan_objective {
+            if !cancel.is_cancelled() && !sanitized_draft.is_empty() {
+                self.record_plan(objective, sanitized_draft);
+            }
+        }
         Ok(())
     }
 
     /// One tool call: status transitions, gating, execution, write-back into
-    /// `slots[idx]`, broadcasting snapshots to the UI.
+    /// `slots[idx]`, broadcasting snapshots to the UI. `gated` is the
+    /// permission request resolved ONCE at batch-partition time (the engine's
+    /// `find_permission_request` is pure on `(tool, args)` — re-deriving it
+    /// per call site was throwing away the parse work).
     async fn run_tool_entry(
         engine: Arc<ChatEngine>,
         ctx: crate::types::ToolContext,
         idx: usize,
         slots: Arc<RwLock<Vec<ToolCallEntry>>>,
         entry: ToolCallEntry,
+        gated: Option<PermissionRequest>,
     ) {
-        let gated =
-            engine.permission.find_permission_request(&entry.name, &entry.args);
         let needs_prompt = gated.as_ref().is_some_and(|r| engine.needs_permission(r));
 
         {
@@ -928,7 +1802,7 @@ impl ChatEngine {
         // file mutation. Best-effort — a snapshot failure never blocks the
         // tool. The permission service resolves the exact absolute target.
         if matches!(entry.name.as_str(), "write_file" | "edit_file") {
-            if let Some(req) = engine.permission.find_permission_request(&entry.name, &entry.args) {
+            if let Some(req) = gated {
                 let session = engine.session_id.read().clone();
                 let target = req.target;
                 let tool = entry.name.clone();
@@ -1058,33 +1932,36 @@ impl ChatEngine {
             let _ = self.events.send(ChatEvent::ToolCallsUpdated(snapshot));
 
             // Partition: ungated read-only calls run concurrently; gated
-            // calls sequential (single-slot permission prompt).
-            let mut parallel: Vec<(usize, ToolCallEntry)> = Vec::new();
-            let mut gated: Vec<(usize, ToolCallEntry)> = Vec::new();
+            // calls sequential (single-slot permission prompt). The
+            // permission request is resolved once here and handed to
+            // `run_tool_entry` (derive-once instead of three reads).
+            let mut parallel: Vec<(usize, ToolCallEntry, Option<PermissionRequest>)> = Vec::new();
+            let mut gated_queue: Vec<(usize, ToolCallEntry, Option<PermissionRequest>)> =
+                Vec::new();
             for (idx, entry) in batch {
-                if self.permission.find_permission_request(&entry.name, &entry.args).is_some()
-                {
-                    gated.push((idx, entry));
+                let req = self.permission.find_permission_request(&entry.name, &entry.args);
+                if req.is_some() {
+                    gated_queue.push((idx, entry, req));
                 } else {
-                    parallel.push((idx, entry));
+                    parallel.push((idx, entry, req));
                 }
             }
 
             if parallel.len() > 1 {
                 // Independent read-only calls execute concurrently — the
                 // biggest latency win on multi-tool agentic turns.
-                let futs = parallel.into_iter().map(|(idx, entry)| {
-                    Self::run_tool_entry(self.clone(), tool_ctx.clone(), idx, slots.clone(), entry)
+                let futs = parallel.into_iter().map(|(idx, entry, req)| {
+                    Self::run_tool_entry(self.clone(), tool_ctx.clone(), idx, slots.clone(), entry, req)
                 });
                 futures_util::future::join_all(futs).await;
             } else {
-                for (idx, entry) in parallel {
-                    Self::run_tool_entry(self.clone(), tool_ctx.clone(), idx, slots.clone(), entry)
+                for (idx, entry, req) in parallel {
+                    Self::run_tool_entry(self.clone(), tool_ctx.clone(), idx, slots.clone(), entry, req)
                         .await;
                 }
             }
-            for (idx, entry) in gated {
-                Self::run_tool_entry(self.clone(), tool_ctx.clone(), idx, slots.clone(), entry)
+            for (idx, entry, req) in gated_queue {
+                Self::run_tool_entry(self.clone(), tool_ctx.clone(), idx, slots.clone(), entry, req)
                     .await;
             }
 
@@ -1107,6 +1984,23 @@ impl ChatEngine {
                     let reason =
                         e.args.get("reason").and_then(serde_json::Value::as_str).unwrap_or("");
                     e.output = Some(rethink_response(grants, reason));
+                }
+            }
+
+            // ── `todo_write` interception: settled calls mirror into the
+            // harness todo state and broadcast the checklist. The executor
+            // has already validated the shape (its ack/error is what the
+            // model sees); failures here are silently ignored — the model
+            // received the validation error instead.
+            {
+                let snapshot = slots.read().clone();
+                for e in snapshot.iter().skip(base) {
+                    if e.name != "todo_write" || e.status != ToolStatus::Done {
+                        continue;
+                    }
+                    if let Ok(list) = crate::services::todo::parse_todo_args(&e.args) {
+                        self.update_todo_state(list);
+                    }
                 }
             }
 
@@ -1386,7 +2280,152 @@ mod tests {
         assert!(!engine.permission.has_grant("write_file", "/tmp/x"));
         // UI path back on: the resolver slot stays untouched for prompts.
         engine.set_auto_approve(false);
-        assert!(!*engine.gate.auto_approve.read());
+        assert!(!*engine.gate.auto.read());
+    }
+
+    #[tokio::test]
+    async fn question_gate_parks_and_resolves_answers() {
+        use crate::types::QuestionGate;
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let engine = Arc::new(ChatEngine::new(tx));
+        let gate = engine.question_gate.clone();
+
+        // Executor side: park in the question gate like `ask_user` does.
+        let parked = tokio::spawn(async move {
+            gate.ask(QuestionRequest {
+                id: "q1".into(),
+                questions: vec![crate::types::UserQuestion {
+                    header: "Stack".into(),
+                    question: "Which database?".into(),
+                    options: vec![
+                        crate::types::QuestionOption {
+                            label: "SQLite".into(),
+                            description: None,
+                        },
+                        crate::types::QuestionOption {
+                            label: "Postgres".into(),
+                            description: None,
+                        },
+                    ],
+                    multi_select: false,
+                }],
+            })
+            .await
+        });
+        // UI side: the QuestionAsked event arrives, then answers resolve it.
+        match rx.recv().await {
+            Some(ChatEvent::QuestionAsked(req)) => {
+                assert_eq!(req.questions.len(), 1);
+                assert_eq!(req.questions[0].header, "Stack");
+            }
+            other => panic!("expected QuestionAsked, got {other:?}"),
+        }
+        assert!(engine.resolve_question(vec!["SQLite".into()]));
+        assert_eq!(parked.await.unwrap(), Some(vec!["SQLite".into()]));
+        // Nothing pending afterwards.
+        assert!(!engine.resolve_question(vec!["late".into()]));
+    }
+
+    #[tokio::test]
+    async fn question_gate_auto_mode_degrades_without_parking() {
+        use crate::types::QuestionGate;
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let engine = Arc::new(ChatEngine::new(tx));
+        engine.set_auto_approve(true);
+        assert!(engine.auto_mode());
+        // Headless: ask never parks — dismisses immediately (None → the
+        // executor tells the model to proceed on assumptions).
+        let answer = engine
+            .question_gate
+            .ask(QuestionRequest { id: "q".into(), questions: Vec::new() })
+            .await;
+        assert!(answer.is_none());
+        assert!(!engine.resolve_question(vec![]), "no resolver was parked");
+    }
+
+    #[tokio::test]
+    async fn todo_state_updates_broadcast_mark_and_clear() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let engine = Arc::new(ChatEngine::new(tx));
+        engine.update_todo_state(vec![
+            TodoItem {
+                content: "Fix the parser".into(),
+                active_form: "Fixing the parser".into(),
+                status: TodoStatus::InProgress,
+            },
+            TodoItem {
+                content: "Add tests".into(),
+                active_form: "Adding tests".into(),
+                status: TodoStatus::Pending,
+            },
+        ]);
+        assert!(matches!(rx.recv().await, Some(ChatEvent::TodoUpdated(_))));
+        // Content-based completion marks the live row.
+        assert!(engine.mark_todo_completed("Add tests"));
+        let todos = engine.todos();
+        assert_eq!(todos[1].status, TodoStatus::Completed);
+        // Unknown content (model restructured) reports false, changes nothing.
+        assert!(!engine.mark_todo_completed("vanished task"));
+        assert_eq!(engine.todos()[1].status, TodoStatus::Completed);
+        // Clear broadcasts an empty list (drain the two earlier broadcasts).
+        while rx.try_recv().is_ok() {}
+        engine.clear_todo_state();
+        match rx.try_recv() {
+            Ok(ChatEvent::TodoUpdated(t)) => assert!(t.is_empty()),
+            other => panic!("expected empty TodoUpdated, got {other:?}"),
+        }
+        assert!(engine.todos().is_empty());
+    }
+
+    #[tokio::test]
+    async fn plan_state_lifecycle_record_cancel_clear() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let engine = Arc::new(ChatEngine::new(tx));
+        assert!(engine.pending_plan().is_none());
+
+        // Record → PlanReady broadcast + retrievable proposal.
+        engine.record_plan("Port the CLI".into(), "### Tasks\n1. Do it".into());
+        match rx.recv().await {
+            Some(ChatEvent::PlanReady(p)) => {
+                assert_eq!(p.objective, "Port the CLI");
+                assert!(p.plan_text.contains("### Tasks"));
+            }
+            other => panic!("expected PlanReady, got {other:?}"),
+        }
+        assert!(engine.pending_plan().is_some());
+
+        // Plan execution flag drives app Esc routing.
+        engine.set_plan_running(true);
+        assert!(engine.plan_running());
+        engine.cancel_plan();
+        assert!(!engine.plan_running());
+        assert!(engine.cancel_plan_token().is_cancelled());
+
+        // Clear drops the proposal.
+        engine.clear_pending_plan();
+        assert!(engine.pending_plan().is_none());
+    }
+
+    #[test]
+    fn plan_prompt_builders_shape_the_model_prompts() {
+        let plan_prompt = build_plan_prompt("Add dark mode");
+        assert!(plan_prompt.contains("## Objective\nAdd dark mode"), "{plan_prompt}");
+        assert!(plan_prompt.contains("plan mode"));
+
+        let proposal = PlanProposal {
+            objective: "Add dark mode".into(),
+            plan_text: "### Tasks\n1. Add the theme flag\n2. Wire the toggle".into(),
+        };
+        let todo_prompt = build_plan_todo_prompt(&proposal, Some("keep tests"));
+        assert!(todo_prompt.contains("APPROVED for execution"));
+        assert!(todo_prompt.contains("Execution focus (user)"));
+        assert!(todo_prompt.contains("todo_write"));
+
+        let queue = crate::services::todo::todos_from_plan(&proposal.plan_text, "x");
+        let task_prompt = build_task_prompt(&proposal.objective, &proposal.plan_text, &queue, 0);
+        assert!(task_prompt.contains("## Now executing task 1 of"), "{task_prompt}");
+        assert!(task_prompt.contains("[in_progress]"));
+        assert!(task_prompt.contains("Never print this working plan"));
     }
 
     // ── Context-window management (SOTA) ─────────────────────────────
@@ -1427,6 +2466,386 @@ mod tests {
         engine.start_new_session();
         assert!(engine.compact_summary.read().is_none());
         assert!(!*engine.compact_warned.read());
+    }
+
+    // ── 85% auto-roll: compact → fresh session carrying remaining work ──
+
+    #[test]
+    fn build_roll_carry_appends_remaining_work() {
+        let todos = vec![
+            TodoItem {
+                content: "Kick off auth".into(),
+                active_form: "Kicking off auth".into(),
+                status: TodoStatus::Completed,
+            },
+            TodoItem {
+                content: "Wire the toggle".into(),
+                active_form: "Wiring the toggle".into(),
+                status: TodoStatus::InProgress,
+            },
+            TodoItem {
+                content: "Add tests".into(),
+                active_form: "Adding tests".into(),
+                status: TodoStatus::Pending,
+            },
+        ];
+        let carry = build_roll_carry(Some("## Objectives\nship it"), &todos).unwrap();
+        assert!(carry.starts_with("## Objectives\nship it"), "{carry}");
+        assert!(
+            carry.contains("### Remaining work (session was auto-rolled"),
+            "{carry}"
+        );
+        assert!(carry.contains("1. [in_progress] Wire the toggle"), "{carry}");
+        assert!(carry.contains("2. [pending] Add tests"), "{carry}");
+        assert!(
+            !carry.contains("Kick off auth"),
+            "completed work is dropped: {carry}"
+        );
+        // Summary only → no tasks section.
+        assert_eq!(build_roll_carry(Some("digest"), &[]).unwrap(), "digest");
+        // Summary whitespace-only but pending work → tasks alone still carry.
+        let tasks_only = build_roll_carry(Some("   "), &[todos[1].clone()]).unwrap();
+        assert!(tasks_only.starts_with("### Remaining work"), "{tasks_only}");
+        // Completed-only todos: the digest alone still carries (no task
+        // section) — the summary is context to resume from regardless.
+        let done = vec![todos[0].clone()];
+        assert_eq!(build_roll_carry(Some("digest"), &done).unwrap(), "digest");
+        assert!(build_roll_carry(None, &[]).is_none());
+    }
+
+    #[test]
+    fn auto_roll_notice_counts_remaining_tasks() {
+        assert!(auto_roll_notice(0).contains("handoff now rides"));
+        assert!(auto_roll_notice(1).contains("the 1 remaining task"));
+        assert!(auto_roll_notice(3).contains("**3 remaining tasks**"));
+    }
+
+    #[test]
+    fn roll_to_fresh_session_carries_handoff_and_pending_tasks() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let engine = Arc::new(ChatEngine::new(tx));
+        engine.commit(Message::new(Role::User, "old session work"));
+        *engine.compact_summary.write() = Some("## Objectives\nbe early".into());
+        engine.update_todo_state(vec![
+            TodoItem {
+                content: "Fix the parser".into(),
+                active_form: "Fixing the parser".into(),
+                status: TodoStatus::InProgress,
+            },
+            TodoItem {
+                content: "Add tests".into(),
+                active_form: "Adding tests".into(),
+                status: TodoStatus::Pending,
+            },
+        ]);
+        while rx.try_recv().is_ok() {} // drain earlier broadcasts
+        *engine.pending_plan.write() = Some(PlanProposal {
+            objective: "stale plan".into(),
+            plan_text: "never executed".into(),
+        });
+        let old_id = engine.session_id.read().clone();
+        let carry = build_roll_carry(Some("## Objectives\nbe early"), &engine.todos()).unwrap();
+        let new_id = engine.roll_to_fresh_session(Some(carry.clone()));
+
+        assert_ne!(new_id, old_id);
+        assert_eq!(engine.session_id.read().as_str(), new_id);
+        assert_eq!(engine.session_title.read().as_str(), "New Session");
+        // Only the fresh-session notice lands in raw history.
+        let raw = engine.snapshot_history();
+        assert_eq!(raw.len(), 1);
+        assert_eq!(raw[0].role, Role::System);
+        assert!(raw[0].content.contains("85%"), "{}", raw[0].content);
+        assert_eq!(engine.token_count(), 0, "fresh session starts cold");
+        assert_eq!(engine.compact_summary.read().as_deref(), Some(carry.as_str()));
+        assert!(engine.pending_plan().is_none(), "pending plan discarded");
+        // Todos are the remaining-work detail — they ride the roll.
+        assert!(engine.todos().iter().any(|t| t.status == TodoStatus::Pending));
+        assert!(!engine.should_auto_compact(), "fresh session never re-triggers");
+
+        // Event order: `SessionReset` → carried `TodoUpdated` → notice.
+        assert!(matches!(rx.try_recv(), Ok(ChatEvent::SessionReset)));
+        match rx.try_recv() {
+            Ok(ChatEvent::TodoUpdated(t)) => assert_eq!(t.len(), 2),
+            other => panic!("expected carried TodoUpdated, got {other:?}"),
+        }
+        match rx.try_recv() {
+            Ok(ChatEvent::HistoryCommitted(HistoryItem::Message(m))) => {
+                assert_eq!(m.role, Role::System);
+                assert!(m.content.contains("85%"), "{}", m.content);
+            }
+            other => panic!("expected the roll notice, got {other:?}"),
+        }
+    }
+
+    // ── Auto context distillation (rolling digest) ─────────────────────
+
+    #[test]
+    fn distill_window_starts_only_at_user_turns() {
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let engine = ChatEngine::new(tx);
+        let raw = vec![
+            Message::new(Role::User, "turn 1"),
+            Message::new(Role::Assistant, "ans 1"),
+            Message::new(Role::System, "notice"),
+            Message::new(Role::User, "turn 2"),
+            Message::new(Role::Assistant, "ans 2"),
+        ];
+        // No boundary yet → the whole history rides.
+        assert_eq!(engine.model_window_start(&raw), 0);
+        // Boundary pointing at a user turn → verbatim from there.
+        *engine.distill_boundary.write() = 3;
+        assert_eq!(engine.model_window_start(&raw), 3);
+        // Boundary on a system/assistant turn advances to the next user.
+        *engine.distill_boundary.write() = 2;
+        assert_eq!(engine.model_window_start(&raw), 3);
+        // Boundary beyond the history (or unreachable) degrades to send-all.
+        *engine.distill_boundary.write() = 50;
+        assert_eq!(engine.model_window_start(&raw), 0);
+        *engine.distill_boundary.write() = 4; // assistant at the tail, no user after
+        assert_eq!(engine.model_window_start(&raw), 0);
+    }
+
+    #[test]
+    fn prepare_distill_requires_undigested_older_turns() {
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let engine = ChatEngine::new(tx);
+        // 8 recent messages make the cut land at 0 → nothing older.
+        let mut raw: Vec<Message> = Vec::new();
+        for i in 0..8 {
+            raw.push(Message::new(if i % 2 == 0 { Role::User } else { Role::Assistant }, format!("m{i}")));
+        }
+        assert!(engine.prepare_distill(&raw).is_none(), "nothing older than the window");
+        // Two older exchanges ahead of the recent window → a real slice.
+        raw.insert(0, Message::new(Role::User, "turn -2"));
+        raw.insert(1, Message::new(Role::Assistant, "ans -2"));
+        raw.insert(2, Message::new(Role::User, "turn -1"));
+        raw.insert(3, Message::new(Role::Assistant, "ans -1"));
+        // raw.len() = 12 → tail 4 lands on `m0` (a user turn) → cut there.
+        let (boundary, transcript) = engine.prepare_distill(&raw).expect("digested slice");
+        assert_eq!(boundary, 4, "cut at the first user turn of the kept window");
+        assert!(transcript.contains("turn -2"), "{transcript}");
+        assert!(transcript.contains("ans -1"), "{transcript}");
+        assert!(!transcript.contains("m0"), "recent window stays out of the fold: {transcript}");
+        assert!(!transcript.contains("m7"), "{transcript}");
+
+        // Already-folded turns stay in the digest: only the fresh span
+        // between the stored boundary and the new cut is summarized.
+        *engine.distill_boundary.write() = 4; // raw[..4] already folded
+        let mut raw2 = raw.clone();
+        raw2.push(Message::new(Role::User, "m8"));
+        // len 13 → tail 5 (assistant) → cut lands at 6 (`m2`, user).
+        let (boundary2, transcript2) = engine.prepare_distill(&raw2).expect("fresh span");
+        assert_eq!(boundary2, 6);
+        assert!(transcript2.contains("m0") && transcript2.contains("m1"), "{transcript2}");
+        assert!(!transcript2.contains("turn -2"), "already-digested turns stay out: {transcript2}");
+    }
+
+    #[test]
+    fn digest_payload_carries_existing_or_none() {
+        let payload = ChatEngine::digest_user_payload(Some("## Objectives\nship it"), "SLICE");
+        assert!(payload.starts_with(DIGEST_USER_HEADER));
+        assert!(payload.contains("EXISTING DIGEST (may be empty):"));
+        assert!(payload.contains("## Objectives\nship it"));
+        assert!(payload.contains("NEW TRANSCRIPT SLICE (older turns, newest last):"));
+        assert!(payload.contains("SLICE"));
+        // Whitespace-only digests degrade to `(none)`.
+        let fresh = ChatEngine::digest_user_payload(None, "SLICE");
+        assert!(fresh.contains("(none)"), "{fresh}");
+        assert!(ChatEngine::digest_user_payload(Some("  \n"), "SLICE").contains("(none)"));
+    }
+
+    #[tokio::test]
+    async fn distill_cadence_counts_and_resets() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let engine = Arc::new(ChatEngine::new(tx));
+        // A short history stays below the window cut forever → the due pass
+        // runs but finds nothing to fold (the missing API key stops it
+        // before the network, and prepare_distill rejects the slice before
+        // anything could be sent even with one).
+        engine.raw_history.write().extend([
+            Message::new(Role::User, "hello"),
+            Message::new(Role::Assistant, "hi"),
+        ]);
+        engine.maybe_run_distill(false).await; // cancelled/plan turn → reset
+        assert_eq!(*engine.distill_turns.read(), 0);
+        engine.maybe_run_distill(true).await; // 1
+        engine.maybe_run_distill(true).await; // 2
+        assert!(*engine.distill_turns.read() > 0);
+        engine.maybe_run_distill(true).await; // 3 → due → finds nothing → reset
+        assert_eq!(*engine.distill_turns.read(), 0);
+        // Nothing was distilled: no events whatsoever.
+        assert!(rx.try_recv().is_err(), "no HistoryCommitted/TokensUpdated events");
+        assert!(engine.compact_summary.read().is_none());
+    }
+
+    #[tokio::test]
+    async fn apply_digest_sets_boundary_summary_notice_and_estimate() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let engine = Arc::new(ChatEngine::new(tx));
+        engine.raw_history.write().extend([
+            Message::new(Role::User, "early ask"),
+            Message::new(Role::Assistant, "early answer"),
+            Message::new(Role::System, "notice"),
+            Message::new(Role::User, "kept ask"),
+            Message::new(Role::Assistant, "kept answer"),
+        ]);
+        engine.apply_digest(0, "## Objectives\nbe early".into()).await;
+        assert_eq!(engine.compact_summary.read().as_deref(), Some("## Objectives\nbe early"));
+        // Boundary 0 → the whole (short) history rides: window stays 0.
+        assert_eq!(engine.model_window_start(&engine.snapshot_history()), 0);
+        assert_eq!(*engine.distill_boundary.read(), 0);
+        // The token rail was refreshed with the chars/4 estimate incl. digest
+        // (System notices never ride the model context, so no "notice").
+        let expected = crate::utils::file_attachments::estimate_tokens(
+            "early ask".len()
+                + "early answer".len()
+                + "kept ask".len()
+                + "kept answer".len()
+                + "## Objectives\nbe early".len(),
+        ) as i64;
+        assert_eq!(engine.token_count(), expected, "{expected}");
+        // Notice + token event broadcast.
+        let mut saw_notice = false;
+        let mut saw_tokens = false;
+        while let Some(ev) = rx.try_recv().ok() {
+            match ev {
+                ChatEvent::HistoryCommitted(HistoryItem::Message(m)) if m.role == Role::System => {
+                    assert!(m.content.contains("🫧"), "{}", m.content);
+                    assert!(m.content.contains("rolling digest"), "{}", m.content);
+                    saw_notice = true;
+                }
+                ChatEvent::TokensUpdated(_) => saw_tokens = true,
+                _ => {}
+            }
+        }
+        assert!(saw_notice && saw_tokens);
+    }
+
+    #[test]
+    fn estimate_model_context_tokens_skips_digested_prefix() {
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let engine = ChatEngine::new(tx);
+        engine.raw_history.write().extend([
+            Message::new(Role::User, "AAAAAAAAAAAAAAAA"),
+            Message::new(Role::Assistant, "BBBBBBBBBBBBBBBB"),
+            Message::new(Role::User, "CCCCCCCCCCCCCCCC"),
+            Message::new(Role::Assistant, "DDDDDDDDDDDDDDDD"),
+        ]);
+        // No digest → estimate over the whole history (16×4 chars).
+        assert_eq!(
+            engine.estimate_model_context_tokens(),
+            64 / crate::utils::file_attachments::CHARS_PER_TOKEN_ESTIMATE as i64
+        );
+        // Distilled at index 2 → only the kept window + digest count.
+        *engine.distill_boundary.write() = 2;
+        *engine.compact_summary.write() = Some("digest!".into());
+        let window_chars = "CCCCCCCCCCCCCCCC".len() + "DDDDDDDDDDDDDDDD".len();
+        let expected = crate::utils::file_attachments::estimate_tokens(
+            window_chars + "digest!".len(),
+        )
+        as i64;
+        assert_eq!(engine.estimate_model_context_tokens(), expected, "window + digest only");
+    }
+
+    #[tokio::test]
+    async fn distill_state_resets_on_new_and_loaded_sessions() {
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let engine = ChatEngine::new(tx);
+        *engine.distill_boundary.write() = 2;
+        *engine.distill_turns.write() = 2;
+        engine.start_new_session();
+        assert_eq!(*engine.distill_boundary.read(), NO_DISTILL_BOUNDARY);
+        assert_eq!(*engine.distill_turns.read(), 0);
+        // Loading a session starts its cadence fresh, too.
+        *engine.distill_boundary.write() = 2;
+        *engine.distill_turns.write() = 2;
+        engine.load_stored_session(&crate::types::StoredSession {
+            id: "s".into(),
+            title: "t".into(),
+            model: GeminiModel::default(),
+            mode: TaskMode::default(),
+            created_at: chrono::Utc::now(),
+            updated_at: chrono::Utc::now(),
+            token_count: 5,
+            message_count: 1,
+            messages: vec![Message::new(Role::User, "old")],
+        });
+        assert_eq!(*engine.distill_boundary.read(), NO_DISTILL_BOUNDARY);
+        assert_eq!(*engine.distill_turns.read(), 0);
+    }
+
+    // ── Attachment bundle budget (combined, never per-file) ────────────
+    // Contract: `allowed = min(200k tokens, remaining window)` — the whole
+    // bundle of one submit must fit within the 200k cap, or the remaining
+    // window when that is smaller.
+
+    use crate::utils::file_attachments::{AttachmentTokens, ProcessedPrompt};
+
+    fn bundle(tokens: &[usize]) -> ProcessedPrompt {
+        ProcessedPrompt {
+            clean_text: String::new(),
+            prompt_for_model: None,
+            attachments: Vec::new(),
+            errors: Vec::new(),
+            attachment_tokens: tokens
+                .iter()
+                .enumerate()
+                .map(|(i, t)| AttachmentTokens { file_name: format!("f{i}"), tokens: *t })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn attachment_bundle_tokens_sums_every_file() {
+        assert_eq!(ChatEngine::attachment_bundle_tokens(&bundle(&[])), 0);
+        assert_eq!(ChatEngine::attachment_bundle_tokens(&bundle(&[1_000, 2_500, 400])), 3_900);
+    }
+
+    #[test]
+    fn attachment_budget_allows_bundles_within_the_combined_cap() {
+        // 200k ≈ combined cap; anything at or below with a roomy window → ok.
+        assert_eq!(ChatEngine::check_attachment_budget(900_000, 200_000), Ok(()));
+        assert_eq!(ChatEngine::check_attachment_budget(900_000, 199_999), Ok(()));
+        // Empty bundles always pass (no attachments = no opinion).
+        assert_eq!(ChatEngine::check_attachment_budget(-100, 0), Ok(()));
+    }
+
+    #[test]
+    fn attachment_budget_binds_to_the_cap_when_the_window_is_roomy() {
+        let err = ChatEngine::check_attachment_budget(900_000, 200_001)
+            .expect_err("above the combined cap must be rejected");
+        assert!(err.contains("Attachments exceed the token budget"), "{err}");
+        assert!(err.contains("200001"), "{err}");
+        assert!(err.contains("the cap for one submit is 200,000 tokens"), "{err}");
+    }
+
+    #[test]
+    fn attachment_budget_binds_to_the_remaining_window_when_tighter() {
+        // remaining < cap: the window is the effective cap — success at the
+        // boundary, rejection the token past it, message quoting both sizes.
+        assert_eq!(ChatEngine::check_attachment_budget(150_000, 150_000), Ok(()));
+        let window_err =
+            ChatEngine::check_attachment_budget(100_000, 150_000).expect_err("exceeds remaining");
+        assert!(window_err.contains("won't fit the context window"), "{window_err}");
+        assert!(window_err.contains("150000"), "{window_err}");
+        assert!(window_err.contains("100000"), "{window_err}");
+        // A fully-committed window leaves no room for anything.
+        let none_left =
+            ChatEngine::check_attachment_budget(0, 1).expect_err("0 remaining rejects any bundle");
+        assert!(none_left.contains("won't fit the context window"), "{none_left}");
+        // Negative remaining (over-window) treated as 0 room, same flavor.
+        let neg = ChatEngine::check_attachment_budget(-10, 1).expect_err("negative remainder");
+        assert!(neg.contains("won't fit the context window"), "{neg}");
+    }
+
+    #[test]
+    fn token_estimate_ceil_is_charwise() {
+        use crate::utils::file_attachments::estimate_tokens;
+        assert_eq!(estimate_tokens(0), 0);
+        assert_eq!(estimate_tokens(1), 1);
+        assert_eq!(estimate_tokens(4), 1);
+        assert_eq!(estimate_tokens(5), 2);
+        assert_eq!(estimate_tokens(800_000), 200_000, "cap ≈ 800 KB of text");
     }
 
     // ── `!` shell passthrough commit ─────────────────────────────────

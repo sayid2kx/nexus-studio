@@ -227,24 +227,96 @@ pub fn tool_declarations() -> Vec<FunctionDeclaration> {
 // enough to warrant extra thinking — there is no user-facing command or
 // depth setting. The chat engine enforces the per-turn budget
 // (`chat::RETHINK_MAX_ROUNDS`) and rewrites the ack with the round count.
+//
+// `ask_user` (AskUserQuestion parity) pauses for the user's structured
+// multiple-choice answers when the request lacks key context; `todo_write`
+// (TodoWrite parity) maintains the harness task list the UI renders as a
+// live checklist and that `/go` executes task-by-task.
 
 pub static CONTROL_TOOLS: Lazy<Vec<ToolDefinition>> = Lazy::new(|| {
-    vec![ToolDefinition {
-        declaration: FunctionDeclaration {
-            name: "think_again".into(),
-            description: "Grant yourself one more self-review round. Call this ONLY when your previous answer is not yet good enough to deliver: complex or multi-part requirements you may have missed, tricky logic that must compile and run correctly, or a suspected bug / better structure in what you just produced. In the granted round: re-verify every requirement, fix all defects, and output the complete corrected solution (full files/commands, never a summary alone). Do NOT call it for simple questions, quick lookups, or answers you already verified — finishing your answer without calling it means you consider it correct.".into(),
-            parameters: Some(schema_object(
-                &[(
-                    "reason",
-                    string_prop("One line stating what to focus on in the extra round (e.g. 'verify edge cases in the parser', 're-check that requirement 3 is actually implemented')"),
-                )],
-                &["reason"],
-            )),
+    vec![
+        ToolDefinition {
+            declaration: FunctionDeclaration {
+                name: "think_again".into(),
+                description: "Grant yourself one more self-review round. Call this ONLY when your previous answer is not yet good enough to deliver: complex or multi-part requirements you may have missed, tricky logic that must compile and run correctly, or a suspected bug / better structure in what you just produced. In the granted round: re-verify every requirement, fix all defects, and output the complete corrected solution (full files/commands, never a summary alone). Do NOT call it for simple questions, quick lookups, or answers you already verified — finishing your answer without calling it means you consider it correct.".into(),
+                parameters: Some(schema_object(
+                    &[(
+                        "reason",
+                        string_prop("One line stating what to focus on in the extra round (e.g. 'verify edge cases in the parser', 're-check that requirement 3 is actually implemented')"),
+                    )],
+                    &["reason"],
+                )),
+            },
+            category: ToolCategory::System,
+            icon: "♻",
+            danger_level: DangerLevel::Safe,
         },
-        category: ToolCategory::System,
-        icon: "♻",
-        danger_level: DangerLevel::Safe,
-    }]
+        ToolDefinition {
+            declaration: FunctionDeclaration {
+                name: "ask_user".into(),
+                description: "Ask the user structured multiple-choice questions to resolve missing context BEFORE you build the wrong thing. Use it when the request under-specifies a decision that changes the solution (target language/stack, file locations, framework choice, behavior on ambiguity, scope or priorities) and the answer cannot be inferred from the workspace, the conversation, or reasonable defaults. Do NOT ask what you can resolve yourself, and never re-ask something already answered. 1-4 questions per call; each question needs a short `header` (max 12 chars, e.g. \"Stack\"), a focused `question`, and 2-4 concrete mutually-exclusive `options`, each with a one-line trade-off `description`. Set `multiSelect` only when several answers can legitimately combine. The user's selections (or skipped questions) return as the tool result — build on them immediately.".into(),
+                parameters: Some(schema_object(
+                    &[(
+                        "questions",
+                        json!({
+                            "type": "ARRAY",
+                            "description": "1-4 clarifying questions, asked all at once",
+                            "items": schema_object(
+                                &[
+                                    ("header", string_prop("Short label for the question (max 12 chars), shown as a chip, e.g. \"Stack\" or \"DB\"")),
+                                    ("question", string_prop("The focused question the user answers, one decision per question")),
+                                    ("options", json!({
+                                        "type": "ARRAY",
+                                        "description": "2-4 concrete answer choices",
+                                        "items": schema_object(
+                                            &[
+                                                ("label", string_prop("The selectable answer, one line, imperative phrasing e.g. \"Use SQLite\"")),
+                                                ("description", string_prop("One-line trade-off or consequence of choosing this")),
+                                            ],
+                                            &["label"],
+                                        ),
+                                    })),
+                                    ("multiSelect", boolean_prop("When true the user may check several options (Space toggles). Default: false.")),
+                                ],
+                                &["header", "question", "options"],
+                            ),
+                        }),
+                    )],
+                    &["questions"],
+                )),
+            },
+            category: ToolCategory::System,
+            icon: "❓",
+            danger_level: DangerLevel::Safe,
+        },
+        ToolDefinition {
+            declaration: FunctionDeclaration {
+                name: "todo_write".into(),
+                description: "Record and maintain the structured todo list for the current task (the user watches this checklist live). Call it BEFORE implementation when the request involves 3+ distinct actions, multiple files, or sequential dependencies; skip it for trivial single-step work. Every call REPLACES the whole list, so always send the complete up-to-date set. Keep exactly ONE task `in_progress` while actively working: flip it on when you start, and mark it `completed` immediately after it is done and verified — never batch completions at the end. Tasks are imperative and verifiable (name the files/commands involved); `activeForm` is the present-continuous form shown while it runs (\"Fixing SSE parser null handling\"). Drop tasks that turned out unnecessary by simply omitting them.".into(),
+                parameters: Some(schema_object(
+                    &[(
+                        "todos",
+                        json!({
+                            "type": "ARRAY",
+                            "description": "The complete task list after this update (replaces the previous list)",
+                            "items": schema_object(
+                                &[
+                                    ("content", string_prop("Imperative task statement, e.g. \"Fix SSE parser null handling\"")),
+                                    ("status", string_prop("pending | in_progress | completed — exactly one task may be in_progress while working")),
+                                    ("activeForm", string_prop("Present-continuous form shown while the task runs, e.g. \"Fixing SSE parser null handling\". Defaults to content when omitted.")),
+                                ],
+                                &["content", "status"],
+                            ),
+                        }),
+                    )],
+                    &["todos"],
+                )),
+            },
+            category: ToolCategory::System,
+            icon: "📋",
+            danger_level: DangerLevel::Safe,
+        },
+    ]
 });
 
 /// Control-augmented declaration set used by turn drivers (chat engine, goal
@@ -341,34 +413,54 @@ mod tests {
         assert_eq!(tool_icon("read_file"), Some("📄"));
     }
 
-    /// `think_again` (model-decided self-review): resolvable for the UI rows,
-    /// `reason` required, and the TS-parity `tool_declarations()` stays at 8
-    /// while the control-augmented set appends it last.
+    /// Control tools (Rust-only surface): `think_again` self-review,
+    /// `ask_user` clarification prompts and `todo_write` task tracking —
+    /// all resolvable for the UI rows, all kept OUT of the TS-parity
+    /// `tool_declarations()` surface (stays 8).
     #[test]
     fn control_tool_declared_and_separate_from_ts_parity_surface() {
         // TS-parity surface untouched.
         let decls = tool_declarations();
         assert_eq!(decls.len(), 8);
         assert!(!decls.iter().any(|d| d.name == "think_again"));
+        assert!(!decls.iter().any(|d| d.name == "ask_user"));
+        assert!(!decls.iter().any(|d| d.name == "todo_write"));
 
-        // Control-augmented surface: 8 + 1, think_again last.
+        // Control-augmented surface: 8 + 3, in catalog order.
         let with_control = tool_declarations_with_control();
-        assert_eq!(with_control.len(), 9);
+        assert_eq!(with_control.len(), 11);
         assert_eq!(with_control[8].name, "think_again");
+        assert_eq!(with_control[9].name, "ask_user");
+        assert_eq!(with_control[10].name, "todo_write");
 
-        let info = get_tool_info("think_again").expect("control tool resolvable");
-        assert_eq!(info.icon, "♻");
-        assert!(matches!(info.category, ToolCategory::System));
-        assert!(matches!(info.danger_level, DangerLevel::Safe));
-
-        // Schema: `reason` is the single required property.
-        let params = info.declaration.parameters.expect("think_again has parameters");
+        let rethink = get_tool_info("think_again").expect("think_again resolvable");
+        assert_eq!(rethink.icon, "♻");
+        assert!(matches!(rethink.danger_level, DangerLevel::Safe));
+        let params = rethink.declaration.parameters.expect("think_again has parameters");
         let required = params.get("required").and_then(Value::as_array).unwrap();
         assert_eq!(required.len(), 1);
         assert_eq!(required[0].as_str(), Some("reason"));
-        assert!(info
+        assert!(rethink
             .declaration
             .description
             .starts_with("Grant yourself one more self-review round."));
+
+        // `ask_user`: questions array schema with per-question options.
+        let ask = get_tool_info("ask_user").expect("ask_user resolvable");
+        assert_eq!(ask.icon, "❓");
+        let params = ask.declaration.parameters.expect("ask_user has parameters");
+        let required = params.get("required").and_then(Value::as_array).unwrap();
+        assert_eq!(required.len(), 1);
+        assert_eq!(required[0].as_str(), Some("questions"));
+        assert!(ask.declaration.description.contains("Ask the user structured multiple-choice questions"));
+
+        // `todo_write`: todos array with content/status/activeForm items.
+        let todo = get_tool_info("todo_write").expect("todo_write resolvable");
+        assert_eq!(todo.icon, "📋");
+        let params = todo.declaration.parameters.expect("todo_write has parameters");
+        let required = params.get("required").and_then(Value::as_array).unwrap();
+        assert_eq!(required.len(), 1);
+        assert_eq!(required[0].as_str(), Some("todos"));
+        assert!(todo.declaration.description.starts_with("Record and maintain the structured todo list"));
     }
 }

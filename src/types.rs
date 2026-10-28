@@ -399,6 +399,91 @@ pub trait PermissionGate: Send + Sync {
 }
 
 // ─────────────────────────────────────────────
+// User questions (AskUserQuestion-style control tool)
+// ─────────────────────────────────────────────
+
+/// One selectable answer (Claude `AskUserQuestion` option shape).
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct QuestionOption {
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+/// A single structured question the model asks the user.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct UserQuestion {
+    /// Short chip-style label (≤ 12 chars), e.g. `Framework`.
+    pub header: String,
+    /// The focused question text.
+    pub question: String,
+    /// 2–4 concrete options (the UI appends a free-text "Other" row).
+    pub options: Vec<QuestionOption>,
+    /// `multiSelect: true` — several options may be checked (Space toggles).
+    #[serde(default)]
+    pub multi_select: bool,
+}
+
+/// A batch of questions in one `ask_user` call (1–4).
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct QuestionRequest {
+    pub id: String,
+    pub questions: Vec<UserQuestion>,
+}
+
+/// Async gate letting a tool pause for the user's answers to structured
+/// questions (AskUserQuestion parity). Resolves `None` when the prompt is
+/// cancelled / the user is unavailable; per-question answers are `""` when a
+/// question was skipped, option labels (joined for multi-select) otherwise.
+#[async_trait::async_trait]
+pub trait QuestionGate: Send + Sync {
+    async fn ask(&self, req: QuestionRequest) -> Option<Vec<String>>;
+}
+
+// ─────────────────────────────────────────────
+// Todo list (TodosWrite-style task tracking)
+// ─────────────────────────────────────────────
+
+/// `pending | in_progress | completed`
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TodoStatus {
+    Pending,
+    InProgress,
+    Completed,
+}
+
+impl TodoStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TodoStatus::Pending => "pending",
+            TodoStatus::InProgress => "in_progress",
+            TodoStatus::Completed => "completed",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<TodoStatus> {
+        match s {
+            "pending" => Some(TodoStatus::Pending),
+            "in_progress" => Some(TodoStatus::InProgress),
+            "completed" => Some(TodoStatus::Completed),
+            _ => None,
+        }
+    }
+}
+
+/// One task on the model-maintained todo list (Claude TodoWrite shape).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TodoItem {
+    /// Imperative task statement, e.g. "Fix SSE parser null handling".
+    pub content: String,
+    /// Present-continuous form shown while the task runs.
+    pub active_form: String,
+    pub status: TodoStatus,
+}
+
+// ─────────────────────────────────────────────
 // Tool execution contract
 // ─────────────────────────────────────────────
 
@@ -439,6 +524,9 @@ impl ToolResult {
 pub struct ToolContext {
     pub cwd: PathBuf,
     pub prompt: std::sync::Arc<dyn PermissionGate>,
+    /// Optional interactive question gate (`ask_user` pauses on it). `None`
+    /// in headless / goal-engine contexts — the tool degrades gracefully.
+    pub questions: Option<std::sync::Arc<dyn QuestionGate>>,
 }
 
 // ─────────────────────────────────────────────

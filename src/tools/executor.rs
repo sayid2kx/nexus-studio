@@ -1157,23 +1157,37 @@ async fn exec_edit_file(args: &Value) -> ToolResult {
 
         // Tolerant replacement works on the stripped form; trimEnd never adds
         // or removes lines, so line indices transfer 1:1 to the real lines.
-        // Because replacements shift line counts, each pass re-scans the
-        // CURRENT joined text and removes the FIRST remaining occurrence.
-        let mut replaced_count = 0usize;
-        while replaced_count < stripped_matches {
-            let current_stripped = strip_trailing(&norm_lines.join("\n"));
-            let Some(idx) = current_stripped.find(&stripped_old_text) else {
-                break;
-            };
-            let line_idx = current_stripped[..idx].split('\n').count() - 1;
-            let take = old_line_count
-                .min(norm_lines.len().saturating_sub(line_idx))
-                .max(0);
-            let lower = line_idx.min(norm_lines.len());
-            let upper = (lower + take).min(norm_lines.len());
-            let new_owned: Vec<String> = new_lines.iter().map(|s| s.to_string()).collect();
-            norm_lines.splice(lower..upper, new_owned);
-            replaced_count += 1;
+        // Every anchor is located ONCE on the original stripped text and the
+        // splices run back-to-front (later matches first), so earlier byte
+        // offsets and line indices stay valid — O(content + matches) instead
+        // of re-joining/stripping/scanning the whole joined text per pass.
+        // Identical to the sequential first-remaining-occurrence scan except
+        // that a replacement can no longer feed the next pass: if `new_text`
+        // re-creates the stripped `old_text` (or an anchor shares its first
+        // line with a previous match), the sequential re-scan could consume
+        // the re-created pattern and skip a later anchor — each original
+        // anchor is now replaced exactly once.
+        let mut line_starts = Vec::with_capacity(norm_lines.capacity().max(8));
+        line_starts.push(0usize);
+        for (i, b) in stripped_content.bytes().enumerate() {
+            if b == b'\n' {
+                line_starts.push(i + 1);
+            }
+        }
+        let anchors: Vec<usize> = stripped_content
+            .match_indices(&stripped_old_text)
+            .map(|(start, _)| start)
+            .collect();
+        let replaced_count = anchors.len();
+        let new_owned: Vec<String> = new_lines.iter().map(|s| s.to_string()).collect();
+        for &start in anchors.iter().rev() {
+            // The anchor's line: last line whose start offset is ≤ `start`.
+            let line_idx = line_starts.partition_point(|&ls| ls <= start) - 1;
+            if line_idx >= norm_lines.len() {
+                continue; // unreachable for matched anchors — belt & braces
+            }
+            let upper = (line_idx + old_line_count).min(norm_lines.len());
+            norm_lines.splice(line_idx..upper, new_owned.iter().cloned());
         }
 
         let mut replaced_content = norm_lines.join("\n");
@@ -1481,8 +1495,9 @@ async fn exec_glob(args: &Value) -> ToolResult {
 /// ungated. Never panics on bad args — returns a descriptive error result.
 pub async fn execute_tool(call: &ToolCall, ctx: &ToolContext) -> ToolResult {
     // Unknown tool names fail fast, like the TS executors map miss.
-    // (`think_again` is the Rust-only self-review control tool — it never
-    // touches the filesystem, so it is ungated and acks instantly.)
+    // (Control tools never touch the filesystem: `think_again` acks
+    // instantly; `ask_user` pauses on the UI's question gate; `todo_write`
+    // validates + acks — the chat engine records the list state.)
     if !matches!(
         call.name.as_str(),
         "read_file"
@@ -1494,6 +1509,8 @@ pub async fn execute_tool(call: &ToolCall, ctx: &ToolContext) -> ToolResult {
             | "grep"
             | "glob"
             | "think_again"
+            | "ask_user"
+            | "todo_write"
     ) {
         return ToolResult::err(format!("Unknown tool: {}", call.name), 0);
     }
@@ -1533,6 +1550,8 @@ pub async fn execute_tool(call: &ToolCall, ctx: &ToolContext) -> ToolResult {
         "grep" => exec_grep(&call.args).await,
         "glob" => exec_glob(&call.args).await,
         "think_again" => exec_think_again(),
+        "ask_user" => exec_ask_user(&call.args, &ctx.questions).await,
+        "todo_write" => exec_todo_write(&call.args),
         _ => unreachable!("validated above"),
     }
 }
@@ -1549,6 +1568,202 @@ exact requirements and output the complete corrected solution — or finish plai
 when everything already holds.",
         0,
     )
+}
+
+/// `todo_write` — replace the harness todo list (Claude TodoWrite parity).
+/// Validation only: the chat engine listens for settled `todo_write` calls
+/// and records the parsed list (UI renders it live); the goal engine runs
+/// without a todo panel, so the canonical ack keeps the loop flowing.
+fn exec_todo_write(args: &serde_json::Value) -> ToolResult {
+    match crate::services::todo::parse_todo_args(args) {
+        Ok(_) => ToolResult::ok(crate::services::todo::TODO_ACK, 0),
+        Err(reason) => ToolResult::err(reason, 0),
+    }
+}
+
+/// `ask_user` — AskUserQuestion parity: validate the question batch, pause
+/// for the user's picks through the interactive question gate, and return a
+/// compact answer sheet for the model. Rejections describe the expected
+/// shape so the model can retry correctly; a missing gate (headless / goal
+/// engine) degrades gracefully instead of hanging.
+async fn exec_ask_user(
+    args: &serde_json::Value,
+    gate: &Option<std::sync::Arc<dyn crate::types::QuestionGate>>,
+) -> ToolResult {
+    // Validation comes BEFORE the gate check: malformed shapes must error
+    // even in headless runs (the model learns the correct format there too).
+    // Shape errors are returned as tool errors so the model learns the
+    // correct format; Claude caps the batch at 4 questions with 2-4 options
+    // each.
+    let raw = match args.get("questions").and_then(serde_json::Value::as_array) {
+        Some(arr) => arr,
+        None => {
+            return ToolResult::err(
+                "ask_user requires a `questions` array argument \
+(each item: { header, question, options: [{ label, description }] })",
+                0,
+            )
+        }
+    };
+    if raw.is_empty() {
+        return ToolResult::err(
+            "ask_user received an empty `questions` array — ask at least one question",
+            0,
+        );
+    }
+    if raw.len() > crate::ui::question_prompt::MAX_QUESTIONS {
+        return ToolResult::err(
+            format!(
+                "ask_user takes at most {} questions per call (got {}) — ask the highest-impact ones first.",
+                crate::ui::question_prompt::MAX_QUESTIONS,
+                raw.len()
+            ),
+            0,
+        );
+    }
+    let mut questions: Vec<crate::types::UserQuestion> = Vec::with_capacity(raw.len());
+    for (qi, q) in raw.iter().enumerate() {
+        let header = sanitized_question_field(q, "header", 12);
+        let question = sanitized_question_field(q, "question", 0);
+        if question.is_empty() {
+            return ToolResult::err(
+                format!("ask_user question {qi} has an empty `question` field"),
+                0,
+            );
+        }
+        let options_raw = match q.get("options").and_then(serde_json::Value::as_array) {
+            Some(o) => o,
+            None => {
+                return ToolResult::err(
+                    format!(
+                        "ask_user question {qi} needs 2-4 `options` \
+(each: {{ label, description }})"
+                    ),
+                    0,
+                )
+            }
+        };
+        if options_raw.len() < 2 {
+            return ToolResult::err(
+                format!(
+                    "ask_user question {qi} has {} option(s) — provide 2-4 concrete choices \
+(exact answers should use `question` instead)",
+                    options_raw.len()
+                ),
+                0,
+            );
+        }
+        if options_raw.len() > crate::ui::question_prompt::MAX_OPTIONS {
+            return ToolResult::err(
+                format!(
+                    "ask_user question {qi} takes at most {} options (got {}). \
+Split distinct dimensions into separate questions.",
+                    crate::ui::question_prompt::MAX_OPTIONS,
+                    options_raw.len()
+                ),
+                0,
+            );
+        }
+        let mut options: Vec<crate::types::QuestionOption> =
+            Vec::with_capacity(options_raw.len());
+        for (oi, o) in options_raw.iter().enumerate() {
+            let label = sanitized_question_field(o, "label", 0);
+            if label.is_empty() {
+                return ToolResult::err(
+                    format!("ask_user question {qi} option {oi} has an empty `label`"),
+                    0,
+                );
+            }
+            let description = sanitized_question_field(o, "description", 0);
+            options.push(crate::types::QuestionOption {
+                label,
+                description: (!description.is_empty()).then_some(description),
+            });
+        }
+        questions.push(crate::types::UserQuestion {
+            header,
+            question,
+            options,
+            multi_select: q
+                .get("multiSelect")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false),
+        });
+    }
+
+    // Validated batch — now the gate. Missing gate (headless / goal engine)
+    // degrades gracefully instead of hanging; the model proceeds on
+    // stated assumptions.
+    let Some(gate) = gate else {
+        return ToolResult::ok(
+            "Interactive question prompts are not available in this session \
+(headless run). State your assumptions explicitly and continue with the \
+most reasonable default choice.",
+            0,
+        );
+    };
+
+    // Interactive pause: the UI answers (option labels joined for multi
+    // select, "" for skipped questions); `None` means the user dismissed
+    // the prompt outright — and both paths let the turn continue.
+    let req = crate::types::QuestionRequest {
+        id: uuid::Uuid::new_v4().to_string(),
+        questions,
+    };
+    let n = req.questions.len();
+    let answered = match gate.ask(req).await {
+        Some(answers) => answers,
+        None => {
+            return ToolResult::ok(
+                "The user dismissed the question prompt. Proceed on your stated \
+assumptions — do not ask the same questions again.",
+                0,
+            )
+        }
+    };
+
+    // Compact answer sheet for the model.
+    let mut sheet = String::with_capacity(256);
+    sheet.push_str(&format!(
+        "The user answered {answered_n} of {n} question(s):\n",
+        answered_n = n
+    ));
+    let headers: Vec<String> = raw
+        .iter()
+        .map(|q| sanitized_question_field(q, "header", 12))
+        .collect();
+    for (i, answer) in answered.iter().enumerate() {
+        let shown = if answer.trim().is_empty() {
+            "(skipped)"
+        } else {
+            answer
+        };
+        let header = headers.get(i).map(String::as_str).unwrap_or("");
+        if header.is_empty() {
+            sheet.push_str(&format!("- {shown}\n"));
+        } else {
+            sheet.push_str(&format!("- {header}: {shown}\n"));
+        }
+    }
+    sheet.push_str(
+        "Build on these answers immediately — they are decisions; do not re-ask them.",
+    );
+    ToolResult::ok(sheet, 0)
+}
+
+/// Pull a trimmed string field out of a question JSON object, hard-clipping
+/// `header`-style fields at `max_chars` (0 = no clip) — never splits a
+/// codepoint.
+fn sanitized_question_field(obj: &serde_json::Value, key: &str, max_chars: usize) -> String {
+    let text = obj
+        .get(key)
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("")
+        .trim();
+    if max_chars == 0 || text.chars().count() <= max_chars {
+        return text.to_string();
+    }
+    text.chars().take(max_chars).collect()
 }
 
 #[cfg(test)]

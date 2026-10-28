@@ -268,8 +268,10 @@ async fn full_ui_pipeline_composes() {
         W,
     ));
     assert!(status.contains("nexus"));
-    // SOTA context readout: tokens + share of the 1M window.
-    assert!(status.contains("✦ 8.4k · 1% ctx"));
+    // SOTA context readout: what the session occupies + the free headroom,
+    // pressure-colored (the percentage shows through the color).
+    assert!(status.contains("✦ 8.4k used · 1.0M free"));
+    assert!(!status.contains("ctx"));
     assert!(status.contains(&format!("⚡ {}", mode_display_name(TaskMode::Code))));
 
     // (d) Empty stdout write stays meaningful — guards the `Write` import

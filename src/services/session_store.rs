@@ -14,6 +14,7 @@ use crate::types::{GeminiModel, Message, StoredSession, StoredSessionSummary, Ta
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use futures_util::StreamExt;
+use std::collections::HashMap;
 use mongodb::bson::{doc, from_document, to_document, Bson, Document};
 use mongodb::options::ClientOptions;
 use mongodb::{Client, Collection};
@@ -48,6 +49,44 @@ pub struct SessionStore {
     last_warn_at: AtomicI64,
     /// Serializes background saves so a slow save can't overwrite fresher data.
     save_chain: tokio::sync::Mutex<()>,
+    /// Per-session count of messages already persisted server-side
+    /// (`saved_counts[id] == n` ⇒ the doc holds `messages[0..n]`). Engine
+    /// history is append-or-truncate (commits, compaction), so saves send
+    /// only the new tail via `$push` instead of re-serializing every
+    /// message on each turn. Keyed by session id — new sessions are cold
+    /// by construction; any doubt (write error, missing doc) drops the
+    /// entry and the next save self-heals with a full rewrite.
+    saved_counts: parking_lot::Mutex<HashMap<String, u64>>,
+}
+
+/// What a save must transmit for one session, given the count already
+/// persisted server-side (`cached`) and the in-memory history length.
+/// Pure — unit-tested without a Mongo connection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SavePlan {
+    /// Serialize & overwrite the whole message array (cold entry, or the
+    /// history shrank below the cached count — e.g. after compaction).
+    Full,
+    /// Only meta fields change; the server array already matches.
+    MetaOnly,
+    /// Append `messages[from..]` via `$push` `$each`.
+    PushFrom(usize),
+}
+
+fn save_plan(cached: Option<u64>, current_len: usize) -> SavePlan {
+    match cached {
+        None => SavePlan::Full,
+        Some(n) => {
+            let n = n as usize;
+            if current_len < n {
+                SavePlan::Full // compaction/shrink: full careful rewrite
+            } else if current_len == n {
+                SavePlan::MetaOnly
+            } else {
+                SavePlan::PushFrom(n)
+            }
+        }
+    }
 }
 
 impl SessionStore {
@@ -65,6 +104,7 @@ impl SessionStore {
             client: tokio::sync::Mutex::new(None),
             last_warn_at: AtomicI64::new(0),
             save_chain: tokio::sync::Mutex::new(()),
+            saved_counts: parking_lot::Mutex::new(HashMap::new()),
         }
     }
 
@@ -188,9 +228,32 @@ impl SessionStore {
         let Some(collection) = self.ensure_collection().await else {
             return;
         };
-        match self.do_save(&collection, session).await {
-            Ok(()) => {}
+        let plan = save_plan(
+            self.saved_counts.lock().get(&session.id).copied(),
+            session.messages.len(),
+        );
+        let outcome = match plan {
+            SavePlan::Full => self.do_save(&collection, session).await,
+            SavePlan::MetaOnly => match self.do_save_meta(&collection, session).await {
+                Ok(true) => Ok(()),
+                // Doc drifted away (clear_all …): full rewrite re-creates it.
+                Ok(false) => self.do_save(&collection, session).await,
+                Err(e) => Err(e),
+            },
+            SavePlan::PushFrom(from) => match self.do_save_push(&collection, session, from).await {
+                Ok(true) => Ok(()),
+                Ok(false) => self.do_save(&collection, session).await,
+                Err(e) => Err(e),
+            },
+        };
+        match outcome {
+            Ok(()) => {
+                self.saved_counts
+                    .lock()
+                    .insert(session.id.clone(), session.messages.len() as u64);
+            }
             Err(e) => {
+                self.saved_counts.lock().remove(&session.id);
                 // TS: `session.title || session.id`
                 let label = if session.title.is_empty() {
                     session.id.as_str()
@@ -240,6 +303,83 @@ impl SessionStore {
             .upsert(true)
             .await?;
         Ok(())
+    }
+
+    /// Meta-only maintenance: `$set` title/model/tokens/updatedAt WITHOUT
+    /// touching `messages` (the server array already matches the cached
+    /// count). Returns whether an existing doc was matched — `false` means
+    /// the caller must fall back to a full save.
+    async fn do_save_meta(
+        &self,
+        collection: &Collection<Document>,
+        session: &StoredSession,
+    ) -> Result<bool> {
+        let res = collection
+            .update_one(
+                doc! { "id": Bson::String(session.id.clone()) },
+                doc! {
+                    "$set": {
+                        "id": Bson::String(session.id.clone()),
+                        "title": Bson::String(session.title.clone()),
+                        "model": Bson::String(session.model.as_str().to_string()),
+                        "mode": Bson::String(session.mode.as_str().to_string()),
+                        "updatedAt": Bson::String(
+                            sanitize_date(Some(&session.updated_at), Utc::now()).to_rfc3339(),
+                        ),
+                        "tokenCount": Bson::Int64(session.token_count),
+                        "messageCount": Bson::Int64(session.messages.len() as i64),
+                    }
+                },
+            )
+            .await?;
+        Ok(res.matched_count > 0)
+    }
+
+    /// Tail-append save: only the messages newer than the persisted cut are
+    /// serialized and `$push`ed (`$each`), while `$set` keeps the meta
+    /// fields fresh. With `upsert(true)`, a missing doc is INSERTED with
+    /// just the tail (`matched_count == 0`) — a partial history the
+    /// caller repairs by falling back to a full save immediately.
+    async fn do_save_push(
+        &self,
+        collection: &Collection<Document>,
+        session: &StoredSession,
+        from: usize,
+    ) -> Result<bool> {
+        let mut appended = Vec::with_capacity(session.messages.len() - from);
+        for m in &session.messages[from..] {
+            appended.push(Bson::Document(
+                to_document(&SessionStore::sanitize_message(m))?,
+            ));
+        }
+        let res = collection
+            .update_one(
+                doc! { "id": Bson::String(session.id.clone()) },
+                doc! {
+                    "$set": {
+                        "title": Bson::String(session.title.clone()),
+                        "model": Bson::String(session.model.as_str().to_string()),
+                        "mode": Bson::String(session.mode.as_str().to_string()),
+                        "updatedAt": Bson::String(
+                            sanitize_date(Some(&session.updated_at), Utc::now()).to_rfc3339(),
+                        ),
+                        "tokenCount": Bson::Int64(session.token_count),
+                        "messageCount": Bson::Int64(session.messages.len() as i64),
+                    },
+                    "$setOnInsert": {
+                        "id": Bson::String(session.id.clone()),
+                        "createdAt": Bson::String(
+                            sanitize_date(Some(&session.created_at), Utc::now()).to_rfc3339(),
+                        ),
+                    },
+                    "$push": {
+                        "messages": { "$each": appended }
+                    }
+                },
+            )
+            .upsert(true)
+            .await?;
+        Ok(res.matched_count > 0)
     }
 
     /// Load a session by exact id.
@@ -306,6 +446,36 @@ impl SessionStore {
             Ok(res) => Ok(res.deleted_count > 0),
             Err(e) => {
                 self.warn(&format!("Failed to delete session \"{id}\": {e}"));
+                Ok(false)
+            }
+        }
+    }
+
+    /// Renames a session by ID; `Ok(false)` covers offline / not found /
+    /// write errors (like [`SessionStore::delete_session`]). The update
+    /// bumps `updatedAt` so the renamed session sorts to the top of
+    /// `/sessions`.
+    pub async fn rename_session(&self, id: &str, title: &str) -> Result<bool> {
+        let Some(collection) = self.ensure_collection().await else {
+            return Ok(false);
+        };
+        match collection
+            .update_one(
+                doc! { "id": Bson::String(id.to_string()) },
+                doc! {
+                    "$set": {
+                        "title": Bson::String(title.to_string()),
+                        // Same string convention as `do_save` (RFC3339).
+                        "updatedAt": Bson::String(Utc::now().to_rfc3339()),
+                    }
+                },
+            )
+            .await
+        {
+            // Matched-but-identical-title counts as a successful rename.
+            Ok(res) => Ok(res.matched_count > 0),
+            Err(e) => {
+                self.warn(&format!("Failed to rename session \"{id}\": {e}"));
                 Ok(false)
             }
         }
@@ -568,6 +738,30 @@ mod tests {
         assert_eq!(bson_to_date(None, fallback), fallback);
     }
 
+    // ── Incremental saves ($push tail) — pure planner logic ──────────
+
+    #[test]
+    fn save_plan_full_when_cold_or_shrinking() {
+        assert_eq!(save_plan(None, 0), SavePlan::Full);
+        assert_eq!(save_plan(None, 5_000), SavePlan::Full);
+        // Compaction dropped history below the persisted cut → full rewrite.
+        assert_eq!(save_plan(Some(20), 3), SavePlan::Full);
+        assert_eq!(save_plan(Some(1), 0), SavePlan::Full);
+    }
+
+    #[test]
+    fn save_plan_meta_only_when_nothing_new() {
+        assert_eq!(save_plan(Some(12), 12), SavePlan::MetaOnly);
+        assert_eq!(save_plan(Some(0), 0), SavePlan::MetaOnly);
+    }
+
+    #[test]
+    fn save_plan_push_sends_only_the_tail() {
+        assert_eq!(save_plan(Some(10), 12), SavePlan::PushFrom(10));
+        assert_eq!(save_plan(Some(0), 4), SavePlan::PushFrom(0));
+        assert_eq!(save_plan(Some(999), 1_000), SavePlan::PushFrom(999));
+    }
+
     // ── Offline resilience (invariant #4) — runs without any server ──
 
     /// Port 1 on localhost is closed → connect fails fast without a network
@@ -712,6 +906,58 @@ mod tests {
 
         // clear on the dedicated test db is safe to call in teardown.
         store.clear_all_sessions().await.unwrap();
+        store.close().await;
+    }
+
+    /// Incremental `$push` round-trip: full save → tail append → shrink
+    /// (compaction) → reload; the final doc must equal the final in-memory
+    /// state, and the per-id bookkeeping must advance/clear accordingly.
+    #[tokio::test]
+    #[ignore = "integration: requires a local MongoDB server"]
+    async fn live_incremental_push_matches_full_semantics() {
+        let store = live_store();
+        let id = format!("test-push-{}", now_ms());
+        let mut session = StoredSession {
+            id: id.clone(),
+            title: "Incremental persistence".into(),
+            model: GeminiModel::FlashLiteLatest,
+            mode: TaskMode::Code,
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+            token_count: 30,
+            message_count: 2,
+            messages: vec![
+                Message::new(crate::types::Role::User, "one"),
+                Message::new(crate::types::Role::Assistant, "two"),
+            ],
+        };
+        store.save_session(&session).await;
+        assert_eq!(store.saved_counts.lock().get(&id).copied(), Some(2));
+
+        // Turn continues: two new messages land via $push $each.
+        session.messages.push(Message::new(crate::types::Role::User, "three"));
+        session.messages.push(Message::new(crate::types::Role::Assistant, "four"));
+        store.save_session(&session).await;
+        assert_eq!(store.saved_counts.lock().get(&id).copied(), Some(4));
+
+        // Meta-only save (equal count) keeps the doc coherent.
+        session.token_count = 99;
+        store.save_session(&session).await;
+        assert_eq!(store.saved_counts.lock().get(&id).copied(), Some(4));
+
+        // Compaction shrinks below the persisted cut → full rewrite.
+        session.messages.truncate(1);
+        session.token_count = 5;
+        store.save_session(&session).await;
+        assert_eq!(store.saved_counts.lock().get(&id).copied(), Some(1));
+
+        let reloaded = store.load_session(&id).await.unwrap().expect("reloaded");
+        assert_eq!(reloaded.messages.len(), 1);
+        assert_eq!(reloaded.messages[0].content, "one");
+        assert_eq!(reloaded.token_count, 5);
+
+        assert!(store.delete_session(&id).await.unwrap());
+        store.saved_counts.lock().clear();
         store.close().await;
     }
 }
