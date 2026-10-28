@@ -219,9 +219,50 @@ pub fn tool_declarations() -> Vec<FunctionDeclaration> {
     TOOL_DEFINITIONS.iter().map(|t| t.declaration.clone()).collect()
 }
 
-/// Get tool info by name.
+// ─── Control tools (SOTA harness, Rust-only — NOT part of the TS map) ──
+//
+// `think_again` is a self-review control tool: calling it grants the model
+// ONE more agent round to re-examine its previous answer and produce a
+// corrected / better solution. The MODEL decides when a problem is hard
+// enough to warrant extra thinking — there is no user-facing command or
+// depth setting. The chat engine enforces the per-turn budget
+// (`chat::RETHINK_MAX_ROUNDS`) and rewrites the ack with the round count.
+
+pub static CONTROL_TOOLS: Lazy<Vec<ToolDefinition>> = Lazy::new(|| {
+    vec![ToolDefinition {
+        declaration: FunctionDeclaration {
+            name: "think_again".into(),
+            description: "Grant yourself one more self-review round. Call this ONLY when your previous answer is not yet good enough to deliver: complex or multi-part requirements you may have missed, tricky logic that must compile and run correctly, or a suspected bug / better structure in what you just produced. In the granted round: re-verify every requirement, fix all defects, and output the complete corrected solution (full files/commands, never a summary alone). Do NOT call it for simple questions, quick lookups, or answers you already verified — finishing your answer without calling it means you consider it correct.".into(),
+            parameters: Some(schema_object(
+                &[(
+                    "reason",
+                    string_prop("One line stating what to focus on in the extra round (e.g. 'verify edge cases in the parser', 're-check that requirement 3 is actually implemented')"),
+                )],
+                &["reason"],
+            )),
+        },
+        category: ToolCategory::System,
+        icon: "♻",
+        danger_level: DangerLevel::Safe,
+    }]
+});
+
+/// Control-augmented declaration set used by turn drivers (chat engine, goal
+/// engine): the TS 8-tool surface plus `think_again`. TS-parity callers
+/// (`tool_declarations`) stay byte-identical to the port contract.
+pub fn tool_declarations_with_control() -> Vec<FunctionDeclaration> {
+    let mut decls = tool_declarations();
+    decls.extend(CONTROL_TOOLS.iter().map(|t| t.declaration.clone()));
+    decls
+}
+
+/// Get tool info by name (TS map + control tools).
 pub fn get_tool_info(name: &str) -> Option<ToolDefinition> {
-    TOOL_DEFINITIONS.iter().find(|t| t.declaration.name == name).cloned()
+    TOOL_DEFINITIONS
+        .iter()
+        .chain(CONTROL_TOOLS.iter())
+        .find(|t| t.declaration.name == name)
+        .cloned()
 }
 
 /// Display icon from the TS TOOL_DEFINITIONS map (falls back to 🛠️).
@@ -298,5 +339,36 @@ mod tests {
         assert!(get_tool_info("no_such_tool").is_none());
         assert_eq!(tool_icon("no_such_tool"), Some("🛠️"));
         assert_eq!(tool_icon("read_file"), Some("📄"));
+    }
+
+    /// `think_again` (model-decided self-review): resolvable for the UI rows,
+    /// `reason` required, and the TS-parity `tool_declarations()` stays at 8
+    /// while the control-augmented set appends it last.
+    #[test]
+    fn control_tool_declared_and_separate_from_ts_parity_surface() {
+        // TS-parity surface untouched.
+        let decls = tool_declarations();
+        assert_eq!(decls.len(), 8);
+        assert!(!decls.iter().any(|d| d.name == "think_again"));
+
+        // Control-augmented surface: 8 + 1, think_again last.
+        let with_control = tool_declarations_with_control();
+        assert_eq!(with_control.len(), 9);
+        assert_eq!(with_control[8].name, "think_again");
+
+        let info = get_tool_info("think_again").expect("control tool resolvable");
+        assert_eq!(info.icon, "♻");
+        assert!(matches!(info.category, ToolCategory::System));
+        assert!(matches!(info.danger_level, DangerLevel::Safe));
+
+        // Schema: `reason` is the single required property.
+        let params = info.declaration.parameters.expect("think_again has parameters");
+        let required = params.get("required").and_then(Value::as_array).unwrap();
+        assert_eq!(required.len(), 1);
+        assert_eq!(required[0].as_str(), Some("reason"));
+        assert!(info
+            .declaration
+            .description
+            .starts_with("Grant yourself one more self-review round."));
     }
 }

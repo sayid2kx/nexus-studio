@@ -254,6 +254,100 @@ fn compact_summary_section(summary: &str) -> String {
     )
 }
 
+// ─────────────────────────────────────────────
+// Self-review (`think_again`) — the model-decided rethink budget
+// ─────────────────────────────────────────────
+
+/// Max `think_again` grants per turn (each grant is a full extra agent
+/// round; the tool loop's own 10-iteration cap stays as the outer bound).
+pub const RETHINK_MAX_ROUNDS: usize = 4;
+
+/// Budget-aware result text for one `think_again` call. `ordinal` is the
+/// 1-based count of think_again grants within the turn; past the cap the
+/// response flips to a finalize directive so the model cannot loop forever.
+/// The model's own `reason` (what to focus on) is echoed back into the
+/// granted round.
+pub fn rethink_response(ordinal: usize, reason: &str) -> String {
+    let focus = reason.trim();
+    let mut s = String::with_capacity(560);
+    if ordinal > RETHINK_MAX_ROUNDS {
+        s.push_str("Self-review budget exhausted (");
+        s.push_str(&RETHINK_MAX_ROUNDS.to_string());
+        s.push_str(" rethink rounds). Do NOT call think_again again — finalize your best solution now.");
+        return s;
+    }
+    s.push_str("♻ Rethink round granted (");
+    s.push_str(&ordinal.to_string());
+    s.push('/');
+    s.push_str(&RETHINK_MAX_ROUNDS.to_string());
+    s.push_str(
+        "). In this round:\n\
+- Re-read the user's original request and re-verify EVERY requirement, edge case and constraint against your previous answer.\n\
+- If a defect or gap exists: output the COMPLETE corrected solution (full files/commands — never a change summary alone), starting with a `♻ Rethink` header line and ending with a short `Changes:` list.\n\
+- If you are now certain everything is correct, simply finish the answer (optionally ending with a `VERIFIED` line). Do not call think_again again without a genuine defect to chase.",
+    );
+    if !focus.is_empty() {
+        s.push_str("\nFocus for this round: ");
+        s.push_str(focus);
+    }
+    s
+}
+
+// ─────────────────────────────────────────────
+// `/redo` — re-solve the last prompt from scratch
+// ─────────────────────────────────────────────
+
+/// Most recent (user request, assistant answer) pair — the `/redo` target.
+/// System notices are transparent; the user turn must sit directly below
+/// the answer in the raw history.
+pub fn last_exchange(messages: &[Message]) -> Option<(String, String)> {
+    let mut answer: Option<&Message> = None;
+    let mut user: Option<&Message> = None;
+    for m in messages.iter().rev() {
+        if m.role == Role::System {
+            continue;
+        }
+        if m.role == Role::Assistant {
+            if answer.is_none() {
+                answer = Some(m);
+            }
+            continue;
+        }
+        // User turn — the one directly below the most recent answer.
+        user = Some(m);
+        break;
+    }
+    let (u, a) = (user?, answer?);
+    Some((u.content.clone(), a.content.clone()))
+}
+
+/// `/redo` model prompt: brands the previous answer as flawed, orders a
+/// fresh complete re-solve, and appends the user's complaint as feedback.
+pub fn build_redo_prompt(user_request: &str, previous_answer: &str, focus: &str) -> String {
+    let mut s = String::with_capacity(1400);
+    s.push_str(
+        "The user is NOT satisfied with the previous answer below — it may contain bugs, miss requirements, or take a wrong approach.\n\n\
+## Original request\n",
+    );
+    s.push_str(&cut_chars_with_marker(user_request, 2_000));
+    s.push_str("\n\n## Previous answer (to be evaluated, then replaced)\n");
+    s.push_str(&cut_chars_with_marker(previous_answer, 12_000));
+    s.push_str(
+        "\n\n## Task: RE-SOLVE from scratch\n\
+- Diagnosis first (no need to print it): identify what was wrong or fragile in the previous answer.\n\
+- Produce a COMPLETE, correct solution to the original request. Change the approach where it was wrong; do not restate the previous solution with cosmetic edits.\n\
+- If the previous approach was directionally right, fix it thoroughly — but treat every one of its claims as suspect until re-verified.\n\
+- Verify the result before answering: re-check each requirement, and run the project's build/tests with tools when available.\n\
+- End your reply with a short `Changes:` list contrasting it with the previous attempt.",
+    );
+    if !focus.trim().is_empty() {
+        s.push_str("\n\n## User feedback\n");
+        s.push_str(&cut_chars_with_marker(focus, 2_000));
+        s.push('\n');
+    }
+    s
+}
+
 impl ChatEngine {
     pub fn new(events: mpsc::UnboundedSender<ChatEvent>) -> Self {
         Self {
@@ -707,7 +801,7 @@ impl ChatEngine {
         let req = GenerateRequest {
             model: target_model,
             system_instruction,
-            tools: crate::tools::definitions::tool_declarations(),
+            tools: crate::tools::definitions::tool_declarations_with_control(),
             temperature: get_mode_config(target_mode).temperature.or(Some(DEFAULT_TEMPERATURE)),
             top_p: Some(DEFAULT_TOP_P),
             max_output_tokens: Some(DEFAULT_MAX_OUTPUT_TOKENS),
@@ -725,139 +819,66 @@ impl ChatEngine {
         let client = self.client_for_key(&api_key);
 
         // ── First streamed round (with transient retry) ──
-        let first = self.stream_round_with_retry(&client, &req, &conversation).await?;
-        let mut round = {
-            let RoundReport { round, thinking_ms, .. } = &first;
-            let _ = thinking_ms;
-            round.clone()
-        };
+        let RoundReport { mut round, thinking_ms: first_thinking_ms } =            self.stream_round_with_retry(&client, &req, &conversation).await?;
         conversation.push(model_turn_content(&round));
 
-        let mut accumulated_text = round.text.clone();
-        let mut final_text = String::new();
         // Token accounting only resets on real usage data — a cancelled turn
         // (no usage chunk streamed) keeps the previous count.
         let mut context_tokens =
             round_total_tokens_opt(&round).unwrap_or_else(|| *self.token_count.read());
-        let mut any_tool_calls = false;
-        let mut iteration = 0usize;
-        let slots: Arc<RwLock<Vec<ToolCallEntry>>> = Arc::new(RwLock::new(Vec::new()));
 
-        // ── Multi-round tool loop (port of executeToolCalls) ──
-        let tool_ctx = crate::types::ToolContext {
-            cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
-            prompt: self.gate.clone(),
+        // ── Multi-round tool loop for the draft (port of executeToolCalls) ──
+        let env = ToolLoopEnv {
+            slots: Arc::new(RwLock::new(Vec::new())),
+            tool_ctx: crate::types::ToolContext {
+                cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+                prompt: self.gate.clone(),
+            },
+            cancel: cancel.clone(),
         };
-        let mut fcs = std::mem::take(&mut round.function_calls);
-        if !fcs.is_empty() {
-            any_tool_calls = true;
-            // Esc-to-stop: `!cancel.is_cancelled()` — once the interrupt
-            // lands, no further model rounds start and the turn finalizes
-            // with what streamed so far.
-            while !fcs.is_empty() && iteration < TOOL_LOOP_MAX_ITERATIONS && !cancel.is_cancelled() {
-                iteration += 1;
-                let base = slots.read().len();
-
-                // Register the batch in the model's original call order.
-                let mut batch: Vec<(usize, ToolCallEntry)> = Vec::with_capacity(fcs.len());
-                for fc in fcs.drain(..) {
-                    let entry = ToolCallEntry::call(&fc.name, fc.args);
-                    let idx = {
-                        let mut w = slots.write();
-                        let idx = w.len();
-                        w.push(entry.clone());
-                        idx
-                    };
-                    batch.push((idx, entry));
-                }
-                let snapshot: std::sync::Arc<Vec<ToolCallEntry>> =
-                    Arc::new(slots.read().clone());
-                let _ = self.events.send(ChatEvent::ToolCallsUpdated(snapshot));
-
-                // Partition: ungated read-only calls run concurrently; gated
-                // calls sequential (single-slot permission prompt).
-                let mut parallel: Vec<(usize, ToolCallEntry)> = Vec::new();
-                let mut gated: Vec<(usize, ToolCallEntry)> = Vec::new();
-                for (idx, entry) in batch {
-                    if self.permission.find_permission_request(&entry.name, &entry.args).is_some()
-                    {
-                        gated.push((idx, entry));
-                    } else {
-                        parallel.push((idx, entry));
-                    }
-                }
-
-                if parallel.len() > 1 {
-                    // Independent read-only calls execute concurrently — the
-                    // biggest latency win on multi-tool agentic turns.
-                    let futs = parallel.into_iter().map(|(idx, entry)| {
-                        Self::run_tool_entry(self.clone(), tool_ctx.clone(), idx, slots.clone(), entry)
-                    });
-                    futures_util::future::join_all(futs).await;
-                } else {
-                    for (idx, entry) in parallel {
-                        Self::run_tool_entry(self.clone(), tool_ctx.clone(), idx, slots.clone(), entry)
-                            .await;
-                    }
-                }
-                for (idx, entry) in gated {
-                    Self::run_tool_entry(self.clone(), tool_ctx.clone(), idx, slots.clone(), entry)
-                        .await;
-                }
-
-                // Function-response turn in the original call order.
-                let snapshot = slots.read().clone();
-                let responses: Vec<(String, serde_json::Value)> = snapshot
-                    .iter()
-                    .skip(base)
-                    .map(|e| (e.name.clone(), model_output_value(e)))
-                    .collect();
-                conversation.push(Content::function_responses(responses));
-
-                // Esc-to-stop: skip the next model round once the interrupt
-                // landed (tool results stay in the history builder's shape —
-                // the conversation vector is dropped at finalize).
-                if cancel.is_cancelled() {
-                    break;
-                }
-
-                // Next model round with the tool results fed back.
-                let rep = self.stream_round_with_retry(&client, &req, &conversation).await?;
-                round = rep.round;
-                accumulated_text.push_str(round.text.as_str());
-                final_text.push_str(round.text.as_str());
-                if let Some(t) = round_total_tokens_opt(&round) {
-                    context_tokens = t;
-                }
-                conversation.push(model_turn_content(&round));
-                fcs = std::mem::take(&mut round.function_calls);
-            }
+        let (draft_extra, draft_tokens) = self
+            .continue_with_tools(&client, &req, &mut conversation, &mut round, &env)
+            .await?;
+        if let Some(t) = draft_tokens {
+            context_tokens = t;
         }
 
-        // ── Finalize the assistant message ── (also the Esc-to-stop path:
-        // whatever streamed before the interrupt is committed verbatim)
-        let final_for_msg = if !final_text.is_empty() { &final_text } else { &accumulated_text };
-        let sanitized =
-            crate::utils::model_text::sanitize_model_text(final_for_msg);
-        if sanitized.is_empty() && cancel.is_cancelled() {
+        // Draft chat canvas (TS finalize rule): with tool rounds, the
+        // committed draft starts at the first post-tool round (round-1
+        // chatter was streamed but never committed); without, the streamed
+        // draft text itself.
+        let draft_canvas: String = if draft_extra.is_empty() {
+            round.text.clone()
+        } else {
+            draft_extra.concat()
+        };
+        let sanitized_draft = crate::utils::model_text::sanitize_model_text(&draft_canvas);
+
+        // ── Draft assistant bubble (also the Esc-to-stop path: whatever
+        // streamed before the interrupt is committed verbatim) ──
+        let identity = TurnIdentity {
+            epoch: turn_started_epoch,
+            model: target_model,
+            mode: target_mode,
+        };
+        if sanitized_draft.is_empty() && cancel.is_cancelled() {
             // Interrupted before any output: a short stop marker instead of
             // an empty bubble.
             self.add_system_message("⏹ Response stopped.");
         } else {
-            let mut assistant = Message::new(Role::Assistant, sanitized);
-            assistant.turn_started_at = Some(turn_started_epoch);
-            assistant.thinking_ms = first.thinking_ms;
-            assistant.total_ms = Some(turn_started.elapsed().as_millis() as i64);
-            assistant.model_id = Some(target_model.as_str().into());
-            assistant.mode_id = Some(target_mode.as_str().into());
-            if any_tool_calls {
-                assistant.tool_calls = slots.read().clone();
-            }
-            self.commit(assistant);
+            self.commit_assistant_bubble(
+                &draft_canvas,
+                &identity,
+                turn_started,
+                first_thinking_ms,
+                env.slots.read().clone(),
+                true,
+            );
         }
 
+        // ── End-of-turn housekeeping ──
         let _ = self.events.send(ChatEvent::Thinking(false));
-        if any_tool_calls {
+        if !env.slots.read().is_empty() {
             let _ = self.events.send(ChatEvent::ToolCallsUpdated(Arc::new(Vec::new())));
         }
         *self.token_count.write() = context_tokens;
@@ -952,6 +973,169 @@ impl ChatEngine {
             slot.duration_ms = Some(started.elapsed().as_millis() as u64);
         }
         let _ = engine.events.send(ChatEvent::ToolCallsUpdated(Arc::new(slots.read().clone())));
+    }
+
+    /// Build + commit one assistant bubble of the active turn (the draft
+    /// answer or a self-review pass). Returns `true` when a message was
+    /// committed. Empty text suppresses the commit unless `allow_empty`
+    /// (draft parity: the TS finalize path landed empty tool-only bubbles).
+    fn commit_assistant_bubble(
+        &self,
+        text: &str,
+        identity: &TurnIdentity,
+        started: std::time::Instant,
+        thinking_ms: Option<i64>,
+        tool_calls: Vec<ToolCallEntry>,
+        allow_empty: bool,
+    ) -> bool {
+        let sanitized = crate::utils::model_text::sanitize_model_text(text);
+        if sanitized.is_empty() && !allow_empty {
+            return false;
+        }
+        let mut message = Message::new(Role::Assistant, sanitized);
+        message.turn_started_at = Some(identity.epoch);
+        message.thinking_ms = thinking_ms;
+        message.total_ms = Some(started.elapsed().as_millis() as i64);
+        message.model_id = Some(identity.model.as_str().into());
+        message.mode_id = Some(identity.mode.as_str().into());
+        if !tool_calls.is_empty() {
+            message.tool_calls = tool_calls;
+        }
+        self.commit(message);
+        true
+    }
+
+    /// The multi-round tool loop (port of TS `executeToolCalls`), extracted
+    /// so the agent cycle stays in one place. Preconditions: `conversation`
+    /// already ends with the model turn carrying `round`'s parts, and
+    /// `round` may hold function calls. Executes pending calls (ungated
+    /// read-only batches concurrently, gated sequential), feeds the
+    /// function responses back, and streams follow-up rounds until the
+    /// model stops calling tools or Esc interrupts. Returns the follow-up
+    /// rounds' texts (chat canvas) and the last non-zero token count
+    /// observed.
+    async fn continue_with_tools(
+        self: &Arc<Self>,
+        client: &GeminiClient,
+        req: &GenerateRequest,
+        conversation: &mut Vec<Content>,
+        round: &mut GenerateRound,
+        env: &ToolLoopEnv,
+    ) -> Result<(Vec<String>, Option<i64>)> {
+        let slots = &env.slots;
+        let tool_ctx = env.tool_ctx.clone();
+        let cancel = env.cancel.clone();
+        let mut extra_texts: Vec<String> = Vec::new();
+        let mut tokens: Option<i64> = None;
+        let mut fcs = std::mem::take(&mut round.function_calls);
+        if fcs.is_empty() {
+            return Ok((extra_texts, tokens));
+        }
+
+        let mut iteration = 0usize;
+
+        // Esc-to-stop: `!cancel.is_cancelled()` — once the interrupt
+        // lands, no further model rounds start and the caller finalizes
+        // with what streamed so far.
+        while !fcs.is_empty() && iteration < TOOL_LOOP_MAX_ITERATIONS && !cancel.is_cancelled() {
+            iteration += 1;
+            let base = slots.read().len();
+
+            // Register the batch in the model's original call order.
+            let mut batch: Vec<(usize, ToolCallEntry)> = Vec::with_capacity(fcs.len());
+            for fc in fcs.drain(..) {
+                let entry = ToolCallEntry::call(&fc.name, fc.args);
+                let idx = {
+                    let mut w = slots.write();
+                    let idx = w.len();
+                    w.push(entry.clone());
+                    idx
+                };
+                batch.push((idx, entry));
+            }
+            let snapshot: std::sync::Arc<Vec<ToolCallEntry>> =
+                Arc::new(slots.read().clone());
+            let _ = self.events.send(ChatEvent::ToolCallsUpdated(snapshot));
+
+            // Partition: ungated read-only calls run concurrently; gated
+            // calls sequential (single-slot permission prompt).
+            let mut parallel: Vec<(usize, ToolCallEntry)> = Vec::new();
+            let mut gated: Vec<(usize, ToolCallEntry)> = Vec::new();
+            for (idx, entry) in batch {
+                if self.permission.find_permission_request(&entry.name, &entry.args).is_some()
+                {
+                    gated.push((idx, entry));
+                } else {
+                    parallel.push((idx, entry));
+                }
+            }
+
+            if parallel.len() > 1 {
+                // Independent read-only calls execute concurrently — the
+                // biggest latency win on multi-tool agentic turns.
+                let futs = parallel.into_iter().map(|(idx, entry)| {
+                    Self::run_tool_entry(self.clone(), tool_ctx.clone(), idx, slots.clone(), entry)
+                });
+                futures_util::future::join_all(futs).await;
+            } else {
+                for (idx, entry) in parallel {
+                    Self::run_tool_entry(self.clone(), tool_ctx.clone(), idx, slots.clone(), entry)
+                        .await;
+                }
+            }
+            for (idx, entry) in gated {
+                Self::run_tool_entry(self.clone(), tool_ctx.clone(), idx, slots.clone(), entry)
+                    .await;
+            }
+
+            // ── `think_again` budget (model-decided rethink): each grant
+            // costs one extra agent round; past `RETHINK_MAX_ROUNDS` the
+            // ack flips to a finalize directive so the loop cannot run
+            // away. Slot output is rewritten so the UI row and the
+            // function response stay in agreement.
+            let mut grants = {
+                let r = slots.read();
+                r[..base].iter().filter(|e| e.name == "think_again").count()
+            };
+            {
+                let mut w = slots.write();
+                for e in w[base..].iter_mut() {
+                    if e.name != "think_again" {
+                        continue;
+                    }
+                    grants += 1;
+                    let reason =
+                        e.args.get("reason").and_then(serde_json::Value::as_str).unwrap_or("");
+                    e.output = Some(rethink_response(grants, reason));
+                }
+            }
+
+            // Function-response turn in the original call order.
+            let snapshot = slots.read().clone();
+            let responses: Vec<(String, serde_json::Value)> = snapshot
+                .iter()
+                .skip(base)
+                .map(|e| (e.name.clone(), model_output_value(e)))
+                .collect();
+            conversation.push(Content::function_responses(responses));
+
+            // Esc-to-stop: skip the next model round once the interrupt
+            // landed (tool results stay in the history builder's shape —
+            // the conversation vector is dropped at finalize).
+            if cancel.is_cancelled() {
+                break;
+            }
+
+            // Next model round with the tool results fed back.
+            let rep = self.stream_round_with_retry(client, req, conversation).await?;
+            if let Some(t) = round_total_tokens_opt(&rep.round) {
+                tokens = Some(t);
+            }
+            extra_texts.push(rep.round.text.clone());
+            conversation.push(model_turn_content(&rep.round));
+            fcs = rep.round.function_calls;
+        }
+        Ok((extra_texts, tokens))
     }
 
     /// Streams one round; forwards chunks to the UI. Answer text flips the
@@ -1085,6 +1269,21 @@ fn model_output_value(e: &ToolCallEntry) -> serde_json::Value {
 struct RoundReport {
     round: GenerateRound,
     thinking_ms: Option<i64>,
+}
+
+/// Per-turn assistant-bubble identity (shared by draft/rethink bubbles).
+struct TurnIdentity {
+    epoch: i64,
+    model: GeminiModel,
+    mode: TaskMode,
+}
+
+/// Shared tool-loop environment: the call slots the UI observes, the
+/// execution context, and the Esc-to-stop token.
+struct ToolLoopEnv {
+    slots: Arc<RwLock<Vec<ToolCallEntry>>>,
+    tool_ctx: crate::types::ToolContext,
+    cancel: CancellationToken,
 }
 
 #[cfg(test)]
@@ -1313,6 +1512,72 @@ mod tests {
         );
         assert_eq!(history.len(), 1);
         assert!(history[0].parts[0].text.as_deref().unwrap().contains("hi\n"));
+    }
+
+    // ── `think_again` budget (model-decided rethink) ─────────────────
+
+    #[test]
+    fn rethink_grant_includes_budget_and_focus() {
+        let ack = rethink_response(1, "verify edge cases in the parser");
+        assert!(ack.contains("♻ Rethink round granted (1/4)"));
+        assert!(ack.contains("Focus for this round: verify edge cases in the parser"));
+        assert!(ack.contains("COMPLETE corrected solution"));
+        assert!(ack.contains("VERIFIED"));
+        // Focus is optional.
+        assert!(!rethink_response(2, "   ").contains("Focus for this round"));
+    }
+
+    #[test]
+    fn rethink_grant_denies_past_the_cap() {
+        let deny = rethink_response(RETHINK_MAX_ROUNDS + 1, "more");
+        assert!(deny.contains("budget exhausted"));
+        assert!(deny.contains("Do NOT call think_again again"));
+    }
+
+    #[test]
+    fn last_exchange_pairs_recent_answer_with_its_prompt() {
+        let raw = vec![
+            Message::new(Role::User, "first ask"),
+            Message::new(Role::Assistant, "first answer"),
+            Message::new(Role::System, "noise"),
+            Message::new(Role::User, "second ask"),
+            Message::new(Role::Assistant, "second answer"),
+        ];
+        let (u, a) = last_exchange(&raw).expect("paired exchange");
+        assert_eq!(u, "second ask");
+        assert_eq!(a, "second answer");
+    }
+
+    #[test]
+    fn last_exchange_none_without_answer() {
+        let raw = vec![Message::new(Role::User, "asked"), Message::new(Role::System, "notice")];
+        assert!(last_exchange(&raw).is_none());
+        assert!(last_exchange(&[]).is_none());
+    }
+
+    #[test]
+    fn redo_prompt_marks_previous_answer_and_feedback() {
+        let p = build_redo_prompt("fix the parser", "wrong attempt", "tests fail with 429");
+        assert!(p.contains("## Original request"));
+        assert!(p.contains("fix the parser"));
+        assert!(p.contains("## Previous answer"));
+        assert!(p.contains("wrong attempt"));
+        assert!(p.contains("RE-SOLVE from scratch"));
+        assert!(p.contains("## User feedback"));
+        assert!(p.contains("tests fail with 429"));
+
+        // Without feedback the section is absent.
+        let bare = build_redo_prompt("q", "a", "");
+        assert!(!bare.contains("## User feedback"));
+    }
+
+    #[test]
+    fn redo_prompt_truncates_long_previous_answer() {
+        let long = "x".repeat(12_500);
+        let p = build_redo_prompt("q", &long, "");
+        assert!(p.contains("[output truncated]"));
+        // 12k chars + marker — never the full 12.5k.
+        assert!(p.chars().count() < 12_500 + 600);
     }
 }
 

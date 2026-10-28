@@ -1481,6 +1481,8 @@ async fn exec_glob(args: &Value) -> ToolResult {
 /// ungated. Never panics on bad args — returns a descriptive error result.
 pub async fn execute_tool(call: &ToolCall, ctx: &ToolContext) -> ToolResult {
     // Unknown tool names fail fast, like the TS executors map miss.
+    // (`think_again` is the Rust-only self-review control tool — it never
+    // touches the filesystem, so it is ungated and acks instantly.)
     if !matches!(
         call.name.as_str(),
         "read_file"
@@ -1491,6 +1493,7 @@ pub async fn execute_tool(call: &ToolCall, ctx: &ToolContext) -> ToolResult {
             | "edit_file"
             | "grep"
             | "glob"
+            | "think_again"
     ) {
         return ToolResult::err(format!("Unknown tool: {}", call.name), 0);
     }
@@ -1529,8 +1532,23 @@ pub async fn execute_tool(call: &ToolCall, ctx: &ToolContext) -> ToolResult {
         "edit_file" => exec_edit_file(&call.args).await,
         "grep" => exec_grep(&call.args).await,
         "glob" => exec_glob(&call.args).await,
+        "think_again" => exec_think_again(),
         _ => unreachable!("validated above"),
     }
+}
+
+/// `think_again` — self-review control tool: grants the model one more agent
+/// round to re-examine its previous answer. No filesystem/system access;
+/// this static ack is upgraded to the budget-aware response by the chat
+/// engine (`chat::rethink_response`) when the call runs inside a turn, so
+/// the model learns how many rethink rounds remain.
+fn exec_think_again() -> ToolResult {
+    ToolResult::ok(
+        "♻ Rethink round granted. Re-verify your previous answer against the user's \
+exact requirements and output the complete corrected solution — or finish plainly \
+when everything already holds.",
+        0,
+    )
 }
 
 #[cfg(test)]

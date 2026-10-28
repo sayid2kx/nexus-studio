@@ -367,6 +367,7 @@ impl App {
              - `/review [commit|last|branch|staged] [focus text]` — Review a specific scope, with optional focus:\n\
                e.g. `/review last 3 keep tests in mind` or `/review focus on the auth module`\n\
              - `/goal <objective>` — Run autonomous multi-step goal engine to achieve complex tasks\n\
+             - `/redo [what was wrong]` — Re-solve the last prompt from scratch with a corrected approach (spot a bug → re-solve)\n\
              - `/compact` — Summarize the conversation to free context-window space (auto-runs at 85%)\n\
              - `/init` — Analyze the repository and generate `NEXUS.md` project memory\n\
              - `/memory` — Show the auto-loaded project memory file\n\
@@ -1381,6 +1382,11 @@ impl App {
                 self.start_goal(arg);
             }
 
+            "/redo" => {
+                let engine = self.engine.clone();
+                tokio::spawn(redo_task(engine, arg));
+            }
+
             "/sessions" | "/session" => {
                 self.sessions_subcommand(arg).await;
             }
@@ -1742,6 +1748,41 @@ async fn with_prompt_bridge(engine: Arc<ChatEngine>, cwd: PathBuf, prompt: Strin
         .or_else(|| processed.prompt_for_model.clone());
     options.attachments = processed.attachments;
     engine.send_message(processed.clean_text, options).await;
+}
+
+/// `/redo [what was wrong]` — re-solve the most recent prompt from scratch:
+/// the previous answer is branded flawed, the user's feedback (if any) rides
+/// along, and the sticky self-review depth applies as usual.
+async fn redo_task(engine: Arc<ChatEngine>, focus: String) {
+    if get_api_key().is_none() {
+        engine.add_system_message(
+            "⚠️ **GEMINI_API_KEY not set.** Please configure it in your `.env` to re-solve answers.",
+        );
+        return;
+    }
+    let raw = engine.snapshot_history();
+    let Some((request, answer)) = crate::chat::last_exchange(&raw) else {
+        engine.add_system_message(
+            "Nothing to re-solve yet — `/redo` needs at least one answered prompt in this conversation.",
+        );
+        return;
+    };
+    let display = if focus.is_empty() {
+        "🔁 /redo".to_string()
+    } else {
+        format!("🔁 /redo · {focus}")
+    };
+    engine.add_system_message(format!(
+        "🔁 **Re-solving**{} — the next answer re-examines the task and produces a corrected, complete solution.",
+        if focus.is_empty() { String::new() } else { format!(" · 🎯 {focus}") }
+    ));
+    let prompt = crate::chat::build_redo_prompt(&request, &answer, &focus);
+    engine
+        .send_message(
+            display,
+            SendMessageOptions { prompt_for_model: Some(prompt), ..Default::default() },
+        )
+        .await;
 }
 
 /// `/review <arg>` (App.handleReviewCommand port + focus extension).

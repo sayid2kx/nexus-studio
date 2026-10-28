@@ -180,7 +180,9 @@ fn make_request(model_id: GeminiModel, mode: TaskMode) -> GenerateRequest {
     GenerateRequest {
         model: model_id,
         system_instruction: GOAL_SYSTEM_PROMPT.to_string(),
-        tools: crate::tools::definitions::tool_declarations(),
+        // `think_again` available to goal rounds too — the model can spend
+        // an extra self-review round on a milestone it is unsure about.
+        tools: crate::tools::definitions::tool_declarations_with_control(),
         temperature: Some(temperature),
         top_p: Some(0.95),
         max_output_tokens: Some(8192),

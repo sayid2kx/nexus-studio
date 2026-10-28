@@ -20,10 +20,11 @@ pub struct SlashCommandDef {
 /// Full command catalog, verbatim from TS `SLASH_COMMANDS`
 /// (order = canonical picker & suggestion order) plus the SOTA harness
 /// commands (`/compact`, `/init`, `/memory`, `/undo`) added post-port.
-pub static SLASH_COMMANDS: [SlashCommandDef; 14] = [
+pub static SLASH_COMMANDS: [SlashCommandDef; 15] = [
     SlashCommandDef { id: "/new", name: "/new", syntax: "/new", icon: "✨", description: "Start a fresh conversation and reset screen", detailed_help: None, aliases: &[], show_in_picker: true },
     SlashCommandDef { id: "/review", name: "/review", syntax: "/review", icon: "🔍", description: "Review git diffs, commits, branches, or staged changes", detailed_help: Some("/review [commit|last|branch|staged]"), aliases: &[], show_in_picker: true },
     SlashCommandDef { id: "/goal", name: "/goal", syntax: "/goal", icon: "🎯", description: "Run autonomous multi-step goal engine to achieve complex tasks", detailed_help: Some("/goal <objective>"), aliases: &[], show_in_picker: true },
+    SlashCommandDef { id: "/redo", name: "/redo", syntax: "/redo", icon: "🔁", description: "Re-solve the last prompt from scratch with a corrected approach", detailed_help: Some("/redo [what was wrong]"), aliases: &["/retry"], show_in_picker: true },
     SlashCommandDef { id: "/compact", name: "/compact", syntax: "/compact", icon: "🗜️", description: "Summarize the conversation to free context window space", detailed_help: None, aliases: &[], show_in_picker: true },
     SlashCommandDef { id: "/init", name: "/init", syntax: "/init", icon: "🌱", description: "Analyze the repo and generate NEXUS.md project memory", detailed_help: None, aliases: &[], show_in_picker: true },
     SlashCommandDef { id: "/memory", name: "/memory", syntax: "/memory", icon: "🧠", description: "Show the auto-loaded project memory file (NEXUS.md)", detailed_help: None, aliases: &[], show_in_picker: true },
@@ -123,6 +124,7 @@ mod tests {
             "/new",
             "/review",
             "/goal",
+            "/redo",
             "/sessions",
             "/commands",
             "/model",
@@ -254,5 +256,19 @@ mod tests {
         assert!(!padded.is_empty());
         assert!(padded.iter().all(|c| c.name == "/review"));
         assert!(!find_matching_commands("/HELP").is_empty()); // alias-less prefix match
+    }
+
+    /// `/redo` (re-solve after a buggy answer) is registered, prefix-matches
+    /// and exposes the `/retry` alias — no `/re`-collision with `/review`.
+    #[test]
+    fn redo_registered_with_alias() {
+        let redo = find_matching_commands("/redo");
+        assert_eq!(redo.len(), 1);
+        assert_eq!(redo[0].name, "/redo");
+        assert!(find_matching_commands("/retry").iter().any(|c| c.name == "/redo"));
+
+        // Detailed help is wired so the picker can show usage syntax.
+        let redo = SLASH_COMMANDS.iter().find(|c| c.id == "/redo").unwrap();
+        assert_eq!(redo.detailed_help, Some("/redo [what was wrong]"));
     }
 }

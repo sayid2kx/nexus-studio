@@ -65,6 +65,30 @@ async fn run_tool(name: &str, args: serde_json::Value) -> ToolResult {
     execute_tool(&ToolCall { name: name.into(), args }, &ctx).await
 }
 
+// ─── think_again (self-review control tool) ───────────────────────────
+
+/// The control tool acks instantly and never touches the filesystem —
+/// even a nonsensical cwd must not matter, and no gate prompt fires.
+#[tokio::test]
+async fn think_again_acks_without_touching_fs_or_gate() {
+    let (ctx, prompted) = gate_ctx(Path::new("/definitely/not/a/real/dir"), ONCE);
+    let result = execute_tool(
+        &ToolCall {
+            name: "think_again".into(),
+            args: json!({ "reason": "verify edge cases in the parser" }),
+        },
+        &ctx,
+    )
+    .await;
+    assert!(result.success, "{:?}", result.error);
+    assert!(result.output.as_deref().unwrap_or_default().contains("Rethink round granted"));
+    assert_eq!(prompted.load(Ordering::SeqCst), 0, "control tool is ungated");
+
+    // Args are optional for the static ack (the engine rewrites them anyway).
+    let bare = run_tool("think_again", json!({})).await;
+    assert!(bare.success);
+}
+
 // ─── write_file / read_file ────────────────────────────────────────────
 
 #[tokio::test]
