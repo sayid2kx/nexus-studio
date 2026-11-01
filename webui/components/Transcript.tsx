@@ -57,7 +57,7 @@ export default function Transcript() {
             <div className="anim-fade">
               <Header m={liveFake(s)} model={liveModel(s)} mode={liveMode(s)} />
               {thought && (
-                <div className="mb-2 rounded-card border border-white/6 bg-ink-900/50 px-3.5 py-2 font-mono text-[12px] italic leading-relaxed text-frost-dim anim-shimmer">
+                <div className="mb-2 rounded-[12px] bg-white/[0.04] px-3.5 py-2.5 font-mono text-[12px] italic leading-relaxed text-frost-dim anim-shimmer">
                   <span className="mr-2 text-violet-frost">⏳</span>
                   {tail(thought, 340)}
                 </div>
@@ -66,9 +66,9 @@ export default function Transcript() {
               {draft && <Markdown text={draft} />}
               {draft && <span className="nexus-caret" aria-hidden />}
               {thinking && !draft && (
-                <div className="flex items-center gap-2.5 text-[12px] text-frost-faint">
+                <div className="flex items-center gap-2.5 text-[12.5px] text-frost-dim">
                   <Spinner />
-                  <span className="anim-shimmer">thinking…</span>
+                  <span className="anim-shimmer font-medium">thinking…</span>
                 </div>
               )}
             </div>
@@ -83,7 +83,7 @@ export default function Transcript() {
             el?.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
             setPinned(true);
           }}
-          className="glass absolute bottom-4 left-1/2 -translate-x-1/2 rounded-chip px-3 py-1.5 text-[11px] text-frost-dim transition hover:text-frost anim-rise"
+          className="glass absolute bottom-4 left-1/2 -translate-x-1/2 rounded-full px-3.5 py-1.5 text-[12px] font-medium text-frost-dim transition hover:text-frost anim-rise"
         >
           ↓ jump to latest
         </button>

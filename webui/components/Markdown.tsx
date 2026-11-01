@@ -72,13 +72,13 @@ function PreBlock({ children }: { children?: ReactNode }) {
 
 function CodeShell({ lang, children }: { lang: string; children: ReactNode }) {
   return (
-    <div className="group relative my-3 overflow-hidden rounded-card border border-white/7 bg-ink-950/70">
+    <div className="group relative my-3 overflow-hidden rounded-[14px] border border-white/[0.07] bg-black/45">
       <div className="flex items-center justify-between border-b border-white/6 px-3.5 py-1.5">
         <span className="font-mono text-[10.5px] uppercase tracking-[0.12em] text-frost-faint">
           {lang || "text"}
         </span>
         <button
-          className="rounded px-1.5 py-0.5 text-[10.5px] text-frost-dim opacity-0 transition hover:bg-white/7 hover:text-frost group-hover:opacity-100"
+          className="rounded-full bg-white/[0.07] px-2 py-0.5 text-[10.5px] font-medium text-frost-dim opacity-0 transition hover:bg-white/[0.14] hover:text-frost group-hover:opacity-100"
           onClick={() => void navigator.clipboard.writeText(extractRawCode(children)).catch(() => undefined)}
         >
           copy

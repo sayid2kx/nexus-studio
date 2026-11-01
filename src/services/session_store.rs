@@ -10,7 +10,7 @@
 //! TS original (`id`, `title`, `model`, `mode`, `createdAt`, `updatedAt`,
 //! `tokenCount`, `messageCount`, `messages[].timestamp`, …).
 
-use crate::types::{GeminiModel, Message, StoredSession, StoredSessionSummary, TaskMode};
+use crate::types::{GeminiModel, Message, Role, StoredSession, StoredSessionSummary, TaskMode};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use futures_util::StreamExt;
@@ -575,12 +575,32 @@ fn message_from_doc(mut d: Document) -> Option<Message> {
         m.timestamp = sanitize_date(Some(&m.timestamp), Utc::now());
         m
     };
+    // Legacy writers (early CLI/web saves) could store explicit `null`s for
+    // defaultable fields (e.g. `toolCalls: null`). serde `#[serde(default)]`
+    // only fires on ABSENT keys — a null still fails the whole message and
+    // historical sessions lost their assistant turns. Drop null keys first
+    // so the defaults can do their job. (Never panic the CLI.)
+    strip_null_fields(&mut d);
     if let Ok(m) = from_document::<Message>(d.clone()) {
         return Some(sanitized(m));
     }
     // Missing/invalid timestamps are coerced to now like the TS sanitizer.
     d.insert("timestamp", Bson::String(Utc::now().to_rfc3339()));
     from_document::<Message>(d).ok().map(sanitized)
+}
+
+/// Remove every key whose value is `Bson::Null`, so `#[serde(default)]`
+/// defaults apply where legacy docs wrote explicit nulls (top level only —
+/// nested documents keep their shape for the strict decode to judge).
+fn strip_null_fields(d: &mut Document) {
+    let nulls: Vec<String> = d
+        .iter()
+        .filter(|(_, v)| matches!(v, Bson::Null))
+        .map(|(k, _)| k.clone())
+        .collect();
+    for k in nulls {
+        d.remove(&k);
+    }
 }
 
 fn epoch_date() -> DateTime<Utc> {
@@ -709,6 +729,26 @@ mod tests {
         assert_eq!(s.token_count, 0);
         assert_eq!(s.message_count, 0);
         assert!(s.messages.is_empty());
+    }
+
+    #[test]
+    fn legacy_null_tool_calls_do_not_drop_the_message() {
+        // Early CLI/web writers could persist `toolCalls: null` (and other
+        // explicit nulls) — serde #[serde(default)] only fires on ABSENT
+        // keys, so the whole assistant turn used to vanish on load. Null
+        // keys are now stripped before the strict decode.
+        let mut md = Document::new();
+        md.insert("id", Bson::String("m-1".into()));
+        md.insert("role", Bson::String("assistant".into()));
+        md.insert("content", Bson::String("answer text".into()));
+        md.insert("toolCalls", Bson::Null);
+        md.insert("attachments", Bson::Null);
+        md.insert("timestamp", Bson::String("2026-01-02T00:00:00+00:00".into()));
+        let m = message_from_doc(md).expect("null toolCalls must not kill the message");
+        assert!(matches!(m.role, Role::Assistant));
+        assert_eq!(m.content, "answer text");
+        assert!(m.tool_calls.is_empty());
+        assert!(m.attachments.is_empty());
     }
 
     #[test]

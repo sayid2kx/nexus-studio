@@ -24,8 +24,11 @@ interface NexusState {
   question: QuestionRequestWire | null;
   /** transient UI error (composer POST failures etc.) — auto-cleared */
   toast: string | null;
+  /** chats vault (sessions sheet) — opened via /sessions, the rail, or ⌘L */
+  vault: boolean;
   setConn(c: ConnState): void;
   setToast(t: string | null): void;
+  setVault(v: boolean): void;
   applyEnvelope(e: Envelope): void;
   patchSession(s: Partial<SessionState>): void;
 }
@@ -53,9 +56,11 @@ export const useNexus = create<NexusState>((set, get) => ({
   permission: null,
   question: null,
   toast: null,
+  vault: false,
 
   setConn: (conn) => set({ conn }),
   setToast: (toast) => set({ toast }),
+  setVault: (vault) => set({ vault }),
 
   patchSession: (s) =>
     set((st) => ({ session: st.session ? { ...st.session, ...s } : st.session })),
@@ -66,17 +71,30 @@ export const useNexus = create<NexusState>((set, get) => ({
     switch (e.type) {
       case "state": {
         const { type: _t, ...state } = e as unknown as SessionState & { type: string };
-        set({ session: state, welcome: null, draft: "", thought: "", thinking: false, liveTools: [] });
+        // Empty session → hero. The bare snapshot carries no welcome item
+        // (the server only embeds one in historyBatch/sessionStarted), and
+        // resyncs after /new or a reconnect used to wipe the hero
+        // mid-flight — so synthesize it from the snapshot fields and keep
+        // any richer welcome the server already sent.
+        const empty = state.history.length === 0;
+        const welcome = empty
+          ? st.welcome ?? synthesizeWelcome(state)
+          : null;
+        set({ session: state, welcome, draft: "", thought: "", thinking: false, liveTools: [] });
         break;
       }
       case "sessionReset":
         set({ session: s ? { ...s, history: [], todos: [] } : null, draft: "", thought: "", thinking: false, liveTools: [] });
         break;
       case "sessionStarted":
-        // Fresh/loaded session: reset the interactive surface (the CLI's
-        // reset_transcript) — the welcome chip replaces the transcript.
+        // Fresh/loaded session: the interactive surface resets here — but
+        // the transcript does NOT. The server's load flow publishes
+        // reset → historyBatch → started, so clearing at `started` would
+        // erase the restored transcript right after it lands; `/new` flows
+        // clear via the preceding `sessionReset`. Only the welcome chip
+        // (and plan) ride on this envelope.
         set({
-          session: s ? { ...s, history: [], todos: [], pendingPlan: undefined } : null,
+          session: s ? { ...s, todos: [], pendingPlan: undefined } : s,
           welcome: e.welcome,
           draft: "",
           thought: "",
@@ -162,6 +180,20 @@ export function pushToast(t: string) {
 
 function historyOnly(items: HistoryItem[]): MessageItem[] {
   return items.filter((i): i is ({ type: "message" } & MessageItem) => i.type === "message").map(stripTag);
+}
+
+/** WelcomeInfo rebuilt from the bare state snapshot (all fields the hero shows). */
+function synthesizeWelcome(s: SessionState): WelcomeInfo {
+  return {
+    model: s.modelName || s.model,
+    modelId: s.model,
+    hasApiKey: s.hasApiKey,
+    mode: s.modeName || s.mode,
+    modeIcon: "⚡",
+    cwd: s.cwd,
+    gitBranch: s.gitBranch,
+    contextFile: s.contextFile,
+  };
 }
 function welcomeOf(items: HistoryItem[]): WelcomeInfo | null {
   const w = items.find((i) => i.type === "welcome");

@@ -27,8 +27,8 @@ export default function TodoPanel() {
 
   return (
     <div className="mx-auto w-full max-w-[46rem] px-4 pb-1 pointer-events-none">
-      <div className="glass-soft rounded-card px-4 py-2.5 anim-rise">
-        <div className="flex items-center gap-2 text-[11.5px] font-semibold uppercase tracking-[0.12em] text-frost-dim">
+      <div className="glass-soft rounded-[14px] px-4 py-2.5 anim-rise">
+        <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.1em] text-frost-dim">
           <span className="text-teal-core">📋</span>
           tasks
           <span className="text-frost-faint">·</span>
@@ -68,7 +68,7 @@ function Glyph({ status }: { status: TodoItem["status"] }) {
   if (status === "completed") return <span className="text-mint/80 text-[11px]">✓</span>;
   if (status === "in_progress")
     return (
-      <span className="inline-block h-2 w-2 shrink-0 translate-y-[1px] self-center rounded-full bg-teal-core shadow-[0_0_6px_1px_rgb(69_227_200/0.55)]" />
+      <span className="inline-block h-2 w-2 shrink-0 translate-y-[1px] self-center rounded-full bg-teal-core shadow-[0_0_6px_1px_rgb(10_132_255/0.55)]" />
     );
-  return <span className="inline-block h-2 w-2 shrink-0 self-center rounded-[3px] border border-frost-faint/70" />;
+  return <span className="inline-block h-2 w-2 shrink-0 self-center rounded-[4px] border border-frost-faint/70" />;
 }

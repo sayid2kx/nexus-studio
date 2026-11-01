@@ -1,57 +1,64 @@
 @import "tailwindcss";
 
-/* ═══════════════════════════════════════════════
-   NEXUS · Obsidian Frost — design tokens
-   Deep-slate field · frost-teal core · violet identity
-   amber hints · semantic mint/amber/ember
-   ═══════════════════════════════════════════════ */
+/* ═══════════════════════════════════════════════════════════
+   NEXUS · Cupertino — Apple design system for the web UI
+   Field: Apple near-black · materials: vibrancy over slate
+   Type: SF-first stack (Inter everywhere else) · New York-era
+   serif wordmark · SF Mono-first mono
+   All accent roles follow Apple system colors (dark mode):
+   blue 0A84FF · green 30D158 · orange FF9F0A · red FF453A
+   purple BF5AF2 · cyan 64D2FF · pink FF375F · teal 40C8E0
+   Label alphas mirror AppKit: 1 / .62 / .32
+   ═══════════════════════════════════════════════════════════ */
 
 @theme {
-  /* ── field ── */
-  --color-ink-950: #070b14;
-  --color-ink-900: #0b1120;
-  --color-ink-850: #0e1526;
-  --color-ink-800: #101830;
-  --color-ink-700: #182342;
-  --color-ink-600: #223057;
+  /* ── elevated neutrals (Apple dark: 1C1C1E … 48484A lineage) ── */
+  --color-ink-950: #050506;
+  --color-ink-900: #131315;
+  --color-ink-850: #1a1a1d;
+  --color-ink-800: #232326;
+  --color-ink-700: #343438;
+  --color-ink-600: #48484c;
 
-  /* ── text ── */
-  --color-frost: #d9e4f6;
-  --color-frost-dim: #8ca3c7;
-  --color-frost-faint: #5b6d8c;
+  /* ── labels (primary / secondary / tertiary) ── */
+  --color-frost: #f5f5f7;
+  --color-frost-dim: rgb(235 235 245 / 0.62);
+  --color-frost-faint: rgb(235 235 245 / 0.32);
 
-  /* ── identity ── */
-  --color-teal-core: #45e3c8;
-  --color-violet-frost: #b48cf2;
-  --color-amber-hint: #e9b45a;
-  --color-blue-frost: #6aa5f8;
-  --color-pink-frost: #e58fd1;
-  --color-ember: #f87c6a;
-  --color-mint: #5eeab4;
+  /* ── system colors (accent names kept from the frost era) ── */
+  --color-teal-core: #0a84ff; /* → Apple systemBlue (accent) */
+  --color-violet-frost: #bf5af2; /* → systemPurple */
+  --color-amber-hint: #ff9f0a; /* → systemOrange */
+  --color-blue-frost: #64d2ff; /* → systemCyan */
+  --color-pink-frost: #ff375f; /* → systemPink */
+  --color-ember: #ff453a; /* → systemRed */
+  --color-mint: #30d158; /* → systemGreen */
 
-  /* ── mode chips (carried from status_bar.rs) ── */
-  --color-mode-code: #45e3c8;
-  --color-mode-architect: #b48cf2;
-  --color-mode-debug: #f87c6a;
-  --color-mode-general: #6aa5f8;
-  --color-mode-creative: #e58fd1;
+  /* ── mode chips ── */
+  --color-mode-code: #40c8e0;
+  --color-mode-architect: #bf5af2;
+  --color-mode-debug: #ff453a;
+  --color-mode-general: #0a84ff;
+  --color-mode-creative: #ff375f;
 
   /* ── type ── */
-  --font-sans: var(--font-manrope), ui-sans-serif, system-ui, sans-serif;
-  --font-display: var(--font-instrument), Georgia, "Times New Roman", serif;
-  --font-mono: var(--font-jbmono), ui-monospace, "Cascadia Mono", monospace;
+  --font-sans: var(--font-inter), -apple-system, BlinkMacSystemFont, "SF Pro Text",
+    "SF Pro Display", system-ui, "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --font-display: var(--font-instrument), "New York", ui-serif, Georgia, "Times New Roman", serif;
+  --font-mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, var(--font-jbmono),
+    "JetBrains Mono", Consolas, monospace;
 
-  /* ── corners ── */
+  /* ── corners: continuous-style radii ── */
   --radius-chip: 999px;
-  --radius-card: 14px;
-  --radius-dialog: 18px;
+  --radius-card: 16px;
+  --radius-dialog: 22px;
 
-  /* ── depth ── */
-  --shadow-lift: 0 1px 0 0 rgb(255 255 255 / 0.04) inset,
-    0 8px 28px -12px rgb(3 7 15 / 0.85);
-  --shadow-focus: 0 0 0 1px rgb(69 227 200 / 0.55),
-    0 0 28px -6px rgb(69 227 200 / 0.35);
-  --shadow-composer: 0 24px 60px -24px rgb(3 7 15 / 0.9);
+  /* ── depth: Apple window shadows (wide, soft, tinted) ── */
+  --shadow-lift: 0 0 0 0.5px rgb(255 255 255 / 0.07) inset,
+    0 1px 2px rgb(0 0 0 / 0.35), 0 16px 40px -18px rgb(0 0 0 / 0.55);
+  --shadow-focus: 0 0 0 3.5px rgb(10 132 255 / 0.32);
+  --shadow-composer: 0 2px 6px rgb(0 0 0 / 0.25), 0 24px 64px -20px rgb(0 0 0 / 0.65);
+  --shadow-send: 0 6px 16px -6px rgb(10 132 255 / 0.55);
 }
 
 html,
@@ -63,107 +70,125 @@ body {
   background: var(--color-ink-950);
   color: var(--color-frost);
   font-family: var(--font-sans);
-  letter-spacing: 0.01em;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  font-feature-settings: "kern" 1, "liga" 1, "calt" 1;
+  letter-spacing: -0.011em; /* SF-style negative display tracking */
   overflow: hidden;
 }
 
-/* ── ambient field: aurora glows + grain ── */
+/* ── ambient field: two quiet system glows over the black ── */
 body::before {
   content: "";
   position: fixed;
   inset: 0;
   z-index: -2;
   background:
-    radial-gradient(
-      52rem 30rem at 12% -8%,
-      rgb(69 227 200 / 0.07),
-      transparent 60%
-    ),
-    radial-gradient(
-      46rem 28rem at 88% 4%,
-      rgb(180 140 242 / 0.06),
-      transparent 62%
-    ),
-    radial-gradient(
-      40rem 26rem at 50% 108%,
-      rgb(106 165 248 / 0.05),
-      transparent 60%
-    );
+    radial-gradient(52rem 32rem at 14% -10%, rgb(10 132 255 / 0.08), transparent 60%),
+    radial-gradient(46rem 28rem at 90% 2%, rgb(191 90 242 / 0.055), transparent 62%),
+    radial-gradient(44rem 26rem at 50% 112%, rgb(100 210 255 / 0.04), transparent 60%);
 }
 
+/* faint grain so large dark(idle) areas never band */
 body::after {
   content: "";
   position: fixed;
   inset: 0;
   z-index: -1;
   pointer-events: none;
-  opacity: 0.35;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.85 0 0 0 0 0.9 0 0 0 0 1 0 0 0 0.014 0'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)'/%3E%3C/svg%3E");
+  opacity: 0.3;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.85 0 0 0 0 0.9 0 0 0 0 1 0 0 0 0.012 0'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)'/%3E%3C/svg%3E");
 }
 
 ::selection {
-  background: rgb(69 227 200 / 0.28);
-  color: #f2f8ff;
+  background: rgb(10 132 255 / 0.35);
+  color: #ffffff;
 }
 
-/* ── thin frost scrollbars ── */
+/* ── Apple-style overlay scrollbars ── */
 * {
   scrollbar-width: thin;
-  scrollbar-color: var(--color-ink-700) transparent;
+  scrollbar-color: rgb(120 120 128 / 0.24) transparent;
 }
 *::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 10px;
+  height: 10px;
 }
 *::-webkit-scrollbar-thumb {
-  background: var(--color-ink-700);
-  border-radius: 8px;
-  border: 2px solid transparent;
+  background: rgb(120 120 128 / 0.28);
+  border-radius: 999px;
+  border: 3px solid transparent;
+  background-clip: content-box;
+}
+*::-webkit-scrollbar-thumb:hover,
+*::-webkit-scrollbar-thumb:active {
+  background: rgb(120 120 128 / 0.5);
+  border-width: 2px;
   background-clip: content-box;
 }
 *::-webkit-scrollbar-track {
   background: transparent;
 }
 
-/* ═══════════════ utilities ═══════════════ */
+/* ═══════════════ materials ═══════════════ */
 
 @utility glass {
-  background: color-mix(in oklab, var(--color-ink-800) 82%, transparent);
-  backdrop-filter: blur(18px) saturate(1.15);
-  border: 1px solid rgb(255 255 255 / 0.06);
+  background: rgb(28 28 30 / 0.72); /* Apple material: regular */
+  backdrop-filter: blur(24px) saturate(1.35);
+  border: 1px solid rgb(255 255 255 / 0.08);
   box-shadow: var(--shadow-lift);
 }
 
 @utility glass-soft {
-  background: color-mix(in oklab, var(--color-ink-850) 64%, transparent);
-  backdrop-filter: blur(10px);
-  border: 1px solid rgb(255 255 255 / 0.05);
+  background: rgb(28 28 30 / 0.45); /* Apple material: thin */
+  backdrop-filter: blur(14px) saturate(1.2);
+  border: 1px solid rgb(255 255 255 / 0.06);
 }
 
 @utility hairline {
-  border-color: rgb(255 255 255 / 0.07);
+  border-color: rgb(255 255 255 / 0.08);
 }
 
+@utility text-grad-blue {
+  background: linear-gradient(106deg, #40c8ff 6%, #6ab8ff 46%, #b8e0ff 94%);
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+}
+
+/* legacy names kept — components already reference them */
 @utility text-gradteal {
-  background: linear-gradient(100deg, #45e3c8 8%, #74d6ff 55%, #9ecbff 92%);
+  background: linear-gradient(106deg, #40c8ff 6%, #6ab8ff 46%, #b8e0ff 94%);
   background-clip: text;
   -webkit-background-clip: text;
   color: transparent;
 }
 
 @utility text-gradviolet {
-  background: linear-gradient(100deg, #b48cf2 12%, #74d6ff 88%);
+  background: linear-gradient(106deg, #bf5af2 10%, #ff7ab8 62%, #ffd28a 96%);
   background-clip: text;
   -webkit-background-clip: text;
   color: transparent;
 }
 
-/* ═══════════════ motion (reduced-motion aware) ═══════════════ */
+/* ═══════════════ motion — Apple sheet & spring curves ═══════════════ */
 
 @keyframes nexus-rise {
   from {
     opacity: 0;
-    transform: translateY(7px);
+    transform: translateY(8px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes nexus-sheet {
+  from {
+    opacity: 0;
+    transform: translateY(22px) scale(0.96);
   }
   to {
     opacity: 1;
@@ -214,11 +239,15 @@ body::after {
 }
 
 @utility anim-rise {
-  animation: nexus-rise 0.28s cubic-bezier(0.21, 0.9, 0.32, 1.2) both;
+  animation: nexus-rise 0.34s cubic-bezier(0.32, 0.72, 0, 1) both;
+}
+
+@utility anim-sheet {
+  animation: nexus-sheet 0.42s cubic-bezier(0.32, 0.72, 0, 1) both;
 }
 
 @utility anim-fade {
-  animation: nexus-fade 0.16s ease-out both;
+  animation: nexus-fade 0.18s ease-out both;
 }
 
 @utility anim-shimmer {
@@ -234,8 +263,20 @@ body::after {
   animation: nexus-orbit 0.9s linear infinite;
 }
 
+@utility spring-press {
+  transition:
+    transform 0.18s cubic-bezier(0.32, 0.72, 0, 1),
+    background-color 0.18s ease,
+    color 0.18s ease,
+    opacity 0.18s ease;
+}
+@utility spring-press-p {
+  transition: transform 0.18s cubic-bezier(0.32, 0.72, 0, 1);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .anim-rise,
+  .anim-sheet,
   .anim-fade,
   .anim-shimmer,
   .anim-breathe,
@@ -254,7 +295,7 @@ body::after {
   vertical-align: text-bottom;
   border-radius: 2px;
   background: var(--color-teal-core);
-  box-shadow: 0 0 10px 1px rgb(69 227 200 / 0.45);
+  box-shadow: 0 0 10px 1px rgb(10 132 255 / 0.45);
   animation: nexus-breathe 0.9s ease-in-out infinite;
   transform-origin: center;
 }
@@ -262,16 +303,15 @@ body::after {
 .composer-lift {
   transform: translateY(-4px);
   transition:
-    transform 0.2s cubic-bezier(0.21, 0.9, 0.32, 1.2),
-    box-shadow 0.2s ease;
+    transform 0.22s cubic-bezier(0.32, 0.72, 0, 1),
+    box-shadow 0.22s ease;
 }
 
 /* ═══════════════ markdown prose (assistant turns) ═══════════════ */
 
 .nexus-prose {
-  --nprose: var(--color-frost);
-  color: var(--nprose);
-  line-height: 1.72;
+  color: var(--color-frost);
+  line-height: 1.7;
   word-break: break-word;
 }
 .nexus-prose > * + * {
@@ -281,58 +321,61 @@ body::after {
 .nexus-prose h2,
 .nexus-prose h3,
 .nexus-prose h4 {
-  font-weight: 650;
-  letter-spacing: -0.012em;
+  font-weight: 600;
+  letter-spacing: -0.022em; /* SF Display tracking on headings */
   margin-top: 1.5em;
-  line-height: 1.3;
+  line-height: 1.28;
 }
 .nexus-prose h1 {
-  font-size: 1.4em;
+  font-size: 1.45em;
 }
 .nexus-prose h2 {
-  font-size: 1.22em;
-  border-bottom: 1px solid rgb(255 255 255 / 0.06);
+  font-size: 1.24em;
+  border-bottom: 0.5px solid rgb(255 255 255 / 0.1);
   padding-bottom: 0.3em;
 }
 .nexus-prose h3 {
   font-size: 1.1em;
 }
 .nexus-prose strong {
-  color: #eef4ff;
-  font-weight: 640;
+  color: #ffffff;
+  font-weight: 600;
 }
 .nexus-prose a {
   color: var(--color-teal-core);
+  text-decoration: none;
+}
+.nexus-prose a:hover {
   text-decoration: underline;
   text-underline-offset: 3px;
-  text-decoration-color: rgb(69 227 200 / 0.45);
+  text-decoration-color: rgb(10 132 255 / 0.5);
 }
 .nexus-prose code {
   font-family: var(--font-mono);
   font-size: 0.86em;
-  background: rgb(69 227 200 / 0.09);
-  border: 1px solid rgb(69 227 200 / 0.14);
-  color: #a9f0e2;
-  padding: 0.12em 0.42em;
+  background: rgb(120 120 128 / 0.14); /* Apple light-gray fill chip */
+  color: #dfdfdf;
+  padding: 0.15em 0.45em;
   border-radius: 6px;
+  border: none;
 }
 .nexus-prose ul {
   list-style: none;
-  padding-left: 0.35em;
+  padding-left: 0.3em;
 }
 .nexus-prose ul > li {
   position: relative;
-  padding-left: 1.15em;
+  padding-left: 1.2em;
 }
 .nexus-prose ul > li::before {
-  content: "▎";
+  content: "";
   position: absolute;
-  left: 0;
-  top: 0;
-  color: var(--color-teal-core);
-  opacity: 0.55;
-  font-size: 0.85em;
-  line-height: inherit;
+  left: 0.15em;
+  top: 0.62em;
+  width: 0.34em;
+  height: 0.34em;
+  border-radius: 999px;
+  background: rgb(235 235 245 / 0.42);
 }
 .nexus-prose ol {
   list-style: decimal;
@@ -340,9 +383,10 @@ body::after {
 }
 .nexus-prose ol > li::marker {
   color: var(--color-frost-dim);
+  font-variant-numeric: tabular-nums;
 }
 .nexus-prose blockquote {
-  border-left: 2px solid rgb(180 140 242 / 0.5);
+  border-left: 2.5px solid rgb(191 90 242 / 0.55);
   padding: 0.2em 0 0.2em 1em;
   color: var(--color-frost-dim);
 }
@@ -355,7 +399,7 @@ body::after {
   background: linear-gradient(
     to right,
     transparent,
-    rgb(255 255 255 / 0.12),
+    rgb(255 255 255 / 0.14),
     transparent
   );
   margin: 1.6em 0;
@@ -364,16 +408,17 @@ body::after {
   width: 100%;
   border-collapse: collapse;
   font-size: 0.94em;
+  font-variant-numeric: tabular-nums;
 }
 .nexus-prose th {
   text-align: left;
-  font-weight: 620;
-  color: #eef4ff;
-  border-bottom: 1px solid rgb(255 255 255 / 0.12);
+  font-weight: 600;
+  color: var(--color-frost);
+  border-bottom: 1px solid rgb(255 255 255 / 0.14);
   padding: 0.5em 0.8em;
 }
 .nexus-prose td {
-  border-bottom: 1px solid rgb(255 255 255 / 0.05);
+  border-bottom: 1px solid rgb(255 255 255 / 0.06);
   padding: 0.5em 0.8em;
   color: var(--color-frost-dim);
 }

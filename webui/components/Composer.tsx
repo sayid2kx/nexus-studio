@@ -9,11 +9,11 @@ import { useNexus, pushToast } from "@/lib/store";
 import { suggest, type CommandHint } from "@/lib/commands";
 
 const MODES = [
-  { id: "code", label: "Coding", color: "#45E3C8" },
-  { id: "architect", label: "Architect", color: "#B48CF2" },
-  { id: "debug", label: "Debug", color: "#F87C6A" },
-  { id: "general", label: "General", color: "#6AA5F8" },
-  { id: "creative", label: "Creative", color: "#E58FD1" },
+  { id: "code", label: "Coding", color: "#40C8E0" },
+  { id: "architect", label: "Architect", color: "#BF5AF2" },
+  { id: "debug", label: "Debug", color: "#FF453A" },
+  { id: "general", label: "General", color: "#0A84FF" },
+  { id: "creative", label: "Creative", color: "#FF375F" },
 ];
 
 const MODELS = [
@@ -51,6 +51,15 @@ export default function Composer() {
   const send = () => {
     const content = value.trim();
     if (!content || busy) return;
+    // Chats vault: bare /sessions (+ /session alias) opens the sheet here —
+    // the server's terminal picker has no meaning inside a browser. With
+    // arguments (list / load <id>) the text still rides the server ladder.
+    if (/^\/sessions?\s*$/i.test(content)) {
+      setValue("");
+      setSlashOpen(false);
+      useNexus.getState().setVault(true);
+      return;
+    }
     // Slash commands ride as plain text — the server-side ladder owns
     // them (notices commit via add_system_message, turns claim the busy
     // latch server-side). Plain prompts drive send_message.
@@ -100,7 +109,7 @@ export default function Composer() {
                   key={hi.id}
                   onClick={() => { setValue(`/${hi.id} `); setSlashOpen(false); taRef.current?.focus(); }}
                   className={`flex w-full items-center gap-3 px-3.5 py-2 text-left text-[13px] transition ${
-                    i === sel ? "bg-teal-core/10 text-frost" : "text-frost-dim"
+                    i === sel ? "bg-teal-core/15 text-frost" : "text-frost-dim"
                   }`}
                 >
                   <span className="w-5 text-center leading-none">{hi.icon}</span>
@@ -122,7 +131,7 @@ export default function Composer() {
             <div className="flex justify-end px-4 pt-3">
               <button
                 onClick={() => void api.cancel().catch(() => undefined)}
-                className="flex items-center gap-1.5 rounded-chip border border-ember/40 bg-ember/10 px-3 py-1 text-[11.5px] font-semibold text-ember transition hover:bg-ember/20"
+                className="flex items-center gap-1.5 rounded-full bg-ember/15 px-3 py-1 text-[11.5px] font-semibold text-ember transition hover:bg-ember/25"
               >
                 <span className="h-1.5 w-1.5 rounded-[2px] bg-ember" /> Stop {planRunning && "plan"}
               </button>
@@ -131,14 +140,14 @@ export default function Composer() {
           <div className="flex items-end gap-2 px-3 py-2.5">
             <button
               onClick={() => { setModelOpen((v) => !v); setModeOpen(false); }}
-              className="shrink-0 rounded-chip border border-white/8 px-2.5 py-1 font-mono text-[11px] text-frost-dim transition hover:border-white/15 hover:text-frost"
+              className="shrink-0 rounded-full bg-white/[0.06] px-2.5 py-1 font-mono text-[11px] text-frost-dim transition hover:bg-white/[0.12] hover:text-frost"
             >
               ⚙ {s?.model?.includes("lite") ? "lite" : s ? "flash" : "…"}
             </button>
             <button
               onClick={() => { setModeOpen((v) => !v); setModelOpen(false); }}
-              className="shrink-0 rounded-chip px-2.5 py-1 text-[11px] font-medium transition"
-              style={{ color: mode.color, background: `${mode.color}12`, border: `1px solid ${mode.color}33` }}
+              className="shrink-0 rounded-full px-2.5 py-1 text-[11px] font-medium transition hover:brightness-110"
+              style={{ color: mode.color, background: `${mode.color}1e` }}
             >
               ⚡ {mode.label}
             </button>
@@ -154,7 +163,7 @@ export default function Composer() {
             <button
               onClick={send}
               disabled={!value.trim() || busy}
-              className="mb-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full bg-teal-core text-ink-950 transition hover:shadow-focus disabled:cursor-not-allowed disabled:bg-ink-700 disabled:text-frost-faint"
+              className="mb-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full bg-teal-core text-white shadow-send transition hover:brightness-110 active:scale-90 disabled:cursor-not-allowed disabled:bg-ink-700 disabled:text-frost-faint disabled:shadow-none"
               title="Send (Enter)"
             >
               <SendGlyph />
@@ -210,8 +219,8 @@ export default function Composer() {
 
 function Popover({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <div className="glass absolute bottom-[calc(100%+10px)] left-0 z-30 w-52 overflow-hidden rounded-card anim-rise">
-      <div className="border-b border-white/6 px-3 py-1.5 text-[10.5px] font-semibold uppercase tracking-[0.14em] text-frost-faint">
+    <div className="glass absolute bottom-[calc(100%+10px)] left-0 z-30 w-56 overflow-hidden rounded-card anim-rise">
+      <div className="border-b border-white/6 px-3.5 py-2 text-[11px] font-semibold uppercase tracking-[0.1em] text-frost-faint">
         {title}
       </div>
       {children}
@@ -223,8 +232,8 @@ function Row({ active, onClick, children }: { active: boolean; onClick: () => vo
   return (
     <button
       onClick={onClick}
-      className={`flex w-full items-center justify-between px-3 py-2 text-left transition ${
-        active ? "bg-teal-core/10 text-frost" : "text-frost-dim hover:bg-white/5 hover:text-frost"
+      className={`flex w-full items-center justify-between px-3.5 py-2.5 text-left transition ${
+        active ? "bg-teal-core/15 text-frost" : "text-frost-dim hover:bg-white/5 hover:text-frost"
       }`}
     >
       {children}
@@ -235,8 +244,8 @@ function Row({ active, onClick, children }: { active: boolean; onClick: () => vo
 
 function SendGlyph() {
   return (
-    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M2.5 8h10M8.5 3.5 13 8l-4.5 4.5" />
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" />
     </svg>
   );
 }

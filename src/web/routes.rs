@@ -390,6 +390,10 @@ pub(crate) async fn new_session_flow(st: &AppState) -> ConsoleResult {
     }
     let id = st.engine.start_new_session();
     st.release_busy();
+    // Same fan-out shape as the load flow (reset → started): connected
+    // browsers clear confidently on `sessionReset` and `sessionStarted`
+    // carries only the fresh welcome.
+    st.publish(json!({ "type": "sessionReset" }).to_string());
     broadcast_session_started(st);
     ConsoleResult::json(json!({ "sessionId": id }))
 }

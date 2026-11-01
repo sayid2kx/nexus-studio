@@ -25,6 +25,11 @@ export default function Modals() {
 // ═══════════════ permission ═══════════════
 
 function PermissionModal({ req }: { req: ReturnType<typeof useNexus.getState>["permission"] }) {
+  const decide = (d: "once" | "always" | "no") => {
+    useNexus.setState({ permission: null });
+    void api.decide(d).catch(() => undefined);
+  };
+
   useEffect(() => {
     if (!req) return;
     const onKey = (e: KeyboardEvent) => {
@@ -38,30 +43,29 @@ function PermissionModal({ req }: { req: ReturnType<typeof useNexus.getState>["p
 
   if (!req) return null;
 
-  const decide = (d: "once" | "always" | "no") => {
-    useNexus.setState({ permission: null });
-    void api.decide(d).catch(() => undefined);
-  };
-
   return (
     <Overlay>
-      <div className="glass w-full max-w-md rounded-dialog p-5 anim-rise" role="dialog">
-        <div className="flex items-center gap-2 text-[12px] font-semibold uppercase tracking-[0.13em] text-ember">
-          <span className="h-2 w-2 rounded-full bg-ember" />
+      <div className="glass w-full max-w-md rounded-dialog p-6 anim-sheet" role="dialog">
+        <div className="flex items-center gap-2.5 text-[11px] font-semibold uppercase tracking-[0.1em] text-ember">
+          <span className="grid h-5 w-5 place-items-center rounded-full bg-ember/15">
+            <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
+              <path d="M8 4.5v4.2M8 11.6v.2" />
+            </svg>
+          </span>
           permission · {req.tool}
         </div>
-        <p className="mt-2.5 text-[15px] text-frost">
+        <p className="mt-3 text-[16px] leading-snug tracking-[-0.01em] text-frost">
           Allow <b className="font-mono text-teal-core">{req.tool}</b> — {req.action}?
         </p>
-        <code className="mt-3 block overflow-x-auto whitespace-pre-wrap rounded-card border border-white/8 bg-ink-950/80 px-3 py-2 font-mono text-[12px] text-frost-dim">
+        <code className="mt-3 block overflow-x-auto whitespace-pre-wrap rounded-[12px] border border-white/8 bg-black/40 px-3.5 py-2.5 font-mono text-[12px] text-frost-dim">
           {req.target}
         </code>
         {req.preview && (
-          <pre className="mt-2 max-h-36 overflow-auto whitespace-pre-wrap break-words rounded-card border border-white/6 bg-ink-950/60 px-3 py-2 font-mono text-[11px] leading-relaxed text-frost-faint">
+          <pre className="mt-2 max-h-36 overflow-auto whitespace-pre-wrap break-words rounded-[12px] border border-white/6 bg-black/30 px-3.5 py-2.5 font-mono text-[11px] leading-relaxed text-frost-faint">
             {req.preview}
           </pre>
         )}
-        <div className="mt-4 grid grid-cols-3 gap-2">
+        <div className="mt-5 grid grid-cols-3 gap-2.5">
           <Choice label="Once" hint="1" tone="teal" onClick={() => decide("once")} />
           <Choice label="Always" hint="2" tone="mint" onClick={() => decide("always")} />
           <Choice label="Deny" hint="3 · Esc" tone="ember" onClick={() => decide("no")} />
@@ -79,17 +83,17 @@ function Choice({
   onClick: () => void;
 }) {
   const tones = {
-    teal: "border-teal-core/35 text-teal-core hover:bg-teal-core/12",
-    mint: "border-mint/35 text-mint hover:bg-mint/12",
-    ember: "border-ember/35 text-ember hover:bg-ember/12",
+    teal: "bg-teal-core/15 text-teal-core hover:bg-teal-core/25 active:bg-teal-core/30",
+    mint: "bg-mint/15 text-mint hover:bg-mint/25 active:bg-mint/30",
+    ember: "bg-ember/15 text-ember hover:bg-ember/25 active:bg-ember/30",
   } as const;
   return (
     <button
       onClick={onClick}
-      className={`rounded-card border px-3 py-2 text-[13px] font-semibold transition ${tones[tone]}`}
+      className={`rounded-[12px] px-3 py-2.5 text-[13px] font-semibold transition active:scale-[0.97] ${tones[tone]}`}
     >
       {label}
-      <span className="ml-1.5 text-[10px] opacity-60">{hint}</span>
+      <span className="ml-1.5 text-[10px] font-medium opacity-55">{hint}</span>
     </button>
   );
 }
@@ -101,6 +105,7 @@ function QuestionModal({ request }: { request: ReturnType<typeof useNexus.getSta
   const [sel, setSel] = useState<number[]>([]);
   const [other, setOther] = useState("");
   const q = request?.questions[request.questions.length - 1];
+  const multi = Boolean(q?.multiSelect);
 
   useEffect(() => {
     // one question at a time — sheet of N answered sequentially
@@ -109,12 +114,8 @@ function QuestionModal({ request }: { request: ReturnType<typeof useNexus.getSta
     setOther("");
   }, [request?.id]);
 
-  if (!request || !q) return null;
-
-  const idx = request.questions.length - 1;
-  const multi = q.multiSelect;
-
   const commit = (answer: string) => {
+    if (!request) return;
     const next = [...answers, answer];
     if (next.length < request.questions.length) {
       setAnswers(next);
@@ -145,6 +146,10 @@ function QuestionModal({ request }: { request: ReturnType<typeof useNexus.getSta
     return () => window.removeEventListener("keydown", onKey);
   });
 
+  if (!request || !q) return null;
+
+  const idx = request.questions.length - 1;
+
   const multiTranslate = () => {
     const labels = sel.map((i) => q.options[i]?.label).filter(Boolean) as string[];
     const free = other.trim();
@@ -153,17 +158,17 @@ function QuestionModal({ request }: { request: ReturnType<typeof useNexus.getSta
 
   return (
     <Overlay>
-      <div className="glass w-full max-w-lg rounded-dialog p-5 anim-rise" role="dialog">
-        <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.13em] text-violet-frost">
+      <div className="glass w-full max-w-lg rounded-dialog p-6 anim-sheet" role="dialog">
+        <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.1em] text-violet-frost">
           <span>❓ question {idx + 1} of {request.questions.length}</span>
           {multi && (
             <span className="text-frost-faint normal-case tracking-normal">· checkboxes · Enter submits</span>
           )}
         </div>
-        <span className="mt-2.5 inline-block rounded-chip border border-violet-frost/30 bg-violet-frost/10 px-2.5 py-0.5 text-[11px] font-semibold text-violet-frost">
+        <span className="mt-3 inline-block rounded-full bg-violet-frost/15 px-2.5 py-0.5 text-[11px] font-semibold text-violet-frost">
           {q.header}
         </span>
-        <p className="mt-2 text-[15.5px] leading-snug text-frost">{q.question}</p>
+        <p className="mt-2.5 text-[16px] leading-snug tracking-[-0.01em] text-frost">{q.question}</p>
 
         <div className={`mt-4 grid gap-2 ${multi ? "grid-cols-1" : "grid-cols-2"}`}>
           {q.options.map((o, i) => {
@@ -176,32 +181,42 @@ function QuestionModal({ request }: { request: ReturnType<typeof useNexus.getSta
                     ? setSel((cur) => (checked ? cur.filter((x) => x !== i) : [...cur, i]))
                     : commit(o.label)
                 }
-                className={`rounded-card border px-3.5 py-2.5 text-left text-[13.5px] transition ${
+                className={`flex items-start gap-2.5 rounded-[12px] px-3.5 py-2.5 text-left text-[13.5px] transition active:scale-[0.98] ${
                   checked
-                    ? "border-violet-frost/60 bg-violet-frost/12 text-frost"
-                    : "border-white/10 bg-ink-900/70 text-frost hover:border-violet-frost/35 hover:bg-violet-frost/10"
+                    ? "bg-violet-frost/20 text-frost"
+                    : "bg-white/[0.05] text-frost-dim hover:bg-white/[0.09] hover:text-frost"
                 }`}
               >
-                <span className="mr-2 inline-block w-3.5 text-center align-[-2px] text-[11px] leading-none text-violet-frost">
-                  {multi ? (checked ? "☑" : "☐") : i + 1}
+                <span
+                  className={`mt-[1px] grid h-[18px] w-[18px] shrink-0 place-items-center rounded-full border text-[10px] leading-none transition ${
+                    checked
+                      ? "border-violet-frost bg-violet-frost text-black"
+                      : multi
+                        ? "border-white/25 text-transparent"
+                        : "border-white/35 text-violet-frost"
+                  }`}
+                >
+                  {multi ? (checked ? "✓" : "") : i + 1}
                 </span>
-                {o.label}
-                {o.description && (
-                  <span className="block pl-6 text-[11.5px] text-frost-faint">{o.description}</span>
-                )}
+                <span className="min-w-0">
+                  {o.label}
+                  {o.description && (
+                    <span className="mt-0.5 block text-[11.5px] leading-snug text-frost-faint">{o.description}</span>
+                  )}
+                </span>
               </button>
             );
           })}
         </div>
 
-        <div className="mt-3 flex items-center gap-2">
+        <div className="mt-4 flex items-center gap-2">
           <input
             value={other}
             onChange={(e) => setOther(e.target.value)}
             placeholder={
               multi ? "Other — your text rides with the checked answer…" : "Other — type and press Enter…"
             }
-            className="min-w-0 flex-1 rounded-card border border-white/10 bg-ink-900/70 px-3 py-2 text-[13px] outline-none transition focus:border-violet-frost/50"
+            className="min-w-0 flex-1 rounded-[10px] border border-white/10 bg-white/[0.05] px-3 py-2 text-[13px] outline-none transition placeholder:text-frost-faint/70 focus:border-violet-frost/50 focus:bg-white/[0.08]"
             onKeyDown={(e) => {
               if (e.key === "Enter" && e.currentTarget.value.trim() && !multi) {
                 e.stopPropagation();
@@ -211,14 +226,15 @@ function QuestionModal({ request }: { request: ReturnType<typeof useNexus.getSta
           />
           {multi && (
             <button
-              className="rounded-chip bg-violet-frost/90 px-3 py-1.5 text-[11px] font-semibold text-ink-950 transition hover:bg-violet-frost"
+              className="rounded-full bg-violet-frost px-3.5 py-1.5 text-[11.5px] font-semibold text-white transition hover:brightness-110 active:scale-95 disabled:opacity-40"
+              disabled={!sel.length && !other.trim()}
               onClick={() => commit(multiTranslate())}
             >
               {sel.length ? `answer (${sel.length})` : "submit"}
             </button>
           )}
           <button
-            className="rounded-chip border border-white/10 px-3 py-1.5 text-[11px] text-frost-dim hover:text-frost"
+            className="rounded-full bg-white/[0.06] px-3 py-1.5 text-[11.5px] font-medium text-frost-dim transition hover:bg-white/[0.12] hover:text-frost"
             onClick={() => commit("")}
             title="Skip this question (Esc)"
           >
@@ -226,7 +242,7 @@ function QuestionModal({ request }: { request: ReturnType<typeof useNexus.getSta
           </button>
         </div>
         {answers.length > 0 && (
-          <p className="mt-2 text-[11px] text-frost-faint">
+          <p className="mt-2.5 text-[11px] text-frost-faint">
             recorded: {answers.map((a) => (a ? `"${a}"` : "(skip)")).join(" · ")}
           </p>
         )}
@@ -256,36 +272,38 @@ function PlanCard({
 
   return (
     <div className="pointer-events-none fixed inset-x-0 bottom-24 z-40 flex justify-center px-4">
-      <div className="glass pointer-events-auto w-full max-w-xl rounded-dialog p-4 anim-rise">
-        <div className="flex items-center gap-2.5">
-          <span className="text-violet-frost">🧭</span>
-          <span className="text-[12px] font-semibold uppercase tracking-[0.13em] text-violet-frost">
+      <div className="glass pointer-events-auto w-full max-w-xl rounded-dialog p-4.5 anim-rise">
+        <div className="flex items-center gap-3">
+          <span className="grid h-7 w-7 shrink-0 place-items-center rounded-[9px] bg-violet-frost/15 text-violet-frost">
+            <GlyphCompass />
+          </span>
+          <span className="shrink-0 text-[11px] font-semibold uppercase tracking-[0.1em] text-violet-frost">
             plan ready
           </span>
-          <span className="min-w-0 flex-1 truncate text-[13.5px] text-frost">{plan.objective}</span>
+          <span className="min-w-0 flex-1 truncate text-[14px] font-medium text-frost">{plan.objective}</span>
           <button
             onClick={() => setOpen((v) => !v)}
-            className="rounded-chip border border-white/10 px-2.5 py-1 text-[11px] text-frost-dim hover:text-frost"
+            className="shrink-0 rounded-full bg-white/[0.06] px-3 py-1 text-[11.5px] font-medium text-frost-dim transition hover:bg-white/[0.12] hover:text-frost"
           >
             {open ? "hide" : "view"}
           </button>
         </div>
         {open && (
-          <pre className="mt-2.5 max-h-64 overflow-auto whitespace-pre-wrap rounded-card border border-white/6 bg-ink-950/70 px-3 py-2.5 font-mono text-[12px] leading-relaxed text-frost-dim">
+          <pre className="mt-3 max-h-64 overflow-auto whitespace-pre-wrap rounded-[12px] border border-white/6 bg-black/30 px-3.5 py-2.5 font-mono text-[12px] leading-relaxed text-frost-dim">
             {plan.planText}
           </pre>
         )}
-        <div className="mt-3 flex items-center gap-2">
+        <div className="mt-3.5 flex items-center gap-2">
           <button
             disabled={busy}
             onClick={() => go("execute")}
-            className="rounded-card bg-teal-core/90 px-4 py-1.5 text-[13px] font-semibold text-ink-950 transition hover:bg-teal-core disabled:opacity-40"
+            className="rounded-[11px] bg-teal-core px-4 py-2 text-[13px] font-semibold text-white transition hover:brightness-110 active:scale-[0.98] disabled:opacity-40"
           >
             🚀 Execute plan
           </button>
           <button
             onClick={() => go("discard")}
-            className="rounded-card border border-white/12 px-4 py-1.5 text-[13px] text-frost-dim transition hover:text-frost"
+            className="rounded-[11px] bg-white/[0.06] px-4 py-2 text-[13px] font-medium text-frost-dim transition hover:bg-white/[0.12] hover:text-frost active:scale-[0.98]"
           >
             Discard
           </button>
@@ -298,9 +316,18 @@ function PlanCard({
   );
 }
 
+function GlyphCompass() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="8" cy="8" r="6.2" />
+      <path d="m10.4 5.6-1.5 3.3-3.3 1.5 1.5-3.3 3.3-1.5Z" />
+    </svg>
+  );
+}
+
 function Overlay({ children }: { children: React.ReactNode }) {
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-ink-950/70 p-4 backdrop-blur-sm anim-fade">
+    <div className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-4 anim-fade" style={{ backdropFilter: "blur(4px)" }}>
       {children}
     </div>
   );

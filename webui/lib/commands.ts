@@ -11,7 +11,7 @@ export interface CommandHint {
 export const COMMANDS: CommandHint[] = [
   { id: "help", icon: "❓", syntax: "/help [command]", description: "Show help or a command card" },
   { id: "new", icon: "✦", syntax: "/new", description: "Start a fresh session" },
-  { id: "sessions", icon: "🗂", syntax: "/sessions [list|load <id>]", description: "Browse / load stored sessions" },
+  { id: "sessions", icon: "🗂", syntax: "/sessions [list|load <id>]", description: "Open the chats vault (also /session, ⌘K)" },
   { id: "model", icon: "⚙", syntax: "/model [name]", description: "Switch the Gemini model" },
   { id: "mode", icon: "⚡", syntax: "/mode [name]", description: "Switch the task mode" },
   { id: "plan", icon: "🧭", syntax: "/plan <objective>", description: "Research-only planning pass" },
