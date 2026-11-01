@@ -237,36 +237,8 @@ export default function Composer() {
           </div>
         )}
 
-        <div className={`glass rounded-[22px] shadow-composer transition focus-within:shadow-focus ${busy ? "composer-lift" : ""}`}>
-          {busy && (
-            <div className="flex justify-end px-4 pt-3">
-              <button
-                aria-label="Stop current turn with Escape"
-                onClick={() => void api.cancel().catch(() => undefined)}
-                className="flex items-center gap-1.5 rounded-full bg-ember/15 px-3 py-1 text-[11.5px] font-semibold text-ember transition hover:bg-ember/25"
-              >
-                <span className="h-1.5 w-1.5 rounded-[2px] bg-ember" /> Stop
-                <kbd className="ml-1 rounded-[5px] border border-ember/20 px-1 py-0.5 font-mono text-[9px] opacity-70">Esc</kbd>
-              </button>
-            </div>
-          )}
-          <div className="flex items-end gap-2 px-3 py-2.5">
-            <button
-              onClick={() => { setModelOpen((v) => !v); setModeOpen(false); }}
-              className="shrink-0 rounded-full border border-line bg-panel-soft px-2.5 py-1 font-mono text-[11px] text-frost-dim transition hover:bg-panel-hover hover:text-frost"
-            >
-              ⚙ {s?.model?.includes("lite") ? "lite" : s ? "flash" : "…"}
-            </button>
-            <button
-              onClick={() => { setModeOpen((v) => !v); setModelOpen(false); }}
-              className="shrink-0 rounded-full px-2.5 py-1 text-[11px] font-medium transition hover:brightness-110"
-              style={{
-                color: mode.color,
-                background: `color-mix(in srgb, ${mode.color} 13%, transparent)`,
-              }}
-            >
-              ⚡ {mode.label}
-            </button>
+        <div className={`glass overflow-hidden rounded-[24px] shadow-composer transition ${busy ? "composer-lift" : ""}`}>
+          <div className="px-4 pb-2 pt-3.5 sm:px-5 sm:pt-4">
             <textarea
               ref={taRef}
               value={value}
@@ -274,21 +246,77 @@ export default function Composer() {
               onChange={(e) => setValue(e.target.value)}
               onKeyDown={onKeyDown}
               role="combobox"
+              aria-label="Message Nexus"
               aria-autocomplete="list"
               aria-controls="slash-command-options"
               aria-expanded={slashOpen}
               aria-haspopup="listbox"
-              placeholder={busy ? "nexus is working — Esc to stop…" : "Message the workspace… (/ for commands)"}
-              className="max-h-[200px] min-h-[24px] flex-1 resize-none bg-transparent py-1 text-[15px] leading-relaxed outline-none placeholder:text-frost-faint/60"
+              placeholder={busy ? "Nexus is responding…" : "Ask Nexus anything… use / for commands"}
+              className="block max-h-[200px] min-h-[64px] w-full resize-none rounded-[12px] bg-transparent px-2 py-1 text-[15px] leading-[1.7] outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-teal-core/35 focus-visible:outline-offset-1 placeholder:text-frost-faint/70 sm:text-[15.5px]"
             />
-            <button
-              onClick={send}
-              disabled={!value.trim() || busy}
-              className="mb-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full bg-teal-core text-white shadow-send transition hover:brightness-110 active:scale-90 disabled:cursor-not-allowed disabled:bg-ink-700 disabled:text-frost-faint disabled:shadow-none"
-              title="Send (Enter)"
-            >
-              <SendGlyph />
-            </button>
+          </div>
+
+          <div className="flex min-h-[54px] items-center justify-between gap-2 border-t border-line/70 px-3 py-2 sm:px-4">
+            <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
+              <button
+                type="button"
+                onClick={() => { setModelOpen((v) => !v); setModeOpen(false); }}
+                aria-label="Choose model"
+                aria-expanded={modelOpen}
+                title="Choose model"
+                className={`shrink-0 rounded-full border px-2.5 py-1.5 font-mono text-[10.5px] transition sm:px-3 sm:text-[11px] ${modelOpen ? "border-teal-core/40 bg-teal-core/10 text-frost" : "border-line bg-panel-soft/75 text-frost-dim hover:bg-panel-hover hover:text-frost"}`}
+              >
+                ⚙ {s?.model?.includes("lite") ? "Flash Lite" : s ? "Flash" : "Model"}
+              </button>
+              <button
+                type="button"
+                onClick={() => { setModeOpen((v) => !v); setModelOpen(false); }}
+                aria-label={`Choose mode, current mode ${mode.label}`}
+                aria-expanded={modeOpen}
+                title="Choose mode"
+                className={`shrink-0 rounded-full px-2.5 py-1.5 text-[10.5px] font-medium transition hover:brightness-110 sm:px-3 sm:text-[11px] ${modeOpen ? "ring-1 ring-current/25" : ""}`}
+                style={{
+                  color: mode.color,
+                  background: `color-mix(in srgb, ${mode.color} 13%, transparent)`,
+                }}
+              >
+                ⚡ {mode.label}
+              </button>
+            </div>
+
+            <div className="flex shrink-0 items-center gap-2">
+              <span className="hidden items-center gap-1 text-[10px] text-frost-faint lg:flex">
+                <kbd className="rounded border border-line px-1 py-0.5 font-mono text-[9px]">Enter</kbd>
+                <span>send</span>
+                <span className="px-0.5">·</span>
+                <kbd className="rounded border border-line px-1 py-0.5 font-mono text-[9px]">Shift ↵</kbd>
+                <span>new line</span>
+              </span>
+              {busy ? (
+                <button
+                  type="button"
+                  aria-label="Stop current response"
+                  onClick={() => void api.cancel().catch(() => undefined)}
+                  className="flex h-9 items-center gap-2 rounded-full bg-ember/12 px-3 text-[11px] font-semibold text-ember transition hover:bg-ember/20 active:scale-[0.97]"
+                >
+                  <span className="h-2 w-2 rounded-[2px] bg-ember" />
+                  <span>Stop</span>
+                  <kbd className="rounded-[5px] border border-ember/20 px-1 py-0.5 font-mono text-[9px] opacity-75">Esc</kbd>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={send}
+                  disabled={!value.trim()}
+                  className="flex h-9 shrink-0 items-center justify-center gap-2 rounded-full bg-teal-core px-3 text-white shadow-send transition hover:brightness-110 active:scale-[0.97] disabled:cursor-not-allowed disabled:bg-ink-700 disabled:text-frost-faint disabled:shadow-none sm:px-3.5"
+                  aria-label="Send message"
+                  title="Send message (Enter)"
+                >
+                  <SendGlyph />
+                  <span className="hidden text-[11px] font-semibold sm:inline">Send</span>
+                </button>
+              )}
+            </div>
           </div>
         </div>
 
