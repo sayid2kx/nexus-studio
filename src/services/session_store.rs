@@ -1,8 +1,8 @@
 //! MongoDB session persistence (port of `services/session-store.ts`).
 //!
 //! Invariant #4 (AGENTS.md): MongoDB is an *enhancement*, never a requirement.
-//! Every failure path warns (rate-limited) and continues — persistence being
-//! offline can never crash or hang the CLI.
+//! Every failure path degrades quietly — persistence being offline can never
+//! crash or hang the workspace.
 //!
 //! Mongo document shape: structs are serialized directly via serde with
 //! `#[serde(rename_all = "camelCase")]`, and `chrono::DateTime<Utc>` round-trips
@@ -18,11 +18,7 @@ use std::collections::HashMap;
 use mongodb::bson::{doc, from_document, to_document, Bson, Document};
 use mongodb::options::ClientOptions;
 use mongodb::{Client, Collection};
-use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::Duration;
-
-/// Minimum interval between identical offline warnings so bg saves don't spam.
-pub const WARN_INTERVAL_MS: i64 = 30_000;
 
 /// TS connect() defaults (`serverSelectionTimeoutMS` / `connectTimeoutMS`).
 const CONNECT_TIMEOUT_MS: u64 = 2_500;
@@ -32,6 +28,7 @@ const PING_GUARD_MS: u64 = 4_000;
 /// sockets don't leak across reconnect attempts.
 const SHUTDOWN_GRACE_MS: u64 = 2_000;
 
+#[cfg(test)]
 fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -39,14 +36,13 @@ fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
-/// MongoDB-backed session store. Every failure path warns (rate-limited) and
-/// continues — persistence is an enhancement, not a hard requirement.
+/// MongoDB-backed session store. Every failure path continues quietly —
+/// persistence is an enhancement, not a hard requirement.
 pub struct SessionStore {
     uri: String,
     db_name: String,
     /// Lazily connected client; `None`/offline → all ops are no-ops.
     client: tokio::sync::Mutex<Option<Client>>,
-    last_warn_at: AtomicI64,
     /// Serializes background saves so a slow save can't overwrite fresher data.
     save_chain: tokio::sync::Mutex<()>,
     /// Per-session count of messages already persisted server-side
@@ -102,27 +98,9 @@ impl SessionStore {
             uri: uri.to_string(),
             db_name: db_name.to_string(),
             client: tokio::sync::Mutex::new(None),
-            last_warn_at: AtomicI64::new(0),
             save_chain: tokio::sync::Mutex::new(()),
             saved_counts: parking_lot::Mutex::new(HashMap::new()),
         }
-    }
-
-    fn warn(&self, message: &str) {
-        let now = now_ms();
-        let last = self.last_warn_at.load(Ordering::Relaxed);
-        if last != 0 && now - last < WARN_INTERVAL_MS {
-            return;
-        }
-        // CAS so concurrent failures don't double-warn across the interval.
-        if self
-            .last_warn_at
-            .compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed)
-            .is_err()
-        {
-            return;
-        }
-        eprintln!("[nexus] {message} — continuing without session persistence.");
     }
 
     /// Initializes the connection with a fast server-selection timeout
@@ -178,16 +156,11 @@ impl SessionStore {
         match SessionStore::open_connection(&self.uri).await {
             Ok(new_client) => {
                 let collection = new_client.database(&self.db_name).collection("sessions");
-                if let Err(e) = SessionStore::create_indexes(&collection).await {
-                    self.warn(&format!("MongoDB index creation failed: {e}"));
-                }
+                let _ = SessionStore::create_indexes(&collection).await;
                 *guard = Some(new_client);
                 Some(collection)
             }
-            Err(e) => {
-                self.warn(&format!("MongoDB not available ({e})."));
-                None
-            }
+            Err(_) => None,
         }
     }
 
@@ -252,15 +225,8 @@ impl SessionStore {
                     .lock()
                     .insert(session.id.clone(), session.messages.len() as u64);
             }
-            Err(e) => {
+            Err(_) => {
                 self.saved_counts.lock().remove(&session.id);
-                // TS: `session.title || session.id`
-                let label = if session.title.is_empty() {
-                    session.id.as_str()
-                } else {
-                    session.title.as_str()
-                };
-                self.warn(&format!("Failed to save session \"{label}\": {e}"));
                 self.disconnect().await;
             }
         }
@@ -390,10 +356,7 @@ impl SessionStore {
         match collection.find_one(doc! { "id": Bson::String(id.to_string()) }).await {
             Ok(Some(d)) => Ok(session_from_doc(&d)),
             Ok(None) => Ok(None),
-            Err(e) => {
-                self.warn(&format!("Failed to load session \"{id}\": {e}"));
-                Ok(None)
-            }
+            Err(_) => Ok(None),
         }
     }
 
@@ -417,20 +380,16 @@ impl SessionStore {
                 while let Some(next) = cursor.next().await {
                     match next {
                         Ok(d) => out.extend(summary_from_doc(&d)),
-                        Err(e) => {
+                        Err(_) => {
                             // TS `.toArray()` failure surfaces in the whole
                             // catch path → degraded to an empty list.
-                            self.warn(&format!("Failed to list sessions: {e}"));
                             return Ok(Vec::new());
                         }
                     }
                 }
                 Ok(out)
             }
-            Err(e) => {
-                self.warn(&format!("Failed to list sessions: {e}"));
-                Ok(Vec::new())
-            }
+            Err(_) => Ok(Vec::new()),
         }
     }
 
@@ -444,10 +403,7 @@ impl SessionStore {
             .await
         {
             Ok(res) => Ok(res.deleted_count > 0),
-            Err(e) => {
-                self.warn(&format!("Failed to delete session \"{id}\": {e}"));
-                Ok(false)
-            }
+            Err(_) => Ok(false),
         }
     }
 
@@ -474,10 +430,7 @@ impl SessionStore {
         {
             // Matched-but-identical-title counts as a successful rename.
             Ok(res) => Ok(res.matched_count > 0),
-            Err(e) => {
-                self.warn(&format!("Failed to rename session \"{id}\": {e}"));
-                Ok(false)
-            }
+            Err(_) => Ok(false),
         }
     }
 
@@ -488,10 +441,7 @@ impl SessionStore {
         };
         match collection.delete_many(doc! {}).await {
             Ok(res) => Ok(res.deleted_count),
-            Err(e) => {
-                self.warn(&format!("Failed to clear sessions: {e}"));
-                Ok(0)
-            }
+            Err(_) => Ok(0),
         }
     }
 

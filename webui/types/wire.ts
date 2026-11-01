@@ -112,6 +112,32 @@ export interface PlanProposalWire {
   planText: string;
 }
 
+export type GoalStatusWire = "idle" | "planning" | "running" | "verifying" | "completed" | "failed" | "aborted";
+export type GoalStepStatusWire = "pending" | "running" | "completed" | "failed";
+
+export interface GoalStepWire {
+  id: string;
+  title: string;
+  status: GoalStepStatusWire;
+  summary?: string | null;
+}
+
+export interface GoalStateWire {
+  goalId: string;
+  objective: string;
+  status: GoalStatusWire;
+  iteration: number;
+  maxIterations: number;
+  currentStepIndex: number;
+  currentAction: string;
+  steps: GoalStepWire[];
+  activeToolCalls: ToolCallEntry[];
+  logs: string[];
+  startTime: string;
+  endTime?: string | null;
+  finalSummary?: string | null;
+}
+
 export interface SessionState {
   sessionId: string;
   sessionTitle: string;
@@ -131,6 +157,7 @@ export interface SessionState {
   history: MessageItem[];
   todos: TodoItem[];
   pendingPlan?: PlanProposalWire;
+  goal?: GoalStateWire | null;
   sessions: StoredSessionSummary[];
 }
 
@@ -140,6 +167,7 @@ export interface SessionState {
 
 export type Envelope =
   | { type: "state" } & SessionState
+  | { type: "busy"; busy: boolean }
   | { type: "historyCommitted"; item: HistoryItem }
   | { type: "streamDelta"; text: string }
   | { type: "thoughtDelta"; text: string }
@@ -150,7 +178,7 @@ export type Envelope =
   | { type: "question"; request: QuestionRequestWire }
   | { type: "todos"; todos: TodoItem[] }
   | { type: "planReady"; objective: string; planText: string }
-  | { type: "goal"; state: Record<string, unknown> } // goal engine — v1.1 UI
+  | { type: "goal"; state: GoalStateWire | null }
   | { type: "turnFinished" }
   | { type: "passthroughDone" }
   | { type: "sessionReset" }

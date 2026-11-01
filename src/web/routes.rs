@@ -10,9 +10,8 @@ use super::state::{self, AppState};
 use crate::chat::SendMessageOptions;
 use crate::types::{GeminiModel, TaskMode};
 use axum::{
-    extract::{Query, Request, State},
-    http::{header, StatusCode},
-    middleware::{self, Next},
+    extract::{Query, State},
+    http::StatusCode,
     response::{IntoResponse, Response, Sse},
     routing::{delete, get, post},
     Json, Router,
@@ -22,100 +21,8 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::sync::Arc;
-use std::time::Instant;
 use tokio::sync::broadcast;
 
-// ─────────────────────────────────────────────
-// Auth middleware
-// ─────────────────────────────────────────────
-
-/// Checker for EventSource-over-query (headers impossible), cookie and
-/// bearer forms — any one match authorizes.
-pub fn token_ok(st: &AppState, req: &Request) -> bool {
-    let Some(token) = &st.token else {
-        return true; // no token configured → open (localhost bind)
-    };
-    // 1. Authorization: Bearer <token>
-    if let Some(v) = req.headers().get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()) {
-        let mut it = v.splitn(2, ' ');
-        if let (Some("Bearer"), Some(t)) = (it.next(), it.next().map(str::trim)) {
-            if t == token {
-                return true;
-            }
-        }
-    }
-    // 2. Cookie: nexus_token=<token>
-    if let Some(cookies) = req.headers().get(header::COOKIE).and_then(|v| v.to_str().ok()) {
-        for pair in cookies.split(';') {
-            let mut kv = pair.trim().splitn(2, '=');
-            if kv.next() == Some("nexus_token") && kv.next() == Some(token) {
-                return true;
-            }
-        }
-    }
-    // 3. ?token=<token> (EventSource)
-    if let Some(qs) = req.uri().query() {
-        for pair in qs.split('&') {
-            let mut kv = pair.splitn(2, '=');
-            if kv.next() == Some("token") && kv.next() == Some(token) {
-                return true;
-            }
-        }
-    }
-    false
-}
-
-async fn auth_middleware(
-    State(st): State<Arc<AppState>>,
-    req: Request,
-    next: Next,
-) -> Response {
-    if token_ok(&st, &req) {
-        next.run(req).await
-    } else {
-        StatusCode::UNAUTHORIZED.into_response()
-    }
-}
-
-/// Print one line on route entry and one when its HTTP response is ready.
-/// Log only the path, never the query string: EventSource auth tokens can be
-/// supplied as `?token=...` and must not leak into terminal logs.
-async fn request_log(req: Request, next: Next) -> Response {
-    let method = req.method().clone();
-    let path = req.uri().path().to_owned();
-    let started = Instant::now();
-    eprintln!(
-        "[web {}] → {} {}",
-        chrono::Local::now().format("%H:%M:%S"),
-        method,
-        path,
-    );
-
-    let response = next.run(req).await;
-    let status = response.status();
-    let marker = if status.is_success() {
-        "✓"
-    } else if status.is_redirection() {
-        "↪"
-    } else if status.is_client_error() {
-        "⚠"
-    } else {
-        "✗"
-    };
-    let reason = status.canonical_reason().unwrap_or("Unknown");
-    eprintln!(
-        "[web {}] {marker} {} {} · {} {} · {}ms",
-        chrono::Local::now().format("%H:%M:%S"),
-        method,
-        path,
-        status.as_u16(),
-        reason,
-        started.elapsed().as_millis(),
-    );
-    response
-}
-
-// ─────────────────────────────────────────────
 // Router
 // ─────────────────────────────────────────────
 
@@ -136,9 +43,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/model", post(post_model))
         .route("/api/mode", post(post_mode))
         .route("/api/title", post(post_title))
-        .layer(middleware::from_fn_with_state(state.clone(), auth_middleware))
         .layer(tower_http::cors::CorsLayer::permissive())
-        .layer(middleware::from_fn(request_log))
         .with_state(state)
 }
 
@@ -273,6 +178,9 @@ async fn post_message(
 }
 
 async fn post_cancel(State(st): State<Arc<AppState>>) -> ConsoleResult {
+    if st.cancel_goal() {
+        return ConsoleResult::ok();
+    }
     // Esc priority parity: a running plan stops the whole task loop; a
     // plain turn interrupts gracefully (partial text committed).
     if st.engine.plan_running() {
@@ -429,6 +337,7 @@ pub(crate) async fn new_session_flow(st: &AppState) -> ConsoleResult {
         return ConsoleResult::err_code(StatusCode::CONFLICT, "A turn is running".into());
     }
     let id = st.engine.start_new_session();
+    st.clear_goal();
     st.release_busy();
     // Same fan-out shape as the load flow (reset → started): connected
     // browsers clear confidently on `sessionReset` and `sessionStarted`
@@ -479,6 +388,7 @@ pub(crate) async fn load_session_flow(st: &AppState, id: &str) -> ConsoleResult 
         }
     };
     let items = st.engine.load_stored_session(&stored);
+    st.clear_goal();
     st.release_busy();
     st.publish(json!({ "type": "sessionReset" }).to_string());
     st.publish(

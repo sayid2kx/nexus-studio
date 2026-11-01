@@ -12,7 +12,7 @@
 
 "use client";
 
-import { bootstrapTokenFromUrl, eventSourceUrl, getToken } from "./api";
+import { eventSourceUrl } from "./api";
 import { useNexus, resyncState } from "./store";
 import type { Envelope } from "@/types/wire";
 
@@ -78,10 +78,4 @@ export function closeNexusStream() {
   wantOpen = false;
   source?.close();
   source = null;
-}
-
-// Token acquisition: URL ?token= (one time) → localStorage → gate prompt.
-export function bootToken(): boolean {
-  bootstrapTokenFromUrl();
-  return getToken() !== "";
 }

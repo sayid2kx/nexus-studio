@@ -35,7 +35,12 @@ function PermissionModal({ req }: { req: ReturnType<typeof useNexus.getState>["p
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "1") void decide("once");
       if (e.key === "2") void decide("always");
-      if (e.key === "3" || e.key === "Escape") void decide("no");
+      if (e.key === "3") void decide("no");
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        void decide("no");
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -125,7 +130,12 @@ function QuestionModal({ request }: { request: ReturnType<typeof useNexus.getSta
   useEffect(() => {
     if (!request || !q) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") { e.preventDefault(); commit(""); return; }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        commit("");
+        return;
+      }
       if (e.key !== "Enter" || e.shiftKey || !multi) return;
       const typing = (e.target as HTMLElement | null)?.tagName === "INPUT";
       if (!typing) e.preventDefault();

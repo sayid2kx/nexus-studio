@@ -1,5 +1,5 @@
 const webDir = `${import.meta.dir}/../webui`;
-const backend = Bun.spawn(["cargo", "run", "--bin", "nexus-server"], {
+const backend = Bun.spawn(["cargo", "run", "--quiet", "--bin", "nexus-server"], {
   stdin: "inherit",
   stdout: "inherit",
   stderr: "inherit",

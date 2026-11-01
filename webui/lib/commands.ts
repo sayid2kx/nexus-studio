@@ -1,4 +1,5 @@
-// Slash-command catalog — UI hints only; the server owns semantics.
+// Slash-command catalog — the Web UI launches picker-backed commands and
+// sends the rest through the server-owned command ladder.
 // Ported from config/commands.rs (19-command catalog).
 
 export interface CommandHint {
@@ -26,8 +27,8 @@ export const COMMANDS: CommandHint[] = [
   { id: "commands", icon: "≡", syntax: "/commands", description: "Detailed command browser" },
   { id: "doctor", icon: "🩺", syntax: "/doctor (alias /diag)", description: "Readiness check of this environment" },
   { id: "goal", icon: "🎯", syntax: "/goal <objective>", description: "Autonomous goal loop (G engine)" },
-  { id: "status", icon: "◈", syntax: "/status", description: "Session status summary" },
   { id: "clear", icon: "✕", syntax: "/clear", description: "Wipe the visible transcript" },
+  { id: "exit", icon: "↗", syntax: "/exit", description: "Close this browser tab" },
 ];
 
 export function suggest(query: string): CommandHint[] {

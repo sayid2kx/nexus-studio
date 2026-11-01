@@ -22,7 +22,7 @@ bun run dev
 
 Open `http://localhost:3000`. The Rust server listens on
 `http://127.0.0.1:7421` by default. `NEXUS_WEB_ADDR` changes the address;
-`NEXUS_WEB_TOKEN` enables bearer-token authentication.
+authentication is deferred for now, so keep the server on localhost.
 
 ## Bun commands
 
@@ -48,7 +48,6 @@ model/mode selection, and dark/light themes.
 - `MONGODB_URI` — optional session storage; the engine remains usable if the
   database is offline.
 - `NEXUS_WEB_ADDR` — server bind address (default `127.0.0.1:7421`).
-- `NEXUS_WEB_TOKEN` — optional shared bearer token for API requests.
 - `NEXT_PUBLIC_NEXUS_API` — optional API base URL for the browser app.
 
 See [docs/WEB_UI.md](docs/WEB_UI.md) for the API protocol and web architecture.

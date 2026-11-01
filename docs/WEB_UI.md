@@ -23,7 +23,7 @@
 | Frontend | **Next.js (App Router) + Bun**, Tailwind **v4**, `webui/` folder (monorepo) |
 | Data | Optional MongoDB (`SessionStore`) for browser session persistence |
 | v1 scope | Streaming, tools + permission/question dialogs, todos, plan→go, sessions |
-| Auth | `NEXUS_WEB_TOKEN` bearer / cookie / `?token=` (EventSource can't send headers); localhost bind by default |
+| Auth | Deferred; the local API is open on localhost for now |
 | Fonts styling | Tailwind v4 `@theme` tokens; no UI-kit clone |
 
 Why Rust core won: the TS tree (`nexus-cli`) no longer exists on disk;
@@ -71,6 +71,7 @@ First data frame: `{"type":"state", …full snapshot…}`. Then envelopes.
 | `type` | Payload | Source |
 |---|---|---|
 | `state` | full snapshot (see below) | boot / reconnect |
+| `busy` | `busy: bool` | server turn latch |
 | `historyCommitted` | `item` = full `HistoryItem` serde (`type:"welcome"\|"message"` + fields) | engine |
 | `streamDelta` | `text` | engine |
 | `thoughtDelta` | `text` | engine |
@@ -108,8 +109,8 @@ First data frame: `{"type":"state", …full snapshot…}`. Then envelopes.
 | `/api/session/rename` | POST | `{id, title}` | Mongo + live engine title |
 | `/api/session/{id}` | DELETE | — | Mongo delete |
 
-Auth: any of `Authorization: Bearer <t>` / cookie `nexus_token=<t>` /
-`?token=<t>`; no token configured → open (localhost).
+Authentication is deferred; all API routes are currently open on the local
+server.
 
 Response shim: `{"ok":true}` / `{"ok":false,"error":"…"}` with 400/409.
 
@@ -125,13 +126,12 @@ Response shim: `{"ok":true}` / `{"ok":false,"error":"…"}` with 400/409.
   `PermissionRequest`, `PlanProposal`, `GoalState` which carry no serde;
   `PermissionDecision` parsed from `once|always|no`). 8 tests.
 - `src/web/state.rs` — `AppState` (engine + broadcast bus 512 + busy latch +
-  workspace cwd + optional token), welcome builders (boot + engine-live;
+  workspace cwd), welcome builders (boot + engine-live;
   model detail, mode chip, env key,
   `abbreviate_home`, `get_current_branch_raw`, `project_context::load`),
   event pump (`mpsc rx → broadcast`), `build_state` snapshot, session
   summaries, history batch serde. 7 tests.
-- `src/web/routes.rs` — full router above with token middleware
-  (bearer/cookie/query), CORS (permissive for dev), SSE (`stream::unfold`
+- `src/web/routes.rs` — full router above, CORS (permissive for dev), SSE (`stream::unfold`
   over broadcast receiver + keepalive + lagged resync), turn/plan/permission/
   question/model/mode/title handlers, session CRUD. Response shim
   `ConsoleResult` (`ok`/`error` + codes). `new_session_flow` /
@@ -175,30 +175,18 @@ cd webui && bun install
 
 # from the repository root, start Rust + Next.js together
 bun run dev
-# then open http://localhost:3000 and paste the token once
+# then open http://localhost:3000
 ```
 
 Dev notes: `NEXT_PUBLIC_NEXUS_API` overrides the API base (default
-`http://127.0.0.1:7421`); a `?token=` in the URL is consumed once and moved
-into localStorage + cookie (EventSource cannot send headers). CORS is
-permissive server-side for dev only.
+`http://127.0.0.1:7421`). CORS is permissive server-side for dev only.
 
-While the Rust server is running, its console logs each API route as it
-starts and returns, including the HTTP status and elapsed time. Model logs
-show the selected model/mode, first-token latency, turn completion or error,
-and tool status changes. Prompt text, generated text, tool arguments, and
-tool output are not printed.
-
-```text
-[web 14:22:01] → POST /api/message
-[web 14:22:01] ✓ POST /api/message · 200 OK · 2ms
-[model 14:22:01] turn started · gemini-flash-lite-latest · code
-[model 14:22:02] first response token · 740ms
-[model 14:22:04] turn finished · 3100ms
-```
+The Rust backend runs quietly in the terminal. Fatal startup errors still
+surface; request, model, tool, and offline-session diagnostics stay out of
+the terminal.
 
 **Smoke-verified (curl, browser-less):**
-- `GET /api/state` without token → 401; with `?token=smoketest` → full snapshot
+- `GET /api/state` → full snapshot without a token
 - `POST /api/message` → SSE frames: `state` → `historyCommitted(user)` →
   `historyCommitted(system, "GEMINI_API_KEY not set")` →
   `turnFinished`
@@ -247,7 +235,7 @@ Next.js (App Router, client components for everything interactive) · Bun
 (bun install/run) · Tailwind v4 (`@import "tailwindcss"` + `@theme`
 tokens; `@tailwindcss/postcss`) · `react-markdown` + `remark-gfm` ·
 `shiki` (server-highlighter or `shiki/stream` chunks) · Typed API client +
-`EventSource` hook (token in cookie for dev proxy; `?token=` for prod SSE).
+`EventSource` hook (direct stream connection; auth can be added later).
 
 Suggested scaffold:
 ```
@@ -344,28 +332,28 @@ Files written (all under `webui/`):
 |---|---|
 | `app/globals.css` | **Obsidian Frost tokens** — ink/frost/teal/violet/amber scales, mode-chip colors, radii, `glass`/`glass-soft`/`text-gradteal` utilities, ambient aurora field + grain, motion keyframes (reduced-motion aware), full markdown prose CSS |
 | `app/layout.tsx` | fonts (`Manrope` body, `Instrument Serif` display, `JetBrains Mono`), metadata/themeColor |
-| `app/page.tsx` | shell: token gate → boot (state fetch) → stream open; reconnect toast; TokenGate/Card, Spinner |
+| `app/page.tsx` | shell: boot (state fetch) → stream open; reconnect toast and server-unavailable retry card |
 | `types/wire.ts` | complete TS mirror of the Rust wire (§3) |
-| `lib/api.ts` | REST client (token bootstrap `?token=` → localStorage+cookie, URL-strip), typed helpers |
+| `lib/api.ts` | REST client and typed helpers |
 | `lib/sse.ts` | EventSource lifecycle: connect/reconnect backoff (0.5→4s), resync via `GET /api/state` on error and `lagged` |
 | `lib/store.ts` | zustand reducer — every envelope → immutable slices: history, welcome, draft/thought/thinking, liveTools, permission, question, todos, pendingPlan, tokens, busy |
-| `lib/commands.ts` | 19-command slash catalog + fuzzy suggest (UI hints only) |
+| `lib/commands.ts` | 19-command slash catalog + fuzzy suggest |
 | `components/Rail.tsx` | brand + workspace chips, New chat, session list (Today/week/month grouping, rename dbl-click, delete, load), context-pressure bar (amber ≥80 / ember ≥92) |
 | `components/Transcript.tsx` | scroll container, stick-to-bottom w/ `↓ jump` chip, live zone (thought shimmer, live tool cards, draft markdown, thinking spinner), live-zone `Header` reusing turn header grammar |
 | `components/Turns.tsx` | WelcomeHero (wordmark + env chips), UserTurn (frost chip right), SystemNotice (quiet/warn pills), AssistantTurn (Header + ToolGroup + prose + footer `▸ 2.5s · ⏳ … · ⚙ model`), tool accordion w/ risk dots (mint read-only / amber mutating / ember dangerous) |
 | `components/Markdown.tsx` | react-markdown + gfm; shiki async highlighting w/ memo + fallback pre; copy button; frost-prose skin |
-| `components/Composer.tsx` | pill composer: autogrow, Enter send / Shift-Enter newline, Esc→stop (plan-aware), Stop button while busy, slash autocomplete card, model/mode popovers with mode colors |
+| `components/Composer.tsx` | pill composer: autogrow, Enter send / Shift-Enter newline, global Esc→stop, command-specific slash actions, keyboard-accessible pickers |
+| `components/GoalPanel.tsx` | autonomous-goal progress, milestones, recent activity, and stop control |
 | `components/Modals.tsx` | PermissionModal (Once/Always/Deny, keys 1/2/3+E) · QuestionModal (sequential questions, numbered options, free-text Other, Esc-skip answers as `""`) · PlanCard (execute/discard, collapsible text) |
 | `components/TodoPanel.tsx` | task checklist above the composer — `📋 tasks · n/m done`, in_progress first (activeForm + teal dot), ✓ dim completed, □ pending, fold at 8, hidden when empty/all-done (CLI parity) |
 
-Validation state: `bunx tsc --noEmit` **clean**; `next dev` SSR returned the
-token-gate HTML with zero compile errors; full interactive loop needs a real
-browser pass (EventSource→store→composer→plan card).
+Validation state: `bunx tsc --noEmit` **clean**; the app opens directly into
+the workspace and shows a retry state if the Rust server is unavailable.
 
 **Next UI steps (browser pass):**
 1. Open :3000 with a real key — verify streaming text, thought shimmer, tool cards vs CLI behavior.
 2. ~~TodoPanel~~ — **built** (`components/TodoPanel.tsx`, mounted above the composer; CLI-identical fold/status/glyph rules). Remaining: verify it follows `todo_write` + plan rounds live.
-3. Attachments UI, goal panel, `/commands` browser — §7 non-goals list.
+3. Attachments UI and a dedicated `/commands` browser — §7 non-goals list.
 4. Install Playwright + a couple of headless e2e assertions (gate→stream→stop).
 
 ### 7.6 Chat loop — LIVE + browser-verified (2026-11-01, evening)
@@ -376,7 +364,7 @@ Playwright (headless chromium, real key) against `nexus-server` + `next dev`:
   (`main > section` grows 164→549→623 chars while streaming) → `.nexus-caret`
   visible mid-stream → finalize footer `▸ 1.8s · ⚙ model`, caret cleared.
 - **Slash ladder notices verbatim** in the transcript: `/todo` →
-  `📋 No todo list yet — …`, `/model` → composer-chip guidance, `/new` →
+  `📋 No todo list yet — …`, `/new` →
   `✨ Started a new chat session.` + transcript reset (verified the section
   is empty of the previous turn).
 - **Zero console errors** across all probes. One correct 409 seen once in
@@ -390,7 +378,7 @@ Playwright (headless chromium, real key) against `nexus-server` + `next dev`:
 | `app/page.tsx` | boot effect no longer owns the stream (cleanup guards `alive` only); `useEffect(() => () => closeNexusStream(), [])` is the sole closer — the "no response ever" root cause |
 | `lib/sse.ts` | stream owned by the module (`wantOpen` + superseded-connection rule); reconnect resync via `resyncState()` before reopening |
 | `lib/store.ts` | `resyncState()` (GET → `state` envelope) + `lagged` merge; `sessionStarted` clears history/todos/pendingPlan; `pushToast` slice (auto-clear 4.2s) |
-| `components/Composer.tsx` | Enter now SUBMITS slash (ladder owns semantics), Tab fills hint; POST failures toast instead of console.error; model/mode popovers patch the store optimistically; bare `/` opens the full 19-row catalog (was: empty `suggest("")` → starved popup), letters narrow, no-match closes, ↑↓/Tab/click fill, legend footer `↑↓ browse · Tab fill · Esc close` |
+| `components/Composer.tsx` | Enter activates the highlighted command, Tab fills it; `/mode`, `/model`, `/sessions`, and `/review` open Web UI pickers; other commands run or fill required arguments; picker choices are keyboard navigable; bare `/` opens the catalog and letters narrow it |
 | `components/Rail.tsx` | refresh after every mutation; two-step delete confirm (✓/✕); relative dates (`now/2m/4h/3d/Oct 21`) |
 | `components/Modals.tsx` | QuestionModal multiSelect rewritten: ☑/☐ checkboxes, Enter submits `label1, label2[, other]`, skip always available (button + Esc), free-text Other rides with multi |
 | `app/globals.css` | `.nexus-caret` breathing teal block; `.composer-lift` when busy; measure tightened to `max-w-[46rem]` |
@@ -399,9 +387,10 @@ Playwright (headless chromium, real key) against `nexus-server` + `next dev`:
 
 | CLI | Web v1 | Why |
 |---|---|---|
-| bare `/sessions`, `/commands` | picker → **text list commits as a system notice** | no native picker surface server-side; same data |
-| `/goal`, `/undo` | notice `not wired in web v1` | checkpoint/goal UI pending |
-| `/model` bare, `/mode` bare | notice pointing at the composer's ⚙/⚡ chips | popovers replace the CLI picker |
+| bare `/sessions`, `/review` | chats vault / review scope picker | Web UI owns these interactive surfaces |
+| `/commands` | text list commits as a system notice | composer suggestions provide keyboard command discovery |
+| `/undo` | notice `not wired in web v1` | checkpoint UI pending |
+| `/model`, `/mode`, `/review`, `/goal`, `/clear`, `/compact` | Web UI picker, objective form, or confirmation before dispatch | Web UI owns command interaction and progress |
 | picker pagination colors etc. | n/a — web has no picker | — |
 
 ---

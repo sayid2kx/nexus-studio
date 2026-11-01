@@ -57,6 +57,9 @@ export const useNexus = create<NexusState>((set, get) => ({
     const st = get();
     const s = st.session;
     switch (e.type) {
+      case "busy":
+        if (s) set({ session: { ...s, busy: e.busy, ...(e.busy ? {} : { planRunning: false }) } });
+        break;
       case "state": {
         const state = stripTag(e as unknown as SessionState & { type: string });
         // Empty session → hero. The bare snapshot carries no welcome item
@@ -72,7 +75,7 @@ export const useNexus = create<NexusState>((set, get) => ({
         break;
       }
       case "sessionReset":
-        set({ session: s ? { ...s, history: [], todos: [] } : null, draft: "", thought: "", thinking: false, liveTools: [] });
+        set({ session: s ? { ...s, history: [], todos: [], pendingPlan: undefined, goal: null } : null, draft: "", thought: "", thinking: false, liveTools: [] });
         break;
       case "sessionStarted":
         // Fresh/loaded session: the interactive surface resets here — but
@@ -82,7 +85,7 @@ export const useNexus = create<NexusState>((set, get) => ({
         // clear via the preceding `sessionReset`. Only the welcome chip
         // (and plan) ride on this envelope.
         set({
-          session: s ? { ...s, todos: [], pendingPlan: undefined } : s,
+          session: s ? { ...s, todos: [], pendingPlan: undefined, goal: null } : s,
           welcome: e.welcome,
           draft: "",
           thought: "",
@@ -137,6 +140,9 @@ export const useNexus = create<NexusState>((set, get) => ({
         break;
       case "planReady":
         if (s) set({ session: { ...s, pendingPlan: { objective: e.objective, planText: e.planText } } });
+        break;
+      case "goal":
+        if (s) set({ session: { ...s, goal: e.state } });
         break;
       case "turnFinished":
       case "passthroughDone":

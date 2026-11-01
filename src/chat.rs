@@ -821,6 +821,14 @@ impl ChatEngine {
         self.question_gate.resolver.lock().take();
     }
 
+    /// Start an interruptible engine-side task (such as Web `/compact`) with
+    /// a fresh token that `cancel_turn` can stop.
+    pub fn begin_cancelable_task(&self) -> CancellationToken {
+        let cancel = CancellationToken::new();
+        *self.turn_cancel.lock() = cancel.clone();
+        cancel
+    }
+
     fn turn_cancelled(&self) -> bool {
         self.turn_cancel.lock().is_cancelled()
     }
@@ -1203,6 +1211,14 @@ impl ChatEngine {
     /// with a structured-handoff carrier. User-facing notices are committed
     /// by this method; the `Result` reports whether compaction succeeded.
     pub async fn compact_history(self: &Arc<Self>) -> Result<()> {
+        let cancel = self.turn_cancel.lock().clone();
+        self.compact_history_with_cancel(cancel).await
+    }
+
+    pub async fn compact_history_with_cancel(
+        self: &Arc<Self>,
+        cancel: CancellationToken,
+    ) -> Result<()> {
         let Some(api_key) = get_api_key() else {
             self.add_system_message(
                 "⚠️ **GEMINI_API_KEY not set.** Context compaction needs API access.",
@@ -1230,7 +1246,6 @@ impl ChatEngine {
             max_output_tokens: Some(DEFAULT_MAX_OUTPUT_TOKENS),
         };
         let client = self.client_for_key(&api_key);
-        let cancel = CancellationToken::new();
         let mut text = String::new();
         let round = client
             .stream_generate(
@@ -1243,6 +1258,9 @@ impl ChatEngine {
             )
             .await
             .map_err(|e| anyhow!("compaction request failed: {e:#}"))?;
+        if cancel.is_cancelled() {
+            return Ok(());
+        }
         let summary = crate::utils::model_text::sanitize_model_text(&text);
         if summary.trim().is_empty() {
             return Err(anyhow!("compaction produced an empty summary"));

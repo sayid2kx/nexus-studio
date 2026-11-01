@@ -24,13 +24,13 @@ flowchart LR
   permission gates.
 - `src/services/` provides sessions, checkpoints, project context, goals, and
   reviews.
-- `src/web/` exposes the engine over authenticated REST routes and one
+- `src/web/` exposes the engine over REST routes and one
   reconnectable server-sent event stream.
 - `src/utils/` contains markdown, syntax, attachment, path, and text helpers.
 
 The server entry point is `src/bin/nexus-server.rs`. It binds to
-`127.0.0.1:7421` by default. Set `NEXUS_WEB_ADDR` to change the bind address
-and `NEXUS_WEB_TOKEN` to require a bearer token.
+`127.0.0.1:7421` by default. Set `NEXUS_WEB_ADDR` to change the bind address.
+Authentication is deferred; keep the server on localhost for now.
 
 ## Browser app
 

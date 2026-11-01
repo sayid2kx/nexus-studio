@@ -8,7 +8,7 @@
 //!
 //! Deliberate web-arm differences (documented in docs/WEB_UI.md §7.5):
 //! bare `/sessions` and `/commands` render the text list/help instead of
-//! interactive pickers, and the goal engine is not wired into the web v1.
+//! native terminal pickers.
 
 use std::sync::Arc;
 
@@ -21,7 +21,10 @@ use crate::chat::{build_plan_prompt, build_redo_prompt, last_exchange, SendMessa
 use crate::config::commands::{command_requirement, find_command};
 use crate::config::gemini::{get_api_key, get_model_detail, MODEL_DETAILS};
 use crate::config::modes::get_mode_config;
+use crate::gemini::client::GeminiClient;
+use crate::services::goal_engine::{run_goal_engine, GoalRunnerCallbacks, RunGoalOptions};
 use crate::types::{GitReviewData, TaskMode, TodoStatus};
+use tokio_util::sync::CancellationToken;
 
 /// What a `/`-prefixed submit resolves to.
 #[derive(Debug, Clone, PartialEq)]
@@ -266,13 +269,19 @@ pub async fn handle(st: &Arc<AppState>, action: Action) -> ConsoleResult {
             ConsoleResult::ok()
         }
         Action::Compact => {
+            if !st.try_claim_busy() {
+                return ConsoleResult::err_code(StatusCode::CONFLICT, "A turn is already running".into());
+            }
             let engine = st.engine.clone();
+            let cancel = engine.begin_cancelable_task();
+            let latch = st.clone();
             tokio::spawn(async move {
                 // compact_history commits its own user-facing notices
                 // (nothing to compact / failure reasons included).
-                if let Err(e) = engine.compact_history().await {
+                if let Err(e) = engine.compact_history_with_cancel(cancel).await {
                     engine.add_system_message(format!("⚠️ **Compaction failed:** {e:#}"));
                 }
+                latch.release_busy();
             });
             ConsoleResult::ok()
         }
@@ -423,12 +432,7 @@ pub async fn handle(st: &Arc<AppState>, action: Action) -> ConsoleResult {
             });
             ConsoleResult::ok()
         }
-        Action::Goal(_) => {
-            st.engine.add_system_message(
-                "⚠️ `/goal <objective>` drives the goal-engine runtime, which is not wired into the web v1 — use `/plan <objective>` + `/go` for planned multi-step work.",
-            );
-            ConsoleResult::ok()
-        }
+        Action::Goal(objective) => start_goal(st, objective),
         Action::Review(arg) => {
             if arg.is_empty() {
                 st.engine.add_system_message(
@@ -467,6 +471,53 @@ pub async fn handle(st: &Arc<AppState>, action: Action) -> ConsoleResult {
             ConsoleResult::ok()
         }
     }
+}
+
+fn start_goal(st: &Arc<AppState>, objective: String) -> ConsoleResult {
+    let objective = objective.trim().to_string();
+    if objective.is_empty() {
+        st.engine.add_system_message("Usage: `/goal <objective>` — run an autonomous multi-step task.");
+        return ConsoleResult::ok();
+    }
+    let Some(api_key) = get_api_key() else {
+        st.engine.add_system_message(
+            "⚠️ **GEMINI_API_KEY not set.** Configure it in your `.env` to run `/goal`.",
+        );
+        return ConsoleResult::ok();
+    };
+    let cancel = CancellationToken::new();
+    if !st.try_claim_goal(cancel.clone()) {
+        return ConsoleResult::err_code(StatusCode::CONFLICT, "A turn is already running".into());
+    }
+
+    st.clear_goal();
+    let model_id = *st.engine.model.read();
+    let mode = *st.engine.mode.read();
+    let goal_sink = st.clone();
+    let latch = st.clone();
+    tokio::spawn(async move {
+        let callbacks = GoalRunnerCallbacks {
+            on_state_change: Some(Box::new(move |goal| goal_sink.publish_goal(goal))),
+            on_tool_call_start: None,
+            on_tool_call_done: None,
+            on_log: None,
+            on_chunk: None,
+        };
+        let goal = run_goal_engine(RunGoalOptions {
+            objective,
+            client: GeminiClient::new(api_key),
+            model_id,
+            mode,
+            max_iterations: 15,
+            cancel,
+            callbacks,
+        })
+        .await;
+        latch.publish_goal(goal);
+        *latch.goal_cancel.lock() = None;
+        latch.release_busy();
+    });
+    ConsoleResult::ok()
 }
 
 // ─────────────────────────────────────────────
@@ -517,7 +568,7 @@ pub(crate) fn help_text() -> String {
          - `/review [targets] [focus]` — Review staged changes, commits, branches, or a raw ref\n\
          - `/review [commit|last|branch|staged] [focus text]` — Review a specific scope, with optional focus:\n\
            e.g. `/review last 3 keep tests in mind` or `/review focus on the auth module`\n\
-         - `/goal <objective>` — Goal engine is not connected to the browser yet; use `/plan` + `/go`\n\
+         - `/goal <objective>` — Run an autonomous multi-step task with live milestones and tool progress\n\
          - `/plan <objective>` — Plan mode: read-only codebase research → implementation plan → approve\n\
          - `/go [focus]` — Execute the approved plan task-by-task (todo checklist live; `Esc` stops)\n\
          - `/todo [clear]` — Show the current todo checklist (`clear` resets it)\n\
@@ -788,7 +839,7 @@ mod tests {
         let (tx, _rx) = mpsc::unbounded_channel();
         let engine = Arc::new(ChatEngine::new(tx));
         let (bus, _) = broadcast::channel(super::super::state::BUS_CAPACITY);
-        AppState::new(engine, bus, PathBuf::from("/tmp/opencode"), None)
+        AppState::new(engine, bus, PathBuf::from("/tmp/opencode"))
     }
 
     fn system_texts(st: &Arc<AppState>) -> Vec<String> {

@@ -8,18 +8,15 @@ use crate::config::modes::get_mode_config;
 use crate::services::{
     git_review::get_current_branch_raw, project_context,
 };
-use crate::types::{HistoryItem, StoredSessionSummary, TaskMode, ToolStatus, WelcomeInfo};
+use crate::types::{GoalState, HistoryItem, StoredSessionSummary, TaskMode, WelcomeInfo};
 use serde_json::{json, Value};
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
-use std::time::Instant;
 use tokio::sync::{broadcast, mpsc};
+use tokio_util::sync::CancellationToken;
 
-/// Default bind address (`NEXUS_WEB_ADDR` overrides) — localhost-only unless
-/// an operator explicitly opens it up. A token (`NEXUS_WEB_TOKEN`) is
-/// required when binding non-loopback.
+/// Default bind address (`NEXUS_WEB_ADDR` overrides).
 pub const DEFAULT_ADDR: &str = "127.0.0.1:7421";
 /// Event bus capacity — roomy enough that a fast turn cannot lag a live SSE
 /// subscriber during normal streaming; lags still degrade gracefully.
@@ -36,10 +33,10 @@ pub struct AppState {
     /// Turn latch: one in-flight user turn at a time, expressed as a 409 for
     /// concurrent browser submissions.
     pub busy: AtomicBool,
-    /// Optional shared bearer token. When set, every /api call must carry it
-    /// (Authorization header, `?token=` query, or cookie) — EventSource
-    /// cannot set headers, so the query form is first-class.
-    pub token: Option<String>,
+    /// Latest autonomous-goal snapshot shown in the browser.
+    pub goal: parking_lot::RwLock<Option<GoalState>>,
+    /// Cancellation handle for a running autonomous goal.
+    pub goal_cancel: parking_lot::Mutex<Option<CancellationToken>>,
 }
 
 impl AppState {
@@ -47,14 +44,14 @@ impl AppState {
         engine: Arc<ChatEngine>,
         bus: broadcast::Sender<String>,
         cwd: PathBuf,
-        token: Option<String>,
     ) -> Arc<Self> {
         Arc::new(Self {
             engine,
             bus,
             cwd,
             busy: AtomicBool::new(false),
-            token,
+            goal: parking_lot::RwLock::new(None),
+            goal_cancel: parking_lot::Mutex::new(None),
         })
     }
 
@@ -72,11 +69,48 @@ impl AppState {
 
     /// Busy latch helpers (single-turn invariant).
     pub fn try_claim_busy(&self) -> bool {
-        !self.busy.swap(true, std::sync::atomic::Ordering::SeqCst)
+        self.claim_busy(None)
+    }
+
+    pub fn try_claim_goal(&self, cancel: CancellationToken) -> bool {
+        self.claim_busy(Some(cancel))
+    }
+
+    fn claim_busy(&self, goal_cancel: Option<CancellationToken>) -> bool {
+        if self.busy.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            return false;
+        }
+        if let Some(cancel) = goal_cancel {
+            *self.goal_cancel.lock() = Some(cancel);
+        }
+        self.publish(json!({ "type": "busy", "busy": true }).to_string());
+        true
     }
 
     pub fn release_busy(&self) {
-        self.busy.store(false, std::sync::atomic::Ordering::SeqCst);
+        if self.busy.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            self.publish(json!({ "type": "busy", "busy": false }).to_string());
+        }
+    }
+
+    pub fn publish_goal(&self, goal: GoalState) {
+        let payload = json!({ "type": "goal", "state": super::conv::goal_to_json(&goal) });
+        *self.goal.write() = Some(goal);
+        self.publish(payload.to_string());
+    }
+
+    pub fn clear_goal(&self) {
+        *self.goal.write() = None;
+        self.publish(json!({ "type": "goal", "state": null }).to_string());
+    }
+
+    pub fn cancel_goal(&self) -> bool {
+        let guard = self.goal_cancel.lock();
+        let Some(cancel) = guard.as_ref() else {
+            return false;
+        };
+        cancel.cancel();
+        true
     }
 }
 
@@ -130,123 +164,14 @@ pub fn welcome_for_engine(cwd: &Path, engine: &ChatEngine) -> WelcomeInfo {
 pub fn spawn_pump(
     mut rx: mpsc::UnboundedReceiver<crate::chat::ChatEvent>,
     bus: broadcast::Sender<String>,
-    engine: Arc<ChatEngine>,
 ) {
     tokio::spawn(async move {
-        let mut log_state = ModelLogState::default();
         while let Some(ev) = rx.recv().await {
-            log_model_event(&ev, &engine, &mut log_state);
             let payload = super::conv::event_to_json(&ev).to_string();
             // Sending fails only when nobody is listening — fine.
             let _ = bus.send(payload);
         }
     });
-}
-
-#[derive(Default)]
-struct ModelLogState {
-    turn_started: Option<Instant>,
-    response_started: bool,
-    failed: bool,
-    tool_statuses: HashMap<String, ToolStatus>,
-}
-
-/// Log meaningful model lifecycle changes without printing prompts, streamed
-/// text, tool arguments, or tool output.
-fn log_model_event(ev: &crate::chat::ChatEvent, engine: &ChatEngine, state: &mut ModelLogState) {
-    use crate::chat::ChatEvent;
-
-    match ev {
-        ChatEvent::Thinking(true) => {
-            state.turn_started = Some(Instant::now());
-            state.response_started = false;
-            state.failed = false;
-            state.tool_statuses.clear();
-            let model = engine.model.read().as_str().to_owned();
-            let mode = engine.mode.read().as_str().to_owned();
-            eprintln!(
-                "[model {}] turn started · {} · {}",
-                chrono::Local::now().format("%H:%M:%S"),
-                model,
-                mode,
-            );
-        }
-        ChatEvent::StreamDelta(_) if !state.response_started => {
-            state.response_started = true;
-            if let Some(started) = state.turn_started {
-                eprintln!(
-                    "[model {}] first response token · {}ms",
-                    chrono::Local::now().format("%H:%M:%S"),
-                    started.elapsed().as_millis(),
-                );
-            }
-        }
-        ChatEvent::ToolCallsUpdated(calls) => {
-            for call in calls.iter() {
-                if state.tool_statuses.get(&call.id) == Some(&call.status) {
-                    continue;
-                }
-                state.tool_statuses.insert(call.id.clone(), call.status);
-                let label = match call.status {
-                    ToolStatus::Pending => "queued",
-                    ToolStatus::Awaiting => "waiting for permission",
-                    ToolStatus::Running => "started",
-                    ToolStatus::Done => "succeeded",
-                    ToolStatus::Error => "failed",
-                };
-                if let Some(duration) = call.duration_ms {
-                    eprintln!(
-                        "[tool {}] {} · {} · {}ms",
-                        chrono::Local::now().format("%H:%M:%S"),
-                        call.name,
-                        label,
-                        duration,
-                    );
-                } else {
-                    eprintln!(
-                        "[tool {}] {} · {}",
-                        chrono::Local::now().format("%H:%M:%S"),
-                        call.name,
-                        label,
-                    );
-                }
-            }
-        }
-        ChatEvent::QuestionAsked(req) => eprintln!(
-            "[model {}] waiting for user answers · {} question(s)",
-            chrono::Local::now().format("%H:%M:%S"),
-            req.questions.len(),
-        ),
-        ChatEvent::HistoryCommitted(crate::types::HistoryItem::Message(message))
-            if message.role == crate::types::Role::System
-                && message.content.starts_with("**Error:**") =>
-        {
-            state.failed = true;
-            eprintln!(
-                "[model {}] turn error · details are in the conversation",
-                chrono::Local::now().format("%H:%M:%S"),
-            );
-        }
-        ChatEvent::PlanReady(_) => eprintln!(
-            "[model {}] plan ready for approval",
-            chrono::Local::now().format("%H:%M:%S"),
-        ),
-        ChatEvent::TurnFinished => {
-            let duration = state.turn_started.take().map(|t| t.elapsed().as_millis());
-            let outcome = if state.failed { "turn failed" } else { "turn finished" };
-            match duration {
-                Some(ms) => eprintln!(
-                    "[model {}] {outcome} · {ms}ms",
-                    chrono::Local::now().format("%H:%M:%S"),
-                ),
-                None => eprintln!(
-                    "[model {}] {outcome}",
-                    chrono::Local::now().format("%H:%M:%S"),
-                ),
-            }
-        }
-        _ => {}
-    }
 }
 
 // ─────────────────────────────────────────────
@@ -271,6 +196,7 @@ pub async fn build_state(state: &AppState) -> Value {
         "contextWindow": crate::chat::CONTEXT_WINDOW_TOKENS,
         "busy": state.busy.load(std::sync::atomic::Ordering::SeqCst),
         "planRunning": engine.plan_running(),
+        "goal": state.goal.read().as_ref().map(super::conv::goal_to_json),
         "autoMode": engine.auto_mode(),
         "hasApiKey": get_api_key().is_some(),
         "cwd": crate::utils::path::abbreviate_home(&state.cwd),
@@ -310,7 +236,7 @@ mod tests {
         let (tx, _rx) = mpsc::unbounded_channel(); // engine keeps its own clone alive
         let engine = Arc::new(ChatEngine::new(tx));
         let (bus, _) = broadcast::channel(BUS_CAPACITY);
-        AppState::new(engine, bus, PathBuf::from("/tmp/opencode"), None)
+        AppState::new(engine, bus, PathBuf::from("/tmp/opencode"))
     }
 
     #[tokio::test]

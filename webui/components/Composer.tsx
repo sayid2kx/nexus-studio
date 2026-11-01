@@ -26,12 +26,19 @@ export default function Composer() {
   const [value, setValue] = useState("");
   const [modeOpen, setModeOpen] = useState(false);
   const [modelOpen, setModelOpen] = useState(false);
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [clearOpen, setClearOpen] = useState(false);
+  const [compactOpen, setCompactOpen] = useState(false);
+  const [objectiveKind, setObjectiveKind] = useState<"plan" | "goal" | null>(null);
+  const [objective, setObjective] = useState("");
+  const [reviewTarget, setReviewTarget] = useState("");
   const [selection, setSelection] = useState({ query: "", index: 0 });
   const [dismissedQuery, setDismissedQuery] = useState<string | null>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
+  const pickerRef = useRef<HTMLDivElement>(null);
+  const suggestionsRef = useRef<HTMLDivElement>(null);
 
   const busy = s?.busy ?? false;
-  const planRunning = s?.planRunning ?? false;
 
   // autogrow
   useEffect(() => {
@@ -48,6 +55,21 @@ export default function Composer() {
   const sel = selection.query === value ? selection.index : 0;
   const slashOpen = hints.length > 0 && dismissedQuery !== value;
 
+  useEffect(() => {
+    if (!slashOpen) return;
+    suggestionsRef.current
+      ?.querySelector<HTMLElement>(`[data-command-index="${sel}"]`)
+      ?.scrollIntoView({ block: "nearest" });
+  }, [slashOpen, sel, value]);
+
+  const submitCommand = (content: string) => {
+    setValue("");
+    setDismissedQuery(null);
+    void api
+      .message(content)
+      .catch((e) => pushToast(e instanceof Error ? e.message : String(e)));
+  };
+
   const send = () => {
     const content = value.trim();
     if (!content || busy) return;
@@ -62,10 +84,89 @@ export default function Composer() {
     // Slash commands ride as plain text — the server-side ladder owns
     // them (notices commit via add_system_message, turns claim the busy
     // latch server-side). Plain prompts drive send_message.
+    submitCommand(content);
+  };
+
+  const activateCommand = (id: string) => {
+    if (busy) return;
+    const content = value.trim();
+    if (content.split(/\s+/).length > 1) {
+      send();
+      return;
+    }
+
     setValue("");
-    void api
-      .message(content)
-      .catch((e) => pushToast(e instanceof Error ? e.message : String(e)));
+    setDismissedQuery(null);
+    setModelOpen(id === "model");
+    setModeOpen(id === "mode");
+    setReviewOpen(id === "review");
+    setClearOpen(id === "clear");
+    setCompactOpen(id === "compact");
+    setObjectiveKind(null);
+
+    if (id === "model" || id === "mode") return;
+    if (id === "sessions") {
+      useNexus.getState().setVault(true);
+      return;
+    }
+    if (id === "review") {
+      setReviewTarget("");
+      return;
+    }
+    if (id === "plan" || id === "goal") {
+      setObjective("");
+      setObjectiveKind(id);
+      return;
+    }
+    if (id === "clear" || id === "compact") return;
+    submitCommand(`/${id}`);
+  };
+
+  const closePickers = () => {
+    setModelOpen(false);
+    setModeOpen(false);
+    setReviewOpen(false);
+    setClearOpen(false);
+    setCompactOpen(false);
+    setObjectiveKind(null);
+    taRef.current?.focus();
+  };
+
+  const submitObjective = () => {
+    const content = objective.trim();
+    if (!content || !objectiveKind || busy) return;
+    const kind = objectiveKind;
+    closePickers();
+    submitCommand(`/${kind} ${content}`);
+  };
+
+  useEffect(() => {
+    if (!modelOpen && !modeOpen && !reviewOpen && !clearOpen && !compactOpen && !objectiveKind) return;
+    const frame = requestAnimationFrame(() => {
+      pickerRef.current?.querySelector<HTMLElement>("button, input, textarea")?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [modelOpen, modeOpen, reviewOpen, clearOpen, compactOpen, objectiveKind]);
+
+  const onPickerKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const items = Array.from(
+      pickerRef.current?.querySelectorAll<HTMLElement>("button:not(:disabled), input:not(:disabled), textarea:not(:disabled)") ?? [],
+    );
+    if (e.key === "Escape") {
+      // While work is running, Escape belongs to the global stop action.
+      if (busy) return;
+      e.preventDefault();
+      e.stopPropagation();
+      closePickers();
+      return;
+    }
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    if (e.target instanceof HTMLElement && ["INPUT", "TEXTAREA"].includes(e.target.tagName)) return;
+    e.preventDefault();
+    const current = items.indexOf(document.activeElement as HTMLElement);
+    const direction = e.key === "ArrowDown" ? 1 : -1;
+    const next = (current + direction + items.length) % items.length;
+    items[next]?.focus();
   };
 
   const onKeyDown = (e: React.KeyboardEvent) => {
@@ -80,14 +181,21 @@ export default function Composer() {
         taRef.current?.focus();
         return;
       }
-      if (e.key === "Escape") { setDismissedQuery(value); return; }
-      // Enter falls through and SUBMITS — the highlight is a hint, Enter
-      // keeps typing freedom (fill is Tab's job now).
-    }
-    if (e.key === "Escape" && (busy || planRunning)) {
-      e.preventDefault();
-      void api.cancel().catch(() => undefined);
-      return;
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        activateCommand(hints[sel].id);
+        return;
+      }
+      if (e.key === "Escape") {
+        // Keep Escape available to stop the active turn while the command
+        // list is open; otherwise it just dismisses this suggestion popup.
+        if (busy) return;
+        e.preventDefault();
+        e.stopPropagation();
+        setDismissedQuery(value);
+        return;
+      }
+      // The highlighted command is activated with Enter; Tab only fills it.
     }
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
@@ -102,11 +210,15 @@ export default function Composer() {
       <div className="relative mx-auto w-full max-w-[50rem]">
         {slashOpen && hints.length > 0 && (
           <div className="glass absolute bottom-[calc(100%+10px)] left-0 z-30 w-full max-w-md overflow-hidden rounded-card anim-rise">
-            <div className="max-h-[21rem] overflow-y-auto">
+            <div ref={suggestionsRef} id="slash-command-options" role="listbox" aria-label="Slash commands" className="max-h-[21rem] overflow-y-auto">
               {hints.map((hi, i) => (
                 <button
                   key={hi.id}
-                  onClick={() => { const filled = `/${hi.id} `; setValue(filled); setDismissedQuery(filled); taRef.current?.focus(); }}
+                  type="button"
+                  role="option"
+                  aria-selected={i === sel}
+                  data-command-index={i}
+                  onClick={() => activateCommand(hi.id)}
                   className={`flex w-full items-center gap-3 px-3.5 py-2 text-left text-[13px] transition ${
                     i === sel ? "bg-teal-core/15 text-frost" : "text-frost-dim"
                   }`}
@@ -119,7 +231,7 @@ export default function Composer() {
             </div>
             {hints.length > 1 && (
               <div className="border-t border-line px-3.5 py-1.5 text-[10.5px] text-frost-faint">
-                ↑↓ browse · Tab fill · Esc close
+                ↑↓ browse · Enter open · Tab fill · Esc close
               </div>
             )}
           </div>
@@ -129,10 +241,12 @@ export default function Composer() {
           {busy && (
             <div className="flex justify-end px-4 pt-3">
               <button
+                aria-label="Stop current turn with Escape"
                 onClick={() => void api.cancel().catch(() => undefined)}
                 className="flex items-center gap-1.5 rounded-full bg-ember/15 px-3 py-1 text-[11.5px] font-semibold text-ember transition hover:bg-ember/25"
               >
-                <span className="h-1.5 w-1.5 rounded-[2px] bg-ember" /> Stop {planRunning && "plan"}
+                <span className="h-1.5 w-1.5 rounded-[2px] bg-ember" /> Stop
+                <kbd className="ml-1 rounded-[5px] border border-ember/20 px-1 py-0.5 font-mono text-[9px] opacity-70">Esc</kbd>
               </button>
             </div>
           )}
@@ -159,6 +273,11 @@ export default function Composer() {
               rows={1}
               onChange={(e) => setValue(e.target.value)}
               onKeyDown={onKeyDown}
+              role="combobox"
+              aria-autocomplete="list"
+              aria-controls="slash-command-options"
+              aria-expanded={slashOpen}
+              aria-haspopup="listbox"
               placeholder={busy ? "nexus is working — Esc to stop…" : "Message the workspace… (/ for commands)"}
               className="max-h-[200px] min-h-[24px] flex-1 resize-none bg-transparent py-1 text-[15px] leading-relaxed outline-none placeholder:text-frost-faint/60"
             />
@@ -173,46 +292,142 @@ export default function Composer() {
           </div>
         </div>
 
-        {modelOpen && (
-          <Popover title="Model">
-            {MODELS.map((m) => (
-              <Row
-                key={m.id}
-                active={m.id === s?.model}
-                onClick={() => {
-                  void api
-                    .setModel(m.id)
-                    .then(() => useNexus.getState().patchSession({ model: m.id, modelName: m.full }))
-                    .catch((e) => pushToast(e instanceof Error ? e.message : String(e)));
-                  setModelOpen(false);
-                }}
-              >
-                <span className="font-mono text-[12px]">{m.label}</span>
-              </Row>
-            ))}
-          </Popover>
-        )}
-        {modeOpen && (
-          <Popover title="Mode">
-            {MODES.map((m) => (
-              <Row
-                key={m.id}
-                active={m.id === s?.mode}
-                onClick={() => {
-                  void api
-                    .setMode(m.id)
-                    .then(() => useNexus.getState().patchSession({ mode: m.id, modeName: m.label }))
-                    .catch((e) => pushToast(e instanceof Error ? e.message : String(e)));
-                  setModeOpen(false);
-                }}
-              >
-                <span className="flex items-center gap-2 text-[12px]">
-                  <span className="h-2 w-2 rounded-full" style={{ background: m.color }} />
-                  {m.label}
-                </span>
-              </Row>
-            ))}
-          </Popover>
+        {(modelOpen || modeOpen || reviewOpen || clearOpen || compactOpen || objectiveKind) && (
+          <div ref={pickerRef} className="contents" onKeyDown={onPickerKeyDown}>
+            {modelOpen && (
+              <Popover title="Choose model">
+                {MODELS.map((m) => (
+                  <Row
+                    key={m.id}
+                    active={m.id === s?.model}
+                    onClick={() => {
+                      void api
+                        .setModel(m.id)
+                        .then(() => useNexus.getState().patchSession({ model: m.id, modelName: m.full }))
+                        .catch((e) => pushToast(e instanceof Error ? e.message : String(e)));
+                      closePickers();
+                    }}
+                  >
+                    <span className="font-mono text-[12px]">{m.label}</span>
+                  </Row>
+                ))}
+              </Popover>
+            )}
+            {modeOpen && (
+              <Popover title="Choose mode">
+                {MODES.map((m) => (
+                  <Row
+                    key={m.id}
+                    active={m.id === s?.mode}
+                    onClick={() => {
+                      void api
+                        .setMode(m.id)
+                        .then(() => useNexus.getState().patchSession({ mode: m.id, modeName: m.label }))
+                        .catch((e) => pushToast(e instanceof Error ? e.message : String(e)));
+                      closePickers();
+                    }}
+                  >
+                    <span className="flex items-center gap-2 text-[12px]">
+                      <span className="h-2 w-2 rounded-full" style={{ background: m.color }} />
+                      {m.label}
+                    </span>
+                  </Row>
+                ))}
+              </Popover>
+            )}
+            {reviewOpen && (
+              <Popover title="Choose review scope">
+                <Row active={false} onClick={() => { setReviewOpen(false); submitCommand("/review staged"); }}>
+                  <span className="text-[12px]">Staged changes</span>
+                  <span className="text-[10px] text-frost-faint">staged</span>
+                </Row>
+                <Row active={false} onClick={() => { setReviewOpen(false); submitCommand("/review last 3"); }}>
+                  <span className="text-[12px]">Last 3 commits</span>
+                  <span className="text-[10px] text-frost-faint">last 3</span>
+                </Row>
+                <Row active={false} onClick={() => { setReviewOpen(false); submitCommand("/review last 5"); }}>
+                  <span className="text-[12px]">Last 5 commits</span>
+                  <span className="text-[10px] text-frost-faint">last 5</span>
+                </Row>
+                <div className="border-t border-line p-2">
+                  <input
+                    value={reviewTarget}
+                    onChange={(e) => setReviewTarget(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && reviewTarget.trim()) {
+                        e.preventDefault();
+                        setReviewOpen(false);
+                        submitCommand(`/review ${reviewTarget.trim()}`);
+                      }
+                    }}
+                    placeholder="commit <ref>, branch <name>, or focus…"
+                    className="w-full rounded-[9px] border border-line bg-surface-inset px-2.5 py-2 text-[11.5px] outline-none placeholder:text-frost-faint focus:border-teal-core/50"
+                  />
+                </div>
+              </Popover>
+            )}
+            {objectiveKind && (
+              <Popover title={objectiveKind === "plan" ? "Plan an objective" : "Start an autonomous goal"}>
+                <div className="p-3">
+                  <p className="mb-2 text-[11px] leading-relaxed text-frost-faint">
+                    {objectiveKind === "plan"
+                      ? "Research the workspace and propose a read-only implementation plan."
+                      : "Nexus will use workspace tools autonomously. Press Escape any time to stop."}
+                  </p>
+                  <textarea
+                    autoFocus
+                    value={objective}
+                    onChange={(e) => setObjective(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                        e.preventDefault();
+                        submitObjective();
+                      }
+                    }}
+                    placeholder={objectiveKind === "plan" ? "What should Nexus plan?" : "What should Nexus accomplish?"}
+                    className="min-h-20 w-full resize-y rounded-[10px] border border-line bg-surface-inset px-3 py-2 text-[12px] leading-relaxed outline-none placeholder:text-frost-faint focus:border-teal-core/50"
+                  />
+                  <div className="mt-2 flex items-center justify-between gap-2">
+                    <span className="text-[9.5px] text-frost-faint">⌘/Ctrl + Enter to start</span>
+                    <button
+                      type="button"
+                      disabled={!objective.trim() || busy}
+                      onClick={submitObjective}
+                      className="rounded-full bg-teal-core px-3 py-1.5 text-[11px] font-semibold text-white transition hover:brightness-110 disabled:opacity-40"
+                    >
+                      {objectiveKind === "plan" ? "Create plan" : "Start goal"}
+                    </button>
+                  </div>
+                </div>
+              </Popover>
+            )}
+            {clearOpen && (
+              <Popover title="Clear this conversation?">
+                <p className="px-3.5 py-2 text-[11px] leading-relaxed text-frost-faint">
+                  This starts a clean chat and removes the current transcript from view.
+                </p>
+                <Row active={false} onClick={() => { closePickers(); submitCommand("/clear"); }}>
+                  <span className="text-[12px] text-ember">Clear conversation</span>
+                </Row>
+                <Row active={false} onClick={closePickers}>
+                  <span className="text-[12px]">Keep this chat</span>
+                </Row>
+              </Popover>
+            )}
+            {compactOpen && (
+              <Popover title="Compact context">
+                <p className="px-3.5 py-2 text-[11px] leading-relaxed text-frost-faint">
+                  Replace older conversation history with a summary so there is more room for new work.
+                </p>
+                <Row active={false} onClick={() => { closePickers(); submitCommand("/compact"); }}>
+                  <span className="text-[12px]">Compact conversation</span>
+                </Row>
+                <Row active={false} onClick={closePickers}>
+                  <span className="text-[12px]">Cancel</span>
+                </Row>
+              </Popover>
+            )}
+          </div>
         )}
       </div>
     </div>

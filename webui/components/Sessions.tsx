@@ -37,6 +37,7 @@ export default function Sessions() {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !renaming && !confirming) {
         e.preventDefault();
+        e.stopImmediatePropagation();
         useNexus.getState().setVault(false);
       }
     };

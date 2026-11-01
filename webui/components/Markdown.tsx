@@ -7,8 +7,10 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { codeToHtml } from "shiki";
 import type { ReactNode } from "react";
+import { repairCompactPipeTables } from "@/lib/markdown";
 
 export const Markdown = memo(function Markdown({ text }: { text: string }) {
+  const renderableText = repairCompactPipeTables(text);
   return (
     <div className="nexus-prose">
       <ReactMarkdown
@@ -23,7 +25,7 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
           a: (p) => <a {...p} target="_blank" rel="noreferrer" />,
         }}
       >
-        {text}
+        {renderableText}
       </ReactMarkdown>
     </div>
   );

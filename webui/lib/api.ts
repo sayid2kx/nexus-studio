@@ -1,6 +1,4 @@
 // REST client — thin wrapper over the axum endpoints (routes.rs).
-// Token: ?token= reads once at boot, persisted to localStorage + cookie so
-// EventSource (which cannot set headers) keeps working.
 
 "use client";
 
@@ -12,29 +10,6 @@ const BASE =
 /** Base URL of the Rust core (rest + SSE). */
 export { BASE as API_BASE };
 
-export function getToken(): string {
-  if (typeof window === "undefined") return "";
-  const fromUrl = new URLSearchParams(window.location.search).get("token");
-  return fromUrl ?? window.localStorage.getItem("nexus_token") ?? "";
-}
-
-export function persistToken(t: string) {
-  if (typeof window === "undefined") return;
-  window.localStorage.setItem("nexus_token", t);
-  // Cookie for same-origin; harmless cross-origin.
-  document.cookie = `nexus_token=${encodeURIComponent(t)}; max-age=31536000; path=/`;
-}
-
-/** Footgun guard: ?token= in the URL would leak via logs — strip it. */
-export function bootstrapTokenFromUrl() {
-  if (typeof window === "undefined") return;
-  const fromUrl = new URLSearchParams(window.location.search).get("token");
-  if (fromUrl) {
-    persistToken(fromUrl);
-    window.history.replaceState(null, "", window.location.pathname);
-  }
-}
-
 async function request<T = unknown>(
   path: string,
   init: RequestInit = {},
@@ -43,7 +18,6 @@ async function request<T = unknown>(
     ...init,
     headers: {
       "Content-Type": "application/json",
-      Authorization: `Bearer ${getToken()}`,
       ...init.headers,
     },
   });
@@ -100,5 +74,5 @@ export const api = {
 };
 
 export function eventSourceUrl(): string {
-  return `${BASE}/api/events?token=${encodeURIComponent(getToken())}`;
+  return `${BASE}/api/events`;
 }
