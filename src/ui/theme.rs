@@ -1,8 +1,6 @@
-//! Design system ("Obsidian frost" visual language). Originally a port of
-//! `theme/colors.ts`; retuned as the project's own palette — a deep-slate
-//! neutral field with frost-teal primary, frosted violet secondary and a
-//! warm amber accent, all softened for comfortable contrast on dark
-//! terminals.
+//! Design system ("Cupertino night" visual language). A graphite field,
+//! crisp system blue and restrained violet/yellow accents give the terminal
+//! UI a calm, premium hierarchy while keeping semantic states easy to scan.
 
 use ratatui::style::Color;
 
@@ -16,41 +14,42 @@ pub mod colors {
     use super::hex;
     use ratatui::style::Color;
 
-    // Primary — frost teal (interactive elements, headers, selects).
-    pub const PRIMARY: Color = hex(0x45E3C8);
-    pub const PRIMARY_BRIGHT: Color = hex(0x92F7E8);
+    // Primary — system blue (interactive elements, headers, selects).
+    pub const PRIMARY: Color = hex(0x0A84FF);
+    pub const PRIMARY_BRIGHT: Color = hex(0x64D2FF);
+    pub const SELECTION_BG: Color = hex(0x17263A);
 
-    // Secondary — frosted violet (assistant identity, h2 accents).
-    pub const SECONDARY: Color = hex(0xB48CF2);
-    pub const SECONDARY_BRIGHT: Color = hex(0xDCC4FF);
+    // Secondary — soft violet (assistant identity, secondary accents).
+    pub const SECONDARY: Color = hex(0xBF9BFF);
+    pub const SECONDARY_BRIGHT: Color = hex(0xDDC8FF);
 
-    // Accent — warm amber (keys, hints, timestamps chirality).
-    pub const ACCENT: Color = hex(0xE9B45A);
-    pub const ACCENT_BRIGHT: Color = hex(0xFFD98E);
+    // Accent — warm yellow (keys, hints, timestamps).
+    pub const ACCENT: Color = hex(0xFFD60A);
+    pub const ACCENT_BRIGHT: Color = hex(0xFFE780);
 
-    // Semantic — frost-toned states.
-    pub const SUCCESS: Color = hex(0x5EDB9C);
-    pub const WARNING: Color = hex(0xF5C169);
-    pub const ERROR: Color = hex(0xFF7E7A);
-    pub const INFO: Color = hex(0x6FA9F7);
+    // Semantic — familiar green / yellow / red status cues.
+    pub const SUCCESS: Color = hex(0x30D158);
+    pub const WARNING: Color = hex(0xFFD60A);
+    pub const ERROR: Color = hex(0xFF453A);
+    pub const INFO: Color = hex(0x64D2FF);
 
-    // Neutral — the obsidian slate field everything sits on.
-    pub const TEXT: Color = hex(0xD9E4F6);
-    pub const TEXT_DIM: Color = hex(0x8DA3C4);
-    pub const TEXT_MUTED: Color = hex(0x5D7394);
-    pub const BORDER: Color = hex(0x2C3B55);
-    pub const BORDER_DIM: Color = hex(0x1B2436);
+    // Neutral — high-contrast graphite and cool silver.
+    pub const TEXT: Color = hex(0xF5F5F7);
+    pub const TEXT_DIM: Color = hex(0xA1A1AA);
+    pub const TEXT_MUTED: Color = hex(0x71717A);
+    pub const BORDER: Color = hex(0x3F3F46);
+    pub const BORDER_DIM: Color = hex(0x27272A);
 
     // Role colors
-    pub const USER: Color = hex(0x6EC2FF);
-    pub const ASSISTANT: Color = hex(0xB48CF2);
-    pub const SYSTEM: Color = hex(0x5D7394);
+    pub const USER: Color = hex(0x64D2FF);
+    pub const ASSISTANT: Color = hex(0xBF9BFF);
+    pub const SYSTEM: Color = hex(0x71717A);
 
-    // Code — deep obsidian panel + frost text.
-    pub const CODE_BG: Color = hex(0x0B1222);
-    pub const CODE_TEXT: Color = hex(0x9ADCF6);
-    pub const CODE_BORDER: Color = hex(0x1B2436);
-    pub const CODE_LINE_NUM: Color = hex(0x465874);
+    // Code — quiet graphite panel with cool blue text.
+    pub const CODE_BG: Color = hex(0x111318);
+    pub const CODE_TEXT: Color = hex(0xC5D9FF);
+    pub const CODE_BORDER: Color = hex(0x27272A);
+    pub const CODE_LINE_NUM: Color = hex(0x666B75);
 }
 
 /// Unicode symbols & box drawing (port verbatim).
@@ -96,25 +95,26 @@ pub mod symbols {
 }
 
 /// Syntax token → color mapping (matches utils/syntax-highlight.ts tokenStyles).
+/// The source palette is retuned here to sit inside the graphite/blue UI.
 pub mod token_colors {
     use super::hex;
     use ratatui::style::Color;
     use crate::types::TokenType;
 
-    pub const COMMENT: Color = hex(0x64748B);
-    pub const KEYWORD: Color = hex(0xC084FC);
-    pub const TYPE: Color = hex(0x5EEAD4);
-    pub const BUILTIN: Color = hex(0x5EEAD4);
-    pub const STRING: Color = hex(0x86EFAC);
-    pub const NUMBER: Color = hex(0xFBBF24);
-    pub const FUNCTION: Color = hex(0x60A5FA);
-    pub const PROPERTY: Color = hex(0x7DD3FC);
-    pub const OPERATOR: Color = hex(0x94A3B8);
-    pub const DECORATOR: Color = hex(0xC084FC);
-    pub const FLAG: Color = hex(0xFBBF24);
-    pub const VARIABLE: Color = hex(0x7DD3FC);
-    pub const COMMAND: Color = hex(0x60A5FA);
-    pub const DEFAULT: Color = hex(0x7DD3FC);
+    pub const COMMENT: Color = hex(0x71717A);
+    pub const KEYWORD: Color = hex(0xBF9BFF);
+    pub const TYPE: Color = hex(0x64D2FF);
+    pub const BUILTIN: Color = hex(0x64D2FF);
+    pub const STRING: Color = hex(0x30D158);
+    pub const NUMBER: Color = hex(0xFFD60A);
+    pub const FUNCTION: Color = hex(0x0A84FF);
+    pub const PROPERTY: Color = hex(0xA5D5FF);
+    pub const OPERATOR: Color = hex(0xA1A1AA);
+    pub const DECORATOR: Color = hex(0xDDC8FF);
+    pub const FLAG: Color = hex(0xFFD60A);
+    pub const VARIABLE: Color = hex(0xA5D5FF);
+    pub const COMMAND: Color = hex(0x0A84FF);
+    pub const DEFAULT: Color = hex(0xC5D9FF);
 
     pub fn of(t: TokenType) -> Color {
         match t {

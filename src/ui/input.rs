@@ -36,6 +36,8 @@ use crate::utils::file_attachments::{
 pub const PLACEHOLDER: &str = "Type a message, /command, or @file...";
 /// Max `@`-autocomplete candidates fetched per keystroke (InputArea.tsx: 5).
 pub const FILE_SUGGESTION_MAX: usize = 5;
+/// Keep command completion compact; arrow navigation scrolls the window.
+const SUGGESTION_VISIBLE_MAX: usize = 6;
 
 /// What the user's Enter press should do this time.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -718,11 +720,15 @@ impl InputState {
 
     // ── Rendering ───────────────────────────────────────────
 
-    /// Rendered input rows (prompt `❯` + wrapped text + reverse-video caret)
+    /// Rendered input rows (prompt `❯` + wrapped text + blue selection caret)
     /// shown in the dynamic zone, matching the TS `Box paddingX={2}` layout.
     pub fn render_lines(&self, width: usize) -> Vec<Line<'static>> {
         let prompt = format!("{} ", symbols::CHEVRON);
         let bold_prompt = Style::new().fg(colors::PRIMARY).bold();
+        let cursor_style = Style::new()
+            .fg(colors::TEXT)
+            .bg(colors::PRIMARY)
+            .add_modifier(Modifier::BOLD);
         let budget = width.saturating_sub(4).max(1);
 
         if self.is_disabled {
@@ -745,7 +751,7 @@ impl InputState {
             ];
             let mut it = PLACEHOLDER.chars();
             if let Some(first) = it.next() {
-                spans.push(Span::styled(first.to_string(), Style::new().reversed()));
+                spans.push(Span::styled(first.to_string(), cursor_style));
                 spans.push(Span::styled(it.collect::<String>(), fg(colors::TEXT_MUTED)));
             }
             return vec![Line::from(spans)];
@@ -754,14 +760,14 @@ impl InputState {
         // Wrap the value at grapheme boundaries, carrying caret styling along.
         let mut rows: Vec<Vec<Span<'static>>> = vec![Vec::new()];
         let mut row_width = 0usize;
-        for (idx, g) in self.value.grapheme_indices(true) {
+        for (grapheme_index, (_, g)) in self.value.grapheme_indices(true).enumerate() {
             let w = g.width().max(1);
             if row_width > 0 && row_width + w > budget {
                 rows.push(Vec::new());
                 row_width = 0;
             }
-            let style = if idx == self.cursor {
-                Style::new().reversed()
+            let style = if grapheme_index == self.cursor {
+                cursor_style
             } else {
                 fg(colors::TEXT)
             };
@@ -776,7 +782,7 @@ impl InputState {
             rows
                 .last_mut()
                 .unwrap()
-                .push(Span::styled(" ", Style::new().reversed()));
+                .push(Span::styled(" ", cursor_style));
         }
 
         let mut lines: Vec<Line<'static>> = Vec::with_capacity(rows.len());
@@ -842,6 +848,18 @@ impl InputState {
         let is_command = self.suggestion_kind == SuggestionKind::Command;
         let is_narrow = width < 62;
         let selected = self.selected_suggestion % self.suggestions.len();
+        let visible_max = if width < 55 {
+            4
+        } else if width < 80 {
+            5
+        } else {
+            SUGGESTION_VISIBLE_MAX
+        }
+        .min(self.suggestions.len());
+        let start = selected
+            .saturating_sub(visible_max / 2)
+            .min(self.suggestions.len() - visible_max);
+        let end = start + visible_max;
 
         let mut lines: Vec<Line<'static>> = Vec::new();
 
@@ -869,15 +887,31 @@ impl InputState {
         }
 
         // List rows (paddingLeft 1 relative to the popup frame).
-        for (idx, sug) in self.suggestions.iter().enumerate() {
+        if start > 0 {
+            lines.push(Line::from(vec![
+                Span::raw("   "),
+                Span::styled(format!("↑ {start} more above"), fg(colors::TEXT_MUTED)),
+            ]));
+        }
+        for (idx, sug) in self
+            .suggestions
+            .iter()
+            .enumerate()
+            .skip(start)
+            .take(visible_max)
+        {
             let is_selected = idx == selected;
             let marker_style = if is_selected {
-                fg(colors::PRIMARY_BRIGHT).bold()
+                fg(colors::PRIMARY_BRIGHT)
+                    .bg(colors::SELECTION_BG)
+                    .bold()
             } else {
-                Style::new().add_modifier(Modifier::HIDDEN)
+                fg(colors::TEXT_MUTED)
             };
             let text_style = if is_selected {
-                fg(colors::PRIMARY_BRIGHT).bold()
+                fg(colors::PRIMARY_BRIGHT)
+                    .bg(colors::SELECTION_BG)
+                    .bold()
             } else {
                 fg(colors::TEXT)
             };
@@ -888,14 +922,34 @@ impl InputState {
             };
 
             let mut spans: Vec<Span<'static>> =
-                vec![Span::raw("   "), Span::styled(marker.clone(), marker_style)];
+                vec![
+                    Span::raw("   "),
+                    Span::styled(marker, marker_style),
+                ];
             if !sug.icon.is_empty() {
-                spans.push(Span::styled(format!("{} ", sug.icon), Style::new()));
+                let icon_style = if is_selected {
+                    Style::new().bg(colors::SELECTION_BG)
+                } else {
+                    Style::new()
+                };
+                spans.push(Span::styled(format!("{} ", sug.icon), icon_style));
             }
             spans.push(Span::styled(sug.syntax.clone(), text_style));
+            if is_selected {
+                spans.push(Span::styled(" ", text_style));
+            }
             // NOTE: per-command label text (right-aligned description) is
             // intentionally not rendered — the popup shows bare commands.
             lines.push(Line::from(spans));
+        }
+        if end < self.suggestions.len() {
+            lines.push(Line::from(vec![
+                Span::raw("   "),
+                Span::styled(
+                    format!("↓ {} more below", self.suggestions.len() - end),
+                    fg(colors::TEXT_MUTED),
+                ),
+            ]));
         }
 
         lines
@@ -1507,19 +1561,19 @@ mod tests {
     }
 
     #[test]
-    fn caret_renders_in_reverse_video_and_rows_align() {
+    fn caret_renders_as_selection_block_and_rows_align() {
         let mut s = state();
         s.value = "hello world".into();
         s.cursor = 5;
         let lines = s.render_lines(80);
         let row0: String = lines[0].spans.iter().map(|x| x.content.as_ref()).collect();
         assert_eq!(row0, "  ❯ hello world");
-        // caret span = inverse " " at end (cursor at len? no, cursor 5)
-        let has_reverse = lines[0]
-            .spans
-            .iter()
-            .any(|x| x.style.add_modifier.contains(Modifier::REVERSED));
-        assert!(has_reverse);
+        // Cupertino caret: a blue selection block under the grapheme —
+        // text on the PRIMARY background + bold (legacy reverse-video gone).
+        let has_block = lines[0].spans.iter().any(|x| {
+            x.style.add_modifier.contains(Modifier::BOLD) && x.style.bg == Some(colors::PRIMARY)
+        });
+        assert!(has_block);
     }
 
     #[test]

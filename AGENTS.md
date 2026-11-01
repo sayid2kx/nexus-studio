@@ -579,5 +579,23 @@ Four user-facing features plus a perf sweep; the TS-parity surface
 - `cargo test` = **525 unit + 7 integration green** (5 `#[ignore]` live
   Mongo); `cargo check --tests` clean, zero warnings.
 
+### Cupertino night UI & terminal paint pass (2026-10-29)
+
+- **Shared palette (`ui/theme.rs`)**: graphite and silver neutrals, system
+  blue focus, soft violet identity, and familiar green/yellow/red status
+  colors now carry through syntax highlighting, code panels, transcript and
+  context rail.
+- **Completion UX (`ui/input.rs`)**: the input caret is a blue selection
+  block; caret indexing follows grapheme clusters, fixing placement after
+  emoji and combining characters. Slash/file suggestions keep the selected
+  row in a compact width-aware window with above/below counts.
+- **Painter hot path (`app.rs`)**: ANSI styles are emitted as changes
+  between adjacent spans, with one reset per line. RGB serialization writes
+  directly into the existing line buffer, avoiding temporary color strings.
+  Long live thoughts wrap only a bounded suffix on spinner repaints.
+- **Status rail (`ui/status_bar.rs`)**: mode colors use palette constants
+  directly, and the gradient wordmark is cached with borrowed glyph spans.
+- `cargo check` clean.
+
 *Agents: finish by reporting files changed, tests added/passing (`cargo test`),
 and any interface gaps or deviations.*

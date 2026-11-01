@@ -9,6 +9,10 @@ license = "MIT"
 name = "nexus"
 path = "src/main.rs"
 
+[[bin]]
+name = "nexus-server"
+path = "src/bin/nexus-server.rs"
+
 [dependencies]
 anyhow = "1"
 thiserror = "2"
@@ -33,6 +37,8 @@ ratatui = "0.29"
 crossterm = { version = "0.28", features = ["event-stream"] }
 mongodb = "3"
 parking_lot = "0.12"
+axum = "0.8"
+tower-http = { version = "0.6", features = ["cors"] }
 
 [profile.release]
 lto = "fat"

@@ -6,20 +6,36 @@
 
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
+use std::borrow::Cow;
 
 use crate::ui::{markdown_view, theme};
 
 pub const DEFAULT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// Linear interpolation across the frost gradient stops for each glyph
+/// Linear interpolation across the system-blue gradient stops for each glyph
 /// (port of `ink-gradient` over the primary→info arc). Shared with the
 /// status-bar wordmark so both chrome layers wear the same mark.
 pub(crate) fn gradient_spans(text: &str) -> Vec<Span<'static>> {
-    let from = theme::colors::PRIMARY; // frost teal
-    let to = theme::colors::INFO; // frost blue
-    let chars: Vec<char> = text.chars().collect();
+    let from = theme::colors::PRIMARY; // system blue
+    let to = theme::colors::INFO; // cool cyan
+    // The two chrome wordmarks are fixed glyphs. Borrow those characters so
+    // the cached status-bar spans can be cloned without allocating strings.
+    let chars: Vec<Cow<'static, str>> = match text {
+        "NEXUS" => vec!["N", "E", "X", "U", "S"]
+            .into_iter()
+            .map(Cow::Borrowed)
+            .collect(),
+        "nexus" => vec!["n", "e", "x", "u", "s"]
+            .into_iter()
+            .map(Cow::Borrowed)
+            .collect(),
+        _ => text
+            .chars()
+            .map(|c| Cow::Owned(c.to_string()))
+            .collect(),
+    };
     if chars.len() < 2 {
-        return chars.into_iter().map(|c| Span::styled(c.to_string(), st(to))).collect();
+        return chars.into_iter().map(|c| Span::styled(c, st(to))).collect();
     }
     let n = chars.len();
     chars
@@ -27,7 +43,7 @@ pub(crate) fn gradient_spans(text: &str) -> Vec<Span<'static>> {
         .enumerate()
         .map(|(i, c)| {
             let t = i as f64 / (n - 1) as f64;
-            Span::styled(c.to_string(), st(lerp(from, to, t)))
+            Span::styled(c, st(lerp(from, to, t)))
         })
         .collect()
 }

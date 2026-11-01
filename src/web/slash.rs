@@ -1,0 +1,1057 @@
+//! Server-side slash ladder — the web twin of `app.rs`'s `handle_submit`
+//! arms. Parity rule: every notice text is verbatim from the CLI; turn
+//! commands spawn the same engine calls with the same `SendMessageOptions`.
+//!
+//! Notices go through `engine.add_system_message`, so they land in the
+//! engine history AND stream to every browser via the SSE pump — reload
+//! keeps them, exactly like the terminal transcript.
+//!
+//! Deliberate web-arm differences (documented in docs/WEB_UI.md §7.5):
+//! bare `/sessions` and `/commands` render the text list/help instead of
+//! interactive pickers, and the goal engine is not wired into the web v1.
+
+use std::sync::Arc;
+
+use axum::http::StatusCode;
+use chrono::Local;
+
+use super::routes::{load_session_flow, new_session_flow, ConsoleResult};
+use super::state::AppState;
+use crate::chat::{build_plan_prompt, build_redo_prompt, last_exchange, SendMessageOptions};
+use crate::config::commands::{command_requirement, find_command};
+use crate::config::gemini::{get_api_key, get_model_detail, MODEL_DETAILS};
+use crate::config::modes::get_mode_config;
+use crate::types::{GitReviewData, TaskMode, TodoStatus};
+
+/// What a `/`-prefixed submit resolves to.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Action {
+    New,
+    Clear,
+    /// `/plan` with no argument (status report), or with an objective.
+    Plan(Option<String>),
+    /// `/go [focus]` (alias `/implement`).
+    Go(Option<String>),
+    Model(String),
+    Mode(String),
+    Compact,
+    /// `/todo` with no argument, or `/todo clear`.
+    Todo(Option<String>),
+    Sessions(String),
+    /// `/help` (full text) or `/help <command>` (card).
+    Help(String),
+    Commands,
+    Doctor,
+    Memory,
+    Init,
+    Redo(String),
+    Goal(String),
+    Review(String),
+    Undo(String),
+    Exit,
+    Unknown(String),
+}
+
+/// Resolve a submitted string into an [`Action`] — `None` for plain chat.
+pub fn classify(content: &str) -> Option<Action> {
+    let trimmed = content.trim();
+    let head = trimmed.split_whitespace().next()?;
+    if head.len() < 2 || !head.starts_with('/') {
+        return None;
+    }
+    let (cmd, arg) = match trimmed.find(' ') {
+        Some(i) => (trimmed[1..i].to_ascii_lowercase(), trimmed[i + 1..].trim().to_string()),
+        None => (trimmed[1..].to_ascii_lowercase(), String::new()),
+    };
+    let action = match cmd.as_str() {
+        "new" => Action::New,
+        "clear" | "cls" => Action::Clear,
+        "plan" => Action::Plan((!arg.is_empty()).then_some(arg)),
+        "go" | "implement" => Action::Go((!arg.is_empty()).then_some(arg)),
+        "model" => Action::Model(arg),
+        "mode" => Action::Mode(arg),
+        "compact" => Action::Compact,
+        "todo" => Action::Todo((!arg.is_empty()).then_some(arg)),
+        "sessions" | "session" => Action::Sessions(arg),
+        "help" | "h" | "?" => Action::Help(arg),
+        "commands" => Action::Commands,
+        "doctor" | "diag" => Action::Doctor,
+        "memory" => Action::Memory,
+        "init" => Action::Init,
+        "redo" | "retry" => Action::Redo(arg),
+        "goal" => Action::Goal(arg),
+        "review" => Action::Review(arg),
+        "undo" => Action::Undo(arg),
+        "exit" | "quit" | "q" => Action::Exit,
+        other => Action::Unknown(other.to_string()),
+    };
+    Some(action)
+}
+
+/// Dispatch a resolved command against the shared [`AppState`].
+///
+/// Turn-driving arms claim the busy latch first (409 otherwise, mirroring
+/// `post_message`); notice-only arms never claim.
+pub async fn handle(st: &Arc<AppState>, action: Action) -> ConsoleResult {
+    match action {
+        Action::New => {
+            let flow = new_session_flow(st).await;
+            if flow.is_ok() {
+                st.engine.add_system_message("✨ Started a **new chat session**.");
+            }
+            flow
+        }
+        Action::Clear => {
+            st.engine.add_system_message(
+                "🖥️ `/clear` clears the terminal screen in the CLI. In the browser, scroll freely — the transcript resyncs on reload.",
+            );
+            ConsoleResult::ok()
+        }
+        Action::Plan(objective) => match objective {
+            None => {
+                match st.engine.pending_plan() {
+                    Some(plan) => st.engine.add_system_message(format!(
+                        "🧭 **Pending plan** for \u{201c}{}\u{201d} — run `/go` to execute it task-by-task, or `/plan <objective>` to research a new one.",
+                        plan.objective
+                    )),
+                    None => st.engine.add_system_message(
+                        "Usage: `/plan <objective>` — research the codebase read-only and propose an implementation plan, then approve it and `/go`.",
+                    ),
+                }
+                ConsoleResult::ok()
+            }
+            Some(objective) => {
+                if st.engine.plan_running() {
+                    st.engine.add_system_message(
+                        "⚠️ A plan is currently executing — press `Esc` to stop it before planning another.",
+                    );
+                    return ConsoleResult::ok();
+                }
+                if !st.try_claim_busy() {
+                    return ConsoleResult::err_code(StatusCode::CONFLICT, "A turn is already running".into());
+                }
+                let prompt = build_plan_prompt(&objective);
+                st.engine.add_system_message(format!(
+                    "🧭 **Planning mode** — researching the codebase for \u{201c}{objective}\u{201d} (read-only; nothing changes)."
+                ));
+                let engine = st.engine.clone();
+                let latch = st.clone();
+                tokio::spawn(async move {
+                    engine
+                        .send_message(
+                            format!("🧭 /plan: {objective}"),
+                            SendMessageOptions {
+                                prompt_for_model: Some(prompt),
+                                plan_objective: Some(objective),
+                                ..Default::default()
+                            },
+                        )
+                        .await;
+                    latch.release_busy();
+                });
+                ConsoleResult::ok()
+            }
+        },
+        Action::Go(focus) => {
+            if !st.try_claim_busy() {
+                return ConsoleResult::err_code(StatusCode::CONFLICT, "A turn is already running".into());
+            }
+            let engine = st.engine.clone();
+            let latch = st.clone();
+            tokio::spawn(async move {
+                engine.execute_plan(focus).await;
+                latch.release_busy();
+            });
+            ConsoleResult::ok()
+        }
+        Action::Model(arg) => {
+            if arg.is_empty() {
+                // CLI opens the interactive picker; the composer's ⚙ popover
+                // is that picker on the web (deviation, docs §7.5).
+                st.engine.add_system_message(format!(
+                    "Pick a model from the ⚙ chip in the composer, or run `/model {{lite|flash}} [prompt]`. Allowed models: {}.",
+                    model_list()
+                ));
+                return ConsoleResult::ok();
+            }
+            let Some((id, prompt)) = crate::utils::context_bridge::resolve_model_and_prompt(&arg) else {
+                st.engine.add_system_message(format!(
+                    "Unknown model: `{arg}`. Allowed models: {}. Run `/model` to choose interactively.",
+                    model_list()
+                ));
+                return ConsoleResult::ok();
+            };
+            let prompt = prompt.filter(|p| !p.trim().is_empty());
+            // Claim before mutating so a busy conflict leaves no surprise
+            // switch behind (the actual scene change happens right after).
+            if prompt.is_some() && !st.try_claim_busy() {
+                return ConsoleResult::err_code(StatusCode::CONFLICT, "A turn is already running".into());
+            }
+            let prev = *st.engine.model.read();
+            let name = get_model_detail(id).name.to_string();
+            st.engine.switch_model(id);
+            st.engine.add_system_message(format!(
+                "Switched model to **{name}** (`{}`)",
+                id.as_str()
+            ));
+            if let Some(p) = prompt {
+                let engine = st.engine.clone();
+                let latch = st.clone();
+                tokio::spawn(async move {
+                    engine
+                        .send_message(
+                            p,
+                            SendMessageOptions {
+                                model_id: Some(id),
+                                from_model: Some(prev),
+                                to_model: Some(id),
+                                force_context_bridge: true,
+                                ..Default::default()
+                            },
+                        )
+                        .await;
+                    latch.release_busy();
+                });
+            }
+            ConsoleResult::ok()
+        }
+        Action::Mode(arg) => {
+            if arg.is_empty() {
+                st.engine.add_system_message(
+                    "Pick a mode from the ⚡ chip in the composer, or run `/mode <code|debug|creative|architect|general> [prompt]`.",
+                );
+                return ConsoleResult::ok();
+            }
+            let Some((mode, prompt)) = crate::utils::context_bridge::resolve_mode_and_prompt(&arg) else {
+                let names = TaskMode::ALL
+                    .iter()
+                    .map(|m| format!("`{}` ({})", m.as_str(), get_mode_config(*m).name))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                st.engine.add_system_message(format!(
+                    "Unknown mode: `{arg}`. Available: {names}. Run `/mode` to choose interactively."
+                ));
+                return ConsoleResult::ok();
+            };
+            let prompt = prompt.filter(|p| !p.trim().is_empty());
+            if prompt.is_some() && !st.try_claim_busy() {
+                return ConsoleResult::err_code(StatusCode::CONFLICT, "A turn is already running".into());
+            }
+            let prev = *st.engine.mode.read();
+            let cfg = get_mode_config(mode);
+            st.engine.switch_mode(mode);
+            st.engine.add_system_message(format!(
+                "Switched to **{} {}** mode — {}",
+                cfg.icon, cfg.name, cfg.description
+            ));
+            if let Some(p) = prompt {
+                let engine = st.engine.clone();
+                let latch = st.clone();
+                tokio::spawn(async move {
+                    engine
+                        .send_message(
+                            p,
+                            SendMessageOptions {
+                                mode: Some(mode),
+                                from_mode: Some(prev),
+                                to_mode: Some(mode),
+                                force_context_bridge: true,
+                                ..Default::default()
+                            },
+                        )
+                        .await;
+                    latch.release_busy();
+                });
+            }
+            ConsoleResult::ok()
+        }
+        Action::Compact => {
+            let engine = st.engine.clone();
+            tokio::spawn(async move {
+                // compact_history commits its own user-facing notices
+                // (nothing to compact / failure reasons included).
+                if let Err(e) = engine.compact_history().await {
+                    engine.add_system_message(format!("⚠️ **Compaction failed:** {e:#}"));
+                }
+            });
+            ConsoleResult::ok()
+        }
+        Action::Todo(None) | Action::Todo(Some(_)) => {
+            if matches!(&action, Action::Todo(Some(c)) if c.eq_ignore_ascii_case("clear")) {
+                st.engine.clear_todo_state();
+                st.engine.add_system_message("🧹 Todo list cleared.");
+                return ConsoleResult::ok();
+            }
+            let todos = st.engine.todos();
+            if todos.is_empty() {
+                st.engine.add_system_message(
+                    "📋 No todo list yet — the model maintains one via `todo_write` during multi-step work, or `/plan` + `/go` for planned execution.",
+                );
+            } else {
+                let (done, total) = crate::services::todo::done_ratio(&todos);
+                let mut body = format!("### 📋 Todo list — {done}/{total} done\n");
+                for t in &todos {
+                    use std::fmt::Write as _;
+                    let _ = writeln!(
+                        body,
+                        "- {} {} — _{}_",
+                        match t.status {
+                            TodoStatus::Completed => "✅",
+                            TodoStatus::InProgress => "🔄",
+                            TodoStatus::Pending => "⬜",
+                        },
+                        t.content,
+                        t.active_form
+                    );
+                }
+                body.push_str("\n`/todo clear` resets the list.");
+                st.engine.add_system_message(body);
+            }
+            ConsoleResult::ok()
+        }
+        Action::Sessions(sub) => {
+            let mut parts = sub.splitn(2, ' ');
+            let sub_cmd = parts.next().unwrap_or("").to_ascii_lowercase();
+            let rest = parts.next().unwrap_or("").trim().to_string();
+            match sub_cmd.as_str() {
+                "new" => {
+                    let flow = new_session_flow(st).await;
+                    if flow.is_ok() {
+                        st.engine.add_system_message("✨ Started a **new chat session**.");
+                    }
+                    return flow;
+                }
+                "load" if !rest.is_empty() => return load_session_flow(st, &rest).await,
+                "delete" if !rest.is_empty() => {
+                    st.engine.add_system_message(
+                        "🗑️ Session deletion lives in the left rail — hover a session row and use its trash icon (with a confirm step).",
+                    );
+                }
+                // Bare `/sessions` and unknown sub-arms: CLI opens the
+                // interactive picker; the web arm prints the verbatim list
+                // (the rail is the interactive browser on this surface).
+                _ => {
+                    let list = st.engine.store.list_sessions(15).await.unwrap_or_default();
+                    let text = format_sessions_list(&list);
+                    st.engine.add_system_message(text);
+                }
+            }
+            ConsoleResult::ok()
+        }
+        Action::Help(query) => {
+            if query.is_empty() {
+                st.engine.add_system_message(help_text());
+            } else {
+                match find_command(&query) {
+                    Some(cmd) => {
+                        let usage = cmd.detailed_help.unwrap_or(cmd.syntax);
+                        let mut s = format!(
+                            "### {} `{}`\n**Syntax:** `{usage}`",
+                            cmd.icon, cmd.id, usage = usage
+                        );
+                        if !cmd.aliases.is_empty() {
+                            s.push_str(&format!(
+                                " · **Aliases:** {}",
+                                cmd.aliases.iter().map(|a| format!("`{a}`")).collect::<Vec<_>>().join(" ")
+                            ));
+                        }
+                        s.push_str(&format!("\n{}\n", cmd.description));
+                        s.push_str(&readiness_line(st, command_requirement(cmd.id)));
+                        st.engine.add_system_message(s);
+                    }
+                    None => st.engine.add_system_message(format!(
+                        "No command named `{query}` — `/help` lists all {} commands, `/commands` opens the picker with descriptions.",
+                        crate::config::commands::SLASH_COMMANDS.len()
+                    )),
+                }
+            }
+            ConsoleResult::ok()
+        }
+        Action::Commands => {
+            st.engine.add_system_message(help_text());
+            ConsoleResult::ok()
+        }
+        Action::Doctor => {
+            st.engine.add_system_message(doctor_text(st));
+            ConsoleResult::ok()
+        }
+        Action::Memory => {
+            let ctx = crate::services::project_context::load(&st.cwd);
+            st.engine
+                .add_system_message(crate::services::project_context::memory_report(ctx.as_deref()));
+            ConsoleResult::ok()
+        }
+        Action::Init => {
+            let Some(_api_key) = get_api_key() else {
+                st.engine.add_system_message(
+                    "⚠️ **GEMINI_API_KEY not set.** Configure it in your `.env` to run `/init`.",
+                );
+                return ConsoleResult::ok();
+            };
+            if !st.try_claim_busy() {
+                return ConsoleResult::err_code(StatusCode::CONFLICT, "A turn is already running".into());
+            }
+            let prompt = crate::services::project_context::init_prompt(&st.cwd);
+            st.engine.add_system_message(format!(
+                "🌱 **Initializing project memory** — analyzing the repository and writing `{}`…",
+                crate::services::project_context::CONTEXT_FILE_NAME
+            ));
+            let engine = st.engine.clone();
+            let latch = st.clone();
+            tokio::spawn(async move {
+                engine
+                    .send_message(
+                        "/init".to_string(),
+                        SendMessageOptions {
+                            prompt_for_model: Some(prompt),
+                            ..Default::default()
+                        },
+                    )
+                    .await;
+                latch.release_busy();
+            });
+            ConsoleResult::ok()
+        }
+        Action::Redo(focus) => {
+            if !st.try_claim_busy() {
+                return ConsoleResult::err_code(StatusCode::CONFLICT, "A turn is already running".into());
+            }
+            let engine = st.engine.clone();
+            let latch = st.clone();
+            tokio::spawn(async move {
+                redo_task(engine, focus).await;
+                latch.release_busy();
+            });
+            ConsoleResult::ok()
+        }
+        Action::Goal(_) => {
+            st.engine.add_system_message(
+                "⚠️ `/goal <objective>` drives the goal-engine runtime, which is not wired into the web v1 — use `/plan <objective>` + `/go` for planned multi-step work.",
+            );
+            ConsoleResult::ok()
+        }
+        Action::Review(arg) => {
+            if arg.is_empty() {
+                st.engine.add_system_message(
+                    "🔍 Interactive review scopes (pick a commit, branch list) are the CLI picker — on the web use `/review <targets> [focus]`: `staged`, `commit <ref>`, `last <n>`, `branch <name>`, or a raw ref.",
+                );
+                return ConsoleResult::ok();
+            }
+            if !st.try_claim_busy() {
+                return ConsoleResult::err_code(StatusCode::CONFLICT, "A turn is already running".into());
+            }
+            let engine = st.engine.clone();
+            let cwd = st.cwd.clone();
+            let latch = st.clone();
+            tokio::spawn(async move {
+                review_task(engine, cwd, arg).await;
+                latch.release_busy();
+            });
+            ConsoleResult::ok()
+        }
+        Action::Undo(_) => {
+            st.engine.add_system_message(
+                "⏪ `/undo` checkpoint restore is not wired in the web v1 yet — snapshots are still taken; a CLI session can restore them.",
+            );
+            ConsoleResult::ok()
+        }
+        Action::Exit => {
+            st.engine.add_system_message(
+                "👋 `/exit` closes the CLI — the web server keeps running; close the tab instead.",
+            );
+            ConsoleResult::ok()
+        }
+        Action::Unknown(cmd) => {
+            st.engine.add_system_message(format!(
+                "Unknown command: `{cmd}`. Type `/help` for available commands or `/model` to select a model."
+            ));
+            ConsoleResult::ok()
+        }
+    }
+}
+
+// ─────────────────────────────────────────────
+// Shared text helpers (verbatim CLI parity)
+// ─────────────────────────────────────────────
+
+fn model_list() -> String {
+    MODEL_DETAILS
+        .iter()
+        .map(|d| format!("`{}`", d.id.as_str()))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// `/sessions list` body — byte-identical format to app.rs (dates via
+/// local tz, 15-entry cap, id shortened to 8 chars).
+pub(crate) fn format_sessions_list(
+    list: &[crate::types::StoredSessionSummary],
+) -> String {
+    if list.is_empty() {
+        return "No previous sessions found in MongoDB.".to_string();
+    }
+    let mut body = String::from("### 🗂️ Stored Chat Sessions in MongoDB\n");
+    for (i, s) in list.iter().enumerate() {
+        use std::fmt::Write as _;
+        let date = s
+            .updated_at
+            .with_timezone(&Local)
+            .format("%b %e, %l:%M %p");
+        let _ = write!(
+            body,
+            "- **#{}** `{}` — **{}** ({} msgs · {})\n",
+            i + 1,
+            &s.id[..s.id.len().min(8)],
+            s.title,
+            s.message_count,
+            date
+        );
+    }
+    body.push_str("\nRun `/sessions` to select interactively, or `/sessions load <id>`.");
+    body
+}
+
+/// Full `/help` text — verbatim app.rs `show_help` (modes appended live).
+pub(crate) fn help_text() -> String {
+    let mut help = String::from(
+        "### ⚡ Available Slash Commands\n\
+         - `/new` — Start a fresh chat conversation and reset screen\n\
+         - `/review` — Interactive review picker: uncommitted / staged / a commit / recent commits / a base branch\n\
+         - `/review [commit|last|branch|staged] [focus text]` — Review a specific scope, with optional focus:\n\
+           e.g. `/review last 3 keep tests in mind` or `/review focus on the auth module`\n\
+         - `/goal <objective>` — Run autonomous multi-step goal engine to achieve complex tasks\n\
+         - `/plan <objective>` — Plan mode: read-only codebase research → implementation plan → approve\n\
+         - `/go [focus]` — Execute the approved plan task-by-task (todo checklist live; `Esc` stops)\n\
+         - `/todo [clear]` — Show the current todo checklist (`clear` resets it)\n\
+         - `/doctor` — Command readiness check: full catalog + environment diagnostics (API key, MongoDB, git, checkpoints, project memory)\n\
+         - `/redo [what was wrong]` — Re-solve the last prompt from scratch with a corrected approach (spot a bug → re-solve)\n\
+         - `/compact` — Summarize the conversation to free context-window space (auto-runs at 85%)\n\
+         - `/init` — Analyze the repository and generate `NEXUS.md` project memory\n\
+         - `/memory` — Show the auto-loaded project memory file\n\
+         - `/undo [list]` — Restore the last agent-modified file from its checkpoint\n\
+         - `/sessions` — Interactive session browser (stored in MongoDB)\n\
+         - `/sessions [new|list|load|delete|clear]` — Manage persistent chat sessions\n\
+         - `/commands` or `/` — Interactive slash command picker popup\n\
+         - `/model` — Interactive model selector (choose **gemini-flash-lite-latest** or **gemini-flash-latest**)\n\
+         - `/model [lite|flash] [prompt]` — Switch model directly and optionally run prompt with session context preserved\n\
+         - `/mode` — Interactive task harness selector\n\
+         - `/mode [code|debug|creative|architect|general]` — Switch mode directly and optionally run prompt with session context preserved\n\
+         - `/clear` or `Ctrl+L` — Clear conversation transcript & reset terminal screen\n\
+         - `/help` — Show this help message · `/help <command>` — focused card for one command (syntax, aliases, readiness)\n\
+         - `/exit` or `Ctrl+C` — Exit Nexus CLI\n\n\
+         ### ⌨️ Keyboard\n\
+         - `!` + command — Run a shell command directly (`!cargo test`); results enter the model context\n\
+         - `Esc` — Stop the current turn / abort a goal / stop plan execution / dismiss suggestions\n\
+         - `Esc` in a question prompt — skip remaining questions (answered ones stay)\n\
+         - `Ctrl+O` — Inspect recent tool output · `Ctrl+L` — clear screen\n\
+         - `↑/↓` — history & suggestion navigation · `Tab` — autocomplete\n\
+         - `Ctrl+A/E` — line start/end · `Ctrl+U/K` — clear before/after caret · `Ctrl+W` — delete word\n\
+          - `Alt+1..9` — detach the nth `@`-attachment from the draft\n\n\
+         ### 📎 File Attachments (@ operator)\n\
+         Attach any file on this device by prefixing its path with `@`:\n\
+         - **Supported formats**: `.md`, `.json`, `.txt`, `.csv`, code files (`.ts`, `.py`, `.js`, etc.), and any text file\n\
+         - **Relative paths**: `@README.md`, `@src/App.tsx`, `@./data.json`\n\
+         - **Absolute paths**: `@/home/sayid2kx/data.csv`, `@/tmp/output.txt`\n\
+         - **Home directory**: `@~/Documents/notes.md`\n\
+         - **Paths with spaces**: `@\"data/my report.csv\"`\n\
+         - **Tab Autocomplete**: Type `@` or `/` in input and press `Tab` to autocomplete!\n\
+          - **Remove**: `Alt+1..9` deletes the nth attachment token from your draft before sending\n\n\
+         ### 🧠 Project Memory\n\
+         - Nexus auto-loads `NEXUS.md` (fallbacks: `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`) from this directory or its parents into every turn\n\
+         - Run `/init` to generate one, `/memory` to inspect the loaded file\n\n\
+         ### ♊ Gemini Models\n\
+         - **gemini-flash-lite-latest** — Ultra-lightweight, lowest latency & maximum throughput (Default)\n\
+         - **gemini-flash-latest** — High-speed, multimodal, intelligent model for coding & complex tasks\n\n",
+    );
+    for mode in TaskMode::ALL {
+        let cfg = get_mode_config(mode);
+        use std::fmt::Write as _;
+        let _ = write!(
+            help,
+            "- **{} {}** (`{}`) — {}\n",
+            cfg.icon, cfg.name, mode.as_str(), cfg.description
+        );
+    }
+    help.push_str(
+        "\n### 🛠️ Built-in Tools\n\
+         Nexus can autonomously call tools: `read_file`, `write_file`, `edit_file`, `list_directory`, `search_files`, `run_command`, `grep`, `glob`.\n\
+         Harness control tools: `ask_user` (structured clarification prompts), `todo_write` (live task checklist), `think_again` (model self-review).",
+    );
+    help
+}
+
+/// `/help <command>` readiness tail — live environment checks (app.rs port).
+fn readiness_line(st: &Arc<AppState>, requirement: &str) -> String {
+    match requirement {
+        "GEMINI_API_KEY" => {
+            if get_api_key().is_some() {
+                "**Ready:** ✅ (GEMINI_API_KEY set)\n".to_string()
+            } else {
+                "**Ready:** ⚠️ blocked — GEMINI_API_KEY missing (set it in `.env`)\n".to_string()
+            }
+        }
+        "MONGODB_URI" => {
+            if std::env::var("MONGODB_URI").is_ok() {
+                "**Ready:** ✅ (MONGODB_URI configured)\n".to_string()
+            } else {
+                "**Ready:** ⚠️ MONGODB_URI unset — falls back to `mongodb://localhost:27017` (needs a local mongod)\n".to_string()
+            }
+        }
+        "git repository" => {
+            if crate::services::git_review::is_git_repository(&st.cwd) {
+                "**Ready:** ✅ (git repository detected)\n".to_string()
+            } else {
+                "**Ready:** ⚠️ not a git repository\n".to_string()
+            }
+        }
+        _ => "**Ready:** ✅ (no environment requirements)\n".to_string(),
+    }
+}
+
+/// `/doctor` — env-readiness report (app.rs `command_doctor` port, verbatim).
+fn doctor_text(st: &Arc<AppState>) -> String {
+    use crate::services::git_review::is_git_repository;
+    let total = crate::config::commands::SLASH_COMMANDS.len();
+    let mut s = format!(
+        "### 🩺 Doctor — {total} slash commands registered, all wired to the ladder\n\n\
+         Browse them: type `/` for live suggestions · `/commands` for the picker with descriptions · \
+         `/help <command>` for one command's card · `/doctor` re-runs this check.\n"
+    );
+    let mut ready: Vec<&'static str> = Vec::new();
+    let mut blocked: Vec<String> = Vec::new();
+
+    match get_api_key() {
+        Some(_) => {
+            ready.push("/plan");
+            ready.push("/go");
+            ready.push("/goal");
+            ready.push("/init");
+            ready.push("/redo");
+            s.push_str("- ✅ **GEMINI_API_KEY set** — model turns, `/plan`, `/go`, `/goal`, `/init`, `/redo` ready\n");
+        }
+        None => {
+            blocked.push("`/plan` `/go` `/goal` `/init` `/redo` — blocked (GEMINI_API_KEY missing; set it in `.env`)".into());
+            s.push_str("- ⚠️ **GEMINI_API_KEY missing** — `/plan`, `/go`, `/goal`, `/init`, `/redo` blocked; plain prompts show the setup hint\n");
+        }
+    }
+
+    match std::env::var("MONGODB_URI") {
+        Ok(uri) => s.push_str(&format!("- ✅ **MONGODB_URI configured** — `/sessions` persists to {uri}\n")),
+        Err(_) => s.push_str(
+            "- ⚠️ **MONGODB_URI not set** — `/sessions` falls back to `mongodb://localhost:27017` (needs a local mongod; offline runs degrade gracefully instead of crashing)\n",
+        ),
+    }
+
+    if is_git_repository(&st.cwd) {
+        ready.push("/review");
+        ready.push("/undo");
+        let checkpoints = crate::services::checkpoints::list(&st.engine.session_id_snapshot());
+        if checkpoints.is_empty() {
+            s.push_str(
+                "- ✅ **Git repository detected** — `/review` ready; `/undo` activates after the first gated file write/edit (no checkpoints yet)\n",
+            );
+        } else {
+            s.push_str(&format!(
+                "- ✅ **Git repository detected** — `/review` ready; `{n}` checkpoint snapshot(s) stored → `/undo [list]` restores\n",
+                n = checkpoints.len()
+            ));
+        }
+    } else {
+        blocked.push("`/review` `/undo` — unavailable (not a git repository)".into());
+        s.push_str("- ⚠️ **Not a git repository** — `/review` and `/undo` unavailable in this directory\n");
+    }
+
+    match crate::services::project_context::load(&st.cwd) {
+        Some(ctx) => s.push_str(&format!(
+            "- ✅ **Project memory** — `{}` auto-loads every turn → `/memory` inspects it, `/init` regenerates\n",
+            ctx.file_name
+        )),
+        None => s.push_str(
+            "- ⚠️ **Project memory missing** — runs without it; `/init` generates `NEXUS.md`\n",
+        ),
+    }
+
+    ready.extend([
+        "/new", "/clear", "/help", "/commands", "/model", "/mode", "/compact", "/memory",
+        "/sessions", "/todo", "/doctor",
+    ]);
+    s.push_str(&format!(
+        "\n**✅ Always ready:** {}\n",
+        ready.iter().map(|c| format!("`{c}`")).collect::<Vec<_>>().join(" ")
+    ));
+    if !blocked.is_empty() {
+        s.push_str("**⚠️ Limited here:** ");
+        s.push_str(&blocked.join(" · "));
+        s.push('\n');
+    }
+    s
+}
+
+/// `/redo [focus]` turn (app.rs `redo_task` port, verbatim texts).
+async fn redo_task(engine: Arc<crate::chat::ChatEngine>, focus: String) {
+    if get_api_key().is_none() {
+        engine.add_system_message(
+            "⚠️ **GEMINI_API_KEY not set.** Please configure it in your `.env` to re-solve answers.",
+        );
+        return;
+    }
+    let raw = engine.snapshot_history();
+    let Some((request, answer)) = last_exchange(&raw) else {
+        engine.add_system_message(
+            "Nothing to re-solve yet — `/redo` needs at least one answered prompt in this conversation.",
+        );
+        return;
+    };
+    let display = if focus.is_empty() {
+        "🔁 /redo".to_string()
+    } else {
+        format!("🔁 /redo · {focus}")
+    };
+    engine.add_system_message(format!(
+        "🔁 **Re-solving**{} — the next answer re-examines the task and produces a corrected, complete solution.",
+        if focus.is_empty() { String::new() } else { format!(" · 🎯 {focus}") }
+    ));
+    let prompt = build_redo_prompt(&request, &answer, &focus);
+    engine
+        .send_message(
+            display,
+            SendMessageOptions { prompt_for_model: Some(prompt), ..Default::default() },
+        )
+        .await;
+}
+
+/// `/review <args>` turn (app.rs `review_task` port, verbatim texts).
+async fn review_task(engine: Arc<crate::chat::ChatEngine>, cwd: std::path::PathBuf, arg: String) {
+    use crate::services::git_review::{build_review_prompt_with_focus, gather_git_review_data, split_review_args};
+    if get_api_key().is_none() {
+        engine.add_system_message(
+            "⚠️ **GEMINI_API_KEY not set.** Please configure it in your `.env` to run code reviews.",
+        );
+        return;
+    }
+    let (target, focus) = split_review_args(&arg);
+    let data: GitReviewData = {
+        tokio::task::spawn_blocking(move || gather_git_review_data(&target, &cwd))
+            .await
+            .unwrap_or_else(|e| GitReviewData {
+                is_repo: false,
+                branch: String::new(),
+                target_description: String::new(),
+                files_changed: Vec::new(),
+                stat_summary: String::new(),
+                diff: String::new(),
+                commit_message: None,
+                commit_author: None,
+                commit_date: None,
+                has_changes: false,
+                error: Some(format!("review task failed: {e}")),
+            })
+    };
+    if !data.is_repo {
+        engine.add_system_message(format!(
+            "⚠️ **Git Review Error:** {}",
+            data.error.clone().unwrap_or_else(|| "Not a git repository.".into())
+        ));
+        return;
+    }
+    if !data.has_changes {
+        engine.add_system_message(format!(
+            "ℹ️ **Git Review:** {} — no changes found to review.\n\
+             - Run `/review commit HEAD` to review the last commit\n\
+             - Run `/review last 3` to review recent commits\n\
+             - Run `/review branch main` to review against main",
+            data.target_description
+        ));
+        return;
+    }
+    let review_prompt = build_review_prompt_with_focus(&data, focus.as_deref());
+    let focus_note = focus.as_deref().map(|f| format!(" · 🎯 {f}")).unwrap_or_default();
+    let user_summary = format!(
+        "🔍 /review {} — {}{}",
+        if arg.is_empty() { "changes".to_string() } else { arg.clone() },
+        data.target_description,
+        focus_note
+    );
+    engine
+        .send_message(
+            user_summary,
+            SendMessageOptions {
+                prompt_for_model: Some(review_prompt),
+                ..Default::default()
+            },
+        )
+        .await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chat::ChatEngine;
+    use crate::types::{GeminiModel, Role, StoredSessionSummary, TaskMode, TodoItem};
+    use std::path::PathBuf;
+    use tokio::sync::{broadcast, mpsc};
+
+
+    fn test_state() -> Arc<AppState> {
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let engine = Arc::new(ChatEngine::new(tx));
+        let (bus, _) = broadcast::channel(super::super::state::BUS_CAPACITY);
+        AppState::new(engine, bus, PathBuf::from("/tmp/opencode"), None)
+    }
+
+    fn system_texts(st: &Arc<AppState>) -> Vec<String> {
+        st.engine
+            .snapshot_history()
+            .into_iter()
+            .filter(|m| m.role == Role::System)
+            .map(|m| m.content)
+            .collect()
+    }
+
+    #[test]
+    fn classify_roots_aliases_and_plain_text() {
+        assert_eq!(classify("solve this"), None);
+        assert_eq!(classify(""), None);
+        // A lone slash is too short to be a command word.
+        assert_eq!(classify("/"), None);
+        assert_eq!(classify("/new"), Some(Action::New));
+        assert_eq!(classify("/plan build a queue"), Some(Action::Plan(Some("build a queue".into()))));
+        assert_eq!(classify("   /PLAN   "), Some(Action::Plan(None)));
+        assert_eq!(classify("/go focus on tests"), Some(Action::Go(Some("focus on tests".into()))));
+        assert_eq!(classify("/implement"), Some(Action::Go(None)));
+        assert_eq!(classify("/retry the auth edge"), Some(Action::Redo("the auth edge".into())));
+        assert_eq!(classify("/?"), Some(Action::Help(String::new())));
+        assert_eq!(classify("/h"), Some(Action::Help(String::new())));
+        assert_eq!(classify("/session"), Some(Action::Sessions(String::new())));
+        assert_eq!(classify("/diag"), Some(Action::Doctor));
+        assert_eq!(classify("/quit"), Some(Action::Exit));
+        assert_eq!(classify("/frobnicate"), Some(Action::Unknown("frobnicate".into())));
+        // `/cls` and `/clear` both clear.
+        assert_eq!(classify("/cls"), Some(Action::Clear));
+    }
+
+    #[tokio::test]
+    async fn unknown_command_notice_is_verbatim() {
+        let st = test_state();
+        let r = handle(&st, classify("/frobnicate").unwrap()).await;
+        assert!(r.is_ok());
+        let texts = system_texts(&st);
+        assert_eq!(
+            texts.last().map(String::as_str),
+            Some("Unknown command: `frobnicate`. Type `/help` for available commands or `/model` to select a model.")
+        );
+    }
+
+    #[tokio::test]
+    async fn plan_bare_reports_usage() {
+        let st = test_state();
+        handle(&st, Action::Plan(None)).await;
+        let texts = system_texts(&st);
+        assert_eq!(
+            texts.last().map(String::as_str),
+            Some("Usage: `/plan <objective>` — research the codebase read-only and propose an implementation plan, then approve it and `/go`.")
+        );
+    }
+
+    #[tokio::test]
+    async fn model_arm_switches_and_reports_unknown() {
+        let st = test_state();
+        handle(&st, Action::Model("bananas".into())).await;
+        let last = system_texts(&st).pop().unwrap();
+        assert!(
+            last.starts_with("Unknown model: `bananas`. Allowed models: "),
+            "got: {last}"
+        );
+        assert!(last.contains("`gemini-flash-lite-latest`"));
+
+        let prev = *st.engine.model.read();
+        handle(&st, Action::Model("flash".into())).await;
+        let last = system_texts(&st).pop().unwrap();
+        assert!(
+            last.starts_with("Switched model to **") && last.contains("`gemini-flash-latest`"),
+            "got: {last}"
+        );
+        assert_ne!(*st.engine.model.read(), prev);
+    }
+
+    #[tokio::test]
+    async fn mode_arm_switches_and_reports_unknown() {
+        let st = test_state();
+        handle(&st, Action::Mode("bananas".into())).await;
+        let last = system_texts(&st).pop().unwrap();
+        assert!(last.starts_with("Unknown mode: `bananas`. Available: "), "got: {last}");
+        assert!(last.contains("`code` ("));
+
+        let prev = *st.engine.mode.read();
+        handle(&st, Action::Mode("debug".into())).await;
+        let last = system_texts(&st).pop().unwrap();
+        assert!(
+            last.starts_with("Switched to **") && last.contains("Debug"),
+            "got: {last}"
+        );
+        assert_ne!(*st.engine.mode.read(), prev);
+    }
+
+    #[tokio::test]
+    async fn todo_states_render_and_clear() {
+        use crate::types::TodoStatus;
+        let st = test_state();
+        // Empty state
+        handle(&st, Action::Todo(None)).await;
+        assert_eq!(
+            system_texts(&st).last().map(String::as_str),
+            Some("📋 No todo list yet — the model maintains one via `todo_write` during multi-step work, or `/plan` + `/go` for planned execution.")
+        );
+        // Populated state
+        st.engine.update_todo_state(vec![
+            TodoItem {
+                content: "port the parser".into(),
+                active_form: "porting the parser".into(),
+                status: TodoStatus::InProgress,
+            },
+            TodoItem {
+                content: "drop the table".into(),
+                active_form: "dropping".into(),
+                status: TodoStatus::Completed,
+            },
+        ]);
+        handle(&st, Action::Todo(None)).await;
+        let body = system_texts(&st).last().unwrap().clone();
+        assert!(
+            body.starts_with("### 📋 Todo list — 1/2 done\n"),
+            "got: {body}"
+        );
+        assert!(body.contains("- 🔄 port the parser — _porting the parser_"));
+        assert!(body.contains("- ✅ drop the table — _dropping_"));
+        assert!(body.ends_with("\n`/todo clear` resets the list."));
+        // Clear
+        handle(&st, Action::Todo(Some("clear".into()))).await;
+        assert_eq!(
+            system_texts(&st).last().map(String::as_str),
+            Some("🧹 Todo list cleared.")
+        );
+        assert!(st.engine.todos().is_empty());
+    }
+
+    #[tokio::test]
+    async fn sessions_list_format_is_locked() {
+        let now = chrono::Utc::now();
+        let list = vec![StoredSessionSummary {
+            id: "deadbeef000000000000000000000000".to_string(),
+            title: "Port the ladder".into(),
+            model: GeminiModel::FlashLiteLatest,
+            mode: TaskMode::Code,
+            created_at: now,
+            updated_at: now,
+            message_count: 7,
+            token_count: 4200,
+        }];
+        let body = format_sessions_list(&list);
+        assert!(body.starts_with("### 🗂️ Stored Chat Sessions in MongoDB\n"));
+        assert!(body.contains("- **#1** `deadbeef` — **Port the ladder** (7 msgs · "));
+        assert!(body.ends_with("\nRun `/sessions` to select interactively, or `/sessions load <id>`."));
+        // Empty offline fallback
+        assert_eq!(
+            format_sessions_list(&[]),
+            "No previous sessions found in MongoDB."
+        );
+    }
+
+    #[tokio::test]
+    async fn help_text_verbatim_head_and_tools_tail() {
+        let st = test_state();
+        handle(&st, Action::Help(String::new())).await;
+        let body = system_texts(&st).last().unwrap().clone();
+        assert!(body.starts_with("### ⚡ Available Slash Commands\n"));
+        assert!(body.contains("- `/go [focus]` — Execute the approved plan task-by-task (todo checklist live; `Esc` stops)\n"));
+        assert!(body.contains("Harness control tools: `ask_user`"));
+        // `/commands` renders the same catalog text on the web.
+        handle(&st, Action::Commands).await;
+        assert_eq!(system_texts(&st).last().unwrap().as_str(), help_text().as_str());
+    }
+
+    #[tokio::test]
+    async fn help_card_for_unknown_name_points_back() {
+        let st = test_state();
+        handle(&st, Action::Help("frobnicate".into())).await;
+        let last = system_texts(&st).last().unwrap().clone();
+        assert!(
+            last.starts_with("No command named `frobnicate` — `/help` lists all "),
+            "got: {last}"
+        );
+    }
+
+    #[tokio::test]
+    async fn new_flow_resets_session_and_notices() {
+        let st = test_state();
+        st.engine.add_system_message("pre-existing");
+        let old = st.engine.session_id_snapshot();
+        let r = handle(&st, Action::New).await;
+        assert!(r.is_ok());
+        assert_ne!(st.engine.session_id_snapshot(), old);
+        assert_eq!(
+            system_texts(&st).last().map(String::as_str),
+            Some("✨ Started a **new chat session**.")
+        );
+        // Transcript is empty on the engine side; only the fresh notices remain.
+        assert!(!system_texts(&st).iter().any(|t| t == "pre-existing"));
+    }
+
+    #[tokio::test]
+    async fn redo_gives_env_or_progress_notice() {
+        let st = test_state();
+        let r = handle(&st, Action::Redo(String::new())).await;
+        assert!(r.is_ok());
+        // The redo task runs in a spawned turn — wait for its notice.
+        let deadline = tokio::time::Instant::now() + tokio::time::Duration::from_millis(2000);
+        while system_texts(&st).is_empty() {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "redo notice never landed"
+            );
+            tokio::time::sleep(tokio::time::Duration::from_millis(20)).await;
+        }
+        let texts = system_texts(&st);
+        let last = texts.last().unwrap();
+        if crate::config::gemini::get_api_key().is_some() {
+            assert_eq!(
+                last,
+                "Nothing to re-solve yet — `/redo` needs at least one answered prompt in this conversation."
+            );
+        } else {
+            assert_eq!(
+                last,
+                "⚠️ **GEMINI_API_KEY not set.** Please configure it in your `.env` to re-solve answers."
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn doctor_reports_catalog_and_env_sections() {
+        let st = test_state();
+        handle(&st, Action::Doctor).await;
+        let body = system_texts(&st).last().unwrap().clone();
+        let total = crate::config::commands::SLASH_COMMANDS.len();
+        assert!(
+            body.starts_with(&format!("### 🩺 Doctor — {total} slash commands registered")),
+            "got: {body}"
+        );
+        assert!(body.contains("**✅ Always ready:**"));
+        // Each environment line is present regardless of the machine's env.
+        assert!(body.contains("- ✅ **GEMINI_API_KEY set** — model turns")
+            || body.contains("- ⚠️ **GEMINI_API_KEY missing** — `/plan`"));
+        assert!(body.contains("- ✅ **MONGODB_URI configured** — `/sessions` persists")
+            || body.contains("- ⚠️ **MONGODB_URI not set** — `/sessions` falls back"));
+    }
+
+    #[tokio::test]
+    async fn busy_latch_blocks_turn_arms_after_a_claim() {
+        let st = test_state();
+        assert!(st.try_claim_busy());
+        for action in [Action::Go(None), Action::Redo(String::new()), Action::Review("staged".into())] {
+            let r = handle(&st, action).await;
+            assert!(matches!(r, ConsoleResult::ErrWithStatus(StatusCode::CONFLICT, _)));
+        }
+        st.release_busy();
+    }
+}

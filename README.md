@@ -164,8 +164,8 @@ regex behaviors, error strings and ordering:
 ### Session lifecycle & context pressure (v0.4.0)
 
 - 🚦 **Context rail reads pressure plainly**: `✦ 5.2k used · 1.0M free`
-  (the percentage shows through the rail color — frost → amber ≥80% →
-  ember ≥92%, no `ctx` label)
+  (the percentage shows through the rail color — blue → yellow ≥80% →
+  red ≥92%, no `ctx` label)
 - 🚀 **85% auto-roll**: at the 85% line the session auto-compacts and then
   rolls into a **fresh session** — new id, empty transcript, and the
   compaction handoff plus the harness's remaining tasks (`/todo`) riding
@@ -242,7 +242,17 @@ precompiled regexes (`once_cell::Lazy`), zero-allocation hot paths
 (`String::with_capacity` + `push_str`), stream consumption without re-copies,
 tool-output ring buffers with the TS caps, cached workspace index behind a
 `RwLock`, pure renderers `(input, width, now) -> Vec<Line<'static>>` with
-`unicode_width` grapheme measurement.
+`unicode_width` grapheme measurement. Terminal painting diffs SGR state between
+adjacent spans and writes one reset per line; the live thought preview only
+wraps a bounded tail of long reasoning streams.
+
+## Visual design
+
+The interactive UI uses a graphite-and-blue palette: crisp blue for focus,
+cool silver for content, and familiar yellow/red/green state colors. The
+welcome wordmark, selected input caret, completion highlight, assistant
+identity and context rail share this system, with compact completion windows
+that keep the active choice visible while navigating.
 
 ## Testing
 

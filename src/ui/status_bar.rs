@@ -1,4 +1,4 @@
-//! Statusline — the "Obsidian frost" bottom rail.
+//! Statusline — the restrained "Cupertino night" bottom rail.
 //!
 //! One calm, information-dense line: `◆ nexus` wordmark, model id, active
 //! harness mode chip, token count, all separated by fine middots:
@@ -10,6 +10,7 @@
 
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
+use once_cell::sync::Lazy;
 
 use crate::types::{GeminiModel, TaskMode};
 use crate::ui::theme::{colors, symbols};
@@ -60,21 +61,17 @@ pub fn mode_icon(mode: TaskMode) -> &'static str {
     }
 }
 
-/// Frosted mode chip colors — the UI-layer tint for each harness mode
-/// (frost palette; config data stays TS-verbatim in `config::modes`).
-fn mode_color_hex(mode: TaskMode) -> &'static str {
-    match mode {
-        TaskMode::Code => "#45E3C8",
-        TaskMode::Architect => "#B48CF2",
-        TaskMode::Debug => "#FF7E7A",
-        TaskMode::General => "#6FA9F7",
-        TaskMode::Creative => "#F2A3C5",
-    }
-}
-
-/// Mode chip color — `modeColor || colors.accent` fallback per TS.
+/// Mode chip colors use the UI palette directly so the 20 Hz status rail
+/// never reparses hex strings while painting. Config data stays TS-verbatim
+/// in `config::modes`.
 pub fn mode_color(mode: TaskMode) -> Color {
-    parse_hex_color(mode_color_hex(mode)).unwrap_or(colors::ACCENT)
+    match mode {
+        TaskMode::Code => colors::PRIMARY,
+        TaskMode::Architect => colors::SECONDARY,
+        TaskMode::Debug => colors::ERROR,
+        TaskMode::General => colors::INFO,
+        TaskMode::Creative => Color::Rgb(242, 163, 197),
+    }
 }
 
 const fn fg(c: Color) -> Style {
@@ -84,6 +81,16 @@ const fn fg(c: Color) -> Style {
 const fn fg_bold(c: Color) -> Style {
     Style::new().fg(c).add_modifier(ratatui::style::Modifier::BOLD)
 }
+
+static STATUS_WORDMARK: Lazy<Vec<Span<'static>>> = Lazy::new(|| {
+    crate::ui::welcome::gradient_spans("nexus")
+        .into_iter()
+        .map(|mut span| {
+            span.style = span.style.add_modifier(ratatui::style::Modifier::BOLD);
+            span
+        })
+        .collect()
+});
 
 /// Respansive bottom row: `◆ nexus` wordmark, model id w/ token count,
 /// active harness mode chip `mode: ⚡ Coding` (never hidden on `width >= 55`).
@@ -115,8 +122,8 @@ pub fn render_status_bar_block(
     ]
 }
 
-/// Context-pressure color for a usage percentage: frost amber past the
-/// 80% warning line, frost ember past 92% (approaching auto-compact).
+/// Context-pressure color for a usage percentage: yellow past the 80%
+/// warning line and red past 92% (approaching auto-compact).
 pub fn context_color(pct: i64) -> Color {
     if pct >= 92 {
         colors::ERROR
@@ -131,7 +138,7 @@ pub fn context_color(pct: i64) -> Color {
 /// (mode chip never hidden ≥55, context readout only from 80 columns).
 /// Context-window readout: what the session already occupies out of the
 /// 1M-token model window and the still-free headroom, pressure-colored
-/// (frost → amber ≥80% → ember ≥92%).
+/// (blue → yellow ≥80% → red ≥92%).
 pub fn render_status_bar_spans(
     model: GeminiModel,
     token_count: i64,
@@ -150,12 +157,7 @@ pub fn render_status_bar_spans(
         format!("{} ", symbols::DIAMOND),
         fg_bold(colors::PRIMARY),
     ));
-    spans.extend(crate::ui::welcome::gradient_spans("nexus").into_iter().map(
-        |mut s| {
-            s.style = s.style.add_modifier(ratatui::style::Modifier::BOLD);
-            s
-        },
-    ));
+    spans.extend(STATUS_WORDMARK.iter().cloned());
 
     if !is_ultra_narrow {
         spans.push(Span::styled(
@@ -241,7 +243,7 @@ mod tests {
         assert!(text.contains("◆ nexus"));
         assert!(text.contains("⚙ gemini-flash-lite-latest"));
         assert!(text.contains("⚡ Coding"));
-        // Chip color carries the mode; no `mode:` label on the frost rail.
+        // Chip color carries the mode; no `mode:` label on the status rail.
         assert!(!text.contains("mode:"));
         // tokenCount == 0 → no token segment
         assert!(!text.contains("ctx"));
@@ -289,8 +291,8 @@ mod tests {
     }
 
     #[test]
-    fn mode_chip_color_is_frost_hex() {
-        assert_eq!(mode_color(TaskMode::Code), parse_hex_color("#45E3C8").unwrap());
+    fn mode_chip_color_uses_the_ui_palette() {
+        assert_eq!(mode_color(TaskMode::Code), parse_hex_color("#0A84FF").unwrap());
         assert_eq!(mode_color(TaskMode::Creative), parse_hex_color("#F2A3C5").unwrap());
     }
 }

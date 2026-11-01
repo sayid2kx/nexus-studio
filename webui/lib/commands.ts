@@ -1,0 +1,43 @@
+// Slash-command catalog — UI hints only; the server owns semantics.
+// Ported from config/commands.rs (19-command catalog).
+
+export interface CommandHint {
+  id: string;
+  icon: string;
+  syntax: string;
+  description: string;
+}
+
+export const COMMANDS: CommandHint[] = [
+  { id: "help", icon: "❓", syntax: "/help [command]", description: "Show help or a command card" },
+  { id: "new", icon: "✦", syntax: "/new", description: "Start a fresh session" },
+  { id: "sessions", icon: "🗂", syntax: "/sessions [list|load <id>]", description: "Browse / load stored sessions" },
+  { id: "model", icon: "⚙", syntax: "/model [name]", description: "Switch the Gemini model" },
+  { id: "mode", icon: "⚡", syntax: "/mode [name]", description: "Switch the task mode" },
+  { id: "plan", icon: "🧭", syntax: "/plan <objective>", description: "Research-only planning pass" },
+  { id: "go", icon: "🚀", syntax: "/go [focus] (alias /implement)", description: "Execute the pending plan task-by-task" },
+  { id: "todo", icon: "📋", syntax: "/todo [clear]", description: "Show / clear the task checklist" },
+  { id: "compact", icon: "📦", syntax: "/compact [notes]", description: "Compact the context window" },
+  { id: "redo", icon: "♻", syntax: "/redo [what was wrong] (alias /retry)", description: "Re-solve the last buggy answer" },
+  { id: "review", icon: "🔍", syntax: "/review [focus]", description: "Review code / commits / branch" },
+  { id: "undo", icon: "⏪", syntax: "/undo [list]", description: "Restore checkpointed files" },
+  { id: "init", icon: "🏗", syntax: "/init", description: "Generate project memory (NEXUS.md)" },
+  { id: "memory", icon: "🧠", syntax: "/memory", description: "Show / edit project memory" },
+  { id: "commands", icon: "≡", syntax: "/commands", description: "Detailed command browser" },
+  { id: "doctor", icon: "🩺", syntax: "/doctor (alias /diag)", description: "Readiness check of this environment" },
+  { id: "goal", icon: "🎯", syntax: "/goal <objective>", description: "Autonomous goal loop (G engine)" },
+  { id: "status", icon: "◈", syntax: "/status", description: "Session status summary" },
+  { id: "clear", icon: "✕", syntax: "/clear", description: "Wipe the visible transcript" },
+];
+
+export function suggest(query: string): CommandHint[] {
+  const q = query.toLowerCase();
+  // Bare `/` opens the whole catalog (CLI parity: typing / lists all
+  // commands; letters then narrow it).
+  if (!q) return COMMANDS;
+  const byId = COMMANDS.filter((c) => c.id.startsWith(q));
+  const byWord = COMMANDS.filter(
+    (c) => !byId.includes(c) && (c.description.toLowerCase().includes(q) || c.id.includes(q)),
+  );
+  return [...byId, ...byWord.slice(0, 4)].slice(0, 6);
+}

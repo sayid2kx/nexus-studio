@@ -52,6 +52,7 @@ use crossterm::terminal::disable_raw_mode;
 use futures_util::StreamExt;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
+use std::fmt::Write as _;
 use std::io::{BufWriter, IsTerminal, Stdout, Write};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -103,9 +104,23 @@ const THINKING_PREVIEW_LINES: usize = 5;
 
 fn thinking_preview_lines(text: &str, width: usize) -> Vec<Line<'static>> {
     use crate::ui::theme::{colors, symbols};
+    use unicode_segmentation::UnicodeSegmentation;
+
     let budget = width.saturating_sub(4).max(12);
-    let mut wrapped: Vec<String> = Vec::new();
-    for raw in text.split('\n') {
+    // The preview only displays five wrapped rows. Bound the work to a small
+    // suffix so an unusually long reasoning stream cannot make every spinner
+    // repaint re-wrap the entire accumulated thought.
+    let source_limit = budget
+        .saturating_mul(THINKING_PREVIEW_LINES)
+        .saturating_mul(2)
+        .clamp(64, 4096);
+    let mut tail_start = 0;
+    for (byte, _) in text.grapheme_indices(true).rev().take(source_limit) {
+        tail_start = byte;
+    }
+
+    let mut wrapped: Vec<String> = Vec::with_capacity(THINKING_PREVIEW_LINES * 2);
+    for raw in text[tail_start..].split('\n') {
         for piece in crate::ui::markdown_view::wrap_text(raw, budget) {
             wrapped.push(piece);
         }
@@ -130,36 +145,84 @@ fn thinking_preview_lines(text: &str, width: usize) -> Vec<Line<'static>> {
 // ANSI painter over ratatui Lines (no ratatui backend — direct codes)
 // ─────────────────────────────────────────────
 
-fn sgr_color(color: Option<Color>, bg: bool) -> String {
-    let base = if bg { 48 } else { 38 };
-    match color {
-        None => String::new(),
-        Some(Color::Reset) => if bg { "\x1b[49m" } else { "\x1b[39m" }.into(),
-        Some(Color::Rgb(r, g, b)) => format!("\x1b[{base};2;{r};{g};{b}m"),
-        Some(Color::Indexed(i)) => format!("\x1b[{base};5;{i}m"),
-        _ => String::new(), // named palette entries are unused by the theme
+fn push_color(
+    buf: &mut String,
+    color: Option<Color>,
+    bg: bool,
+    previous: &mut Option<Color>,
+) {
+    // This painter's palette uses RGB and indexed colors. Other ratatui
+    // palette variants retain the terminal default, matching the old painter.
+    let next = match color {
+        Some(Color::Rgb(..) | Color::Indexed(..)) => color,
+        _ => None,
+    };
+    if *previous == next {
+        return;
     }
+
+    let base = if bg { 48 } else { 38 };
+    match next {
+        Some(Color::Rgb(r, g, b)) => {
+            let _ = write!(buf, "\x1b[{base};2;{r};{g};{b}m");
+        }
+        Some(Color::Indexed(i)) => {
+            let _ = write!(buf, "\x1b[{base};5;{i}m");
+        }
+        _ if previous.is_some() => buf.push_str(if bg { "\x1b[49m" } else { "\x1b[39m" }),
+        _ => {}
+    }
+    *previous = next;
 }
 
-fn push_style(buf: &mut String, style: &Style) {
-    buf.push_str("\x1b[m");
-    buf.push_str(&sgr_color(style.fg, false));
-    buf.push_str(&sgr_color(style.bg, true));
-    let m = style.add_modifier.bits();
-    for (bit, on, off) in [
-        (Modifier::BOLD.bits(), "\x1b[1m", "\x1b[22m"),
-        (Modifier::DIM.bits(), "\x1b[2m", "\x1b[22m"),
-        (Modifier::ITALIC.bits(), "\x1b[3m", "\x1b[23m"),
-        (Modifier::UNDERLINED.bits(), "\x1b[4m", "\x1b[24m"),
-        (Modifier::REVERSED.bits(), "\x1b[7m", "\x1b[27m"),
-        (Modifier::CROSSED_OUT.bits(), "\x1b[9m", "\x1b[29m"),
+/// Apply only the SGR changes needed from the preceding span. Each line is
+/// reset once at its end, so adjacent syntax/markdown spans avoid rebuilding
+/// identical ANSI color strings and modifier resets.
+fn push_style(
+    buf: &mut String,
+    style: &Style,
+    previous_fg: &mut Option<Color>,
+    previous_bg: &mut Option<Color>,
+    previous_modifiers: &mut Modifier,
+) {
+    push_color(buf, style.fg, false, previous_fg);
+    push_color(buf, style.bg, true, previous_bg);
+
+    let current = style.add_modifier.bits();
+    let previous = previous_modifiers.bits();
+    let removed = previous & !current;
+    let added = current & !previous;
+    let bold = Modifier::BOLD.bits();
+    let dim = Modifier::DIM.bits();
+    let reset_emphasis = removed & (bold | dim) != 0;
+
+    if reset_emphasis {
+        buf.push_str("\x1b[22m");
+    }
+    for (bit, off) in [
+        (Modifier::ITALIC.bits(), "\x1b[23m"),
+        (Modifier::UNDERLINED.bits(), "\x1b[24m"),
+        (Modifier::REVERSED.bits(), "\x1b[27m"),
+        (Modifier::CROSSED_OUT.bits(), "\x1b[29m"),
     ] {
-        if m & bit != 0 {
-            buf.push_str(on);
-        } else {
+        if removed & bit != 0 {
             buf.push_str(off);
         }
     }
+    for (bit, on) in [
+        (bold, "\x1b[1m"),
+        (dim, "\x1b[2m"),
+        (Modifier::ITALIC.bits(), "\x1b[3m"),
+        (Modifier::UNDERLINED.bits(), "\x1b[4m"),
+        (Modifier::REVERSED.bits(), "\x1b[7m"),
+        (Modifier::CROSSED_OUT.bits(), "\x1b[9m"),
+    ] {
+        let was_reset = reset_emphasis && (bit == bold || bit == dim);
+        if (added & bit != 0 || was_reset) && current & bit != 0 {
+            buf.push_str(on);
+        }
+    }
+    *previous_modifiers = style.add_modifier;
 }
 
 /// Serialize one styled line to `out`, hard-clipped to `width` display
@@ -172,11 +235,20 @@ fn push_line(width: usize, out: &mut dyn Write, buf: &mut String, line: &Line<'_
     use unicode_width::UnicodeWidthStr;
     buf.clear();
     let mut used = 0usize;
+    let mut previous_fg = None;
+    let mut previous_bg = None;
+    let mut previous_modifiers = Modifier::empty();
     for span in &line.spans {
         if used >= width {
             break;
         }
-        push_style(buf, &span.style);
+        push_style(
+            buf,
+            &span.style,
+            &mut previous_fg,
+            &mut previous_bg,
+            &mut previous_modifiers,
+        );
         for g in span.content.graphemes(true) {
             let gw = g.width();
             if used + gw > width {

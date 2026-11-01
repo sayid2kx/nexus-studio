@@ -1,0 +1,382 @@
+@import "tailwindcss";
+
+/* ═══════════════════════════════════════════════
+   NEXUS · Obsidian Frost — design tokens
+   Deep-slate field · frost-teal core · violet identity
+   amber hints · semantic mint/amber/ember
+   ═══════════════════════════════════════════════ */
+
+@theme {
+  /* ── field ── */
+  --color-ink-950: #070b14;
+  --color-ink-900: #0b1120;
+  --color-ink-850: #0e1526;
+  --color-ink-800: #101830;
+  --color-ink-700: #182342;
+  --color-ink-600: #223057;
+
+  /* ── text ── */
+  --color-frost: #d9e4f6;
+  --color-frost-dim: #8ca3c7;
+  --color-frost-faint: #5b6d8c;
+
+  /* ── identity ── */
+  --color-teal-core: #45e3c8;
+  --color-violet-frost: #b48cf2;
+  --color-amber-hint: #e9b45a;
+  --color-blue-frost: #6aa5f8;
+  --color-pink-frost: #e58fd1;
+  --color-ember: #f87c6a;
+  --color-mint: #5eeab4;
+
+  /* ── mode chips (carried from status_bar.rs) ── */
+  --color-mode-code: #45e3c8;
+  --color-mode-architect: #b48cf2;
+  --color-mode-debug: #f87c6a;
+  --color-mode-general: #6aa5f8;
+  --color-mode-creative: #e58fd1;
+
+  /* ── type ── */
+  --font-sans: var(--font-manrope), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-instrument), Georgia, "Times New Roman", serif;
+  --font-mono: var(--font-jbmono), ui-monospace, "Cascadia Mono", monospace;
+
+  /* ── corners ── */
+  --radius-chip: 999px;
+  --radius-card: 14px;
+  --radius-dialog: 18px;
+
+  /* ── depth ── */
+  --shadow-lift: 0 1px 0 0 rgb(255 255 255 / 0.04) inset,
+    0 8px 28px -12px rgb(3 7 15 / 0.85);
+  --shadow-focus: 0 0 0 1px rgb(69 227 200 / 0.55),
+    0 0 28px -6px rgb(69 227 200 / 0.35);
+  --shadow-composer: 0 24px 60px -24px rgb(3 7 15 / 0.9);
+}
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  background: var(--color-ink-950);
+  color: var(--color-frost);
+  font-family: var(--font-sans);
+  letter-spacing: 0.01em;
+  overflow: hidden;
+}
+
+/* ── ambient field: aurora glows + grain ── */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -2;
+  background:
+    radial-gradient(
+      52rem 30rem at 12% -8%,
+      rgb(69 227 200 / 0.07),
+      transparent 60%
+    ),
+    radial-gradient(
+      46rem 28rem at 88% 4%,
+      rgb(180 140 242 / 0.06),
+      transparent 62%
+    ),
+    radial-gradient(
+      40rem 26rem at 50% 108%,
+      rgb(106 165 248 / 0.05),
+      transparent 60%
+    );
+}
+
+body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  opacity: 0.35;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.85 0 0 0 0 0.9 0 0 0 0 1 0 0 0 0.014 0'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+::selection {
+  background: rgb(69 227 200 / 0.28);
+  color: #f2f8ff;
+}
+
+/* ── thin frost scrollbars ── */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-ink-700) transparent;
+}
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+*::-webkit-scrollbar-thumb {
+  background: var(--color-ink-700);
+  border-radius: 8px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* ═══════════════ utilities ═══════════════ */
+
+@utility glass {
+  background: color-mix(in oklab, var(--color-ink-800) 82%, transparent);
+  backdrop-filter: blur(18px) saturate(1.15);
+  border: 1px solid rgb(255 255 255 / 0.06);
+  box-shadow: var(--shadow-lift);
+}
+
+@utility glass-soft {
+  background: color-mix(in oklab, var(--color-ink-850) 64%, transparent);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgb(255 255 255 / 0.05);
+}
+
+@utility hairline {
+  border-color: rgb(255 255 255 / 0.07);
+}
+
+@utility text-gradteal {
+  background: linear-gradient(100deg, #45e3c8 8%, #74d6ff 55%, #9ecbff 92%);
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+}
+
+@utility text-gradviolet {
+  background: linear-gradient(100deg, #b48cf2 12%, #74d6ff 88%);
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+}
+
+/* ═══════════════ motion (reduced-motion aware) ═══════════════ */
+
+@keyframes nexus-rise {
+  from {
+    opacity: 0;
+    transform: translateY(7px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes nexus-shimmer {
+  0% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0.45;
+  }
+}
+
+@keyframes nexus-breathe {
+  0%,
+  100% {
+    transform: scaleY(0.55);
+    opacity: 0.6;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+@keyframes nexus-orbit {
+  from {
+    transform: rotate(0turn);
+  }
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+@keyframes nexus-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@utility anim-rise {
+  animation: nexus-rise 0.28s cubic-bezier(0.21, 0.9, 0.32, 1.2) both;
+}
+
+@utility anim-fade {
+  animation: nexus-fade 0.16s ease-out both;
+}
+
+@utility anim-shimmer {
+  animation: nexus-shimmer 2.1s ease-in-out infinite;
+}
+
+@utility anim-breathe {
+  animation: nexus-breathe 0.9s ease-in-out infinite;
+  transform-origin: center;
+}
+
+@utility anim-orbit {
+  animation: nexus-orbit 0.9s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .anim-rise,
+  .anim-fade,
+  .anim-shimmer,
+  .anim-breathe,
+  .anim-orbit {
+    animation-duration: 0.01ms;
+    animation-iteration-count: 1;
+  }
+}
+
+/* ── streaming caret + composer lift ── */
+.nexus-caret {
+  display: inline-block;
+  width: 0.5ch;
+  height: 1.05em;
+  margin-left: 1px;
+  vertical-align: text-bottom;
+  border-radius: 2px;
+  background: var(--color-teal-core);
+  box-shadow: 0 0 10px 1px rgb(69 227 200 / 0.45);
+  animation: nexus-breathe 0.9s ease-in-out infinite;
+  transform-origin: center;
+}
+
+.composer-lift {
+  transform: translateY(-4px);
+  transition:
+    transform 0.2s cubic-bezier(0.21, 0.9, 0.32, 1.2),
+    box-shadow 0.2s ease;
+}
+
+/* ═══════════════ markdown prose (assistant turns) ═══════════════ */
+
+.nexus-prose {
+  --nprose: var(--color-frost);
+  color: var(--nprose);
+  line-height: 1.72;
+  word-break: break-word;
+}
+.nexus-prose > * + * {
+  margin-top: 0.9em;
+}
+.nexus-prose h1,
+.nexus-prose h2,
+.nexus-prose h3,
+.nexus-prose h4 {
+  font-weight: 650;
+  letter-spacing: -0.012em;
+  margin-top: 1.5em;
+  line-height: 1.3;
+}
+.nexus-prose h1 {
+  font-size: 1.4em;
+}
+.nexus-prose h2 {
+  font-size: 1.22em;
+  border-bottom: 1px solid rgb(255 255 255 / 0.06);
+  padding-bottom: 0.3em;
+}
+.nexus-prose h3 {
+  font-size: 1.1em;
+}
+.nexus-prose strong {
+  color: #eef4ff;
+  font-weight: 640;
+}
+.nexus-prose a {
+  color: var(--color-teal-core);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: rgb(69 227 200 / 0.45);
+}
+.nexus-prose code {
+  font-family: var(--font-mono);
+  font-size: 0.86em;
+  background: rgb(69 227 200 / 0.09);
+  border: 1px solid rgb(69 227 200 / 0.14);
+  color: #a9f0e2;
+  padding: 0.12em 0.42em;
+  border-radius: 6px;
+}
+.nexus-prose ul {
+  list-style: none;
+  padding-left: 0.35em;
+}
+.nexus-prose ul > li {
+  position: relative;
+  padding-left: 1.15em;
+}
+.nexus-prose ul > li::before {
+  content: "▎";
+  position: absolute;
+  left: 0;
+  top: 0;
+  color: var(--color-teal-core);
+  opacity: 0.55;
+  font-size: 0.85em;
+  line-height: inherit;
+}
+.nexus-prose ol {
+  list-style: decimal;
+  padding-left: 1.6em;
+}
+.nexus-prose ol > li::marker {
+  color: var(--color-frost-dim);
+}
+.nexus-prose blockquote {
+  border-left: 2px solid rgb(180 140 242 / 0.5);
+  padding: 0.2em 0 0.2em 1em;
+  color: var(--color-frost-dim);
+}
+.nexus-prose blockquote p {
+  margin: 0.2em 0;
+}
+.nexus-prose hr {
+  border: none;
+  height: 1px;
+  background: linear-gradient(
+    to right,
+    transparent,
+    rgb(255 255 255 / 0.12),
+    transparent
+  );
+  margin: 1.6em 0;
+}
+.nexus-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.94em;
+}
+.nexus-prose th {
+  text-align: left;
+  font-weight: 620;
+  color: #eef4ff;
+  border-bottom: 1px solid rgb(255 255 255 / 0.12);
+  padding: 0.5em 0.8em;
+}
+.nexus-prose td {
+  border-bottom: 1px solid rgb(255 255 255 / 0.05);
+  padding: 0.5em 0.8em;
+  color: var(--color-frost-dim);
+}
+.nexus-prose tr:last-child td {
+  border-bottom: none;
+}
