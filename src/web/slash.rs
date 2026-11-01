@@ -1,10 +1,10 @@
-//! Server-side slash ladder — the web twin of `app.rs`'s `handle_submit`
-//! arms. Parity rule: every notice text is verbatim from the CLI; turn
+//! Server-side slash ladder for browser composer submissions. Preserve
+//! established command wording where it fits the browser surface; turn
 //! commands spawn the same engine calls with the same `SendMessageOptions`.
 //!
 //! Notices go through `engine.add_system_message`, so they land in the
 //! engine history AND stream to every browser via the SSE pump — reload
-//! keeps them, exactly like the terminal transcript.
+//! keeps them in the browser conversation history.
 //!
 //! Deliberate web-arm differences (documented in docs/WEB_UI.md §7.5):
 //! bare `/sessions` and `/commands` render the text list/help instead of
@@ -102,10 +102,11 @@ pub async fn handle(st: &Arc<AppState>, action: Action) -> ConsoleResult {
             flow
         }
         Action::Clear => {
-            st.engine.add_system_message(
-                "🖥️ `/clear` clears the terminal screen in the CLI. In the browser, scroll freely — the transcript resyncs on reload.",
-            );
-            ConsoleResult::ok()
+            let flow = new_session_flow(st).await;
+            if flow.is_ok() {
+                st.engine.add_system_message("🧹 Cleared the conversation and started a new session.");
+            }
+            flow
         }
         Action::Plan(objective) => match objective {
             None => {
@@ -166,8 +167,7 @@ pub async fn handle(st: &Arc<AppState>, action: Action) -> ConsoleResult {
         }
         Action::Model(arg) => {
             if arg.is_empty() {
-                // CLI opens the interactive picker; the composer's ⚙ popover
-                // is that picker on the web (deviation, docs §7.5).
+                // The composer's ⚙ popover is the browser model selector.
                 st.engine.add_system_message(format!(
                     "Pick a model from the ⚙ chip in the composer, or run `/model {{lite|flash}} [prompt]`. Allowed models: {}.",
                     model_list()
@@ -327,9 +327,8 @@ pub async fn handle(st: &Arc<AppState>, action: Action) -> ConsoleResult {
                         "🗑️ Session deletion lives in the left rail — hover a session row and use its trash icon (with a confirm step).",
                     );
                 }
-                // Bare `/sessions` and unknown sub-arms: CLI opens the
-                // interactive picker; the web arm prints the verbatim list
-                // (the rail is the interactive browser on this surface).
+                // Bare `/sessions` and unknown sub-arms return a compact list
+                // that the rail links to the interactive browser.
                 _ => {
                     let list = st.engine.store.list_sessions(15).await.unwrap_or_default();
                     let text = format_sessions_list(&list);
@@ -433,7 +432,7 @@ pub async fn handle(st: &Arc<AppState>, action: Action) -> ConsoleResult {
         Action::Review(arg) => {
             if arg.is_empty() {
                 st.engine.add_system_message(
-                    "🔍 Interactive review scopes (pick a commit, branch list) are the CLI picker — on the web use `/review <targets> [focus]`: `staged`, `commit <ref>`, `last <n>`, `branch <name>`, or a raw ref.",
+                    "🔍 Choose a review scope in the browser with `/review <targets> [focus]`: `staged`, `commit <ref>`, `last <n>`, `branch <name>`, or a raw ref.",
                 );
                 return ConsoleResult::ok();
             }
@@ -451,13 +450,13 @@ pub async fn handle(st: &Arc<AppState>, action: Action) -> ConsoleResult {
         }
         Action::Undo(_) => {
             st.engine.add_system_message(
-                "⏪ `/undo` checkpoint restore is not wired in the web v1 yet — snapshots are still taken; a CLI session can restore them.",
+                "⏪ `/undo` checkpoint restore is not available in the browser yet. File checkpoints are still saved for recovery tooling.",
             );
             ConsoleResult::ok()
         }
         Action::Exit => {
             st.engine.add_system_message(
-                "👋 `/exit` closes the CLI — the web server keeps running; close the tab instead.",
+                "👋 Close this browser tab to leave Nexus. The backend server keeps running.",
             );
             ConsoleResult::ok()
         }
@@ -471,7 +470,7 @@ pub async fn handle(st: &Arc<AppState>, action: Action) -> ConsoleResult {
 }
 
 // ─────────────────────────────────────────────
-// Shared text helpers (verbatim CLI parity)
+// Shared text helpers
 // ─────────────────────────────────────────────
 
 fn model_list() -> String {
@@ -482,8 +481,7 @@ fn model_list() -> String {
         .join(", ")
 }
 
-/// `/sessions list` body — byte-identical format to app.rs (dates via
-/// local tz, 15-entry cap, id shortened to 8 chars).
+/// `/sessions list` body with local dates, a 15-entry cap, and shortened ids.
 pub(crate) fn format_sessions_list(
     list: &[crate::types::StoredSessionSummary],
 ) -> String {
@@ -511,15 +509,15 @@ pub(crate) fn format_sessions_list(
     body
 }
 
-/// Full `/help` text — verbatim app.rs `show_help` (modes appended live).
+/// Browser `/help` text (modes appended live).
 pub(crate) fn help_text() -> String {
     let mut help = String::from(
         "### ⚡ Available Slash Commands\n\
          - `/new` — Start a fresh chat conversation and reset screen\n\
-         - `/review` — Interactive review picker: uncommitted / staged / a commit / recent commits / a base branch\n\
+         - `/review [targets] [focus]` — Review staged changes, commits, branches, or a raw ref\n\
          - `/review [commit|last|branch|staged] [focus text]` — Review a specific scope, with optional focus:\n\
            e.g. `/review last 3 keep tests in mind` or `/review focus on the auth module`\n\
-         - `/goal <objective>` — Run autonomous multi-step goal engine to achieve complex tasks\n\
+         - `/goal <objective>` — Goal engine is not connected to the browser yet; use `/plan` + `/go`\n\
          - `/plan <objective>` — Plan mode: read-only codebase research → implementation plan → approve\n\
          - `/go [focus]` — Execute the approved plan task-by-task (todo checklist live; `Esc` stops)\n\
          - `/todo [clear]` — Show the current todo checklist (`clear` resets it)\n\
@@ -528,25 +526,20 @@ pub(crate) fn help_text() -> String {
          - `/compact` — Summarize the conversation to free context-window space (auto-runs at 85%)\n\
          - `/init` — Analyze the repository and generate `NEXUS.md` project memory\n\
          - `/memory` — Show the auto-loaded project memory file\n\
-         - `/undo [list]` — Restore the last agent-modified file from its checkpoint\n\
+         - `/undo [list]` — Checkpoint restore is not available in the browser yet\n\
          - `/sessions` — Interactive session browser (stored in MongoDB)\n\
          - `/sessions [new|list|load|delete|clear]` — Manage persistent chat sessions\n\
-         - `/commands` or `/` — Interactive slash command picker popup\n\
+         - `/commands` or `/` — Browse commands in the composer suggestions\n\
          - `/model` — Interactive model selector (choose **gemini-flash-lite-latest** or **gemini-flash-latest**)\n\
          - `/model [lite|flash] [prompt]` — Switch model directly and optionally run prompt with session context preserved\n\
          - `/mode` — Interactive task harness selector\n\
          - `/mode [code|debug|creative|architect|general]` — Switch mode directly and optionally run prompt with session context preserved\n\
-         - `/clear` or `Ctrl+L` — Clear conversation transcript & reset terminal screen\n\
+         - `/clear` — Start a clean conversation\n\
          - `/help` — Show this help message · `/help <command>` — focused card for one command (syntax, aliases, readiness)\n\
-         - `/exit` or `Ctrl+C` — Exit Nexus CLI\n\n\
-         ### ⌨️ Keyboard\n\
-         - `!` + command — Run a shell command directly (`!cargo test`); results enter the model context\n\
-         - `Esc` — Stop the current turn / abort a goal / stop plan execution / dismiss suggestions\n\
-         - `Esc` in a question prompt — skip remaining questions (answered ones stay)\n\
-         - `Ctrl+O` — Inspect recent tool output · `Ctrl+L` — clear screen\n\
-         - `↑/↓` — history & suggestion navigation · `Tab` — autocomplete\n\
-         - `Ctrl+A/E` — line start/end · `Ctrl+U/K` — clear before/after caret · `Ctrl+W` — delete word\n\
-          - `Alt+1..9` — detach the nth `@`-attachment from the draft\n\n\
+         - `/exit` — Close this browser tab; the backend server keeps running\n\n\
+         ### Composer\n\
+         - Press `Enter` to send and `Shift+Enter` to add a new line\n\
+         - Use `@` to attach a text file from the workspace\n\n\
          ### 📎 File Attachments (@ operator)\n\
          Attach any file on this device by prefixing its path with `@`:\n\
          - **Supported formats**: `.md`, `.json`, `.txt`, `.csv`, code files (`.ts`, `.py`, `.js`, etc.), and any text file\n\
@@ -554,8 +547,7 @@ pub(crate) fn help_text() -> String {
          - **Absolute paths**: `@/home/sayid2kx/data.csv`, `@/tmp/output.txt`\n\
          - **Home directory**: `@~/Documents/notes.md`\n\
          - **Paths with spaces**: `@\"data/my report.csv\"`\n\
-         - **Tab Autocomplete**: Type `@` or `/` in input and press `Tab` to autocomplete!\n\
-          - **Remove**: `Alt+1..9` deletes the nth attachment token from your draft before sending\n\n\
+         - Type `@` or `/` in the composer to see matching files or commands\n\n\
          ### 🧠 Project Memory\n\
          - Nexus auto-loads `NEXUS.md` (fallbacks: `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`) from this directory or its parents into every turn\n\
          - Run `/init` to generate one, `/memory` to inspect the loaded file\n\n\
@@ -580,7 +572,7 @@ pub(crate) fn help_text() -> String {
     help
 }
 
-/// `/help <command>` readiness tail — live environment checks (app.rs port).
+/// `/help <command>` readiness tail — live environment checks.
 fn readiness_line(st: &Arc<AppState>, requirement: &str) -> String {
     match requirement {
         "GEMINI_API_KEY" => {
@@ -608,7 +600,7 @@ fn readiness_line(st: &Arc<AppState>, requirement: &str) -> String {
     }
 }
 
-/// `/doctor` — env-readiness report (app.rs `command_doctor` port, verbatim).
+/// `/doctor` — environment-readiness report.
 fn doctor_text(st: &Arc<AppState>) -> String {
     use crate::services::git_review::is_git_repository;
     let total = crate::config::commands::SLASH_COMMANDS.len();
@@ -687,7 +679,7 @@ fn doctor_text(st: &Arc<AppState>) -> String {
     s
 }
 
-/// `/redo [focus]` turn (app.rs `redo_task` port, verbatim texts).
+/// `/redo [focus]` turn.
 async fn redo_task(engine: Arc<crate::chat::ChatEngine>, focus: String) {
     if get_api_key().is_none() {
         engine.add_system_message(
@@ -720,7 +712,7 @@ async fn redo_task(engine: Arc<crate::chat::ChatEngine>, focus: String) {
         .await;
 }
 
-/// `/review <args>` turn (app.rs `review_task` port, verbatim texts).
+/// `/review <args>` turn.
 async fn review_task(engine: Arc<crate::chat::ChatEngine>, cwd: std::path::PathBuf, arg: String) {
     use crate::services::git_review::{build_review_prompt_with_focus, gather_git_review_data, split_review_args};
     if get_api_key().is_none() {

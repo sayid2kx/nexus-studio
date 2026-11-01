@@ -27,15 +27,14 @@ pub const BUS_CAPACITY: usize = 512;
 
 /// Shared server state.
 pub struct AppState {
-    /// The one engine this server exposes (sessions load *into* it — the
-    /// browser is a view over the same brain the TUI once drove).
+    /// The engine this server exposes to connected browsers.
     pub engine: Arc<ChatEngine>,
     /// Pre-serialized JSON envelopes (fan-out to SSE subscribers).
     pub bus: broadcast::Sender<String>,
     /// Workspace root: the cwd the server booted in.
     pub cwd: PathBuf,
-    /// Turn latch: one in-flight user turn at a time (the TUI's
-    /// input-disabled state, expressed as a 409 for the browser).
+    /// Turn latch: one in-flight user turn at a time, expressed as a 409 for
+    /// concurrent browser submissions.
     pub busy: AtomicBool,
     /// Optional shared bearer token. When set, every /api call must carry it
     /// (Authorization header, `?token=` query, or cookie) — EventSource
@@ -98,7 +97,7 @@ pub fn welcome_info(cwd: &Path) -> WelcomeInfo {
         has_api_key: get_api_key().is_some(),
         mode: cfg.name.to_string(),
         mode_icon: cfg.icon.to_string(),
-        cwd: Some(crate::app::abbreviate_home(cwd)),
+        cwd: Some(crate::utils::path::abbreviate_home(cwd)),
         git_branch: get_current_branch_raw(cwd),
         context_file: project_context::load(cwd).map(|c| c.file_name.clone()),
     }
@@ -116,7 +115,7 @@ pub fn welcome_for_engine(cwd: &Path, engine: &ChatEngine) -> WelcomeInfo {
         has_api_key: get_api_key().is_some(),
         mode: cfg.name.to_string(),
         mode_icon: cfg.icon.to_string(),
-        cwd: Some(crate::app::abbreviate_home(cwd)),
+        cwd: Some(crate::utils::path::abbreviate_home(cwd)),
         git_branch: get_current_branch_raw(cwd),
         context_file: project_context::load(cwd).map(|c| c.file_name.clone()),
     }
@@ -274,7 +273,7 @@ pub async fn build_state(state: &AppState) -> Value {
         "planRunning": engine.plan_running(),
         "autoMode": engine.auto_mode(),
         "hasApiKey": get_api_key().is_some(),
-        "cwd": crate::app::abbreviate_home(&state.cwd),
+        "cwd": crate::utils::path::abbreviate_home(&state.cwd),
         "gitBranch": get_current_branch_raw(&state.cwd),
         "contextFile": project_context::load(&state.cwd).map(|c| c.file_name.clone()),
         "history": serde_json::to_value(engine.snapshot_history()).unwrap_or_default(),

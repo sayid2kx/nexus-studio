@@ -33,18 +33,6 @@ interface NexusState {
   patchSession(s: Partial<SessionState>): void;
 }
 
-let draftIdFallback = 0;
-
-const msg = (partial: Partial<MessageItem> & { content: string }): MessageItem => ({
-  id: `local-${++draftIdFallback}`,
-  role: "assistant",
-  timestamp: new Date().toISOString(),
-  isStreaming: false,
-  toolCalls: [],
-  attachments: [],
-  ...partial,
-});
-
 export const useNexus = create<NexusState>((set, get) => ({
   conn: "connecting",
   session: null,
@@ -70,7 +58,7 @@ export const useNexus = create<NexusState>((set, get) => ({
     const s = st.session;
     switch (e.type) {
       case "state": {
-        const { type: _t, ...state } = e as unknown as SessionState & { type: string };
+        const state = stripTag(e as unknown as SessionState & { type: string });
         // Empty session → hero. The bare snapshot carries no welcome item
         // (the server only embeds one in historyBatch/sessionStarted), and
         // resyncs after /new or a reconnect used to wipe the hero
@@ -201,6 +189,7 @@ function welcomeOf(items: HistoryItem[]): WelcomeInfo | null {
 }
 // Strip the `type` tag the serde enum added.
 function stripTag<T extends object>(x: T & { type: string }): T {
-  const { type: _drop, ...rest } = x;
+  const { type, ...rest } = x;
+  void type;
   return rest as T;
 }

@@ -166,7 +166,7 @@ impl crate::types::PermissionGate for UiGate {
 }
 
 /// Interactive question gate (`ask_user`): parks a oneshot resolver in the
-/// engine API surface (`resolve_question`) while the TUI renders the
+/// engine API surface (`resolve_question`) while the browser renders the
 /// question prompt. Headless runs share the auto-approve flag: ask
 /// immediately degrades so the model proceeds on stated assumptions.
 struct UiQuestions {
@@ -1153,7 +1153,7 @@ impl ChatEngine {
         self.add_system_message(format!(
             "🗜️ **Auto-compacting context** — {}% of the model window in use ({} tokens). Summarizing the conversation…",
             context_usage_pct(tokens),
-            crate::ui::status_bar::format_tokens(tokens),
+            crate::utils::text::format_tokens(tokens),
         ));
         // A failed compaction must never kill the turn: the history is
         // untouched and the notice above explains what happened.
@@ -1749,7 +1749,7 @@ impl ChatEngine {
             self.add_system_message(format!(
                 "⚠️ **Context is {}% full** ({} / 1M tokens). Run `/compact` to summarize the conversation and free space — compaction also runs automatically at {}%.",
                 context_usage_pct(context_tokens),
-                crate::ui::status_bar::format_tokens(context_tokens),
+                crate::utils::text::format_tokens(context_tokens),
                 (AUTO_COMPACT_RATIO * 100.0) as u32,
             ));
         }

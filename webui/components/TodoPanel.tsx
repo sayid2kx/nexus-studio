@@ -4,7 +4,6 @@
 // in_progress first with its activeForm, completed dim ✓, pending □,
 // fold past 8 rows with `… N more tasks`, hidden when empty or all done.
 
-import { useState } from "react";
 import { useNexus } from "@/lib/store";
 import type { TodoItem } from "@/types/wire";
 
@@ -26,8 +25,8 @@ export default function TodoPanel() {
   const hiddenCount = ordered.length - visible.length;
 
   return (
-    <div className="mx-auto w-full max-w-[46rem] px-4 pb-1 pointer-events-none">
-      <div className="glass-soft rounded-[14px] px-4 py-2.5 anim-rise">
+    <div className="pointer-events-none mx-auto w-full max-w-[50rem] px-4 pb-2">
+      <div className="glass-soft rounded-[16px] px-4 py-3 anim-rise">
         <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.1em] text-frost-dim">
           <span className="text-teal-core">📋</span>
           tasks

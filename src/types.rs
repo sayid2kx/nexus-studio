@@ -1,4 +1,4 @@
-//! Nexus CLI — shared core types (port of `src/types/index.ts` + presentation models).
+//! Nexus shared backend types (port of `src/types/index.ts` + browser wire models).
 //!
 //! Every module in the crate codes against these definitions. Presentation
 //! models (`ContentBlock`, `InlineSegment`, `Token`, …) mirror the TypeScript
@@ -391,8 +391,8 @@ pub struct PermissionRequest {
 
 /// Async gate used by mutating tools to pause for a UI decision.
 ///
-/// Implemented by the TUI app layer; `services::permission` decides *whether*
-/// a call needs prompting and records `Always` grants.
+/// Implemented by the web adapter; `services::permission` decides *whether* a
+/// call needs prompting and records `Always` grants.
 #[async_trait::async_trait]
 pub trait PermissionGate: Send + Sync {
     async fn request(&self, req: PermissionRequest) -> PermissionDecision;

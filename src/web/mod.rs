@@ -1,4 +1,4 @@
-//! Web adapter — the browser client for the same engine the TUI drove.
+//! Browser adapter — REST and SSE access to the Rust chat engine.
 //!
 //! Layout:
 //! - `conv` — engine [`crate::chat::ChatEvent`] → JSON envelopes (the wire).
@@ -6,10 +6,10 @@
 //!   welcome builders, the event pump.
 //! - `routes` — REST mutations + the one SSE stream (`/api/events`).
 //!
-//! The engine is wrapped, never modified: permission/question modals ride
-//! the engine's own parked-resolver design (`resolve_permission` /
-//! `resolve_question`), sessions share the TUI's MongoDB store, and the
-//! turn latch expresses "input disabled" as a 409.
+//! The engine is wrapped, never modified: browser permission/question flows
+//! ride the engine's parked-resolver design (`resolve_permission` /
+//! `resolve_question`), and the turn latch expresses concurrent submissions
+//! as a 409.
 
 pub mod conv;
 pub mod routes;

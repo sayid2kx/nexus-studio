@@ -4,3 +4,5 @@ pub mod markdown;
 pub mod model_text;
 pub mod syntax;
 pub mod tool_output;
+pub mod text;
+pub mod path;

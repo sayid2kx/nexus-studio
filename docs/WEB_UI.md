@@ -1,16 +1,16 @@
 # nexus — Web UI Blueprint & Build Record
 
 > Single source of truth for building **nexus web**: a browser-native
-> ChatGPT-class assistant driven by the same battle-tested Rust engine as
-> the CLI (`ChatEngine`, tool harness, sessions, plan mode).
+> ChatGPT-class assistant driven by the Rust engine (`ChatEngine`, tool
+> harness, sessions, plan mode).
 >
 > **Owner mandate:** premium + unique design language — *not* a ChatGPT or
 > Claude.ai clone. Browser is now the primary (and only) surface.
 >
-> Last updated: 2026-11-01 (evening) · Full Rust suite: **553 unit + 7
-> integration, 0 failed** · `bunx tsc` clean · **Chat loop live in the
-> browser, headless-verified**: streaming draft + caret, tool/thinking
-> surfaces, slash ladder notices, `/new` reset, zero console errors.
+> Last updated: 2026-11-01 · Rust suite: **362 passed + 5 integration, 5
+> ignored** · `bun run check` and production web build clean · browser chat,
+> multiline Markdown tables, complete generated-code panels, and model error
+> states visually verified in light and dark themes.
 
 ---
 
@@ -21,8 +21,8 @@
 | Engine | **Rust** — `ChatEngine` wrapped, never modified. Zero engine edits so far; all adapter code. |
 | Server | axum 0.8 in-repo (`src/web/` + `nexus-server` bin target) — REST for actions, ONE SSE stream for events |
 | Frontend | **Next.js (App Router) + Bun**, Tailwind **v4**, `webui/` folder (monorepo) |
-| Data | Shared MongoDB (`SessionStore`) — terminal sessions and web sessions are the same store |
-| v1 scope | **Full parity**: streaming, tools + permission modal, ask_user, todos, plan→go, sessions |
+| Data | Optional MongoDB (`SessionStore`) for browser session persistence |
+| v1 scope | Streaming, tools + permission/question dialogs, todos, plan→go, sessions |
 | Auth | `NEXUS_WEB_TOKEN` bearer / cookie / `?token=` (EventSource can't send headers); localhost bind by default |
 | Fonts styling | Tailwind v4 `@theme` tokens; no UI-kit clone |
 
@@ -50,12 +50,11 @@ session CRUD: /api/session/…         sessionStarted, historyBatch
 ```
 
 Key invariants worth keeping:
-- **One engine per server process.** Sessions load *into* it
-  (`load_stored_session`); the browser is a view over one brain.
+- **One engine per server process.** Browser sessions load into it
+  (`load_stored_session`) and share its turn state.
 - **Single-turn latch** (`AppState.busy`): claim → 409 "A turn is already
   running"; released exactly when the spawned turn/plan task completes
-  (permission pauses count as "turn running" — input stays disabled, same
-  as the TUI).
+  (permission pauses keep the browser composer disabled).
 - **Cancel mirrors Esc priority**: `plan_running` → `cancel_plan()`, else
   `cancel_turn()` (graceful; partial text commits; `TurnFinished` still
   fires — cancellation is never shown as an error).
@@ -127,7 +126,7 @@ Response shim: `{"ok":true}` / `{"ok":false,"error":"…"}` with 400/409.
   `PermissionDecision` parsed from `once|always|no`). 8 tests.
 - `src/web/state.rs` — `AppState` (engine + broadcast bus 512 + busy latch +
   workspace cwd + optional token), welcome builders (boot + engine-live;
-  parity with `App::push_welcome`: model detail, mode chip, env key,
+  model detail, mode chip, env key,
   `abbreviate_home`, `get_current_branch_raw`, `project_context::load`),
   event pump (`mpsc rx → broadcast`), `build_state` snapshot, session
   summaries, history batch serde. 7 tests.
@@ -144,10 +143,10 @@ Response shim: `{"ok":true}` / `{"ok":false,"error":"…"}` with 400/409.
   commit through `engine.add_system_message` (stream via the event pump,
   persisted in Mongo); turn arms (`/go` `/redo` `/review` `/plan x` `/go x`)
   claim the busy latch → 409 `"A turn is running"`; `/model` `/mode` switch
-  the live engine with CLI-verbatim notices; bare `/sessions` + `/commands`
+  the live engine with established command notices; bare `/sessions` + `/commands`
   are text arms (web deviations, §7.5); `/help` `/doctor` `/todo`
-  `format_sessions_list` etc. are byte-identical text ports from
-  `src/app.rs`. `post_message` dispatches `classify` before chat, so a
+  `format_sessions_list` etc. keep familiar command wording.
+  `post_message` dispatches `classify` before chat, so a
   `/`-command can never reach the model as text. 28 tests.
 - `src/lib.rs` — `pub mod web;` registered.
 - `cargo check --bin nexus-server` ✅ clean.
@@ -163,7 +162,7 @@ set_session_title, auto_mode}`, `ChatEngine::store`
 `CONTEXT_WINDOW_TOKENS`, `config::gemini::{get_api_key, get_model_detail,
 MODEL_DETAILS, DEFAULT_MODEL}`, `config::modes::get_mode_config`,
 `services::git_review::get_current_branch_raw`,
-`services::project_context::load`, `app::abbreviate_home` (public),
+`services::project_context::load`, `utils::path::abbreviate_home` (public),
 `SendMessageOptions {plan_objective, …}`.
 
 ---
@@ -171,12 +170,11 @@ MODEL_DETAILS, DEFAULT_MODEL}`, `config::modes::get_mode_config`,
 ## 5. How to run (today)
 
 ```bash
-# terminal 1 — Rust core (REST + SSE on :7421)
-cargo run --bin nexus-server
-# optionally: NEXUS_WEB_TOKEN=secret nexus-server
+# once, for browser dependencies
+cd webui && bun install
 
-# terminal 2 — web UI (Next 16 + Bun on :3000)
-cd webui && bun install && bun run dev
+# from the repository root, start Rust + Next.js together
+bun run dev
 # then open http://localhost:3000 and paste the token once
 ```
 
@@ -185,7 +183,7 @@ Dev notes: `NEXT_PUBLIC_NEXUS_API` overrides the API base (default
 into localStorage + cookie (EventSource cannot send headers). CORS is
 permissive server-side for dev only.
 
-While the Rust server is running, its terminal logs each API route as it
+While the Rust server is running, its console logs each API route as it
 starts and returns, including the HTTP status and elapsed time. Model logs
 show the selected model/mode, first-token latency, turn completion or error,
 and tool status changes. Prompt text, generated text, tool arguments, and
@@ -202,13 +200,13 @@ tool output are not printed.
 **Smoke-verified (curl, browser-less):**
 - `GET /api/state` without token → 401; with `?token=smoketest` → full snapshot
 - `POST /api/message` → SSE frames: `state` → `historyCommitted(user)` →
-  `historyCommitted(system, "GEMINI_API_KEY not set" — CLI-identical text)` →
+  `historyCommitted(system, "GEMINI_API_KEY not set")` →
   `turnFinished`
 - busy latch: 2nd message while a turn runs → 409; released after
   `send_message` completes (2nd POST succeeded right after turn 1)
 - `POST /api/session/new` → new id; `/api/title` → ok; unknown-id load →
-  parity error `Could not find session <id>`; Mongo sessions (from the CLI)
-  listed in `/api/state` — **shared store confirmed working**
+  parity error `Could not find session <id>`; persisted sessions are listed
+  in `/api/state`.
 
 ---
 

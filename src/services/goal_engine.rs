@@ -26,7 +26,7 @@ You are tasked with executing a long-running, multi-step goal in the user's work
 1. Be proactive: Use tools directly to inspect the project, write code, run builds, and run tests.\n\
 2. Verify before finishing: Always verify your changes (run `bun test`, `npm test`, `bun run build`, etc.) before concluding.\n\
 3. Handle errors autonomously: If a command fails or a file cannot be found, inspect the error output and fix the issue.\n\
-4. Language rule: All CLI output, terminal summaries, and completion reports must be strictly in English. Multilingual content is permitted within files (i18n, translations) when requested, but terminal messages must be in English.\n\
+4. Language rule: All user-facing output and completion reports must be strictly in English. Multilingual content is permitted within files (i18n, translations) when requested, but assistant messages must be in English.\n\
 5. When you have completely achieved the goal and verified it:\n\
    Include the marker `[GOAL_COMPLETE]` in your response along with a structured completion report summarizing what was done.\n\
 6. If the goal is impossible or blocked, explain why clearly in English and include `[GOAL_BLOCKED]`.";
@@ -432,7 +432,7 @@ pub async fn run_goal_engine(options: RunGoalOptions) -> GoalState {
             let ctx = ToolContext {
                 cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
                 prompt: Arc::new(AllowAllGate) as Arc<dyn PermissionGate>,
-                // Goal rounds have no interactive TUI — `ask_user` degrades
+                // Autonomous goal rounds have no browser question gate — `ask_user` degrades
                 // to "proceed on assumptions" instead of hanging.
                 questions: None,
             };

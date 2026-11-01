@@ -9,11 +9,11 @@ import { useNexus, pushToast } from "@/lib/store";
 import { suggest, type CommandHint } from "@/lib/commands";
 
 const MODES = [
-  { id: "code", label: "Coding", color: "#40C8E0" },
-  { id: "architect", label: "Architect", color: "#BF5AF2" },
-  { id: "debug", label: "Debug", color: "#FF453A" },
-  { id: "general", label: "General", color: "#0A84FF" },
-  { id: "creative", label: "Creative", color: "#FF375F" },
+  { id: "code", label: "Coding", color: "var(--color-mode-code)" },
+  { id: "architect", label: "Architect", color: "var(--color-mode-architect)" },
+  { id: "debug", label: "Debug", color: "var(--color-mode-debug)" },
+  { id: "general", label: "General", color: "var(--color-mode-general)" },
+  { id: "creative", label: "Creative", color: "var(--color-mode-creative)" },
 ];
 
 const MODELS = [
@@ -26,8 +26,8 @@ export default function Composer() {
   const [value, setValue] = useState("");
   const [modeOpen, setModeOpen] = useState(false);
   const [modelOpen, setModelOpen] = useState(false);
-  const [sel, setSel] = useState(0);
-  const [slashOpen, setSlashOpen] = useState(false);
+  const [selection, setSelection] = useState({ query: "", index: 0 });
+  const [dismissedQuery, setDismissedQuery] = useState<string | null>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
 
   const busy = s?.busy ?? false;
@@ -45,18 +45,17 @@ export default function Composer() {
   const hints: CommandHint[] = value.startsWith("/")
     ? suggest(value.slice(1).split(" ")[0] ?? "")
     : [];
-  useEffect(() => setSlashOpen(hints.length > 0), [value]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => setSel(0), [value]);
+  const sel = selection.query === value ? selection.index : 0;
+  const slashOpen = hints.length > 0 && dismissedQuery !== value;
 
   const send = () => {
     const content = value.trim();
     if (!content || busy) return;
     // Chats vault: bare /sessions (+ /session alias) opens the sheet here —
-    // the server's terminal picker has no meaning inside a browser. With
-    // arguments (list / load <id>) the text still rides the server ladder.
+    // the browser rail owns session navigation. With arguments (list / load
+    // <id>) the command still rides the server ladder.
     if (/^\/sessions?\s*$/i.test(content)) {
       setValue("");
-      setSlashOpen(false);
       useNexus.getState().setVault(true);
       return;
     }
@@ -67,21 +66,21 @@ export default function Composer() {
     void api
       .message(content)
       .catch((e) => pushToast(e instanceof Error ? e.message : String(e)));
-    setSlashOpen(false);
   };
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (slashOpen && hints.length) {
-      if (e.key === "ArrowDown") { e.preventDefault(); setSel((s) => (s + 1) % hints.length); return; }
-      if (e.key === "ArrowUp") { e.preventDefault(); setSel((s) => (s + hints.length - 1) % hints.length); return; }
+      if (e.key === "ArrowDown") { e.preventDefault(); setSelection({ query: value, index: (sel + 1) % hints.length }); return; }
+      if (e.key === "ArrowUp") { e.preventDefault(); setSelection({ query: value, index: (sel + hints.length - 1) % hints.length }); return; }
       if (e.key === "Tab") {
         e.preventDefault();
-        setValue(`/${hints[sel].id} `);
-        setSlashOpen(false);
+        const filled = `/${hints[sel].id} `;
+        setValue(filled);
+        setDismissedQuery(filled);
         taRef.current?.focus();
         return;
       }
-      if (e.key === "Escape") { setSlashOpen(false); return; }
+      if (e.key === "Escape") { setDismissedQuery(value); return; }
       // Enter falls through and SUBMITS — the highlight is a hint, Enter
       // keeps typing freedom (fill is Tab's job now).
     }
@@ -100,14 +99,14 @@ export default function Composer() {
 
   return (
     <div className="relative px-4 pb-4 pt-2">
-      <div className="relative mx-auto w-full max-w-[46rem]">
+      <div className="relative mx-auto w-full max-w-[50rem]">
         {slashOpen && hints.length > 0 && (
           <div className="glass absolute bottom-[calc(100%+10px)] left-0 z-30 w-full max-w-md overflow-hidden rounded-card anim-rise">
             <div className="max-h-[21rem] overflow-y-auto">
               {hints.map((hi, i) => (
                 <button
                   key={hi.id}
-                  onClick={() => { setValue(`/${hi.id} `); setSlashOpen(false); taRef.current?.focus(); }}
+                  onClick={() => { const filled = `/${hi.id} `; setValue(filled); setDismissedQuery(filled); taRef.current?.focus(); }}
                   className={`flex w-full items-center gap-3 px-3.5 py-2 text-left text-[13px] transition ${
                     i === sel ? "bg-teal-core/15 text-frost" : "text-frost-dim"
                   }`}
@@ -119,14 +118,14 @@ export default function Composer() {
               ))}
             </div>
             {hints.length > 1 && (
-              <div className="border-t border-white/6 px-3.5 py-1.5 text-[10.5px] text-frost-faint">
+              <div className="border-t border-line px-3.5 py-1.5 text-[10.5px] text-frost-faint">
                 ↑↓ browse · Tab fill · Esc close
               </div>
             )}
           </div>
         )}
 
-        <div className={`glass rounded-dialog shadow-composer transition focus-within:shadow-focus ${busy ? "composer-lift" : ""}`}>
+        <div className={`glass rounded-[22px] shadow-composer transition focus-within:shadow-focus ${busy ? "composer-lift" : ""}`}>
           {busy && (
             <div className="flex justify-end px-4 pt-3">
               <button
@@ -140,14 +139,17 @@ export default function Composer() {
           <div className="flex items-end gap-2 px-3 py-2.5">
             <button
               onClick={() => { setModelOpen((v) => !v); setModeOpen(false); }}
-              className="shrink-0 rounded-full bg-white/[0.06] px-2.5 py-1 font-mono text-[11px] text-frost-dim transition hover:bg-white/[0.12] hover:text-frost"
+              className="shrink-0 rounded-full border border-line bg-panel-soft px-2.5 py-1 font-mono text-[11px] text-frost-dim transition hover:bg-panel-hover hover:text-frost"
             >
               ⚙ {s?.model?.includes("lite") ? "lite" : s ? "flash" : "…"}
             </button>
             <button
               onClick={() => { setModeOpen((v) => !v); setModelOpen(false); }}
               className="shrink-0 rounded-full px-2.5 py-1 text-[11px] font-medium transition hover:brightness-110"
-              style={{ color: mode.color, background: `${mode.color}1e` }}
+              style={{
+                color: mode.color,
+                background: `color-mix(in srgb, ${mode.color} 13%, transparent)`,
+              }}
             >
               ⚡ {mode.label}
             </button>
@@ -220,7 +222,7 @@ export default function Composer() {
 function Popover({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div className="glass absolute bottom-[calc(100%+10px)] left-0 z-30 w-56 overflow-hidden rounded-card anim-rise">
-      <div className="border-b border-white/6 px-3.5 py-2 text-[11px] font-semibold uppercase tracking-[0.1em] text-frost-faint">
+      <div className="border-b border-line px-3.5 py-2 text-[11px] font-semibold uppercase tracking-[0.1em] text-frost-faint">
         {title}
       </div>
       {children}
@@ -233,7 +235,7 @@ function Row({ active, onClick, children }: { active: boolean; onClick: () => vo
     <button
       onClick={onClick}
       className={`flex w-full items-center justify-between px-3.5 py-2.5 text-left transition ${
-        active ? "bg-teal-core/15 text-frost" : "text-frost-dim hover:bg-white/5 hover:text-frost"
+        active ? "bg-teal-core/15 text-frost" : "text-frost-dim hover:bg-panel-soft hover:text-frost"
       }`}
     >
       {children}

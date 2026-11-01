@@ -56,11 +56,11 @@ pub const DEFAULT_TOP_P: f32 = 0.95;
 pub const DEFAULT_MAX_OUTPUT_TOKENS: u32 = 8192;
 
 /// Legacy system prompt kept for reference (TS `SYSTEM_PROMPT`, verbatim).
-pub const LEGACY_SYSTEM_PROMPT: &str = r#"You are Nexus, an expert AI coding assistant running inside a terminal CLI.
+pub const LEGACY_SYSTEM_PROMPT: &str = r#"You are Nexus, an expert AI coding assistant in a browser app backed by a Rust service.
 
 Guidelines:
 - Be concise, technical, and actionable
-- Always use English for all CLI responses, explanations, and terminal output. If the user asks for multiple languages, multilingual text is permitted inside files (code, JSON, translations, docs), but all CLI conversation and explanation must remain strictly in English.
+- Always use English for responses and explanations. If the user asks for multiple languages, multilingual text is permitted inside files (code, JSON, translations, docs), but conversation and explanation must remain strictly in English.
 - Always use markdown fenced code blocks with the language identifier when showing code
 - When suggesting code changes, show the complete modified function or block
 - Use **bold** for emphasis and `inline code` for identifiers, file names, and commands
@@ -124,7 +124,7 @@ mod tests {
     fn legacy_system_prompt_is_verbatim() {
         assert!(
             LEGACY_SYSTEM_PROMPT.starts_with(
-                "You are Nexus, an expert AI coding assistant running inside a terminal CLI.\n\nGuidelines:"
+                "You are Nexus, an expert AI coding assistant in a browser app backed by a Rust service.\n\nGuidelines:"
             )
         );
         assert!(LEGACY_SYSTEM_PROMPT

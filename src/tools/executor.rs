@@ -1590,6 +1590,8 @@ async fn exec_ask_user(
     args: &serde_json::Value,
     gate: &Option<std::sync::Arc<dyn crate::types::QuestionGate>>,
 ) -> ToolResult {
+    const MAX_QUESTIONS: usize = 4;
+    const MAX_OPTIONS: usize = 4;
     // Validation comes BEFORE the gate check: malformed shapes must error
     // even in headless runs (the model learns the correct format there too).
     // Shape errors are returned as tool errors so the model learns the
@@ -1611,11 +1613,11 @@ async fn exec_ask_user(
             0,
         );
     }
-    if raw.len() > crate::ui::question_prompt::MAX_QUESTIONS {
+    if raw.len() > MAX_QUESTIONS {
         return ToolResult::err(
             format!(
                 "ask_user takes at most {} questions per call (got {}) — ask the highest-impact ones first.",
-                crate::ui::question_prompt::MAX_QUESTIONS,
+                MAX_QUESTIONS,
                 raw.len()
             ),
             0,
@@ -1653,12 +1655,12 @@ async fn exec_ask_user(
                 0,
             );
         }
-        if options_raw.len() > crate::ui::question_prompt::MAX_OPTIONS {
+        if options_raw.len() > MAX_OPTIONS {
             return ToolResult::err(
                 format!(
                     "ask_user question {qi} takes at most {} options (got {}). \
 Split distinct dimensions into separate questions.",
-                    crate::ui::question_prompt::MAX_OPTIONS,
+                    MAX_OPTIONS,
                     options_raw.len()
                 ),
                 0,

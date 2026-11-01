@@ -1,7 +1,7 @@
 //! Wire conversion — engine [`ChatEvent`] → browser JSON envelopes.
 //!
-//! The engine types are intentionally not serde (the TUI consumes them
-//! directly); the web layer maps each variant into one self-describing
+//! The engine types are intentionally not serde; the web layer maps each
+//! event variant into one self-describing
 //! envelope. Field names are camelCase, mirroring the serde attrs the
 //! MongoDB-facing types already carry.
 //!

@@ -39,7 +39,7 @@ export default function Transcript() {
   return (
     <div className="relative min-h-0 flex-1">
       <div ref={scrollRef} className="h-full overflow-y-auto px-4">
-        <div key={reuseKey} className="mx-auto flex w-full max-w-[46rem] flex-col gap-6 pb-6 pt-6">
+        <div key={reuseKey} className="mx-auto flex w-full max-w-[50rem] flex-col gap-7 px-1 pb-8 pt-7 sm:px-2 sm:pt-8">
           {s?.history.length === 0 && !draft && welcome && <WelcomeHero w={welcome} />}
 
           {s?.history.map((m) =>
@@ -55,9 +55,9 @@ export default function Transcript() {
           {/* live zone */}
           {(thinking || thought || draft || liveTools.length > 0) && (
             <div className="anim-fade">
-              <Header m={liveFake(s)} model={liveModel(s)} mode={liveMode(s)} />
+              <Header m={liveFake()} model={liveModel(s)} mode={liveMode(s)} />
               {thought && (
-                <div className="mb-2 rounded-[12px] bg-white/[0.04] px-3.5 py-2.5 font-mono text-[12px] italic leading-relaxed text-frost-dim anim-shimmer">
+                <div className="mb-2 rounded-[12px] border border-line bg-panel-soft px-3.5 py-2.5 font-mono text-[12px] italic leading-relaxed text-frost-dim anim-shimmer">
                   <span className="mr-2 text-violet-frost">⏳</span>
                   {tail(thought, 340)}
                 </div>
@@ -92,7 +92,7 @@ export default function Transcript() {
   );
 }
 
-function liveFake(s: ReturnType<typeof useNexus.getState>["session"]) {
+function liveFake() {
   return {
     id: "live",
     role: "assistant" as const,

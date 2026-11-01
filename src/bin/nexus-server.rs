@@ -14,7 +14,7 @@ use std::sync::Arc;
 use tokio::sync::{broadcast, mpsc};
 
 fn main() {
-    // `.env` parity with the CLI entry (GEMINI_API_KEY / MONGODB_URI).
+    // Load local configuration before starting the backend.
     let _ = dotenvy::dotenv();
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -43,7 +43,7 @@ async fn run() -> anyhow::Result<()> {
     let socket = listener.local_addr()?;
 
     println!("◆ nexus web — serving on http://{socket}");
-    println!("  workspace  {}", nexus_rs::app::abbreviate_home(&cwd));
+    println!("  workspace  {}", nexus_rs::utils::path::abbreviate_home(&cwd));
     println!(
         "  auth       {}",
         match std::env::var("NEXUS_WEB_TOKEN").ok().filter(|t| !t.is_empty()) {

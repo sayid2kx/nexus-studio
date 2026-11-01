@@ -74,7 +74,7 @@ export default function Sessions() {
 
   return (
     <div
-      className="fixed inset-0 z-50 grid place-items-center bg-black/55 p-4 anim-fade"
+      className="fixed inset-0 z-50 grid place-items-center bg-overlay p-4 anim-fade"
       style={{ backdropFilter: "blur(3px)" }}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) close();
@@ -92,7 +92,7 @@ export default function Sessions() {
           </h2>
           <button
             onClick={close}
-            className="grid h-7 w-7 place-items-center rounded-full bg-ink-700/80 text-[12px] text-frost-dim transition hover:bg-ink-600 hover:text-frost"
+            className="grid h-8 w-8 place-items-center rounded-full bg-panel-soft text-[12px] text-frost-dim transition hover:bg-panel-hover hover:text-frost"
             title="Close (Esc)"
           >
             <GlyphClose />
@@ -104,7 +104,7 @@ export default function Sessions() {
 
         {/* search */}
         <div className="px-5 pb-3">
-          <div className="flex items-center gap-2 rounded-[10px] border border-white/10 bg-black/30 px-3 py-1.5 transition focus-within:border-ink-600 focus-within:bg-black/45">
+          <div className="flex items-center gap-2 rounded-[12px] border border-line bg-surface-inset px-3 py-2 transition focus-within:border-teal-core">
             <GlyphSearch />
             <input
               autoFocus
@@ -137,7 +137,7 @@ export default function Sessions() {
                   <div
                     key={it.id}
                     className={`group flex items-center gap-2.5 rounded-[10px] px-2.5 py-2 transition ${
-                      active ? "bg-teal-core/15" : "hover:bg-white/5"
+                      active ? "bg-teal-core/15" : "hover:bg-panel-soft"
                     }`}
                   >
                     {renaming === it.id ? (
@@ -158,7 +158,7 @@ export default function Sessions() {
                           if (e.key === "Escape") setRenaming(null);
                           e.stopPropagation();
                         }}
-                        className="min-w-0 flex-1 rounded-[6px] border border-teal-core/50 bg-black/45 px-2 py-1 text-[13px] outline-none"
+                        className="min-w-0 flex-1 rounded-[8px] border border-teal-core/50 bg-surface-inset px-2 py-1 text-[13px] outline-none"
                       />
                     ) : confirming === it.id ? (
                       <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
@@ -183,7 +183,7 @@ export default function Sessions() {
                           </button>
                           <button
                             onClick={() => setConfirming(null)}
-                            className="rounded-full px-2 py-0.5 text-[11px] text-frost-dim transition hover:bg-white/10 hover:text-frost"
+                            className="rounded-full px-2 py-0.5 text-[11px] text-frost-dim transition hover:bg-panel-hover hover:text-frost"
                           >
                             Keep
                           </button>
@@ -238,11 +238,11 @@ export default function Sessions() {
         </div>
 
         {/* footer */}
-        <div className="flex items-center justify-between border-t border-white/8 px-5 py-2.5 text-[11px] text-frost-faint">
+        <div className="flex items-center justify-between border-t border-line px-5 py-3 text-[11px] text-frost-faint">
           <span>Esc closes</span>
           <button
             onClick={close}
-            className="rounded-full bg-ink-700 px-3.5 py-1 text-[12px] font-medium text-frost transition hover:bg-ink-600"
+            className="rounded-full bg-teal-core px-3.5 py-1.5 text-[12px] font-semibold text-white transition hover:brightness-105"
           >
             Done
           </button>
@@ -266,7 +266,7 @@ function SessionGlyph({ active }: { active: boolean }) {
       className={`grid h-8 w-8 shrink-0 place-items-center rounded-[9px] transition ${
         active
           ? "bg-teal-core/20 text-teal-core"
-          : "bg-ink-800 text-frost-faint group-hover:text-frost-dim"
+          : "bg-panel-soft text-frost-faint group-hover:text-frost-dim"
       }`}
     >
       <GlyphChat />

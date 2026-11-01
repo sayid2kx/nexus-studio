@@ -7,7 +7,6 @@ import { api } from "@/lib/api";
 import { resyncState } from "@/lib/sse";
 import { useNexus } from "@/lib/store";
 import type { StoredSessionSummary } from "@/types/wire"; // re-exported helper types
-import { openVault } from "./Sessions";
 
 export default function Rail() {
   const s = useNexus((x) => x.session);
@@ -21,9 +20,9 @@ export default function Rail() {
   const count = s?.sessions?.length ?? 0;
 
   return (
-    <aside className="hidden w-[264px] shrink-0 flex-col border-r border-white/[0.07] bg-ink-900/45 backdrop-blur-2xl md:flex">
+    <aside className="hidden w-[264px] shrink-0 flex-col border-r border-line bg-ink-900/72 backdrop-blur-2xl md:flex">
       {/* brand */}
-      <div className="flex items-center gap-3 px-5 pt-5">
+      <div className="flex items-center gap-3 px-5 pt-6">
         <BrandMark />
         <div className="min-w-0 leading-tight">
           <div className="font-display text-[21px] italic tracking-tight text-gradteal">nexus</div>
@@ -32,30 +31,30 @@ export default function Rail() {
       </div>
 
       {/* actions */}
-      <div className="mt-4 flex flex-col gap-2 px-4">
+      <div className="mt-6 flex flex-col gap-2 px-4">
         <button
           onClick={() => void api.newSession().then(refresh).catch(() => undefined)}
           disabled={busy}
-          className="flex items-center justify-center gap-2 rounded-[10px] bg-teal-core px-4 py-2.5 text-[14px] font-medium text-white transition hover:brightness-110 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40"
+          className="flex items-center justify-center gap-2 rounded-[13px] bg-teal-core px-4 py-2.5 text-[13.5px] font-semibold text-white shadow-send transition hover:brightness-105 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40"
         >
           <GlyphPlus /> New chat
         </button>
         <button
           onClick={() => useNexus.getState().setVault(!vaultOpen)}
-          className="flex items-center justify-between rounded-[10px] bg-white/[0.05] px-4 py-2.5 text-[14px] font-medium text-frost-dim transition hover:bg-white/[0.09] hover:text-frost active:scale-[0.98]"
+          className="flex items-center justify-between rounded-[13px] border border-line bg-panel-soft px-4 py-2.5 text-[13.5px] font-medium text-frost-dim transition hover:bg-panel-hover hover:text-frost active:scale-[0.98]"
           title="Chats (⌘K)"
         >
           <span className="flex items-center gap-2">
             <GlyphChat /> Chats
           </span>
-          <span className="rounded-full bg-white/[0.07] px-2 py-px text-[10.5px] font-semibold text-frost-faint">
+          <span className="rounded-full bg-ink-700/75 px-2 py-px text-[10.5px] font-semibold text-frost-faint">
             {count || "0"}
           </span>
         </button>
       </div>
 
       {/* workspace vantage */}
-      <div className="mt-6 px-2">
+      <div className="mt-8 px-2">
         <RailLabel>Workspace</RailLabel>
         <Row glyph={<GlyphGit />} label={s?.gitBranch ?? "no git"} dim={!s?.gitBranch} />
         {s?.contextFile && <Row glyph={<GlyphBrain />} label={s.contextFile} />}
@@ -138,7 +137,7 @@ function Pressure({ used, window: win }: { used: number; window: number }) {
   const pct = Math.min(100, (used / win) * 100);
   const tone = pct >= 92 ? "text-ember" : pct >= 80 ? "text-amber-hint" : "text-frost-dim";
   return (
-    <div className="border-t border-white/[0.07] px-5 py-4">
+    <div className="border-t border-line px-5 py-4">
       <div className="flex items-center justify-between text-[11.5px]">
         <span className="font-medium text-frost-dim">Context</span>
         <span className={`tabular-nums font-medium ${tone}`}>
@@ -161,9 +160,10 @@ export function fmtTokens(n: number): string {
   return String(n);
 }
 
-export function Chip({ label }: { icon: string; label: string }) {
+export function Chip({ icon, label }: { icon: string; label: string }) {
   return (
-    <span className="inline-flex max-w-full items-center gap-1.5 truncate rounded-full bg-white/[0.07] px-2.5 py-0.5 text-[11.5px] font-medium text-frost-dim">
+    <span className="inline-flex max-w-full items-center gap-1.5 truncate rounded-full border border-line bg-panel-soft px-3 py-1 text-[11.5px] font-medium text-frost-dim">
+      <span className="shrink-0 text-teal-bright">{icon}</span>
       <span className="truncate">{label}</span>
     </span>
   );
@@ -171,7 +171,7 @@ export function Chip({ label }: { icon: string; label: string }) {
 
 function BrandMark() {
   return (
-    <div className="grid h-10 w-10 shrink-0 place-items-center rounded-[12px] bg-gradient-to-br from-[#2f7cf6] to-[#8f5cf7] text-frost shadow-[0_8px_20px_-8px_rgb(10_132_255/0.55)]">
+      <div className="grid h-10 w-10 shrink-0 place-items-center rounded-[14px] bg-gradient-to-br from-[#5b8961] to-[#9dbea0] text-white shadow-[0_8px_20px_-8px_rgb(53_96_61/0.42)]">
       <GlyphNexus />
     </div>
   );

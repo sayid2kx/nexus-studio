@@ -1,5 +1,10 @@
 # 🛠️ nexus-rs — Port Workbook for Agents
 
+> **Current product architecture (2026-11-01):** this repository is a Bun-run
+> browser app backed by Rust. The terminal UI, interactive CLI, and headless
+> CLI have been removed. Terminal-specific port notes below are historical;
+> do not restore terminal presentation code.
+
 > **Read me first.** This is the single-source-of-truth contract for every agent
 > porting **nexus-cli** (TypeScript/Bun/Ink) into **nexus-rs** (Rust).
 > The TS tree is the behavioral source of truth; this crate is the port.
@@ -29,9 +34,9 @@ You may **edit only** the files in your assigned row (adding new files inside
 your module directory is fine). Shared files below are **locked**:
 
 Locked (main agent only): `Cargo.toml`, `Cargo.lock`, `src/lib.rs`,
-`src/main.rs`, `src/types.rs`, `src/chat.rs`, `src/app.rs`,
-`src/services/permission.rs`, `src/ui/theme.rs`, `src/gemini/types.rs`,
-`src/gemini/mod.rs`, all `mod.rs` files.
+`src/types.rs`, `src/chat.rs`, `src/bin/nexus-server.rs`,
+`src/services/permission.rs`, `src/gemini/types.rs`, `src/gemini/mod.rs`,
+all `mod.rs` files.
 
 | Agent | Files owned | TS source files to port |
 |---|---|---|
@@ -41,9 +46,8 @@ Locked (main agent only): `Cargo.toml`, `Cargo.lock`, `src/lib.rs`,
 | **D attachments** | `src/utils/file_attachments.rs`, `src/utils/context_bridge.rs` | `src/utils/file-attachments.ts`, `context-bridge.ts` + `.test.ts` files |
 | **E services** | `src/services/session_store.rs`, `src/services/git_review.rs`, `src/services/goal_engine.rs` | `src/services/session-store.ts`, `git-review.ts`, `goal-engine.ts` + `.test.ts` files |
 | **F gemini** | `src/gemini/client.rs`, `src/gemini/history.rs`, (may add `src/gemini/sse.rs`) | `src/hooks/useChat.ts` (buildGeminiHistory + stream aggregation), `src/utils/tool-protocol.ts`, Gemini REST API semantics |
-| **G markdown-ui** | `src/ui/markdown_view.rs`, `src/ui/welcome.rs`, `src/ui/streaming.rs` | `src/components/MarkdownRenderer.tsx`, `CodeBlock.tsx`, `Table.tsx`, `Blockquote.tsx`, `Divider.tsx`, `Header.tsx`, `WelcomeScreen.tsx`, `StreamingTail.tsx` |
-| **H1 bottom-ui** | `src/ui/input.rs`, `src/ui/picker.rs`, `src/ui/status_bar.rs`, `src/ui/toast.rs`, `src/ui/messages.rs` | `src/components/InputArea.tsx`, `OptionPicker.tsx`, `StatusBar.tsx`, `ShortcutToast.tsx`, `UserMessage.tsx`, `AssistantMessage.tsx`, `SystemMessage.tsx`, `Duration.tsx` |
-| **H2 status-ui** | `src/ui/tool_group.rs`, `src/ui/goal_display.rs`, `src/ui/permission_prompt.rs`, `src/ui/inspector.rs` | `src/components/ToolCallGroup.tsx`, `ToolCallDisplay.tsx`, `GoalDisplay.tsx`, `PermissionPrompt.tsx`, `OutputInspector.tsx` |
+| **G web-adapter** | `src/web/*.rs` | Browser REST + SSE protocol and engine adapter |
+| **H web-ui** | `webui/app/`, `webui/components/` | Browser experience (Next.js + Bun) |
 
 If you need a change in a locked/type file → **do not edit it**; implement
 against the documented signature and report the gap in your final summary.
@@ -104,16 +108,14 @@ ChatEngine::send_message(content, options) — port of useChat.sendMessage lifec
    `tokio::process`, `tokio::time`, or `spawn_blocking` for heavy CPU/IO).
 4. **No unsafe, no new dependencies.** Available: anyhow, thiserror, tokio,
    tokio-util (CancellationToken), reqwest (rustls/json/stream), serde/serde_json,
-   chrono, uuid, dirs, dotenvy, unicode-width, unicode-segmentation, regex,
-   globset, walkdir, once_cell, ratatui, crossterm (incl. `event-stream`),
+   chrono, uuid, dirs, dotenvy, unicode-segmentation, regex,
+   globset, walkdir, once_cell,
    mongodb 3, parking_lot, async-trait, futures-util.
 5. Stub files document the required signatures — **keep them** (names, params,
    return types); add extra `pub` items freely.
 6. Guard rails from the TS AGENTS.md still apply: resilient MongoDB ops
-   (never crash the CLI), tool safety caps, context continuity on model/mode
-   switches, `Enter` resolving highlighted suggestions, `<Static>` transcript
-   rendered-once semantics, minimal welcome screen, hidden mode only when
-   `width < 55`.
+   (never crash the backend), tool safety caps, context continuity on
+   model/mode switches, and browser-safe error reporting.
 
 ## 4. Performance contract (why we ported to Rust — measure & keep it)
 
@@ -131,10 +133,9 @@ ChatEngine::send_message(content, options) — port of useChat.sendMessage lifec
 - **Cheap caching (agent D):** workspace index in a `parking_lot::RwLock`
   behind `once_cell::Lazy`, invalidated explicitly; skip `node_modules`,
   `.git`, `target`, `dist`, `venv`, dotfiles; join with `WalkDir` caps.
-- **Render discipline (agents G/H1/H2):** pure functions `(input, width) ->
-  Vec<Line<'static>>`; take `now`/`tick` as parameters (no wall-clock in
-  renderers so the app can throttle); measure widths via `unicode_width`
-  grapheme iteration per row, and never scan the same text twice.
+- **Browser rendering:** keep streamed markdown responsive; avoid re-running
+  expensive syntax highlighting for every token; preserve full generated
+  source and wrap wide tables inside their own scroll container.
 - **Concurrency (agent E/B at integration):** read-only tools run concurrently
   (`futures_util::future::join_all`), gated calls sequential; MongoDB saves
   fire-and-forget with a serialized save chain (already in SessionStore stub).
@@ -143,14 +144,18 @@ ChatEngine::send_message(content, options) — port of useChat.sendMessage lifec
 
 ## 5. Integration sequence (after agents land)
 
-Main agent: `chat.rs` turn lifecycle → `app.rs` event loop (ratatui inline
-viewport + `insert_before` transcript, dynamic zone: spinner/stream/tool
-group/goal/permission/input/status) → `main.rs` real entry → full `cargo test`
-→ docs (`README.md`, status in this file).
+Current workflow: Rust `ChatEngine` + tools/services → `src/web/` REST/SSE
+adapter → `webui/` browser app → `bun run check` and `bun run build`.
 
 ---
 
-## ✅ Status — INTEGRATION COMPLETE (2026-10-25)
+## Historical implementation notes
+
+The entries below document the earlier terminal-port implementation and its
+Rust behavior parity. They are retained as implementation history; the
+current product surface is only the browser UI.
+
+## ✅ Status — INTEGRATION COMPLETE (2026-10-25; historical)
 
 - All agents A–H2 landed: `cargo check` clean, `cargo test` = 382 unit + 7
   integration (offline) passing; 4 MongoDB-live tests remain `#[ignore]`.
