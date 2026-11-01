@@ -22,6 +22,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::sync::Arc;
+use std::time::Instant;
 use tokio::sync::broadcast;
 
 // ─────────────────────────────────────────────
@@ -76,6 +77,44 @@ async fn auth_middleware(
     }
 }
 
+/// Print one line on route entry and one when its HTTP response is ready.
+/// Log only the path, never the query string: EventSource auth tokens can be
+/// supplied as `?token=...` and must not leak into terminal logs.
+async fn request_log(req: Request, next: Next) -> Response {
+    let method = req.method().clone();
+    let path = req.uri().path().to_owned();
+    let started = Instant::now();
+    eprintln!(
+        "[web {}] → {} {}",
+        chrono::Local::now().format("%H:%M:%S"),
+        method,
+        path,
+    );
+
+    let response = next.run(req).await;
+    let status = response.status();
+    let marker = if status.is_success() {
+        "✓"
+    } else if status.is_redirection() {
+        "↪"
+    } else if status.is_client_error() {
+        "⚠"
+    } else {
+        "✗"
+    };
+    let reason = status.canonical_reason().unwrap_or("Unknown");
+    eprintln!(
+        "[web {}] {marker} {} {} · {} {} · {}ms",
+        chrono::Local::now().format("%H:%M:%S"),
+        method,
+        path,
+        status.as_u16(),
+        reason,
+        started.elapsed().as_millis(),
+    );
+    response
+}
+
 // ─────────────────────────────────────────────
 // Router
 // ─────────────────────────────────────────────
@@ -99,6 +138,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/title", post(post_title))
         .layer(middleware::from_fn_with_state(state.clone(), auth_middleware))
         .layer(tower_http::cors::CorsLayer::permissive())
+        .layer(middleware::from_fn(request_log))
         .with_state(state)
 }
 

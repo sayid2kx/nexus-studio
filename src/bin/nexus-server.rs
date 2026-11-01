@@ -35,7 +35,7 @@ async fn run() -> anyhow::Result<()> {
     let (tx, rx) = mpsc::unbounded_channel();
     let engine = Arc::new(ChatEngine::new(tx));
     let (bus, _) = broadcast::channel::<String>(BUS_CAPACITY);
-    web::spawn_pump(rx, bus.clone());
+    web::spawn_pump(rx, bus.clone(), engine.clone());
 
     let state = AppState::new(engine, bus, cwd.clone(), token);
 
@@ -51,10 +51,10 @@ async fn run() -> anyhow::Result<()> {
             None => "open (localhost bind — set NEXUS_WEB_TOKEN to protect)",
         }
     );
-    println!(
-        "  api        GET /api/state · GET /api/events (SSE) · POST /api/message |· \
-cancel · permission · question · plan · model · mode · title · session/new|load|rename|delete"
-    );
+    println!("  api        GET /api/state · GET /api/events (SSE) · GET /api/sessions");
+    println!("             POST /api/message · /api/cancel · /api/permission · /api/question");
+    println!("             POST /api/plan · /api/model · /api/mode · /api/title");
+    println!("             POST /api/session/new|load|rename · DELETE /api/session/{{id}}");
 
     axum::serve(listener, web::router(state)).await?;
     Ok(())

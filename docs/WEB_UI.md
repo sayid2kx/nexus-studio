@@ -185,6 +185,20 @@ Dev notes: `NEXT_PUBLIC_NEXUS_API` overrides the API base (default
 into localStorage + cookie (EventSource cannot send headers). CORS is
 permissive server-side for dev only.
 
+While the Rust server is running, its terminal logs each API route as it
+starts and returns, including the HTTP status and elapsed time. Model logs
+show the selected model/mode, first-token latency, turn completion or error,
+and tool status changes. Prompt text, generated text, tool arguments, and
+tool output are not printed.
+
+```text
+[web 14:22:01] → POST /api/message
+[web 14:22:01] ✓ POST /api/message · 200 OK · 2ms
+[model 14:22:01] turn started · gemini-flash-lite-latest · code
+[model 14:22:02] first response token · 740ms
+[model 14:22:04] turn finished · 3100ms
+```
+
 **Smoke-verified (curl, browser-less):**
 - `GET /api/state` without token → 401; with `?token=smoketest` → full snapshot
 - `POST /api/message` → SSE frames: `state` → `historyCommitted(user)` →

@@ -10,7 +10,7 @@
 //! TS original (`id`, `title`, `model`, `mode`, `createdAt`, `updatedAt`,
 //! `tokenCount`, `messageCount`, `messages[].timestamp`, …).
 
-use crate::types::{GeminiModel, Message, Role, StoredSession, StoredSessionSummary, TaskMode};
+use crate::types::{GeminiModel, Message, StoredSession, StoredSessionSummary, TaskMode};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use futures_util::StreamExt;
@@ -665,6 +665,7 @@ pub type Summaries = Vec<StoredSessionSummary>;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::Role;
 
     // ── Pure helpers ─────────────────────────
 

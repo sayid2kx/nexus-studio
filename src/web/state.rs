@@ -8,11 +8,13 @@ use crate::config::modes::get_mode_config;
 use crate::services::{
     git_review::get_current_branch_raw, project_context,
 };
-use crate::types::{HistoryItem, StoredSessionSummary, TaskMode, WelcomeInfo};
+use crate::types::{HistoryItem, StoredSessionSummary, TaskMode, ToolStatus, WelcomeInfo};
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
+use std::time::Instant;
 use tokio::sync::{broadcast, mpsc};
 
 /// Default bind address (`NEXUS_WEB_ADDR` overrides) — localhost-only unless
@@ -129,14 +131,123 @@ pub fn welcome_for_engine(cwd: &Path, engine: &ChatEngine) -> WelcomeInfo {
 pub fn spawn_pump(
     mut rx: mpsc::UnboundedReceiver<crate::chat::ChatEvent>,
     bus: broadcast::Sender<String>,
+    engine: Arc<ChatEngine>,
 ) {
     tokio::spawn(async move {
+        let mut log_state = ModelLogState::default();
         while let Some(ev) = rx.recv().await {
+            log_model_event(&ev, &engine, &mut log_state);
             let payload = super::conv::event_to_json(&ev).to_string();
             // Sending fails only when nobody is listening — fine.
             let _ = bus.send(payload);
         }
     });
+}
+
+#[derive(Default)]
+struct ModelLogState {
+    turn_started: Option<Instant>,
+    response_started: bool,
+    failed: bool,
+    tool_statuses: HashMap<String, ToolStatus>,
+}
+
+/// Log meaningful model lifecycle changes without printing prompts, streamed
+/// text, tool arguments, or tool output.
+fn log_model_event(ev: &crate::chat::ChatEvent, engine: &ChatEngine, state: &mut ModelLogState) {
+    use crate::chat::ChatEvent;
+
+    match ev {
+        ChatEvent::Thinking(true) => {
+            state.turn_started = Some(Instant::now());
+            state.response_started = false;
+            state.failed = false;
+            state.tool_statuses.clear();
+            let model = engine.model.read().as_str().to_owned();
+            let mode = engine.mode.read().as_str().to_owned();
+            eprintln!(
+                "[model {}] turn started · {} · {}",
+                chrono::Local::now().format("%H:%M:%S"),
+                model,
+                mode,
+            );
+        }
+        ChatEvent::StreamDelta(_) if !state.response_started => {
+            state.response_started = true;
+            if let Some(started) = state.turn_started {
+                eprintln!(
+                    "[model {}] first response token · {}ms",
+                    chrono::Local::now().format("%H:%M:%S"),
+                    started.elapsed().as_millis(),
+                );
+            }
+        }
+        ChatEvent::ToolCallsUpdated(calls) => {
+            for call in calls.iter() {
+                if state.tool_statuses.get(&call.id) == Some(&call.status) {
+                    continue;
+                }
+                state.tool_statuses.insert(call.id.clone(), call.status);
+                let label = match call.status {
+                    ToolStatus::Pending => "queued",
+                    ToolStatus::Awaiting => "waiting for permission",
+                    ToolStatus::Running => "started",
+                    ToolStatus::Done => "succeeded",
+                    ToolStatus::Error => "failed",
+                };
+                if let Some(duration) = call.duration_ms {
+                    eprintln!(
+                        "[tool {}] {} · {} · {}ms",
+                        chrono::Local::now().format("%H:%M:%S"),
+                        call.name,
+                        label,
+                        duration,
+                    );
+                } else {
+                    eprintln!(
+                        "[tool {}] {} · {}",
+                        chrono::Local::now().format("%H:%M:%S"),
+                        call.name,
+                        label,
+                    );
+                }
+            }
+        }
+        ChatEvent::QuestionAsked(req) => eprintln!(
+            "[model {}] waiting for user answers · {} question(s)",
+            chrono::Local::now().format("%H:%M:%S"),
+            req.questions.len(),
+        ),
+        ChatEvent::HistoryCommitted(crate::types::HistoryItem::Message(message))
+            if message.role == crate::types::Role::System
+                && message.content.starts_with("**Error:**") =>
+        {
+            state.failed = true;
+            eprintln!(
+                "[model {}] turn error · details are in the conversation",
+                chrono::Local::now().format("%H:%M:%S"),
+            );
+        }
+        ChatEvent::PlanReady(_) => eprintln!(
+            "[model {}] plan ready for approval",
+            chrono::Local::now().format("%H:%M:%S"),
+        ),
+        ChatEvent::TurnFinished => {
+            let duration = state.turn_started.take().map(|t| t.elapsed().as_millis());
+            let outcome = if state.failed { "turn failed" } else { "turn finished" };
+            match duration {
+                Some(ms) => eprintln!(
+                    "[model {}] {outcome} · {ms}ms",
+                    chrono::Local::now().format("%H:%M:%S"),
+                ),
+                None => eprintln!(
+                    "[model {}] {outcome}",
+                    chrono::Local::now().format("%H:%M:%S"),
+                ),
+            }
+        }
+        _ => {}
+    }
 }
 
 // ─────────────────────────────────────────────
