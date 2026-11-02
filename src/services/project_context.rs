@@ -128,8 +128,7 @@ struct CacheSlot {
     value: Option<Arc<ProjectContext>>,
 }
 
-static CACHE: Lazy<RwLock<HashMap<PathBuf, CacheSlot>>> =
-    Lazy::new(|| RwLock::new(HashMap::new()));
+static CACHE: Lazy<RwLock<HashMap<PathBuf, CacheSlot>>> = Lazy::new(|| RwLock::new(HashMap::new()));
 
 /// Load (and cache) the project memory for `cwd`. Returns `None` when no
 /// memory file exists anywhere in the resolution chain.
@@ -146,7 +145,10 @@ pub fn load(cwd: &Path) -> Option<Arc<ProjectContext>> {
     let value = read_discovered(cwd).map(Arc::new);
     CACHE.write().insert(
         cwd.to_path_buf(),
-        CacheSlot { loaded_at: Instant::now(), value: value.clone() },
+        CacheSlot {
+            loaded_at: Instant::now(),
+            value: value.clone(),
+        },
     );
     value
 }
@@ -157,9 +159,19 @@ fn read_discovered(cwd: &Path) -> Option<ProjectContext> {
     let bytes = meta.len();
     let raw = std::fs::read_to_string(&path).ok()?;
     let (content, truncated) = truncate_chars(&raw, MAX_CONTEXT_CHARS);
-    let file_name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let file_name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
     let is_global = global_memory_path().is_some_and(|g| g == path);
-    Some(ProjectContext { path, file_name, content, bytes, truncated, is_global })
+    Some(ProjectContext {
+        path,
+        file_name,
+        content,
+        bytes,
+        truncated,
+        is_global,
+    })
 }
 
 /// Char-wise truncation (`chars().take(cap)`) that never splits a codepoint.
@@ -231,7 +243,11 @@ pub fn memory_report(ctx: Option<&ProjectContext>) -> String {
             c.file_name,
             if c.is_global { ", global memory" } else { "" },
             c.formatted_size(),
-            if c.truncated { " (truncated in prompt)" } else { "" },
+            if c.truncated {
+                " (truncated in prompt)"
+            } else {
+                ""
+            },
             c.content.lines().take(12).collect::<Vec<_>>().join("\n"),
             CACHE_TTL.as_secs(),
         ),

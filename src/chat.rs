@@ -9,28 +9,29 @@
 //! model & mode switches verbatim.
 
 use crate::config::gemini::{
-    get_api_key, DEFAULT_MAX_OUTPUT_TOKENS, DEFAULT_TEMPERATURE, DEFAULT_TOP_P,
+    DEFAULT_MAX_OUTPUT_TOKENS, DEFAULT_TEMPERATURE, DEFAULT_TOP_P, get_api_key,
 };
-use crate::config::modes::{get_mode_config, get_system_prompt, EnvironmentContext};
+use crate::config::modes::{EnvironmentContext, get_mode_config, get_system_prompt};
 use crate::gemini::client::{GeminiClient, StreamChunk};
 use crate::gemini::history::build_gemini_history_opts;
 use crate::gemini::types::{Content, FunctionCallWire, GenerateRequest, GenerateRound, Part};
 use crate::services::permission::PermissionService;
-use crate::services::session_store::{smart_title_from, SessionStore};
+use crate::services::session_store::{SessionStore, smart_title_from};
 use crate::tools::executor::execute_tool;
 use crate::types::{
     AttachedFileInfo, GeminiModel, GoalState, HistoryItem, Message, PermissionDecision,
     PermissionRequest, QuestionRequest, Role, TaskMode, TodoItem, TodoStatus, ToolCallEntry,
     ToolStatus,
 };
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use parking_lot::{Mutex, RwLock};
 use serde_json::json;
 use std::collections::HashMap;
 use std::iter::once;
 use std::path::PathBuf;
 use std::sync::Arc;
-use tokio::sync::{mpsc, oneshot};
+use std::sync::atomic::{AtomicU64, Ordering};
+use tokio::sync::{Notify, mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
 /// Options carried alongside a user submission (context bridge & overrides).
@@ -51,10 +52,21 @@ pub struct SendMessageOptions {
     pub plan_objective: Option<String>,
 }
 
+/// One bounded slice of a conversation transcript. `before` is the next
+/// exclusive end index for loading older messages.
+#[derive(Debug, Clone)]
+pub struct HistoryPage {
+    pub messages: Vec<Message>,
+    pub before: usize,
+    pub has_more: bool,
+}
+
+pub const MAX_HISTORY_PAGE_SIZE: usize = 100;
+
 /// Events flowing from the chat engine to the UI event loop.
 #[derive(Debug)]
 pub enum ChatEvent {
-    HistoryCommitted(HistoryItem),
+    HistoryCommitted(Box<HistoryItem>),
     StreamDelta(String),
     /// A reasoning-summary delta streamed by the model (`thought: true`
     /// part) — the app previews live thinking while the spinner runs.
@@ -83,6 +95,98 @@ pub enum ChatEvent {
     /// clean `<Static>` (e.g. on `/new`); the carried todo list and the
     /// fresh-session notice follow in subsequent events.
     SessionReset,
+}
+
+#[derive(Clone)]
+enum ChatEventSenderKind {
+    Bounded(mpsc::Sender<ChatEvent>),
+    Unbounded(mpsc::UnboundedSender<ChatEvent>),
+}
+
+/// Submits engine events to the UI path.
+///
+/// Production uses a bounded queue; dropped presentation events trigger a
+/// browser state resync. Permission/question prompts wait for queue space.
+#[derive(Clone)]
+pub struct ChatEventSender {
+    kind: ChatEventSenderKind,
+    overflow: Option<Arc<ChatEventOverflow>>,
+}
+
+pub struct ChatEventOverflow {
+    dropped: AtomicU64,
+    notify: Notify,
+}
+
+impl ChatEventOverflow {
+    fn mark_dropped(&self) {
+        self.dropped.fetch_add(1, Ordering::Release);
+        self.notify.notify_one();
+    }
+
+    pub(crate) fn take_dropped(&self) -> u64 {
+        self.dropped.swap(0, Ordering::AcqRel)
+    }
+
+    pub(crate) async fn notified(&self) {
+        self.notify.notified().await;
+    }
+}
+
+pub const CHAT_EVENT_CAPACITY: usize = 256;
+
+/// Construct the bounded production event path and its overflow signal.
+pub fn bounded_chat_event_channel(
+    capacity: usize,
+) -> (
+    ChatEventSender,
+    mpsc::Receiver<ChatEvent>,
+    Arc<ChatEventOverflow>,
+) {
+    let (tx, rx) = mpsc::channel(capacity.max(1));
+    let overflow = Arc::new(ChatEventOverflow {
+        dropped: AtomicU64::new(0),
+        notify: Notify::new(),
+    });
+    let sender = ChatEventSender {
+        kind: ChatEventSenderKind::Bounded(tx),
+        overflow: Some(overflow.clone()),
+    };
+    (sender, rx, overflow)
+}
+
+impl ChatEventSender {
+    pub fn send(&self, event: ChatEvent) -> Result<(), Box<ChatEvent>> {
+        match &self.kind {
+            ChatEventSenderKind::Bounded(tx) => match tx.try_send(event) {
+                Ok(()) => Ok(()),
+                Err(mpsc::error::TrySendError::Full(event)) => {
+                    if let Some(overflow) = &self.overflow {
+                        overflow.mark_dropped();
+                    }
+                    Err(Box::new(event))
+                }
+                Err(mpsc::error::TrySendError::Closed(event)) => Err(Box::new(event)),
+            },
+            ChatEventSenderKind::Unbounded(tx) => tx.send(event).map_err(|err| Box::new(err.0)),
+        }
+    }
+
+    pub async fn send_critical(&self, event: ChatEvent) -> Result<(), Box<ChatEvent>> {
+        match &self.kind {
+            ChatEventSenderKind::Bounded(tx) => tx.send(event).await.map_err(|err| Box::new(err.0)),
+            ChatEventSenderKind::Unbounded(tx) => tx.send(event).map_err(|err| Box::new(err.0)),
+        }
+    }
+}
+
+impl From<mpsc::UnboundedSender<ChatEvent>> for ChatEventSender {
+    fn from(tx: mpsc::UnboundedSender<ChatEvent>) -> Self {
+        Self {
+            kind: ChatEventSenderKind::Unbounded(tx),
+            overflow: None,
+        }
+    }
 }
 
 /// A recorded plan from a `/plan` turn, waiting for approval (`/go` / picker).
@@ -141,7 +245,7 @@ fn now_ms() -> i64 {
 // ─────────────────────────────────────────────
 
 struct UiGate {
-    events: mpsc::UnboundedSender<ChatEvent>,
+    events: ChatEventSender,
     resolver: Mutex<Option<oneshot::Sender<PermissionDecision>>>,
     /// Headless/scripted runs have no UI to answer prompts — when set,
     /// every request is auto-approved once (never persisted as a grant).
@@ -157,7 +261,15 @@ impl crate::types::PermissionGate for UiGate {
         }
         let (tx, rx) = oneshot::channel();
         *self.resolver.lock() = Some(tx);
-        let _ = self.events.send(ChatEvent::PermissionRequested(Box::new(req)));
+        if self
+            .events
+            .send_critical(ChatEvent::PermissionRequested(Box::new(req)))
+            .await
+            .is_err()
+        {
+            self.resolver.lock().take();
+            return PermissionDecision::No;
+        }
         match rx.await {
             Ok(d) => d,
             Err(_) => PermissionDecision::No, // UI gone — deny safely
@@ -170,7 +282,7 @@ impl crate::types::PermissionGate for UiGate {
 /// question prompt. Headless runs share the auto-approve flag: ask
 /// immediately degrades so the model proceeds on stated assumptions.
 struct UiQuestions {
-    events: mpsc::UnboundedSender<ChatEvent>,
+    events: ChatEventSender,
     resolver: Mutex<Option<oneshot::Sender<Vec<String>>>>,
     auto: std::sync::Arc<RwLock<bool>>,
 }
@@ -183,7 +295,15 @@ impl crate::types::QuestionGate for UiQuestions {
         }
         let (tx, rx) = oneshot::channel();
         *self.resolver.lock() = Some(tx);
-        let _ = self.events.send(ChatEvent::QuestionAsked(Box::new(req)));
+        if self
+            .events
+            .send_critical(ChatEvent::QuestionAsked(Box::new(req)))
+            .await
+            .is_err()
+        {
+            self.resolver.lock().take();
+            return None;
+        }
         match rx.await {
             Ok(answers) => Some(answers),
             Err(_) => None, // UI dropped the prompt — dismissed
@@ -198,7 +318,7 @@ impl crate::types::QuestionGate for UiQuestions {
 /// Owns model/mode selection, raw history, session id, persistence, and the
 /// turn lifecycle (identity of TS `useChat` hook state).
 pub struct ChatEngine {
-    pub events: mpsc::UnboundedSender<ChatEvent>,
+    pub events: ChatEventSender,
     pub permission: Arc<PermissionService>,
     pub store: Arc<SessionStore>,
     gate: Arc<UiGate>,
@@ -279,8 +399,7 @@ const COMPACT_SYSTEM_PROMPT: &str = "You are the context compactor for an ongoin
 
 const COMPACT_USER_HEADER: &str = "Summarize the conversation transcript below into the structured handoff described in your instructions.";
 
-const COMPACT_NOTICE: &str =
-    "🗜️ **Context compacted** — the earlier conversation was replaced with the structured summary below (the model sees the summary on every turn). Run `/compact` again at any time.";
+const COMPACT_NOTICE: &str = "🗜️ **Context compacted** — the earlier conversation was replaced with the structured summary below (the model sees the summary on every turn). Run `/compact` again at any time.";
 
 // ── Auto context distillation (rolling digest) ─────────────────────────
 // Every few completed turns the turns that fell out of the recent window
@@ -303,8 +422,7 @@ const DIGEST_SYSTEM_PROMPT: &str = "You are the context curator for an ongoing c
 const DIGEST_USER_HEADER: &str =
     "Merge the transcript slice below into the rolling digest described in your instructions.";
 
-const DIGEST_NOTICE: &str =
-    "🫧 **Context distilled** — older turns were folded into the rolling digest; the model now works from the digest plus the most recent messages.";
+const DIGEST_NOTICE: &str = "🫧 **Context distilled** — older turns were folded into the rolling digest; the model now works from the digest plus the most recent messages.";
 
 /// A finished `!` shell passthrough run (committed by the app layer).
 pub struct ShellRunReport {
@@ -402,7 +520,12 @@ pub fn build_roll_carry(summary: Option<&str>, todos: &[TodoItem]) -> Option<Str
         }
         carry.push_str("### Remaining work (session was auto-rolled — continue from here)\n");
         for (i, t) in remaining.iter().enumerate() {
-            carry.push_str(&format!("{}. [{}] {}\n", i + 1, t.status.as_str(), t.content));
+            carry.push_str(&format!(
+                "{}. [{}] {}\n",
+                i + 1,
+                t.status.as_str(),
+                t.content
+            ));
         }
         while carry.ends_with('\n') {
             carry.pop();
@@ -451,7 +574,9 @@ pub fn rethink_response(ordinal: usize, reason: &str) -> String {
     if ordinal > RETHINK_MAX_ROUNDS {
         s.push_str("Self-review budget exhausted (");
         s.push_str(&RETHINK_MAX_ROUNDS.to_string());
-        s.push_str(" rethink rounds). Do NOT call think_again again — finalize your best solution now.");
+        s.push_str(
+            " rethink rounds). Do NOT call think_again again — finalize your best solution now.",
+        );
         return s;
     }
     s.push_str("♻ Rethink round granted (");
@@ -537,9 +662,7 @@ pub fn build_task_prompt(
     s.push_str(&cut_chars_with_marker(objective, 2_000));
     s.push_str("\n\n## Approved plan\n");
     s.push_str(&cut_chars_with_marker(plan_text, 12_000));
-    s.push_str(
-        "\n\n## Todo list state (harness-tracked)\n",
-    );
+    s.push_str("\n\n## Todo list state (harness-tracked)\n");
     s.push_str(&crate::services::todo::render_prompt_state(
         &crate::services::todo::with_running(queue, task_idx),
     ));
@@ -560,7 +683,10 @@ full list). Finish with a 1-3 line receipt — files changed + evidence.",
         i_content = task.content,
     ));
     if !task.active_form.is_empty() && task.active_form != task.content {
-        s.push_str(&format!("\nDisplayed while this task runs: “{}”.", task.active_form));
+        s.push_str(&format!(
+            "\nDisplayed while this task runs: “{}”.",
+            task.active_form
+        ));
     }
     s
 }
@@ -601,11 +727,15 @@ each task then runs as its own focused round. Press `Esc` anytime to stop.",
         let todo_prompt = build_plan_todo_prompt(&plan, focus.as_deref());
         self.send_message(
             "🧭 /go · recording tasks".to_string(),
-            SendMessageOptions { prompt_for_model: Some(todo_prompt), ..Default::default() },
+            SendMessageOptions {
+                prompt_for_model: Some(todo_prompt),
+                ..Default::default()
+            },
         )
         .await;
         if matches!(
-            snapshot_history_last(self.snapshot_history()).map(|m| m.content.starts_with("**Error:")),
+            snapshot_history_last(self.snapshot_history())
+                .map(|m| m.content.starts_with("**Error:")),
             Some(true)
         ) {
             self.set_plan_running(false);
@@ -643,11 +773,15 @@ each task then runs as its own focused round. Press `Esc` anytime to stop.",
             let display: String = content.chars().take(64).collect();
             self.send_message(
                 format!("🧭 task {}/{n}: {display}", idx + 1),
-                SendMessageOptions { prompt_for_model: Some(prompt), ..Default::default() },
+                SendMessageOptions {
+                    prompt_for_model: Some(prompt),
+                    ..Default::default()
+                },
             )
             .await;
             if matches!(
-                snapshot_history_last(self.snapshot_history()).map(|m| m.content.starts_with("**Error:")),
+                snapshot_history_last(self.snapshot_history())
+                    .map(|m| m.content.starts_with("**Error:")),
                 Some(true)
             ) {
                 // The task turn errored (bad API case). Leave the task
@@ -767,8 +901,9 @@ pub fn build_redo_prompt(user_request: &str, previous_answer: &str, focus: &str)
 }
 
 impl ChatEngine {
-    pub fn new(events: mpsc::UnboundedSender<ChatEvent>) -> Self {
+    pub fn new(events: impl Into<ChatEventSender>) -> Self {
         let auto_flag = Arc::new(RwLock::new(false));
+        let events = events.into();
         Self {
             events: events.clone(),
             permission: Arc::new(PermissionService::new()),
@@ -863,6 +998,19 @@ impl ChatEngine {
         self.raw_history.read().clone()
     }
 
+    /// Clone only one transcript page instead of duplicating the full
+    /// session for browser boot, reconnect, or scrollback requests.
+    pub fn snapshot_history_page(&self, before: Option<usize>, limit: usize) -> HistoryPage {
+        let history = self.raw_history.read();
+        let end = before.unwrap_or(history.len()).min(history.len());
+        let start = end.saturating_sub(limit.clamp(1, MAX_HISTORY_PAGE_SIZE));
+        HistoryPage {
+            messages: history[start..end].to_vec(),
+            before: start,
+            has_more: start > 0,
+        }
+    }
+
     /// Resolve an on-screen permission prompt (app calls with user decision).
     pub fn resolve_permission(&self, decision: PermissionDecision) {
         if let Some(tx) = self.gate.resolver.lock().take() {
@@ -916,7 +1064,9 @@ impl ChatEngine {
     /// Wipe + broadcast an empty list (`/todo clear`, session resets).
     pub fn clear_todo_state(&self) {
         *self.todos.write() = Vec::new();
-        let _ = self.events.send(ChatEvent::TodoUpdated(Arc::new(Vec::new())));
+        let _ = self
+            .events
+            .send(ChatEvent::TodoUpdated(Arc::new(Vec::new())));
     }
 
     // ── Pending plan (`/plan` → approval → `/go`) ────────────────────
@@ -930,7 +1080,10 @@ impl ChatEngine {
     }
 
     fn record_plan(&self, objective: String, plan_text: String) {
-        *self.pending_plan.write() = Some(PlanProposal { objective, plan_text });
+        *self.pending_plan.write() = Some(PlanProposal {
+            objective,
+            plan_text,
+        });
         if let Some(plan) = self.pending_plan.read().clone() {
             let _ = self.events.send(ChatEvent::PlanReady(Box::new(plan)));
         }
@@ -963,7 +1116,9 @@ impl ChatEngine {
             if let HistoryItem::Message(message) = &item {
                 self.raw_history.write().push(message.clone());
             }
-            let _ = self.events.send(ChatEvent::HistoryCommitted(item));
+            let _ = self
+                .events
+                .send(ChatEvent::HistoryCommitted(Box::new(item)));
         }
     }
 
@@ -1029,7 +1184,7 @@ impl ChatEngine {
     /// Load a stored session (adopt messages/tokens/model/mode). Does not
     /// emit transcript events — callers rebuild the `<Static>` block
     /// themselves (App.tsx re-mounts Static on history replacement).
-    pub fn load_stored_session(&self, stored: &crate::types::StoredSession) -> Vec<HistoryItem> {
+    pub fn restore_stored_session(&self, stored: &crate::types::StoredSession) -> HistoryItem {
         self.raw_history.write().clone_from(&stored.messages);
         *self.session_id.write() = stored.id.clone();
         *self.session_title.write() = stored.title.clone();
@@ -1044,7 +1199,7 @@ impl ChatEngine {
         self.clear_todo_state();
 
         let cfg = get_mode_config(stored.mode);
-        let welcome = HistoryItem::Welcome(crate::types::WelcomeInfo {
+        HistoryItem::Welcome(crate::types::WelcomeInfo {
             model: stored.model.display_name().to_string(),
             model_id: stored.model.as_str().to_string(),
             has_api_key: get_api_key().is_some(),
@@ -1053,8 +1208,14 @@ impl ChatEngine {
             cwd: None,
             git_branch: None,
             context_file: None,
-        });
-        once(welcome)
+        })
+    }
+
+    /// Compatibility helper for callers that need the entire restored
+    /// transcript. Browser routes use `restore_stored_session` plus bounded
+    /// pages so they do not allocate a second full-history vector.
+    pub fn load_stored_session(&self, stored: &crate::types::StoredSession) -> Vec<HistoryItem> {
+        once(self.restore_stored_session(stored))
             .chain(stored.messages.iter().cloned().map(HistoryItem::Message))
             .collect()
     }
@@ -1092,16 +1253,15 @@ impl ChatEngine {
     /// Free input tokens for the NEXT request: window − (already used) −
     /// answer reserve. Never negative.
     pub fn remaining_context_tokens(&self) -> i64 {
-        (CONTEXT_WINDOW_TOKENS
-            - Self::RESPONSE_RESERVE_TOKENS
-            - *self.token_count.read())
-        .max(0)
+        (CONTEXT_WINDOW_TOKENS - Self::RESPONSE_RESERVE_TOKENS - *self.token_count.read()).max(0)
     }
 
     /// Attachments are budgeted as ONE combined bundle (never per-file):
     /// `allowed = min(bundle cap, remaining window)`. The bundle cap lives
     /// in the attachment module ([`ATTACHMENT_BUNDLE_TOKEN_MAX`]).
-    pub fn attachment_bundle_tokens(processed: &crate::utils::file_attachments::ProcessedPrompt) -> usize {
+    pub fn attachment_bundle_tokens(
+        processed: &crate::utils::file_attachments::ProcessedPrompt,
+    ) -> usize {
         processed.attachment_tokens.iter().map(|t| t.tokens).sum()
     }
 
@@ -1228,9 +1388,7 @@ impl ChatEngine {
         let raw = self.snapshot_history();
         let turns = raw.iter().filter(|m| m.role != Role::System).count();
         if turns < 4 {
-            self.add_system_message(
-                "Nothing to compact yet — the conversation is too short.",
-            );
+            self.add_system_message("Nothing to compact yet — the conversation is too short.");
             return Ok(());
         }
 
@@ -1250,7 +1408,9 @@ impl ChatEngine {
         let round = client
             .stream_generate(
                 &req,
-                &[Content::user_text(&format!("{COMPACT_USER_HEADER}\n\n{transcript}"))],
+                &[Content::user_text(&format!(
+                    "{COMPACT_USER_HEADER}\n\n{transcript}"
+                ))],
                 &cancel,
                 &mut |chunk: StreamChunk| match chunk {
                     StreamChunk::Text(s) | StreamChunk::Thought(s) => text.push_str(s),
@@ -1279,9 +1439,14 @@ impl ChatEngine {
                 format!("{COMPACT_NOTICE}\n\n{display_summary}"),
             ));
         }
-        let _ = self.events.send(ChatEvent::HistoryCommitted(HistoryItem::Message(
-            Message::new(Role::System, format!("{COMPACT_NOTICE}\n\n{display_summary}")),
-        )));
+        let _ = self
+            .events
+            .send(ChatEvent::HistoryCommitted(Box::new(HistoryItem::Message(
+                Message::new(
+                    Role::System,
+                    format!("{COMPACT_NOTICE}\n\n{display_summary}"),
+                ),
+            ))));
         *self.compact_summary.write() = Some(summary);
         *self.compact_warned.write() = false;
         // A shortened raw history invalidates the old window boundary.
@@ -1326,11 +1491,7 @@ impl ChatEngine {
         while i < raw.len() && raw[i].role != Role::User {
             i += 1;
         }
-        if i < raw.len() {
-            i
-        } else {
-            0
-        }
+        if i < raw.len() { i } else { 0 }
     }
 
     /// Select the slice for one distillation pass over `raw`: the turns
@@ -1599,8 +1760,10 @@ impl ChatEngine {
         let should_bridge = options.force_context_bridge
             || change.from_model.is_some()
             || change.from_mode.is_some();
-        let mut effective_prompt =
-            options.prompt_for_model.clone().unwrap_or_else(|| content.to_string());
+        let mut effective_prompt = options
+            .prompt_for_model
+            .clone()
+            .unwrap_or_else(|| content.to_string());
         if should_bridge && !self.raw_history.read().is_empty() {
             effective_prompt = crate::utils::context_bridge::compose_prompt_with_previous_context(
                 &effective_prompt,
@@ -1618,8 +1781,8 @@ impl ChatEngine {
         // ── Commit user message to permanent history ──
         let mut user_msg = Message::new(Role::User, content);
         user_msg.attachments = options.attachments.clone();
-        user_msg.model_prompt = (effective_prompt != user_msg.content)
-            .then(|| effective_prompt.to_string());
+        user_msg.model_prompt =
+            (effective_prompt != user_msg.content).then(|| effective_prompt.to_string());
         self.commit(user_msg.clone());
 
         // Smart title from the first user prompt.
@@ -1649,7 +1812,16 @@ impl ChatEngine {
                 date: chrono::Utc::now().format("%Y-%m-%d").to_string(),
             },
         );
-        let system_instruction = match crate::services::project_context::load(&cwd_path) {
+        // A cold memory-cache lookup walks parent directories and reads a
+        // file. Run that small but synchronous filesystem path outside the
+        // async executor so the streamed chat and web SSE tasks keep running.
+        let memory = tokio::task::spawn_blocking({
+            let cwd = cwd_path.clone();
+            move || crate::services::project_context::load(&cwd)
+        })
+        .await
+        .unwrap_or(None);
+        let system_instruction = match memory {
             Some(ctx) => format!(
                 "{base_system}\n\n{}",
                 crate::services::project_context::system_prompt_section(&ctx)
@@ -1658,13 +1830,20 @@ impl ChatEngine {
         };
         // Compacted-session summary (from `/compact` / auto-compaction)
         // rides on the system prompt — never pruned by the history builder.
-        let system_instruction = match self.compact_summary.read().clone() {
-            Some(summary) => format!("{system_instruction}\n\n{}", compact_summary_section(&summary)),
+        let compact_summary = self.compact_summary.read().clone();
+        let system_instruction = match compact_summary {
+            Some(summary) => format!(
+                "{system_instruction}\n\n{}",
+                compact_summary_section(&summary)
+            ),
             None => system_instruction,
         };
         // `/plan` turns switch to the read-only planning doctrine.
         let system_instruction = if options.plan_objective.is_some() {
-            format!("{system_instruction}\n\n{}", crate::config::modes::PLAN_MODE)
+            format!(
+                "{system_instruction}\n\n{}",
+                crate::config::modes::PLAN_MODE
+            )
         } else {
             system_instruction
         };
@@ -1672,7 +1851,9 @@ impl ChatEngine {
             model: target_model,
             system_instruction,
             tools: crate::tools::definitions::tool_declarations_with_control(),
-            temperature: get_mode_config(target_mode).temperature.or(Some(DEFAULT_TEMPERATURE)),
+            temperature: get_mode_config(target_mode)
+                .temperature
+                .or(Some(DEFAULT_TEMPERATURE)),
             top_p: Some(DEFAULT_TOP_P),
             max_output_tokens: Some(DEFAULT_MAX_OUTPUT_TOKENS),
         };
@@ -1685,14 +1866,21 @@ impl ChatEngine {
         let raw = self.snapshot_history();
         // Distilled window: only the recent slice rides verbatim; older
         // turns are carried by the rolling digest on the system prompt.
-        let window_start = self.model_window_start(&raw).min(raw.len().saturating_sub(1));
+        let window_start = self
+            .model_window_start(&raw)
+            .min(raw.len().saturating_sub(1));
         let mut conversation = build_gemini_history_opts(&raw[window_start..raw.len() - 1], true);
         conversation.push(Content::user_text(&effective_prompt));
 
         let client = self.client_for_key(&api_key);
 
         // ── First streamed round (with transient retry) ──
-        let RoundReport { mut round, thinking_ms: first_thinking_ms } =            self.stream_round_with_retry(&client, &req, &conversation).await?;
+        let RoundReport {
+            mut round,
+            thinking_ms: first_thinking_ms,
+        } = self
+            .stream_round_with_retry(&client, &req, &conversation)
+            .await?;
         conversation.push(model_turn_content(&round));
 
         // Token accounting only resets on real usage data — a cancelled turn
@@ -1753,7 +1941,9 @@ impl ChatEngine {
         // ── End-of-turn housekeeping ──
         let _ = self.events.send(ChatEvent::Thinking(false));
         if !env.slots.read().is_empty() {
-            let _ = self.events.send(ChatEvent::ToolCallsUpdated(Arc::new(Vec::new())));
+            let _ = self
+                .events
+                .send(ChatEvent::ToolCallsUpdated(Arc::new(Vec::new())));
         }
         *self.token_count.write() = context_tokens;
         let _ = self.events.send(ChatEvent::TokensUpdated(context_tokens));
@@ -1810,11 +2000,16 @@ impl ChatEngine {
         {
             let mut w = slots.write();
             let slot = &mut w[idx];
-            slot.status =
-                if needs_prompt { ToolStatus::Awaiting } else { ToolStatus::Running };
+            slot.status = if needs_prompt {
+                ToolStatus::Awaiting
+            } else {
+                ToolStatus::Running
+            };
             slot.started_at = Some(now_ms());
         }
-        let _ = engine.events.send(ChatEvent::ToolCallsUpdated(Arc::new(slots.read().clone())));
+        let _ = engine
+            .events
+            .send(ChatEvent::ToolCallsUpdated(Arc::new(slots.read().clone())));
 
         // Checkpoint (SOTA `/undo`): snapshot the target before every gated
         // file mutation. Best-effort — a snapshot failure never blocks the
@@ -1837,7 +2032,10 @@ impl ChatEngine {
 
         let started = std::time::Instant::now();
         let result = execute_tool(
-            &crate::types::ToolCall { name: entry.name.clone(), args: entry.args.clone() },
+            &crate::types::ToolCall {
+                name: entry.name.clone(),
+                args: entry.args.clone(),
+            },
             &ctx,
         )
         .await;
@@ -1846,11 +2044,15 @@ impl ChatEngine {
         // the cached context so the next turn picks up the new content.
         if result.success
             && entry.name == "write_file"
-            && entry.args.get("path").and_then(|p| p.as_str()).is_some_and(|p| {
-                std::path::Path::new(p)
-                    .file_name()
-                    .is_some_and(|f| f == crate::services::project_context::CONTEXT_FILE_NAME)
-            })
+            && entry
+                .args
+                .get("path")
+                .and_then(|p| p.as_str())
+                .is_some_and(|p| {
+                    std::path::Path::new(p)
+                        .file_name()
+                        .is_some_and(|f| f == crate::services::project_context::CONTEXT_FILE_NAME)
+                })
         {
             crate::services::project_context::invalidate(&ctx.cwd);
         }
@@ -1858,13 +2060,18 @@ impl ChatEngine {
         {
             let mut w = slots.write();
             let slot = &mut w[idx];
-            slot.status =
-                if result.success { ToolStatus::Done } else { ToolStatus::Error };
+            slot.status = if result.success {
+                ToolStatus::Done
+            } else {
+                ToolStatus::Error
+            };
             slot.output = result.output.clone();
             slot.error = result.error.clone();
             slot.duration_ms = Some(started.elapsed().as_millis() as u64);
         }
-        let _ = engine.events.send(ChatEvent::ToolCallsUpdated(Arc::new(slots.read().clone())));
+        let _ = engine
+            .events
+            .send(ChatEvent::ToolCallsUpdated(Arc::new(slots.read().clone())));
     }
 
     /// Build + commit one assistant bubble of the active turn (the draft
@@ -1945,8 +2152,7 @@ impl ChatEngine {
                 };
                 batch.push((idx, entry));
             }
-            let snapshot: std::sync::Arc<Vec<ToolCallEntry>> =
-                Arc::new(slots.read().clone());
+            let snapshot: std::sync::Arc<Vec<ToolCallEntry>> = Arc::new(slots.read().clone());
             let _ = self.events.send(ChatEvent::ToolCallsUpdated(snapshot));
 
             // Partition: ungated read-only calls run concurrently; gated
@@ -1957,7 +2163,9 @@ impl ChatEngine {
             let mut gated_queue: Vec<(usize, ToolCallEntry, Option<PermissionRequest>)> =
                 Vec::new();
             for (idx, entry) in batch {
-                let req = self.permission.find_permission_request(&entry.name, &entry.args);
+                let req = self
+                    .permission
+                    .find_permission_request(&entry.name, &entry.args);
                 if req.is_some() {
                     gated_queue.push((idx, entry, req));
                 } else {
@@ -1969,18 +2177,39 @@ impl ChatEngine {
                 // Independent read-only calls execute concurrently — the
                 // biggest latency win on multi-tool agentic turns.
                 let futs = parallel.into_iter().map(|(idx, entry, req)| {
-                    Self::run_tool_entry(self.clone(), tool_ctx.clone(), idx, slots.clone(), entry, req)
+                    Self::run_tool_entry(
+                        self.clone(),
+                        tool_ctx.clone(),
+                        idx,
+                        slots.clone(),
+                        entry,
+                        req,
+                    )
                 });
                 futures_util::future::join_all(futs).await;
             } else {
                 for (idx, entry, req) in parallel {
-                    Self::run_tool_entry(self.clone(), tool_ctx.clone(), idx, slots.clone(), entry, req)
-                        .await;
+                    Self::run_tool_entry(
+                        self.clone(),
+                        tool_ctx.clone(),
+                        idx,
+                        slots.clone(),
+                        entry,
+                        req,
+                    )
+                    .await;
                 }
             }
             for (idx, entry, req) in gated_queue {
-                Self::run_tool_entry(self.clone(), tool_ctx.clone(), idx, slots.clone(), entry, req)
-                    .await;
+                Self::run_tool_entry(
+                    self.clone(),
+                    tool_ctx.clone(),
+                    idx,
+                    slots.clone(),
+                    entry,
+                    req,
+                )
+                .await;
             }
 
             // ── `think_again` budget (model-decided rethink): each grant
@@ -1999,8 +2228,11 @@ impl ChatEngine {
                         continue;
                     }
                     grants += 1;
-                    let reason =
-                        e.args.get("reason").and_then(serde_json::Value::as_str).unwrap_or("");
+                    let reason = e
+                        .args
+                        .get("reason")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("");
                     e.output = Some(rethink_response(grants, reason));
                 }
             }
@@ -2039,7 +2271,9 @@ impl ChatEngine {
             }
 
             // Next model round with the tool results fed back.
-            let rep = self.stream_round_with_retry(client, req, conversation).await?;
+            let rep = self
+                .stream_round_with_retry(client, req, conversation)
+                .await?;
             if let Some(t) = round_total_tokens_opt(&rep.round) {
                 tokens = Some(t);
             }
@@ -2126,7 +2360,10 @@ impl ChatEngine {
         loop {
             // A queued interrupt never waits out a retry backoff.
             if self.turn_cancelled() {
-                return Ok(RoundReport { round: GenerateRound::default(), thinking_ms: None });
+                return Ok(RoundReport {
+                    round: GenerateRound::default(),
+                    thinking_ms: None,
+                });
             }
             attempt += 1;
             match self.stream_round(client, req, contents).await {
@@ -2201,6 +2438,71 @@ struct ToolLoopEnv {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn bounded_event_channel_counts_overflow_for_resync() {
+        let (events, mut rx, overflow) = bounded_chat_event_channel(1);
+        assert!(events.send(ChatEvent::Thinking(true)).is_ok());
+        assert!(events.send(ChatEvent::Thinking(false)).is_err());
+        assert_eq!(overflow.take_dropped(), 1);
+        assert!(matches!(rx.recv().await, Some(ChatEvent::Thinking(true))));
+    }
+
+    #[tokio::test]
+    async fn critical_event_waits_for_bounded_channel_space() {
+        let (events, mut rx, _) = bounded_chat_event_channel(1);
+        events.send(ChatEvent::Thinking(true)).unwrap();
+
+        let sender = events.clone();
+        let pending = tokio::spawn(async move {
+            sender
+                .send_critical(ChatEvent::Thinking(false))
+                .await
+                .is_ok()
+        });
+        tokio::task::yield_now().await;
+        assert!(matches!(rx.recv().await, Some(ChatEvent::Thinking(true))));
+        assert!(pending.await.unwrap());
+        assert!(matches!(rx.recv().await, Some(ChatEvent::Thinking(false))));
+    }
+
+    #[test]
+    fn history_pages_are_bounded_and_move_toward_the_start() {
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let engine = ChatEngine::new(tx);
+        for i in 0..5 {
+            engine.commit(Message::new(Role::User, format!("message {i}")));
+        }
+
+        let newest = engine.snapshot_history_page(None, 2);
+        assert_eq!(
+            newest
+                .messages
+                .iter()
+                .map(|m| m.content.as_str())
+                .collect::<Vec<_>>(),
+            ["message 3", "message 4"]
+        );
+        assert_eq!(newest.before, 3);
+        assert!(newest.has_more);
+
+        let older = engine.snapshot_history_page(Some(newest.before), 2);
+        assert_eq!(
+            older
+                .messages
+                .iter()
+                .map(|m| m.content.as_str())
+                .collect::<Vec<_>>(),
+            ["message 1", "message 2"]
+        );
+        assert_eq!(older.before, 1);
+        assert!(older.has_more);
+
+        let oldest = engine.snapshot_history_page(Some(older.before), 2);
+        assert_eq!(oldest.messages[0].content, "message 0");
+        assert_eq!(oldest.before, 0);
+        assert!(!oldest.has_more);
+    }
 
     /// Cancel-before-decision: a pending permission prompt resolves as `No`
     /// (never left dangling) and the per-turn token flips to cancelled.
@@ -2355,7 +2657,10 @@ mod tests {
         // executor tells the model to proceed on assumptions).
         let answer = engine
             .question_gate
-            .ask(QuestionRequest { id: "q".into(), questions: Vec::new() })
+            .ask(QuestionRequest {
+                id: "q".into(),
+                questions: Vec::new(),
+            })
             .await;
         assert!(answer.is_none());
         assert!(!engine.resolve_question(vec![]), "no resolver was parked");
@@ -2427,7 +2732,10 @@ mod tests {
     #[test]
     fn plan_prompt_builders_shape_the_model_prompts() {
         let plan_prompt = build_plan_prompt("Add dark mode");
-        assert!(plan_prompt.contains("## Objective\nAdd dark mode"), "{plan_prompt}");
+        assert!(
+            plan_prompt.contains("## Objective\nAdd dark mode"),
+            "{plan_prompt}"
+        );
         assert!(plan_prompt.contains("plan mode"));
 
         let proposal = PlanProposal {
@@ -2441,7 +2749,10 @@ mod tests {
 
         let queue = crate::services::todo::todos_from_plan(&proposal.plan_text, "x");
         let task_prompt = build_task_prompt(&proposal.objective, &proposal.plan_text, &queue, 0);
-        assert!(task_prompt.contains("## Now executing task 1 of"), "{task_prompt}");
+        assert!(
+            task_prompt.contains("## Now executing task 1 of"),
+            "{task_prompt}"
+        );
         assert!(task_prompt.contains("[in_progress]"));
         assert!(task_prompt.contains("Never print this working plan"));
     }
@@ -2461,9 +2772,14 @@ mod tests {
     fn auto_compact_threshold_matches_ratio() {
         let (tx, _rx) = mpsc::unbounded_channel();
         let engine = ChatEngine::new(tx);
-        assert!(!engine.should_auto_compact(), "empty session never auto-compacts");
+        assert!(
+            !engine.should_auto_compact(),
+            "empty session never auto-compacts"
+        );
         assert!(!engine.should_auto_compact_at_tokens(0));
-        assert!(!engine.should_auto_compact_at_tokens((CONTEXT_WINDOW_TOKENS as f64 * 0.84) as i64));
+        assert!(
+            !engine.should_auto_compact_at_tokens((CONTEXT_WINDOW_TOKENS as f64 * 0.84) as i64)
+        );
         assert!(engine.should_auto_compact_at_tokens((CONTEXT_WINDOW_TOKENS as f64 * 0.86) as i64));
     }
 
@@ -2513,7 +2829,10 @@ mod tests {
             carry.contains("### Remaining work (session was auto-rolled"),
             "{carry}"
         );
-        assert!(carry.contains("1. [in_progress] Wire the toggle"), "{carry}");
+        assert!(
+            carry.contains("1. [in_progress] Wire the toggle"),
+            "{carry}"
+        );
         assert!(carry.contains("2. [pending] Add tests"), "{carry}");
         assert!(
             !carry.contains("Kick off auth"),
@@ -2574,11 +2893,22 @@ mod tests {
         assert_eq!(raw[0].role, Role::System);
         assert!(raw[0].content.contains("85%"), "{}", raw[0].content);
         assert_eq!(engine.token_count(), 0, "fresh session starts cold");
-        assert_eq!(engine.compact_summary.read().as_deref(), Some(carry.as_str()));
+        assert_eq!(
+            engine.compact_summary.read().as_deref(),
+            Some(carry.as_str())
+        );
         assert!(engine.pending_plan().is_none(), "pending plan discarded");
         // Todos are the remaining-work detail — they ride the roll.
-        assert!(engine.todos().iter().any(|t| t.status == TodoStatus::Pending));
-        assert!(!engine.should_auto_compact(), "fresh session never re-triggers");
+        assert!(
+            engine
+                .todos()
+                .iter()
+                .any(|t| t.status == TodoStatus::Pending)
+        );
+        assert!(
+            !engine.should_auto_compact(),
+            "fresh session never re-triggers"
+        );
 
         // Event order: `SessionReset` → carried `TodoUpdated` → notice.
         assert!(matches!(rx.try_recv(), Ok(ChatEvent::SessionReset)));
@@ -2587,7 +2917,10 @@ mod tests {
             other => panic!("expected carried TodoUpdated, got {other:?}"),
         }
         match rx.try_recv() {
-            Ok(ChatEvent::HistoryCommitted(HistoryItem::Message(m))) => {
+            Ok(ChatEvent::HistoryCommitted(item)) => {
+                let HistoryItem::Message(m) = *item else {
+                    panic!("expected the roll notice as a message");
+                };
                 assert_eq!(m.role, Role::System);
                 assert!(m.content.contains("85%"), "{}", m.content);
             }
@@ -2630,9 +2963,19 @@ mod tests {
         // 8 recent messages make the cut land at 0 → nothing older.
         let mut raw: Vec<Message> = Vec::new();
         for i in 0..8 {
-            raw.push(Message::new(if i % 2 == 0 { Role::User } else { Role::Assistant }, format!("m{i}")));
+            raw.push(Message::new(
+                if i % 2 == 0 {
+                    Role::User
+                } else {
+                    Role::Assistant
+                },
+                format!("m{i}"),
+            ));
         }
-        assert!(engine.prepare_distill(&raw).is_none(), "nothing older than the window");
+        assert!(
+            engine.prepare_distill(&raw).is_none(),
+            "nothing older than the window"
+        );
         // Two older exchanges ahead of the recent window → a real slice.
         raw.insert(0, Message::new(Role::User, "turn -2"));
         raw.insert(1, Message::new(Role::Assistant, "ans -2"));
@@ -2643,7 +2986,10 @@ mod tests {
         assert_eq!(boundary, 4, "cut at the first user turn of the kept window");
         assert!(transcript.contains("turn -2"), "{transcript}");
         assert!(transcript.contains("ans -1"), "{transcript}");
-        assert!(!transcript.contains("m0"), "recent window stays out of the fold: {transcript}");
+        assert!(
+            !transcript.contains("m0"),
+            "recent window stays out of the fold: {transcript}"
+        );
         assert!(!transcript.contains("m7"), "{transcript}");
 
         // Already-folded turns stay in the digest: only the fresh span
@@ -2654,8 +3000,14 @@ mod tests {
         // len 13 → tail 5 (assistant) → cut lands at 6 (`m2`, user).
         let (boundary2, transcript2) = engine.prepare_distill(&raw2).expect("fresh span");
         assert_eq!(boundary2, 6);
-        assert!(transcript2.contains("m0") && transcript2.contains("m1"), "{transcript2}");
-        assert!(!transcript2.contains("turn -2"), "already-digested turns stay out: {transcript2}");
+        assert!(
+            transcript2.contains("m0") && transcript2.contains("m1"),
+            "{transcript2}"
+        );
+        assert!(
+            !transcript2.contains("turn -2"),
+            "already-digested turns stay out: {transcript2}"
+        );
     }
 
     #[test]
@@ -2692,7 +3044,10 @@ mod tests {
         engine.maybe_run_distill(true).await; // 3 → due → finds nothing → reset
         assert_eq!(*engine.distill_turns.read(), 0);
         // Nothing was distilled: no events whatsoever.
-        assert!(rx.try_recv().is_err(), "no HistoryCommitted/TokensUpdated events");
+        assert!(
+            rx.try_recv().is_err(),
+            "no HistoryCommitted/TokensUpdated events"
+        );
         assert!(engine.compact_summary.read().is_none());
     }
 
@@ -2707,8 +3062,13 @@ mod tests {
             Message::new(Role::User, "kept ask"),
             Message::new(Role::Assistant, "kept answer"),
         ]);
-        engine.apply_digest(0, "## Objectives\nbe early".into()).await;
-        assert_eq!(engine.compact_summary.read().as_deref(), Some("## Objectives\nbe early"));
+        engine
+            .apply_digest(0, "## Objectives\nbe early".into())
+            .await;
+        assert_eq!(
+            engine.compact_summary.read().as_deref(),
+            Some("## Objectives\nbe early")
+        );
         // Boundary 0 → the whole (short) history rides: window stays 0.
         assert_eq!(engine.model_window_start(&engine.snapshot_history()), 0);
         assert_eq!(*engine.distill_boundary.read(), 0);
@@ -2727,10 +3087,14 @@ mod tests {
         let mut saw_tokens = false;
         while let Some(ev) = rx.try_recv().ok() {
             match ev {
-                ChatEvent::HistoryCommitted(HistoryItem::Message(m)) if m.role == Role::System => {
-                    assert!(m.content.contains("🫧"), "{}", m.content);
-                    assert!(m.content.contains("rolling digest"), "{}", m.content);
-                    saw_notice = true;
+                ChatEvent::HistoryCommitted(item) => {
+                    if let HistoryItem::Message(m) = *item {
+                        if m.role == Role::System {
+                            assert!(m.content.contains("🫧"), "{}", m.content);
+                            assert!(m.content.contains("rolling digest"), "{}", m.content);
+                            saw_notice = true;
+                        }
+                    }
                 }
                 ChatEvent::TokensUpdated(_) => saw_tokens = true,
                 _ => {}
@@ -2758,11 +3122,13 @@ mod tests {
         *engine.distill_boundary.write() = 2;
         *engine.compact_summary.write() = Some("digest!".into());
         let window_chars = "CCCCCCCCCCCCCCCC".len() + "DDDDDDDDDDDDDDDD".len();
-        let expected = crate::utils::file_attachments::estimate_tokens(
-            window_chars + "digest!".len(),
-        )
-        as i64;
-        assert_eq!(engine.estimate_model_context_tokens(), expected, "window + digest only");
+        let expected =
+            crate::utils::file_attachments::estimate_tokens(window_chars + "digest!".len()) as i64;
+        assert_eq!(
+            engine.estimate_model_context_tokens(),
+            expected,
+            "window + digest only"
+        );
     }
 
     #[tokio::test]
@@ -2808,7 +3174,10 @@ mod tests {
             attachment_tokens: tokens
                 .iter()
                 .enumerate()
-                .map(|(i, t)| AttachmentTokens { file_name: format!("f{i}"), tokens: *t })
+                .map(|(i, t)| AttachmentTokens {
+                    file_name: format!("f{i}"),
+                    tokens: *t,
+                })
                 .collect(),
         }
     }
@@ -2816,14 +3185,23 @@ mod tests {
     #[test]
     fn attachment_bundle_tokens_sums_every_file() {
         assert_eq!(ChatEngine::attachment_bundle_tokens(&bundle(&[])), 0);
-        assert_eq!(ChatEngine::attachment_bundle_tokens(&bundle(&[1_000, 2_500, 400])), 3_900);
+        assert_eq!(
+            ChatEngine::attachment_bundle_tokens(&bundle(&[1_000, 2_500, 400])),
+            3_900
+        );
     }
 
     #[test]
     fn attachment_budget_allows_bundles_within_the_combined_cap() {
         // 200k ≈ combined cap; anything at or below with a roomy window → ok.
-        assert_eq!(ChatEngine::check_attachment_budget(900_000, 200_000), Ok(()));
-        assert_eq!(ChatEngine::check_attachment_budget(900_000, 199_999), Ok(()));
+        assert_eq!(
+            ChatEngine::check_attachment_budget(900_000, 200_000),
+            Ok(())
+        );
+        assert_eq!(
+            ChatEngine::check_attachment_budget(900_000, 199_999),
+            Ok(())
+        );
         // Empty bundles always pass (no attachments = no opinion).
         assert_eq!(ChatEngine::check_attachment_budget(-100, 0), Ok(()));
     }
@@ -2834,23 +3212,35 @@ mod tests {
             .expect_err("above the combined cap must be rejected");
         assert!(err.contains("Attachments exceed the token budget"), "{err}");
         assert!(err.contains("200001"), "{err}");
-        assert!(err.contains("the cap for one submit is 200,000 tokens"), "{err}");
+        assert!(
+            err.contains("the cap for one submit is 200,000 tokens"),
+            "{err}"
+        );
     }
 
     #[test]
     fn attachment_budget_binds_to_the_remaining_window_when_tighter() {
         // remaining < cap: the window is the effective cap — success at the
         // boundary, rejection the token past it, message quoting both sizes.
-        assert_eq!(ChatEngine::check_attachment_budget(150_000, 150_000), Ok(()));
+        assert_eq!(
+            ChatEngine::check_attachment_budget(150_000, 150_000),
+            Ok(())
+        );
         let window_err =
             ChatEngine::check_attachment_budget(100_000, 150_000).expect_err("exceeds remaining");
-        assert!(window_err.contains("won't fit the context window"), "{window_err}");
+        assert!(
+            window_err.contains("won't fit the context window"),
+            "{window_err}"
+        );
         assert!(window_err.contains("150000"), "{window_err}");
         assert!(window_err.contains("100000"), "{window_err}");
         // A fully-committed window leaves no room for anything.
         let none_left =
             ChatEngine::check_attachment_budget(0, 1).expect_err("0 remaining rejects any bundle");
-        assert!(none_left.contains("won't fit the context window"), "{none_left}");
+        assert!(
+            none_left.contains("won't fit the context window"),
+            "{none_left}"
+        );
         // Negative remaining (over-window) treated as 0 room, same flavor.
         let neg = ChatEngine::check_attachment_budget(-10, 1).expect_err("negative remainder");
         assert!(neg.contains("won't fit the context window"), "{neg}");
@@ -2893,7 +3283,10 @@ mod tests {
             duration_ms: 1,
         };
         let capped = long_report.combined_capped(100);
-        assert_eq!(capped.chars().count(), 100 + "… [output truncated]".chars().count());
+        assert_eq!(
+            capped.chars().count(),
+            100 + "… [output truncated]".chars().count()
+        );
         assert!(capped.ends_with("[output truncated]"));
         assert!(!capped.contains('\u{FFFD}'), "never splits a codepoint");
     }
@@ -2909,7 +3302,11 @@ mod tests {
             duration_ms: 1,
         };
         assert_eq!(ok.status_label(), "exit 0");
-        let to = ShellRunReport { timed_out: true, exit_code: 124, ..ok };
+        let to = ShellRunReport {
+            timed_out: true,
+            exit_code: 124,
+            ..ok
+        };
         assert_eq!(to.status_label(), "timed out");
     }
 
@@ -2927,28 +3324,41 @@ mod tests {
         });
         // Two commits: the carrier user message + the display system notice.
         let user = match rx.recv().await {
-            Some(ChatEvent::HistoryCommitted(HistoryItem::Message(m))) => m,
+            Some(ChatEvent::HistoryCommitted(item)) => match *item {
+                HistoryItem::Message(m) => m,
+                HistoryItem::Welcome(_) => panic!("expected a user message commit first"),
+            },
             _ => panic!("expected user message commit first"),
         };
         assert_eq!(user.role, Role::User);
         assert_eq!(user.content, "! echo hi");
-        let prompt = user.model_prompt.as_deref().expect("model prompt carries output");
+        let prompt = user
+            .model_prompt
+            .as_deref()
+            .expect("model prompt carries output");
         assert!(prompt.contains("echo hi"));
         assert!(prompt.contains("hi\n"));
         assert!(prompt.contains("exit status: exit 0"));
         let _ = match rx.recv().await {
-            Some(ChatEvent::HistoryCommitted(HistoryItem::Message(m))) => m,
+            Some(ChatEvent::HistoryCommitted(item)) => match *item {
+                HistoryItem::Message(m) => m,
+                HistoryItem::Welcome(_) => panic!("expected a system notice second"),
+            },
             _ => panic!("expected system notice second"),
         };
         // The send-message path builds history from raw minus the fresh
         // prompt with trailing-user pruning off — the shell carrier must
         // survive so the model sees the output next turn.
-        let history = crate::gemini::history::build_gemini_history_opts(
-            &engine.snapshot_history(),
-            true,
-        );
+        let history =
+            crate::gemini::history::build_gemini_history_opts(&engine.snapshot_history(), true);
         assert_eq!(history.len(), 1);
-        assert!(history[0].parts[0].text.as_deref().unwrap().contains("hi\n"));
+        assert!(
+            history[0].parts[0]
+                .text
+                .as_deref()
+                .unwrap()
+                .contains("hi\n")
+        );
     }
 
     // ── `think_again` budget (model-decided rethink) ─────────────────
@@ -2987,7 +3397,10 @@ mod tests {
 
     #[test]
     fn last_exchange_none_without_answer() {
-        let raw = vec![Message::new(Role::User, "asked"), Message::new(Role::System, "notice")];
+        let raw = vec![
+            Message::new(Role::User, "asked"),
+            Message::new(Role::System, "notice"),
+        ];
         assert!(last_exchange(&raw).is_none());
         assert!(last_exchange(&[]).is_none());
     }
@@ -3036,12 +3449,18 @@ fn model_turn_content(round: &GenerateRound) -> Content {
     for fc in &round.function_calls {
         parts.push(Part {
             text: None,
-            function_call: Some(FunctionCallWire { name: fc.name.clone(), args: fc.args.clone() }),
+            function_call: Some(FunctionCallWire {
+                name: fc.name.clone(),
+                args: fc.args.clone(),
+            }),
             function_response: None,
             thought_signature: fc.thought_signature.clone(),
         });
     }
-    Content { role: "model".into(), parts }
+    Content {
+        role: "model".into(),
+        parts,
+    }
 }
 
 // ─────────────────────────────────────────────

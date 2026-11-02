@@ -62,20 +62,58 @@ export const useNexus = create<NexusState>((set, get) => ({
         break;
       case "state": {
         const state = stripTag(e as unknown as SessionState & { type: string });
+        const sameSession = s?.sessionId === state.sessionId;
+        const keepLiveTurn = sameSession && state.busy;
+        const history = sameSession ? mergeHistory(s.history, state.history) : state.history;
+        const historyBefore = sameSession
+          ? Math.min(s.historyBefore, state.historyBefore)
+          : state.historyBefore;
         // Empty session → hero. The bare snapshot carries no welcome item
         // (the server only embeds one in historyBatch/sessionStarted), and
         // resyncs after /new or a reconnect used to wipe the hero
         // mid-flight — so synthesize it from the snapshot fields and keep
         // any richer welcome the server already sent.
-        const empty = state.history.length === 0;
+        const empty = history.length === 0;
         const welcome = empty
-          ? st.welcome ?? synthesizeWelcome(state)
+          ? (sameSession ? st.welcome : null) ?? synthesizeWelcome(state)
           : null;
-        set({ session: state, welcome, draft: "", thought: "", thinking: false, liveTools: [] });
+        const showRecoverySpinner = state.busy && !st.draft && st.liveTools.length === 0 &&
+          !st.permission && !st.question;
+        set({
+          session: {
+            ...state,
+            history,
+            historyBefore,
+            historyHasMore: historyBefore > 0 &&
+              (sameSession ? s.historyHasMore && state.historyHasMore : state.historyHasMore),
+          },
+          welcome,
+          // The snapshot intentionally excludes the idless streaming draft.
+          // Keep what this browser already rendered across reconnect/resync;
+          // the following SSE events continue the turn.
+          draft: keepLiveTurn ? st.draft : "",
+          thought: keepLiveTurn ? st.thought : "",
+          thinking: keepLiveTurn ? st.thinking || showRecoverySpinner : showRecoverySpinner,
+          liveTools: keepLiveTurn ? st.liveTools : [],
+        });
         break;
       }
       case "sessionReset":
-        set({ session: s ? { ...s, history: [], todos: [], pendingPlan: undefined, goal: null } : null, draft: "", thought: "", thinking: false, liveTools: [] });
+        set({
+          session: s ? {
+            ...s,
+            history: [],
+            historyBefore: 0,
+            historyHasMore: false,
+            todos: [],
+            pendingPlan: undefined,
+            goal: null,
+          } : null,
+          draft: "",
+          thought: "",
+          thinking: false,
+          liveTools: [],
+        });
         break;
       case "sessionStarted":
         // Fresh/loaded session: the interactive surface resets here — but
@@ -95,7 +133,13 @@ export const useNexus = create<NexusState>((set, get) => ({
         break;
       case "historyBatch":
         set({
-            session: s ? { ...s, history: historyOnly(e.items) } : s,
+            session: s ? {
+              ...s,
+              sessionId: e.sessionId,
+              history: historyOnly(e.items),
+              historyBefore: e.before,
+              historyHasMore: e.hasMore,
+            } : s,
             welcome: welcomeOf(e.items) ?? st.welcome,
             draft: "", thought: "", thinking: false, liveTools: [],
         });
@@ -103,13 +147,13 @@ export const useNexus = create<NexusState>((set, get) => ({
       case "historyCommitted":
         if (e.item.type === "welcome") { set({ welcome: stripTag(e.item) }); break; }
         if (e.item.role !== "assistant") {
-          set({ session: s ? { ...s, history: [...s.history, e.item] } : s });
+          set({ session: s ? { ...s, history: appendHistory(s.history, e.item) } : s });
         } else {
           // Assistant turn finalizes: replace draft, clear live zone.
           const final: MessageItem = { ...stripTag(e.item), isStreaming: false };
           if (st.draft) final.isStreaming = false;
           set({
-            session: s ? { ...s, history: [...s.history, final] } : s,
+            session: s ? { ...s, history: appendHistory(s.history, final) } : s,
             draft: "", thought: "", thinking: false, liveTools: [],
           });
         }
@@ -164,6 +208,39 @@ export async function resyncState(): Promise<void> {
   const snap = (await api.state()) as unknown as SessionState;
   useNexus.getState().applyEnvelope({ type: "state", ...snap } as Envelope);
 }
+
+const historyLoads = new Set<string>();
+
+/** Fetch and prepend one older transcript page for the still-active session. */
+export async function loadOlderHistory(sessionId: string, before: number): Promise<number> {
+  const key = `${sessionId}:${before}`;
+  if (historyLoads.has(key)) return 0;
+  historyLoads.add(key);
+  try {
+    const page = await api.history(sessionId, before);
+    let added = 0;
+    useNexus.setState((state) => {
+      const current = state.session;
+      if (!current || current.sessionId !== page.sessionId || current.historyBefore !== before) {
+        return state;
+      }
+      const known = new Set(current.history.map((item) => item.id));
+      const earlier = page.items.filter((item) => !known.has(item.id));
+      added = earlier.length;
+      return {
+        session: {
+          ...current,
+          history: [...earlier, ...current.history],
+          historyBefore: page.before,
+          historyHasMore: page.hasMore,
+        },
+      };
+    });
+    return added;
+  } finally {
+    historyLoads.delete(key);
+  }
+}
 export function pushToast(t: string) {
   useNexus.getState().setToast(t);
   window.setTimeout(() => {
@@ -174,6 +251,22 @@ export function pushToast(t: string) {
 
 function historyOnly(items: HistoryItem[]): MessageItem[] {
   return items.filter((i): i is ({ type: "message" } & MessageItem) => i.type === "message").map(stripTag);
+}
+
+function mergeHistory(current: MessageItem[], incoming: MessageItem[]): MessageItem[] {
+  const byId = new Map(current.map((item) => [item.id, item]));
+  for (const item of incoming) byId.set(item.id, item);
+  return [...byId.values()].sort(
+    (a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp),
+  );
+}
+
+function appendHistory(current: MessageItem[], item: MessageItem): MessageItem[] {
+  const index = current.findIndex((existing) => existing.id === item.id);
+  if (index < 0) return [...current, item];
+  const next = current.slice();
+  next[index] = item;
+  return next;
 }
 
 /** WelcomeInfo rebuilt from the bare state snapshot (all fields the hero shows). */

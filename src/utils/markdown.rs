@@ -6,8 +6,8 @@
 //! manual scanners with identical leftmost-first semantics.
 
 use crate::types::{
-    ContentBlock, InlineSegment, TableAlign, ALERT_CAUTION, ALERT_IMPORTANT, ALERT_NOTE,
-    ALERT_TIP, ALERT_WARNING,
+    ALERT_CAUTION, ALERT_IMPORTANT, ALERT_NOTE, ALERT_TIP, ALERT_WARNING, ContentBlock,
+    InlineSegment, TableAlign,
 };
 use once_cell::sync::Lazy;
 use regex::Regex;
@@ -165,12 +165,14 @@ fn terminated(
     }
     if flanked {
         // `(?!\term)` style lookahead — passes at end-of-text.
-        if j + 1 < n && (chars[j + 1].1 == term || (term == '_' && is_word_char(chars[j + 1].1)))
-        {
+        if j + 1 < n && (chars[j + 1].1 == term || (term == '_' && is_word_char(chars[j + 1].1))) {
             return None;
         }
     }
-    Some((j + close_len, text[chars[content_start].0..chars[j].0].to_string()))
+    Some((
+        j + close_len,
+        text[chars[content_start].0..chars[j].0].to_string(),
+    ))
 }
 
 fn try_inline_match(
@@ -193,7 +195,10 @@ fn try_inline_match(
     }
 
     // 2. `\*\*\*([^*]+)\*\*\*`
-    if c0 == '*' && chars.get(i + 1).map(|&(_, ch)| ch) == Some('*') && chars.get(i + 2).map(|&(_, ch)| ch) == Some('*') {
+    if c0 == '*'
+        && chars.get(i + 1).map(|&(_, ch)| ch) == Some('*')
+        && chars.get(i + 2).map(|&(_, ch)| ch) == Some('*')
+    {
         if let Some((end, content)) = terminated(chars, text, i, n, 3, '*', 3, false) {
             return Some((end, InlineSegment::BoldItalic { content }));
         }
@@ -201,9 +206,7 @@ fn try_inline_match(
         if let Some((end, content)) = terminated(chars, text, i, n, 2, '*', 2, false) {
             return Some((end, InlineSegment::Bold { content }));
         }
-        if let Some((end, content)) =
-            terminated_italic_asterisk(chars, text, i, n)
-        {
+        if let Some((end, content)) = terminated_italic_asterisk(chars, text, i, n) {
             return Some((end, InlineSegment::Italic { content }));
         }
         return None;
@@ -211,7 +214,10 @@ fn try_inline_match(
     // Closing `***` runs that skipped alternatives 2 must not restart here.
 
     // 3. `___([^_]+)___`
-    if c0 == '_' && chars.get(i + 1).map(|&(_, ch)| ch) == Some('_') && chars.get(i + 2).map(|&(_, ch)| ch) == Some('_') {
+    if c0 == '_'
+        && chars.get(i + 1).map(|&(_, ch)| ch) == Some('_')
+        && chars.get(i + 2).map(|&(_, ch)| ch) == Some('_')
+    {
         if let Some((end, content)) = terminated(chars, text, i, n, 3, '_', 3, false) {
             return Some((end, InlineSegment::BoldItalic { content }));
         }
@@ -278,10 +284,7 @@ fn try_inline_match(
                     if end > k + 2 {
                         let content = text[chars[i + 1].0..chars[k].0].to_string();
                         let url = text[chars[k + 2].0..chars[end].0].to_string();
-                        return Some((
-                            end + 1,
-                            InlineSegment::Link { content, url },
-                        ));
+                        return Some((end + 1, InlineSegment::Link { content, url }));
                     }
                 }
             }
@@ -312,12 +315,24 @@ fn try_inline_match(
         if !is_https && !has_http {
             return None;
         }
-        let url_start = if is_https { i + 9 } else if has_http { i + 8 } else { 0 };
+        let url_start = if is_https {
+            i + 9
+        } else if has_http {
+            i + 8
+        } else {
+            0
+        };
         if let Some(end) = first_eq(chars, url_start, '>') {
             if end > url_start {
                 // Group 12 spans the whole `<https?://…>` interior.
                 let url = text[chars[i + 1].0..chars[end].0].to_string();
-                return Some((end + 1, InlineSegment::Link { content: url.clone(), url }));
+                return Some((
+                    end + 1,
+                    InlineSegment::Link {
+                        content: url.clone(),
+                        url,
+                    },
+                ));
             }
         }
         return None;
@@ -488,9 +503,11 @@ pub(crate) fn is_table_delimiter(line: &str) -> bool {
     }
     let cells = split_unescaped_row(inner_slice(trimmed));
     !cells.is_empty()
-        && cells
-            .iter()
-            .all(|c| c.chars().all(|ch| ch.is_whitespace() || ch == ':' || ch == '-') && c.contains('-'))
+        && cells.iter().all(|c| {
+            c.chars()
+                .all(|ch| ch.is_whitespace() || ch == ':' || ch == '-')
+                && c.contains('-')
+        })
 }
 
 fn parse_alignment(cell: &str) -> TableAlign {
@@ -539,9 +556,7 @@ pub(crate) fn is_block_start(line: &str, next_line: Option<&str>) -> bool {
     if BULLET_START_RE.is_match(line) {
         return true;
     }
-    if is_table_row(trimmed)
-        && next_line.is_some_and(is_table_delimiter)
-    {
+    if is_table_row(trimmed) && next_line.is_some_and(is_table_delimiter) {
         return true;
     }
     false
@@ -726,7 +741,9 @@ pub fn parse_markdown(text: &str) -> Vec<ContentBlock> {
         // ── 10. Paragraphs ─────────────────────
         let mut para_lines: Vec<&str> = vec![line];
         i += 1;
-        while i < len && !lines[i].trim().is_empty() && !is_block_start(lines[i], lines.get(i + 1).copied())
+        while i < len
+            && !lines[i].trim().is_empty()
+            && !is_block_start(lines[i], lines.get(i + 1).copied())
         {
             para_lines.push(lines[i]);
             i += 1;
@@ -779,7 +796,9 @@ mod tests {
         let md = "> [!NOTE]\n> This is a note alert";
         let blocks = parse_markdown(md);
         assert_eq!(blocks.len(), 1);
-        assert!(matches!(&blocks[0], ContentBlock::Blockquote { alert_type: Some(alert), .. } if alert == "NOTE"));
+        assert!(
+            matches!(&blocks[0], ContentBlock::Blockquote { alert_type: Some(alert), .. } if alert == "NOTE")
+        );
     }
 
     #[test]
@@ -831,7 +850,12 @@ mod tests {
             }
             other => panic!("expected code_block, got {other:?}"),
         }
-        assert_eq!(blocks[1], ContentBlock::Paragraph { content: "after".to_string() });
+        assert_eq!(
+            blocks[1],
+            ContentBlock::Paragraph {
+                content: "after".to_string()
+            }
+        );
     }
 
     #[test]
@@ -847,7 +871,10 @@ mod tests {
 
     #[test]
     fn strip_markdown_keeps_intraword_underscores() {
-        assert_eq!(strip_markdown("the my_var_name is used"), "the my_var_name is used");
+        assert_eq!(
+            strip_markdown("the my_var_name is used"),
+            "the my_var_name is used"
+        );
         assert_eq!(strip_markdown("a _em_ b"), "a em b");
     }
 
@@ -875,9 +902,10 @@ mod tests {
             InlineSegment::Text { content } => assert!(content.contains("snake_case_word")),
             other => panic!("expected text, got {other:?}"),
         }
-        assert!(segs
-            .iter()
-            .any(|s| matches!(s, InlineSegment::Italic { content } if content == "em")));
+        assert!(
+            segs.iter()
+                .any(|s| matches!(s, InlineSegment::Italic { content } if content == "em"))
+        );
     }
 
     #[test]
@@ -887,12 +915,22 @@ mod tests {
         assert!(matches!(&segs[0], InlineSegment::Text { .. }));
         assert!(matches!(&segs[1], InlineSegment::BoldItalic { content } if content == "bi"));
         assert!(matches!(&segs[3], InlineSegment::Bold { content } if content == "b"));
-        assert!(segs.iter().any(|s| matches!(s, InlineSegment::Italic { content } if content == "i")));
-        assert!(segs.iter().any(|s| matches!(s, InlineSegment::Strikethrough { content } if content == "s")));
+        assert!(
+            segs.iter()
+                .any(|s| matches!(s, InlineSegment::Italic { content } if content == "i"))
+        );
+        assert!(
+            segs.iter()
+                .any(|s| matches!(s, InlineSegment::Strikethrough { content } if content == "s"))
+        );
 
         let segs = parse_inline("see [docs](https://x.dev) and <https://auto.link>");
-        assert!(matches!(&segs[1], InlineSegment::Link { content, url } if content == "docs" && url == "https://x.dev"));
-        assert!(matches!(&segs[3], InlineSegment::Link { content, url } if content == "https://auto.link" && url == "https://auto.link"));
+        assert!(
+            matches!(&segs[1], InlineSegment::Link { content, url } if content == "docs" && url == "https://x.dev")
+        );
+        assert!(
+            matches!(&segs[3], InlineSegment::Link { content, url } if content == "https://auto.link" && url == "https://auto.link")
+        );
 
         // Unterminated emphasis stays plain text; inline code wins first.
         let segs = parse_inline("a `code` b **open");
@@ -909,20 +947,59 @@ mod tests {
             .filter(|b| matches!(b, ContentBlock::ListItem { .. }))
             .collect();
         assert_eq!(items.len(), 6);
-        assert!(matches!(items[0], ContentBlock::ListItem { indent: 0, ordered: false, checked: None, .. }));
+        assert!(matches!(
+            items[0],
+            ContentBlock::ListItem {
+                indent: 0,
+                ordered: false,
+                checked: None,
+                ..
+            }
+        ));
         assert!(matches!(items[1], ContentBlock::ListItem { indent: 1, .. }));
-        assert!(matches!(items[2], ContentBlock::ListItem { ordered: true, number: 1, .. }));
-        assert!(matches!(items[3], ContentBlock::ListItem { ordered: true, number: 2, indent: 1, .. }));
-        assert!(matches!(items[4], ContentBlock::ListItem { checked: Some(false), .. }));
-        assert!(matches!(items[5], ContentBlock::ListItem { checked: Some(true), .. }));
+        assert!(matches!(
+            items[2],
+            ContentBlock::ListItem {
+                ordered: true,
+                number: 1,
+                ..
+            }
+        ));
+        assert!(matches!(
+            items[3],
+            ContentBlock::ListItem {
+                ordered: true,
+                number: 2,
+                indent: 1,
+                ..
+            }
+        ));
+        assert!(matches!(
+            items[4],
+            ContentBlock::ListItem {
+                checked: Some(false),
+                ..
+            }
+        ));
+        assert!(matches!(
+            items[5],
+            ContentBlock::ListItem {
+                checked: Some(true),
+                ..
+            }
+        ));
     }
 
     #[test]
     fn parses_horizontal_rules_and_headings() {
         let blocks = parse_markdown("# Top\n\n---\n\n###### deep\n\n***");
-        assert!(matches!(&blocks[0], ContentBlock::Heading { level: 1, content } if content == "Top"));
+        assert!(
+            matches!(&blocks[0], ContentBlock::Heading { level: 1, content } if content == "Top")
+        );
         assert!(matches!(&blocks[1], ContentBlock::HorizontalRule));
-        assert!(matches!(&blocks[2], ContentBlock::Heading { level: 6, content } if content == "deep"));
+        assert!(
+            matches!(&blocks[2], ContentBlock::Heading { level: 6, content } if content == "deep")
+        );
         assert!(matches!(&blocks[3], ContentBlock::HorizontalRule));
     }
 }

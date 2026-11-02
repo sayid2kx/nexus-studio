@@ -83,10 +83,9 @@ const EXTENSION_MAP: &[(&str, &str, &str, &str)] = &[
 /// `.lock` (Gemfile.lock, yarn.lock) and `.svg` are text formats — they must
 /// remain attachable. Everything else in the list is genuinely binary.
 const BINARY_EXTENSIONS: &[&str] = &[
-    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".bmp", ".pdf", ".zip",
-    ".tar", ".gz", ".tgz", ".bz2", ".7z", ".rar", ".exe", ".bin", ".dll",
-    ".so", ".dylib", ".iso", ".woff", ".woff2", ".ttf", ".eot", ".otf", ".mp3",
-    ".mp4", ".wav", ".ogg", ".mov", ".avi", ".webm",
+    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".bmp", ".pdf", ".zip", ".tar", ".gz",
+    ".tgz", ".bz2", ".7z", ".rar", ".exe", ".bin", ".dll", ".so", ".dylib", ".iso", ".woff",
+    ".woff2", ".ttf", ".eot", ".otf", ".mp3", ".mp4", ".wav", ".ogg", ".mov", ".avi", ".webm",
 ];
 
 // NOTE: `target` and `venv` are additions over the TS set, requested by the
@@ -163,8 +162,16 @@ pub fn get_extension_info(file_path: &str) -> ExtensionInfo {
     // label field — `ExtensionInfo::extension` keeps the raw dotted ext.)
     let sans_dot: String = ext.strip_prefix('.').unwrap_or("").to_string();
     ExtensionInfo {
-        extension: if ext.is_empty() { "text".to_string() } else { ext },
-        language: if sans_dot.is_empty() { "text".to_string() } else { sans_dot },
+        extension: if ext.is_empty() {
+            "text".to_string()
+        } else {
+            ext
+        },
+        language: if sans_dot.is_empty() {
+            "text".to_string()
+        } else {
+            sans_dot
+        },
         icon: "📄",
     }
 }
@@ -193,7 +200,8 @@ pub fn format_bytes(bytes: u64) -> String {
 /// `@src/components/App.tsx`, `@README.md`, `@~/data.txt`, `@/tmp/test.md`.
 /// Does not match emails (`user@example.com` — no boundary char before `@`).
 static AT_FILE_REGEX: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r#"(?:^|[\s(\[{<])@(?:"([^"]+)"|'([^']+)'|([^\s,;:?!()\[\]{}<>]+))"#).expect("AT_FILE_REGEX")
+    Regex::new(r#"(?:^|[\s(\[{<])@(?:"([^"]+)"|'([^']+)'|([^\s,;:?!()\[\]{}<>]+))"#)
+        .expect("AT_FILE_REGEX")
 });
 
 /// Trailing punctuation glued onto an unquoted `@ref` while typing that is NOT
@@ -204,7 +212,8 @@ const ATTACHMENT_REF_STRIP: &[char] = &['.', ',', '\'', '"', '`', '!', '?', ':',
 /// Rust equivalent of `ATTACHMENT_REF_REMOVE_REGEX`, shared with the chat
 /// engine so the ref-removal patterns cannot drift apart (as in TS App.tsx).
 static ATTACHMENT_REF_REMOVE_REGEX: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r#"(?:^|[\s(\[{<])@(?:"[^"]+"|'[^']+'|[^\s,;:?!()\[\]{}<>]+)"#).expect("ATTACHMENT_REF_REMOVE_REGEX")
+    Regex::new(r#"(?:^|[\s(\[{<])@(?:"[^"]+"|'[^']+'|[^\s,;:?!()\[\]{}<>]+)"#)
+        .expect("ATTACHMENT_REF_REMOVE_REGEX")
 });
 
 /// Extracts every `@<path>` raw reference from `input` in order, deduplicating
@@ -243,7 +252,10 @@ pub fn extract_attachment_refs(input: &str) -> Vec<String> {
 /// Drops every `@<path>` reference from user-visible text and trims —
 /// equivalent of `input.replace(ATTACHMENT_REF_REMOVE_REGEX, '').trim()`.
 pub fn strip_attachment_refs(text: &str) -> String {
-    ATTACHMENT_REF_REMOVE_REGEX.replace_all(text, "").trim().to_string()
+    ATTACHMENT_REF_REMOVE_REGEX
+        .replace_all(text, "")
+        .trim()
+        .to_string()
 }
 
 /// Byte spans `(start, end, display_ref)` of each distinct `@<path>` token in
@@ -412,7 +424,11 @@ fn build_workspace_index(cwd: &Path) -> std::sync::Arc<Vec<IndexedFile>> {
                 rel_path,
                 rel_lower,
                 full_path,
-                ext: if ext.is_empty() { "text".to_string() } else { ext },
+                ext: if ext.is_empty() {
+                    "text".to_string()
+                } else {
+                    ext
+                },
                 size,
             });
         }
@@ -493,7 +509,11 @@ fn normalize_path(cleaned: &str, cwd: &Path) -> PathBuf {
         out.push(segment);
     }
     if out.as_os_str().is_empty() {
-        out = if absolute { PathBuf::from("/") } else { PathBuf::from(".") };
+        out = if absolute {
+            PathBuf::from("/")
+        } else {
+            PathBuf::from(".")
+        };
     }
     out
 }
@@ -536,13 +556,19 @@ pub fn resolve_file_path_ex(raw_path: &str, cwd: &Path) -> ResolvedPath {
     // Absolute path
     if cleaned.starts_with('/') {
         let normalized = normalize_path(&cleaned, cwd);
-        return ResolvedPath { exists: normalized.exists(), path: normalized };
+        return ResolvedPath {
+            exists: normalized.exists(),
+            path: normalized,
+        };
     }
 
     // Relative to cwd
     let direct_path = normalize_path(&cleaned, cwd);
     if direct_path.exists() {
-        return ResolvedPath { exists: true, path: direct_path };
+        return ResolvedPath {
+            exists: true,
+            path: direct_path,
+        };
     }
 
     // Fallback: search workspace if simple filename without directory
@@ -550,10 +576,16 @@ pub fn resolve_file_path_ex(raw_path: &str, cwd: &Path) -> ResolvedPath {
     if (!cleaned.contains('/') && !cleaned.contains('\\'))
         && let Some(workspace_found) = search_workspace_by_basename(&cleaned, cwd)
     {
-        return ResolvedPath { exists: true, path: workspace_found };
+        return ResolvedPath {
+            exists: true,
+            path: workspace_found,
+        };
     }
 
-    ResolvedPath { exists: false, path: direct_path }
+    ResolvedPath {
+        exists: false,
+        path: direct_path,
+    }
 }
 
 /// Resolve `~/`, relative & absolute attachment refs to real paths.
@@ -565,7 +597,10 @@ pub fn resolve_file_path(raw: &str, cwd: &Path) -> anyhow::Result<PathBuf> {
     if resolved.exists {
         Ok(resolved.path)
     } else {
-        Err(anyhow::anyhow!("file not found: `{}`", resolved.path.display()))
+        Err(anyhow::anyhow!(
+            "file not found: `{}`",
+            resolved.path.display()
+        ))
     }
 }
 
@@ -601,17 +636,27 @@ impl ReadAttachmentError {
     pub fn message_for(&self, raw_ref: &str) -> String {
         match self {
             ReadAttachmentError::NotFound { checked } => {
-                format!("File not found: \"{}\" (checked path: `{}`)", raw_ref, checked.display())
+                format!(
+                    "File not found: \"{}\" (checked path: `{}`)",
+                    raw_ref,
+                    checked.display()
+                )
             }
             ReadAttachmentError::IsDirectory => {
-                format!("Cannot attach \"{}\": It is a directory, not a file.", raw_ref)
+                format!(
+                    "Cannot attach \"{}\": It is a directory, not a file.",
+                    raw_ref
+                )
             }
             ReadAttachmentError::BinaryExtension(ext) => format!(
                 "Cannot attach \"{}\": Binary files ({}) are not supported as text attachments.",
                 raw_ref, ext
             ),
             ReadAttachmentError::BinaryContent => {
-                format!("Cannot attach \"{}\": File appears to contain binary data.", raw_ref)
+                format!(
+                    "Cannot attach \"{}\": File appears to contain binary data.",
+                    raw_ref
+                )
             }
             ReadAttachmentError::Io(msg) => {
                 format!("Failed to read \"{}\": {}", raw_ref, msg)
@@ -653,7 +698,9 @@ fn read_attached_file_sync(raw_ref: &str, cwd: &Path) -> Result<AttachedFile, Re
 
     let resolved = resolve_file_path_ex(raw_ref, cwd);
     if !resolved.exists {
-        return Err(Err2::NotFound { checked: resolved.path });
+        return Err(Err2::NotFound {
+            checked: resolved.path,
+        });
     }
     let path = resolved.path;
 
@@ -687,7 +734,9 @@ fn read_attached_file_sync(raw_ref: &str, cwd: &Path) -> Result<AttachedFile, Re
     let all_lines: Vec<&str> = source_text.split('\n').collect();
     let total_lines = all_lines.len() as u64;
 
-    let content: String = if total_bytes > MAX_ATTACHMENT_BYTES || total_lines > MAX_ATTACHMENT_LINES {
+    let content: String = if total_bytes > MAX_ATTACHMENT_BYTES
+        || total_lines > MAX_ATTACHMENT_LINES
+    {
         is_truncated = true;
         let take = total_lines.min(MAX_ATTACHMENT_LINES) as usize;
         let line_cut_text = all_lines[..take].join("\n");
@@ -695,16 +744,17 @@ fn read_attached_file_sync(raw_ref: &str, cwd: &Path) -> Result<AttachedFile, Re
 
         // Byte-truncate with real UTF-8 byte math (the TS Buffer-based fix —
         // do not count code units).
-        let (mut content_body, content_bytes): (String, u64) =
-            if line_cut_bytes > MAX_ATTACHMENT_BYTES {
-                (
-                    String::from_utf8_lossy(&line_cut_text.as_bytes()[..MAX_ATTACHMENT_BYTES as usize])
-                        .into_owned(),
-                    MAX_ATTACHMENT_BYTES,
-                )
-            } else {
-                (line_cut_text, line_cut_bytes)
-            };
+        let (mut content_body, content_bytes): (String, u64) = if line_cut_bytes
+            > MAX_ATTACHMENT_BYTES
+        {
+            (
+                String::from_utf8_lossy(&line_cut_text.as_bytes()[..MAX_ATTACHMENT_BYTES as usize])
+                    .into_owned(),
+                MAX_ATTACHMENT_BYTES,
+            )
+        } else {
+            (line_cut_text, line_cut_bytes)
+        };
         content_body.push_str(&format!(
             "\n\n... [Content truncated: showing first {} lines ({}) of {} lines ({})]",
             total_lines.min(MAX_ATTACHMENT_LINES),
@@ -731,7 +781,9 @@ fn read_attached_file_sync(raw_ref: &str, cwd: &Path) -> Result<AttachedFile, Re
             formatted_size: format_bytes(total_bytes),
             line_count: total_lines,
             extension: if ext.is_empty() {
-                path.file_name().map(|b| b.to_string_lossy().into_owned()).unwrap_or_default()
+                path.file_name()
+                    .map(|b| b.to_string_lossy().into_owned())
+                    .unwrap_or_default()
             } else {
                 ext
             },
@@ -897,7 +949,11 @@ pub async fn parse_attachments_from_prompt(prompt: &str, cwd: &Path) -> Processe
         } else {
             format!(
                 "Please examine and summarize the attached {}.",
-                if attachments.len() > 1 { "files" } else { "file" }
+                if attachments.len() > 1 {
+                    "files"
+                } else {
+                    "file"
+                }
             )
         };
 
@@ -958,7 +1014,14 @@ fn cache_get(key: &str) -> Option<SuggestionCacheEntry> {
 fn cache_set(key: String, results: Vec<FileSuggestion>) {
     let now = Instant::now();
     let mut map = FILE_SEARCH_CACHE.write();
-    map.insert(key, SuggestionCacheEntry { timestamp: now, last_use: now, results });
+    map.insert(
+        key,
+        SuggestionCacheEntry {
+            timestamp: now,
+            last_use: now,
+            results,
+        },
+    );
 
     // Sweep expired entries …
     map.retain(|_, entry| entry.timestamp.elapsed() < CACHE_TTL);
@@ -1016,7 +1079,11 @@ pub fn find_matching_files_max(query: &str, cwd: &Path, max_results: usize) -> V
         filter_prefix = query.strip_prefix("~/").unwrap_or("").to_string();
     } else if query.starts_with('/') {
         let (dir, base) = split_last_posix_component(&query);
-        search_base = if dir.is_empty() { PathBuf::from("/") } else { PathBuf::from(dir) };
+        search_base = if dir.is_empty() {
+            PathBuf::from("/")
+        } else {
+            PathBuf::from(dir)
+        };
         filter_prefix = base.to_string();
     } else if query.contains('/') || query.contains('\\') {
         let (dir, base) = split_last_posix_component(&query);
@@ -1133,7 +1200,10 @@ fn walk_directory_for_suggestions(
                 if !is_match {
                     continue;
                 }
-                results.push(FileSuggestion { name: rel_path, path: full_path.to_string_lossy().into_owned() });
+                results.push(FileSuggestion {
+                    name: rel_path,
+                    path: full_path.to_string_lossy().into_owned(),
+                });
             } else if file_type.is_dir() {
                 // If query has path separator or we're at top level, recurse
                 scan(
@@ -1150,7 +1220,15 @@ fn walk_directory_for_suggestions(
     }
 
     let empty_matches_all = filter_prefix.is_empty();
-    scan(search_base, 0, cwd, &lower_filter, empty_matches_all, max_results, &mut results);
+    scan(
+        search_base,
+        0,
+        cwd,
+        &lower_filter,
+        empty_matches_all,
+        max_results,
+        &mut results,
+    );
     results
 }
 
@@ -1171,7 +1249,8 @@ mod tests {
                 .duration_since(UNIX_EPOCH)
                 .expect("clock")
                 .as_nanos();
-            let dir = std::env::temp_dir().join(format!("nexus-rs-{tag}-{}-{nanos}", std::process::id()));
+            let dir =
+                std::env::temp_dir().join(format!("nexus-rs-{tag}-{}-{nanos}", std::process::id()));
             std::fs::create_dir_all(&dir).expect("create temp workspace");
             TempWorkspace(dir)
         }
@@ -1206,7 +1285,8 @@ mod tests {
 
     #[test]
     fn regex_matches_quoted_paths_with_spaces() {
-        let refs = extract_attachment_refs("Inspect @\"my report.csv\" and @'nested folder/data.json'");
+        let refs =
+            extract_attachment_refs("Inspect @\"my report.csv\" and @'nested folder/data.json'");
         assert_eq!(refs, vec!["my report.csv", "nested folder/data.json"]);
     }
 
@@ -1254,8 +1334,9 @@ mod tests {
     async fn read_md_file_correctly() {
         let tmp = TempWorkspace::new("read-md");
         tmp.write("doc.md", "# Title\n\nSome documentation text.");
-        let file =
-            read_attached_file_ref("doc.md", tmp.path()).await.expect("reads md");
+        let file = read_attached_file_ref("doc.md", tmp.path())
+            .await
+            .expect("reads md");
         assert_eq!(file.info.file_name, "doc.md");
         assert_eq!(file.info.extension, ".md");
         assert_eq!(file.info.language, "markdown");
@@ -1267,9 +1348,13 @@ mod tests {
     #[tokio::test]
     async fn read_json_file_correctly() {
         let tmp = TempWorkspace::new("read-json");
-        tmp.write("data.json", "{\n  \"key\": \"value\",\n  \"number\": 123\n}");
-        let file =
-            read_attached_file_ref("data.json", tmp.path()).await.expect("reads json");
+        tmp.write(
+            "data.json",
+            "{\n  \"key\": \"value\",\n  \"number\": 123\n}",
+        );
+        let file = read_attached_file_ref("data.json", tmp.path())
+            .await
+            .expect("reads json");
         assert_eq!(file.info.language, "json");
         assert!(file.formatted_content.contains("\"key\": \"value\""));
     }
@@ -1281,8 +1366,9 @@ mod tests {
             "users.csv",
             "name,email,role\nAlice,alice@example.com,admin\nBob,bob@example.com,user\n",
         );
-        let file =
-            read_attached_file_ref("users.csv", tmp.path()).await.expect("reads csv");
+        let file = read_attached_file_ref("users.csv", tmp.path())
+            .await
+            .expect("reads csv");
         assert_eq!(file.info.language, "csv");
         assert_eq!(file.info.line_count, 4);
     }
@@ -1291,8 +1377,9 @@ mod tests {
     async fn read_txt_file_correctly() {
         let tmp = TempWorkspace::new("read-txt");
         tmp.write("notes.txt", "Line 1\nLine 2\nLine 3");
-        let file =
-            read_attached_file_ref("notes.txt", tmp.path()).await.expect("reads txt");
+        let file = read_attached_file_ref("notes.txt", tmp.path())
+            .await
+            .expect("reads txt");
         assert_eq!(file.info.language, "text");
         assert!(file.formatted_content.starts_with("Line 1\nLine 2\nLine 3"));
     }
@@ -1303,14 +1390,19 @@ mod tests {
         let err = read_attached_file_ref("nonexistent_file_123.csv", tmp.path())
             .await
             .expect_err("missing file errors");
-        assert!(err.message_for("nonexistent_file_123.csv").contains("File not found"));
+        assert!(
+            err.message_for("nonexistent_file_123.csv")
+                .contains("File not found")
+        );
     }
 
     #[tokio::test]
     async fn read_returns_error_when_attaching_directory() {
         let tmp = TempWorkspace::new("read-dir");
         std::fs::create_dir_all(tmp.path().join("subfolder")).expect("mkdir");
-        let err = read_attached_file_ref("subfolder", tmp.path()).await.expect_err("dir errors");
+        let err = read_attached_file_ref("subfolder", tmp.path())
+            .await
+            .expect_err("dir errors");
         assert!(err.message_for("subfolder").contains("It is a directory"));
     }
 
@@ -1318,7 +1410,8 @@ mod tests {
     async fn read_rejects_binary_files() {
         let tmp = TempWorkspace::new("read-png");
         let png = tmp.path().join("image.png");
-        std::fs::write(&png, [0x89u8, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).expect("write png");
+        std::fs::write(&png, [0x89u8, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+            .expect("write png");
         let err = read_attached_file_ref(&png.to_string_lossy(), tmp.path())
             .await
             .expect_err("binary errors");
@@ -1331,8 +1424,9 @@ mod tests {
         // UTF-16-ish bytes: NUL-free header but invalid UTF-8 sequence
         let tmp2 = tmp.path().join("mojibake.txt");
         std::fs::write(&tmp2, b"\xff\xfevalid?no").expect("write");
-        let err =
-            read_attached_file_ref(&tmp2.to_string_lossy(), tmp.path()).await.expect_err("binary data errors");
+        let err = read_attached_file_ref(&tmp2.to_string_lossy(), tmp.path())
+            .await
+            .expect_err("binary data errors");
         assert!(err.message_for("?").contains("binary data"));
     }
 
@@ -1343,7 +1437,11 @@ mod tests {
         let md = tmp.write("spec.md", "# Specification\nRules here");
         let csv = tmp.write("metrics.csv", "metric,val\nlatency,12ms\n");
 
-        let input = format!("Please compare @{md} with @{csv}", md = md.to_string_lossy(), csv = csv.to_string_lossy());
+        let input = format!(
+            "Please compare @{md} with @{csv}",
+            md = md.to_string_lossy(),
+            csv = csv.to_string_lossy()
+        );
         let result = parse_attachments_from_prompt(&input, tmp.path()).await;
 
         assert!(result.errors.is_empty(), "errors: {:?}", result.errors);
@@ -1386,16 +1484,13 @@ mod tests {
     async fn parse_collects_errors_per_failed_file() {
         let tmp = TempWorkspace::new("parse-errors");
         tmp.write("good.txt", "fine");
-        let result = parse_attachments_from_prompt(
-            "Look at @good.txt and @missing_abc.csv",
-            tmp.path(),
-        )
-        .await;
+        let result =
+            parse_attachments_from_prompt("Look at @good.txt and @missing_abc.csv", tmp.path())
+                .await;
         assert_eq!(result.attachments.len(), 1);
         assert_eq!(result.errors.len(), 1);
         assert!(
-            result.errors[0]
-                .starts_with("File not found: \"missing_abc.csv\" (checked path: `"),
+            result.errors[0].starts_with("File not found: \"missing_abc.csv\" (checked path: `"),
             "exact TS error expected: {:?}",
             result.errors[0]
         );
@@ -1412,17 +1507,18 @@ mod tests {
         let big_path = tmp.write("big.txt", &big);
         let total_bytes = std::fs::metadata(&big_path).unwrap().len();
 
-        let result = parse_attachments_from_prompt(
-            &format!("@{}", big_path.to_string_lossy()),
-            tmp.path(),
-        )
-        .await;
+        let result =
+            parse_attachments_from_prompt(&format!("@{}", big_path.to_string_lossy()), tmp.path())
+                .await;
         assert!(result.errors.is_empty());
         let att = &result.attachments[0];
         assert_eq!(att.line_count, 3_101); // split keeps the trailing empty line
         assert_eq!(att.is_truncated, Some(true));
         // Exact TS truncation footer: content_bytes = the first 3000 joined lines
-        let first_3000: String = (0..3000).map(|i| format!("line {i}")).collect::<Vec<_>>().join("\n");
+        let first_3000: String = (0..3000)
+            .map(|i| format!("line {i}"))
+            .collect::<Vec<_>>()
+            .join("\n");
         let expected_footer = format!(
             "\n\n... [Content truncated: showing first 3000 lines ({}) of {} lines ({})]",
             format_bytes(first_3000.len() as u64),
@@ -1430,7 +1526,11 @@ mod tests {
             format_bytes(total_bytes),
         );
         let prompt = result.prompt_for_model.expect("prompt built");
-        assert!(prompt.contains(&expected_footer), "footer missing:\n{}", prompt);
+        assert!(
+            prompt.contains(&expected_footer),
+            "footer missing:\n{}",
+            prompt
+        );
     }
 
     // ── findMatchingFiles ──
@@ -1512,10 +1612,16 @@ mod tests {
     // ── strip_attachment_refs (ATTACHMENT_REF_REMOVE_REGEX parity) ──
     #[test]
     fn strip_removes_quoted_and_plain_refs_and_trims() {
-        assert_eq!(strip_attachment_refs("Check @a.md and @\"b c.txt\" please"), "Check and please");
+        assert_eq!(
+            strip_attachment_refs("Check @a.md and @\"b c.txt\" please"),
+            "Check and please"
+        );
         assert_eq!(strip_attachment_refs("@a.md"), "");
         assert_eq!(strip_attachment_refs("(@summary.md) extra"), ") extra");
-        assert_eq!(strip_attachment_refs("email user@example.com stays"), "email user@example.com stays");
+        assert_eq!(
+            strip_attachment_refs("email user@example.com stays"),
+            "email user@example.com stays"
+        );
         // TS parity: `,` is NOT part of the @ref path class, so it survives
         // the removal and only whitespace gets trimmed.
         assert_eq!(strip_attachment_refs("before @a.md,"), "before,");
@@ -1570,12 +1676,14 @@ mod tests {
         for suffix in [".", ",", "!", "?", ":", ";", "...", "\""] {
             invalidate_workspace_index(tmp.path());
             let target = tmp.write("review.md", "# Review");
-            let result = parse_attachments_from_prompt(
-                &format!("Check @review.md{suffix}"),
-                tmp.path(),
-            )
-            .await;
-            assert!(result.errors.is_empty(), "suffix {suffix:?}: {:?}", result.errors);
+            let result =
+                parse_attachments_from_prompt(&format!("Check @review.md{suffix}"), tmp.path())
+                    .await;
+            assert!(
+                result.errors.is_empty(),
+                "suffix {suffix:?}: {:?}",
+                result.errors
+            );
             assert_eq!(result.attachments.len(), 1, "suffix {suffix:?}");
             assert_eq!(result.attachments[0].file_name, "review.md");
             assert_eq!(result.attachments[0].file_path, target.to_string_lossy());
@@ -1597,8 +1705,7 @@ mod tests {
     async fn fixes_dedupes_duplicate_refs_on_resolved_path() {
         let tmp = TempWorkspace::new("fixes-dedupe");
         tmp.write("README.md", "# Readme");
-        let result =
-            parse_attachments_from_prompt("@README.md and @./README.md", tmp.path()).await;
+        let result = parse_attachments_from_prompt("@README.md and @./README.md", tmp.path()).await;
         assert!(result.errors.is_empty());
         assert_eq!(result.attachments.len(), 1);
         assert_eq!(result.attachments[0].file_name, "README.md");
@@ -1608,8 +1715,7 @@ mod tests {
     async fn fixes_quoted_paths_with_spaces() {
         let tmp = TempWorkspace::new("fixes-spaces");
         tmp.write("my report.csv", "a,b\n1,2");
-        let result =
-            parse_attachments_from_prompt("@\"my report.csv\"", tmp.path()).await;
+        let result = parse_attachments_from_prompt("@\"my report.csv\"", tmp.path()).await;
         assert!(result.errors.is_empty(), "{:?}", result.errors);
         assert_eq!(result.attachments.len(), 1);
         assert_eq!(result.attachments[0].file_name, "my report.csv");
@@ -1621,12 +1727,10 @@ mod tests {
         // 200,000 CJK chars = 600,000 UTF-8 bytes > 250,000 byte budget
         tmp.write("cjk.txt", &"\u{597D}".repeat(200_000));
 
-        let file = read_attached_file_ref(
-            &tmp.path().join("cjk.txt").to_string_lossy(),
-            tmp.path(),
-        )
-        .await
-        .expect("reads cjk");
+        let file =
+            read_attached_file_ref(&tmp.path().join("cjk.txt").to_string_lossy(), tmp.path())
+                .await
+                .expect("reads cjk");
         assert!(file.is_truncated);
         // Lossy byte truncation must stay under budget (small footer slack).
         let byte_len = file.formatted_content.len();
@@ -1640,9 +1744,13 @@ mod tests {
     #[tokio::test]
     async fn fixes_allows_svg_attachments() {
         let tmp = TempWorkspace::new("fixes-svg");
-        tmp.write("icon.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>");
-        let file =
-            read_attached_file_ref("icon.svg", tmp.path()).await.expect("svg attaches");
+        tmp.write(
+            "icon.svg",
+            "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>",
+        );
+        let file = read_attached_file_ref("icon.svg", tmp.path())
+            .await
+            .expect("svg attaches");
         assert_eq!(file.info.file_name, "icon.svg");
     }
 
@@ -1661,7 +1769,9 @@ mod tests {
     async fn fixes_locked_read_attached_file_signature_still_works() {
         let tmp = TempWorkspace::new("locked-read");
         let file_path = tmp.write("doc.md", "# Locked");
-        let att = read_attached_file(&file_path).await.expect("reads via locked sig");
+        let att = read_attached_file(&file_path)
+            .await
+            .expect("reads via locked sig");
         assert_eq!(att.info.file_name, "doc.md");
         assert_eq!(att.info.language, "markdown");
         assert!(att.formatted_content.contains("# Locked"));

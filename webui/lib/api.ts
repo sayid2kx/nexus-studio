@@ -2,7 +2,7 @@
 
 "use client";
 
-import type { StoredSessionSummary } from "@/types/wire";
+import type { HistoryPage, StoredSessionSummary } from "@/types/wire";
 
 const BASE =
   process.env.NEXT_PUBLIC_NEXUS_API ?? "http://127.0.0.1:7421";
@@ -33,6 +33,11 @@ async function request<T = unknown>(
 
 export const api = {
   state: () => request<Record<string, unknown>>("/api/state"),
+  health: () => request<{ ok: boolean }>("/api/health"),
+  history: (sessionId: string, before: number, limit = 100) => {
+    const query = new URLSearchParams({ sessionId, before: String(before), limit: String(limit) });
+    return request<HistoryPage>(`/api/history?${query}`);
+  },
 
   sessions: () => request<{ sessions: StoredSessionSummary[] }>("/api/sessions?limit=30"),
 

@@ -27,7 +27,12 @@ pub struct ContextBridgeOptions {
 
 impl ContextBridgeOptions {
     pub fn new(to_model: GeminiModel, to_mode: TaskMode) -> Self {
-        Self { from_model: None, to_model, from_mode: None, to_mode }
+        Self {
+            from_model: None,
+            to_model,
+            from_mode: None,
+            to_mode,
+        }
     }
 
     pub fn with_previous(
@@ -97,7 +102,11 @@ pub fn resolve_model_and_prompt(s: &str) -> Option<(GeminiModel, Option<String>)
         return None;
     };
 
-    let prompt = if rest_prompt.is_empty() { None } else { Some(rest_prompt.to_string()) };
+    let prompt = if rest_prompt.is_empty() {
+        None
+    } else {
+        Some(rest_prompt.to_string())
+    };
     Some((found_model, prompt))
 }
 
@@ -123,7 +132,11 @@ pub fn resolve_mode_and_prompt(s: &str) -> Option<(TaskMode, Option<String>)> {
             || name.starts_with(&lower_first)
     })?;
 
-    let prompt = if rest_prompt.is_empty() { None } else { Some(rest_prompt.to_string()) };
+    let prompt = if rest_prompt.is_empty() {
+        None
+    } else {
+        Some(rest_prompt.to_string())
+    };
     Some((found_mode, prompt))
 }
 
@@ -163,7 +176,10 @@ pub fn format_previous_context_with_options(
         return String::new();
     }
 
-    let formatted_turns: Vec<String> = relevant.iter().map(|m| format_turn(m, max_tool_output_chars)).collect();
+    let formatted_turns: Vec<String> = relevant
+        .iter()
+        .map(|m| format_turn(m, max_tool_output_chars))
+        .collect();
 
     let mut full_text = formatted_turns.join("\n\n");
 
@@ -237,7 +253,13 @@ fn format_turn(message: &Message, max_tool_chars: usize) -> String {
                 let file_names = message
                     .attachments
                     .iter()
-                    .map(|a| if a.file_name.is_empty() { a.file_path.as_str() } else { a.file_name.as_str() })
+                    .map(|a| {
+                        if a.file_name.is_empty() {
+                            a.file_path.as_str()
+                        } else {
+                            a.file_name.as_str()
+                        }
+                    })
                     .collect::<Vec<_>>()
                     .join(", ");
                 turn.push_str("\n[Attached Files: ");
@@ -281,8 +303,11 @@ fn format_turn(message: &Message, max_tool_chars: usize) -> String {
                 parts.push(message.content.trim().to_string());
             }
 
-            let assistant_text =
-                if parts.is_empty() { "(acknowledged)".to_string() } else { parts.join("\n\n") };
+            let assistant_text = if parts.is_empty() {
+                "(acknowledged)".to_string()
+            } else {
+                parts.join("\n\n")
+            };
             format!("### Assistant:\n{assistant_text}")
         }
     }
@@ -316,7 +341,11 @@ pub fn compose_prompt_with_previous_context(
         .filter(|note| !note.is_empty())
         .collect::<Vec<_>>()
         .join(" • ");
-    let switch_header = if details.is_empty() { String::new() } else { format!(" ({details})") };
+    let switch_header = if details.is_empty() {
+        String::new()
+    } else {
+        format!(" ({details})")
+    };
 
     format!(
         "[Session Context — Continuous Multi-Turn Memory{switch_header}]\n\
@@ -360,8 +389,14 @@ mod tests {
     // ── Model & Mode Resolution ──
     #[test]
     fn resolves_model_without_prompt() {
-        assert_eq!(resolve_model_and_prompt("flash"), Some((GeminiModel::FlashLatest, None)));
-        assert_eq!(resolve_model_and_prompt("lite"), Some((GeminiModel::FlashLiteLatest, None)));
+        assert_eq!(
+            resolve_model_and_prompt("flash"),
+            Some((GeminiModel::FlashLatest, None))
+        );
+        assert_eq!(
+            resolve_model_and_prompt("lite"),
+            Some((GeminiModel::FlashLiteLatest, None))
+        );
         assert_eq!(
             resolve_model_and_prompt("gemini-flash-latest"),
             Some((GeminiModel::FlashLatest, None))
@@ -378,7 +413,10 @@ mod tests {
             resolve_model_and_prompt("flash write unit tests for our debugged function")
                 .expect("resolves");
         assert_eq!(model, GeminiModel::FlashLatest);
-        assert_eq!(prompt.as_deref(), Some("write unit tests for our debugged function"));
+        assert_eq!(
+            prompt.as_deref(),
+            Some("write unit tests for our debugged function")
+        );
 
         let (model2, prompt2) =
             resolve_model_and_prompt("lite bulk summarize the error logs").expect("resolves");
@@ -397,17 +435,35 @@ mod tests {
 
     #[test]
     fn resolves_mode_without_prompt() {
-        assert_eq!(resolve_mode_and_prompt("creative"), Some((TaskMode::Creative, None)));
-        assert_eq!(resolve_mode_and_prompt("debug"), Some((TaskMode::Debug, None)));
-        assert_eq!(resolve_mode_and_prompt("code"), Some((TaskMode::Code, None)));
-        assert_eq!(resolve_mode_and_prompt("architect"), Some((TaskMode::Architect, None)));
-        assert_eq!(resolve_mode_and_prompt("general"), Some((TaskMode::General, None)));
+        assert_eq!(
+            resolve_mode_and_prompt("creative"),
+            Some((TaskMode::Creative, None))
+        );
+        assert_eq!(
+            resolve_mode_and_prompt("debug"),
+            Some((TaskMode::Debug, None))
+        );
+        assert_eq!(
+            resolve_mode_and_prompt("code"),
+            Some((TaskMode::Code, None))
+        );
+        assert_eq!(
+            resolve_mode_and_prompt("architect"),
+            Some((TaskMode::Architect, None))
+        );
+        assert_eq!(
+            resolve_mode_and_prompt("general"),
+            Some((TaskMode::General, None))
+        );
     }
 
     #[test]
     fn resolves_mode_by_display_name_or_prefix() {
         assert_eq!(resolve_mode_and_prompt("coding").unwrap().0, TaskMode::Code);
-        assert_eq!(resolve_mode_and_prompt("debugger").unwrap().0, TaskMode::Debug);
+        assert_eq!(
+            resolve_mode_and_prompt("debugger").unwrap().0,
+            TaskMode::Debug
+        );
     }
 
     #[test]
@@ -416,13 +472,19 @@ mod tests {
             resolve_mode_and_prompt("creative write an announcement for our bug fix")
                 .expect("resolves");
         assert_eq!(mode, TaskMode::Creative);
-        assert_eq!(prompt.as_deref(), Some("write an announcement for our bug fix"));
+        assert_eq!(
+            prompt.as_deref(),
+            Some("write an announcement for our bug fix")
+        );
 
         let (mode2, prompt2) =
             resolve_mode_and_prompt("debug why does the test on line 42 throw NPE?")
                 .expect("resolves");
         assert_eq!(mode2, TaskMode::Debug);
-        assert_eq!(prompt2.as_deref(), Some("why does the test on line 42 throw NPE?"));
+        assert_eq!(
+            prompt2.as_deref(),
+            Some("why does the test on line 42 throw NPE?")
+        );
     }
 
     #[test]
@@ -473,7 +535,12 @@ mod tests {
         let long_output = "A".repeat(5000);
         let messages = vec![
             user_message("Read huge file"),
-            assistant_with_tool("Done reading", "read_file", r#"{"path": "huge.txt"}"#, Some(&long_output)),
+            assistant_with_tool(
+                "Done reading",
+                "read_file",
+                r#"{"path": "huge.txt"}"#,
+                Some(&long_output),
+            ),
         ];
 
         let formatted = format_previous_context_with_options(&messages, DEFAULT_MAX_CHARS, 500);
@@ -508,11 +575,7 @@ mod tests {
     #[test]
     fn returns_current_prompt_directly_if_no_previous_context() {
         let options = ContextBridgeOptions::new(GeminiModel::FlashLiteLatest, TaskMode::Creative);
-        let composed = compose_prompt_with_previous_context(
-            "Fresh start prompt",
-            &[],
-            &options,
-        );
+        let composed = compose_prompt_with_previous_context("Fresh start prompt", &[], &options);
         assert_eq!(composed, "Fresh start prompt");
     }
 
@@ -524,7 +587,8 @@ mod tests {
             assistant_message(&"X".repeat(50_000)),
         ];
 
-        let formatted = format_previous_context_with_options(&messages, 1000, DEFAULT_MAX_TOOL_OUTPUT_CHARS);
+        let formatted =
+            format_previous_context_with_options(&messages, 1000, DEFAULT_MAX_TOOL_OUTPUT_CHARS);
         assert!(formatted.chars().count() <= 1100);
         assert!(formatted.contains("[context truncated]"));
         assert!(formatted.contains("Summarize the design doc"));
@@ -538,7 +602,8 @@ mod tests {
             user_message(&"U".repeat(5000)),
         ];
 
-        let formatted = format_previous_context_with_options(&messages, 1000, DEFAULT_MAX_TOOL_OUTPUT_CHARS);
+        let formatted =
+            format_previous_context_with_options(&messages, 1000, DEFAULT_MAX_TOOL_OUTPUT_CHARS);
         // The 5000-char user turn must be skipped, NOT silently drop every
         // newer turn after it — the short assistant reply must survive.
         assert!(formatted.contains("### Assistant:\nShort but important answer"));
@@ -568,10 +633,14 @@ mod tests {
             assistant_message("Answer"),
         ];
 
-        let formatted = format_previous_context_with_options(&messages, 500, DEFAULT_MAX_TOOL_OUTPUT_CHARS);
+        let formatted =
+            format_previous_context_with_options(&messages, 500, DEFAULT_MAX_TOOL_OUTPUT_CHARS);
         assert!(formatted.contains("[... earlier conversation truncated ...]"));
         assert!(formatted.contains("Session objective: refactor router"));
         // Newest turns kept, middle oversized one skipped or truncated
-        assert!(formatted.contains("### Assistant:\nAnswer") || formatted.contains("[context truncated]"));
+        assert!(
+            formatted.contains("### Assistant:\nAnswer")
+                || formatted.contains("[context truncated]")
+        );
     }
 }

@@ -151,7 +151,9 @@ struct Slot<T> {
 
 impl<T: Clone> Slot<T> {
     fn new() -> Self {
-        Self { sender: tokio::sync::watch::channel(None).0 }
+        Self {
+            sender: tokio::sync::watch::channel(None).0,
+        }
     }
 
     fn set(&self, value: T) {
@@ -190,8 +192,17 @@ pub async fn run_process(argv: &[&str], opts: &ProcessOpts) -> anyhow::Result<Pr
     let max_stderr = opts.max_stderr.min(50_000);
 
     // Pre-cancelled signal: terminate immediately — nothing was run.
-    if opts.cancel.as_ref().map(|c| c.is_cancelled()).unwrap_or(false) {
-        return Ok(ProcessRunResult { exit_code: -1, aborted: true, ..Default::default() });
+    if opts
+        .cancel
+        .as_ref()
+        .map(|c| c.is_cancelled())
+        .unwrap_or(false)
+    {
+        return Ok(ProcessRunResult {
+            exit_code: -1,
+            aborted: true,
+            ..Default::default()
+        });
     }
 
     let mut cmd = tokio::process::Command::new(argv[0]);
@@ -209,9 +220,7 @@ pub async fn run_process(argv: &[&str], opts: &ProcessOpts) -> anyhow::Result<Pr
     #[cfg(unix)]
     cmd.process_group(0); // detached → group-wide kill is possible
 
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    let mut child = cmd.spawn().map_err(|e| anyhow::anyhow!("{e}"))?;
     let pgid = child.id().unwrap_or(0) as i32;
 
     let stdout_pipe = child.stdout.take().expect("stdout piped");
@@ -370,8 +379,16 @@ pub async fn run_process_with_timeout(
     timeout_ms: u64,
 ) -> anyhow::Result<(i64, String)> {
     let argv = ["bash", "-c", command.as_str()];
-    let cwd_opt = if cwd.as_os_str().is_empty() { None } else { Some(cwd) };
-    let opts = ProcessOpts { cwd: cwd_opt, timeout_ms, ..ProcessOpts::default() };
+    let cwd_opt = if cwd.as_os_str().is_empty() {
+        None
+    } else {
+        Some(cwd)
+    };
+    let opts = ProcessOpts {
+        cwd: cwd_opt,
+        timeout_ms,
+        ..ProcessOpts::default()
+    };
     let result = run_process(&argv, &opts).await?;
     Ok((result.exit_code, result.stdout))
 }
@@ -461,11 +478,7 @@ fn num_arg(v: Option<&Value>) -> f64 {
 /// JS-like `Number(x) || default` (NaN/0 → default).
 fn num_or(v: Option<&Value>, default: f64) -> f64 {
     let n = num_arg(v);
-    if n.is_nan() || n == 0.0 {
-        default
-    } else {
-        n
-    }
+    if n.is_nan() || n == 0.0 { default } else { n }
 }
 
 /// JS-like `Math.max(1, Math.floor(Number(x) || 0))`.
@@ -541,7 +554,9 @@ fn strip_trailing(s: &str) -> String {
 
 fn uniqueness_error(file_path: &str, matches: usize, replace_all: bool) -> String {
     if replace_all {
-        return format!("replace_all was requested but the target text is missing from {file_path}.");
+        return format!(
+            "replace_all was requested but the target text is missing from {file_path}."
+        );
     }
     format!(
         "Target text appears {} times in {}. Provide a larger `old_text` with surrounding lines to make it UNAMBIGUOUS, or set `replace_all: true` if every occurrence is intentional.",
@@ -582,12 +597,18 @@ async fn exec_read_file(args: &Value) -> ToolResult {
         Err(_) => return ToolResult::err(format!("File not found: {path_str}"), dur()),
     };
     if stat.is_dir() {
-        return ToolResult::err(format!("Path is a directory, not a file: {path_str}"), dur());
+        return ToolResult::err(
+            format!("Path is a directory, not a file: {path_str}"),
+            dur(),
+        );
     }
     // Limit file size to 512KB on read
     if stat.len() > 512_000 {
         return ToolResult::err(
-            format!("File too large ({:.1}KB). Max: 500KB", stat.len() as f64 / 1024.0),
+            format!(
+                "File too large ({:.1}KB). Max: 500KB",
+                stat.len() as f64 / 1024.0
+            ),
             dur(),
         );
     }
@@ -610,7 +631,11 @@ async fn exec_read_file(args: &Value) -> ToolResult {
     let total_lines = lines.len() as i64;
     let has_offset = args.get("offset").map(|v| !v.is_null()).unwrap_or(false);
     let has_limit = args.get("limit").map(|v| !v.is_null()).unwrap_or(false);
-    let offset_line = if has_offset { floored_min_1(args.get("offset")) } else { 1 };
+    let offset_line = if has_offset {
+        floored_min_1(args.get("offset"))
+    } else {
+        1
+    };
     let limit_lines: i64 = if has_limit {
         floored_min_1(args.get("limit")).min(2000)
     } else {
@@ -678,10 +703,7 @@ async fn exec_write_file(args: &Value) -> ToolResult {
     let content = match args.get("content") {
         Some(Value::String(s)) => s.clone(),
         _ => {
-            return ToolResult::err(
-                "write_file requires a string `content` argument.",
-                dur(),
-            );
+            return ToolResult::err("write_file requires a string `content` argument.", dur());
         }
     };
 
@@ -791,7 +813,11 @@ async fn exec_list_directory(args: &Value) -> ToolResult {
     let start = Instant::now();
     let dur = || start.elapsed().as_millis() as u64;
     let path_arg = str_arg(args, "path");
-    let dir_path = resolve_path(if path_arg.is_empty() { "." } else { path_arg.as_str() });
+    let dir_path = resolve_path(if path_arg.is_empty() {
+        "."
+    } else {
+        path_arg.as_str()
+    });
     let dir_str = dir_path.to_string_lossy().into_owned();
     let recursive = truthy(args.get("recursive"));
 
@@ -832,8 +858,15 @@ async fn exec_run_command(args: &Value) -> ToolResult {
     };
     let timeout = num_or(args.get("timeout"), 30_000.0) as u64;
     let argv = ["bash", "-c", command.as_str()];
-    let result = run_process(&argv, &ProcessOpts { cwd, timeout_ms: timeout, ..ProcessOpts::default() })
-        .await;
+    let result = run_process(
+        &argv,
+        &ProcessOpts {
+            cwd,
+            timeout_ms: timeout,
+            ..ProcessOpts::default()
+        },
+    )
+    .await;
 
     let result = match result {
         Ok(r) => r,
@@ -886,7 +919,11 @@ async fn exec_search_files(args: &Value) -> ToolResult {
     let dur = || start.elapsed().as_millis() as u64;
     let pattern = str_arg(args, "pattern").trim().to_string();
     let path_arg = str_arg(args, "path");
-    let search_path = resolve_path(if path_arg.is_empty() { "." } else { path_arg.as_str() });
+    let search_path = resolve_path(if path_arg.is_empty() {
+        "."
+    } else {
+        path_arg.as_str()
+    });
     let search_str = search_path.to_string_lossy().into_owned();
     let content_search = truthy(args.get("content_search"));
 
@@ -896,19 +933,29 @@ async fn exec_search_files(args: &Value) -> ToolResult {
         // yields both the file list AND line-numbered context at once.
         let argv: Vec<&str> = vec![
             "grep",
-            "-r", "-n", "-I", "-m", "3",
+            "-r",
+            "-n",
+            "-I",
+            "-m",
+            "3",
             "--exclude-dir=node_modules",
             "--exclude-dir=.git",
             "--exclude-dir=dist",
             "--exclude-dir=.next",
             "--exclude-dir=.cache",
             "--exclude-dir=coverage",
-            "-e", pattern.as_str(),
-            "--", search_str.as_str(),
+            "-e",
+            pattern.as_str(),
+            "--",
+            search_str.as_str(),
         ];
         let result = run_process(
             &argv,
-            &ProcessOpts { timeout_ms: 60_000, max_stdout: 100_000, ..ProcessOpts::default() },
+            &ProcessOpts {
+                timeout_ms: 60_000,
+                max_stdout: 100_000,
+                ..ProcessOpts::default()
+            },
         )
         .await;
 
@@ -933,9 +980,16 @@ async fn exec_search_files(args: &Value) -> ToolResult {
             );
         }
 
-        let match_lines: Vec<&str> = result.stdout.split('\n').filter(|l| !l.is_empty()).collect();
+        let match_lines: Vec<&str> = result
+            .stdout
+            .split('\n')
+            .filter(|l| !l.is_empty())
+            .collect();
         if match_lines.is_empty() {
-            return ToolResult::ok(format!("No files containing \"{pattern}\" found in {search_str}"), dur());
+            return ToolResult::ok(
+                format!("No files containing \"{pattern}\" found in {search_str}"),
+                dur(),
+            );
         }
 
         // Group `path:lineNo:text` lines by file. The text portion may itself
@@ -985,7 +1039,11 @@ async fn exec_search_files(args: &Value) -> ToolResult {
         let mut results: Vec<String> = Vec::new();
         for entry in all_files.iter().take(20) {
             let rel_path = relative_path(&search_path, Path::new(&entry.0));
-            let rel_path = if rel_path.is_empty() { entry.0.as_str() } else { rel_path.as_str() };
+            let rel_path = if rel_path.is_empty() {
+                entry.0.as_str()
+            } else {
+                rel_path.as_str()
+            };
             results.push(format!("📄 {rel_path}\n{}", entry.1.join("\n")));
         }
 
@@ -1029,7 +1087,11 @@ async fn exec_search_files(args: &Value) -> ToolResult {
 
     let proc_result = run_process(
         &find_args,
-        &ProcessOpts { timeout_ms: 60_000, max_stdout: 100_000, ..ProcessOpts::default() },
+        &ProcessOpts {
+            timeout_ms: 60_000,
+            max_stdout: 100_000,
+            ..ProcessOpts::default()
+        },
     )
     .await;
     let proc_result = match proc_result {
@@ -1047,12 +1109,18 @@ async fn exec_search_files(args: &Value) -> ToolResult {
 
     if files.is_empty() && proc_result.exit_code != 0 && !proc_result.stderr.is_empty() {
         return ToolResult::err(
-            format!("find failed: {}", take_chars(proc_result.stderr.trim(), 300)),
+            format!(
+                "find failed: {}",
+                take_chars(proc_result.stderr.trim(), 300)
+            ),
             dur(),
         );
     }
     if files.is_empty() {
-        return ToolResult::ok(format!("No files matching \"{pattern}\" found in {search_str}"), dur());
+        return ToolResult::ok(
+            format!("No files matching \"{pattern}\" found in {search_str}"),
+            dur(),
+        );
     }
 
     let results: Vec<String> = files
@@ -1102,7 +1170,11 @@ async fn exec_edit_file(args: &Value) -> ToolResult {
         if let Err(e) = tokio::fs::write(&file_path, &new_content).await {
             return ToolResult::err(format!("Failed to edit file: {e}"), dur());
         }
-        let note = if exact_matches > 1 { " (replace_all)" } else { "" };
+        let note = if exact_matches > 1 {
+            " (replace_all)"
+        } else {
+            ""
+        };
         return ToolResult::ok(
             format!(
                 "Edited {path_str}: replaced {exact_matches} occurrence(s){note} ({} line(s) → {} line(s))",
@@ -1113,7 +1185,10 @@ async fn exec_edit_file(args: &Value) -> ToolResult {
         );
     }
     if exact_matches > 1 {
-        return ToolResult::err(uniqueness_error(&path_str, exact_matches, replace_all), dur());
+        return ToolResult::err(
+            uniqueness_error(&path_str, exact_matches, replace_all),
+            dur(),
+        );
     }
 
     // 2. Line-ending normalized match (CRLF vs LF resilience in multi-line
@@ -1131,7 +1206,11 @@ async fn exec_edit_file(args: &Value) -> ToolResult {
         if let Err(e) = tokio::fs::write(&file_path, &replaced).await {
             return ToolResult::err(format!("Failed to edit file: {e}"), dur());
         }
-        let note = if norm_matches > 1 { " (replace_all)" } else { "" };
+        let note = if norm_matches > 1 {
+            " (replace_all)"
+        } else {
+            ""
+        };
         return ToolResult::ok(
             format!(
                 "Edited {path_str}: replaced {norm_matches} occurrence(s){note} (line endings normalized, {} line(s) → {} line(s))",
@@ -1142,7 +1221,10 @@ async fn exec_edit_file(args: &Value) -> ToolResult {
         );
     }
     if norm_matches > 1 {
-        return ToolResult::err(uniqueness_error(&path_str, norm_matches, replace_all), dur());
+        return ToolResult::err(
+            uniqueness_error(&path_str, norm_matches, replace_all),
+            dur(),
+        );
     }
 
     // 3. Trailing whitespace-tolerant multi-line match
@@ -1212,7 +1294,10 @@ async fn exec_edit_file(args: &Value) -> ToolResult {
         );
     }
     if stripped_matches > 1 {
-        return ToolResult::err(uniqueness_error(&path_str, stripped_matches, replace_all), dur());
+        return ToolResult::err(
+            uniqueness_error(&path_str, stripped_matches, replace_all),
+            dur(),
+        );
     }
 
     let preview = if old_text.chars().count() > 80 {
@@ -1236,16 +1321,26 @@ async fn exec_grep(args: &Value) -> ToolResult {
         return ToolResult::err("grep requires a non-empty `pattern` argument.", dur());
     }
     let path_arg = str_arg(args, "path");
-    let search_input = if path_arg.is_empty() { cwd_fallback() } else { path_arg };
+    let search_input = if path_arg.is_empty() {
+        cwd_fallback()
+    } else {
+        path_arg
+    };
     let search_path = resolve_path(&search_input);
     let search_str = search_path.to_string_lossy().into_owned();
     let output_mode = {
         let m = str_arg(args, "output_mode");
-        if m.is_empty() { "files_with_matches".to_string() } else { m }
+        if m.is_empty() {
+            "files_with_matches".to_string()
+        } else {
+            m
+        }
     };
     if !["content", "files_with_matches", "count"].contains(&output_mode.as_str()) {
         return ToolResult::err(
-            format!("Invalid `output_mode` \"{output_mode}\". Use: content, files_with_matches, or count."),
+            format!(
+                "Invalid `output_mode` \"{output_mode}\". Use: content, files_with_matches, or count."
+            ),
             dur(),
         );
     }
@@ -1276,9 +1371,11 @@ async fn exec_grep(args: &Value) -> ToolResult {
         flags.push(around.to_string());
     }
     let includes: Vec<String> = match args.get("glob") {
-        Some(Value::Array(arr)) => {
-            arr.iter().filter_map(Value::as_str).map(String::from).collect()
-        }
+        Some(Value::Array(arr)) => arr
+            .iter()
+            .filter_map(Value::as_str)
+            .map(String::from)
+            .collect(),
         Some(Value::String(s)) if !s.is_empty() => vec![s.clone()],
         _ => Vec::new(),
     };
@@ -1287,7 +1384,12 @@ async fn exec_grep(args: &Value) -> ToolResult {
         flags.push(inc.clone());
     }
     for dir in [
-        "node_modules", ".git", "dist", ".next", ".cache", "coverage",
+        "node_modules",
+        ".git",
+        "dist",
+        ".next",
+        ".cache",
+        "coverage",
     ] {
         flags.push(format!("--exclude-dir={dir}"));
     }
@@ -1301,7 +1403,11 @@ async fn exec_grep(args: &Value) -> ToolResult {
 
     let result = run_process(
         &argv,
-        &ProcessOpts { timeout_ms: 60_000, max_stdout: 100_000, ..ProcessOpts::default() },
+        &ProcessOpts {
+            timeout_ms: 60_000,
+            max_stdout: 100_000,
+            ..ProcessOpts::default()
+        },
     )
     .await;
     let result = match result {
@@ -1326,11 +1432,18 @@ async fn exec_grep(args: &Value) -> ToolResult {
     }
 
     let head_limit = (num_or(args.get("head_limit"), 200.0).clamp(1.0, 2000.0) as usize).max(1);
-    let raw_lines: Vec<&str> = result.stdout.split('\n').filter(|l| !l.is_empty()).collect();
+    let raw_lines: Vec<&str> = result
+        .stdout
+        .split('\n')
+        .filter(|l| !l.is_empty())
+        .collect();
 
     if output_mode == "content" {
         if raw_lines.is_empty() {
-            return ToolResult::ok(format!("No matches for \"{pattern}\" under {search_str}"), dur());
+            return ToolResult::ok(
+                format!("No matches for \"{pattern}\" under {search_str}"),
+                dur(),
+            );
         }
         let shown: String = raw_lines
             .iter()
@@ -1338,21 +1451,23 @@ async fn exec_grep(args: &Value) -> ToolResult {
             .map(|l| *l)
             .collect::<Vec<_>>()
             .join("\n");
-        let omitted = raw_lines.len().saturating_sub(raw_lines.len().min(head_limit));
+        let omitted = raw_lines
+            .len()
+            .saturating_sub(raw_lines.len().min(head_limit));
         let matched_count = if raw_lines.len() > head_limit {
             format!("{head_limit} of {}", raw_lines.len())
         } else {
             raw_lines.len().to_string()
         };
         let omitted_note = if omitted > 0 {
-            format!("\n... [{omitted} more line(s) omitted — raise head_limit or narrow the search]")
+            format!(
+                "\n... [{omitted} more line(s) omitted — raise head_limit or narrow the search]"
+            )
         } else {
             String::new()
         };
         return ToolResult::ok(
-            format!(
-                "matched {matched_count} line(s) for \"{pattern}\"{omitted_note}\n\n{shown}"
-            ),
+            format!("matched {matched_count} line(s) for \"{pattern}\"{omitted_note}\n\n{shown}"),
             dur(),
         );
     }
@@ -1364,16 +1479,31 @@ async fn exec_grep(args: &Value) -> ToolResult {
         .map(|line| match line.split_once(':') {
             Some((file, rest)) => {
                 let rel = relative_path(&search_path, Path::new(file));
-                let rel = if rel.is_empty() { file.to_string() } else { rel };
+                let rel = if rel.is_empty() {
+                    file.to_string()
+                } else {
+                    rel
+                };
                 if output_mode == "count" {
-                    format!("{rel}: {}", if rest.is_empty() { "1".to_string() } else { rest.to_string() })
+                    format!(
+                        "{rel}: {}",
+                        if rest.is_empty() {
+                            "1".to_string()
+                        } else {
+                            rest.to_string()
+                        }
+                    )
                 } else {
                     rel
                 }
             }
             None => {
                 let rel = relative_path(&search_path, Path::new(line));
-                let rel = if rel.is_empty() { line.to_string() } else { rel };
+                let rel = if rel.is_empty() {
+                    line.to_string()
+                } else {
+                    rel
+                };
                 if output_mode == "count" {
                     format!("{rel}: 1")
                 } else {
@@ -1384,7 +1514,10 @@ async fn exec_grep(args: &Value) -> ToolResult {
         .collect();
 
     if entries.is_empty() {
-        return ToolResult::ok(format!("No matches for \"{pattern}\" under {search_str}"), dur());
+        return ToolResult::ok(
+            format!("No matches for \"{pattern}\" under {search_str}"),
+            dur(),
+        );
     }
     let total = raw_lines.len();
     let total_note = if total > entries.len() {
@@ -1413,7 +1546,11 @@ async fn exec_glob(args: &Value) -> ToolResult {
         );
     }
     let path_arg = str_arg(args, "path");
-    let search_input = if path_arg.is_empty() { cwd_fallback() } else { path_arg };
+    let search_input = if path_arg.is_empty() {
+        cwd_fallback()
+    } else {
+        path_arg
+    };
     let search_path = resolve_path(&search_input);
     let search_str = search_path.to_string_lossy().into_owned();
     if tokio::fs::metadata(&search_path).await.is_err() {
@@ -1461,15 +1598,18 @@ async fn exec_glob(args: &Value) -> ToolResult {
     .await
     .unwrap_or_default();
 
-    let head_limit =
-        (num_or(args.get("head_limit"), MAX_RESULTS as f64).clamp(1.0, MAX_RESULTS as f64) as usize)
-            .max(1)
-            .min(MAX_RESULTS);
+    let head_limit = (num_or(args.get("head_limit"), MAX_RESULTS as f64)
+        .clamp(1.0, MAX_RESULTS as f64) as usize)
+        .max(1)
+        .min(MAX_RESULTS);
     matched.sort_by(|a, b| locale_cmp(a, b));
     let raw_total = matched.len();
     matched.truncate(head_limit);
     if matched.is_empty() {
-        return ToolResult::ok(format!("No files matching \"{pattern}\" under {search_str}"), dur());
+        return ToolResult::ok(
+            format!("No files matching \"{pattern}\" under {search_str}"),
+            dur(),
+        );
     }
     // TS: `matched.length > sorted.length` → truncated '+' marker.
     let truncated = raw_total > head_limit;
@@ -1604,7 +1744,7 @@ async fn exec_ask_user(
                 "ask_user requires a `questions` array argument \
 (each item: { header, question, options: [{ label, description }] })",
                 0,
-            )
+            );
         }
     };
     if raw.is_empty() {
@@ -1642,7 +1782,7 @@ async fn exec_ask_user(
 (each: {{ label, description }})"
                     ),
                     0,
-                )
+                );
             }
         };
         if options_raw.len() < 2 {
@@ -1666,8 +1806,7 @@ Split distinct dimensions into separate questions.",
                 0,
             );
         }
-        let mut options: Vec<crate::types::QuestionOption> =
-            Vec::with_capacity(options_raw.len());
+        let mut options: Vec<crate::types::QuestionOption> = Vec::with_capacity(options_raw.len());
         for (oi, o) in options_raw.iter().enumerate() {
             let label = sanitized_question_field(o, "label", 0);
             if label.is_empty() {
@@ -1720,7 +1859,7 @@ most reasonable default choice.",
                 "The user dismissed the question prompt. Proceed on your stated \
 assumptions — do not ask the same questions again.",
                 0,
-            )
+            );
         }
     };
 
@@ -1747,9 +1886,7 @@ assumptions — do not ask the same questions again.",
             sheet.push_str(&format!("- {header}: {shown}\n"));
         }
     }
-    sheet.push_str(
-        "Build on these answers immediately — they are decisions; do not re-ask them.",
-    );
+    sheet.push_str("Build on these answers immediately — they are decisions; do not re-ask them.");
     ToolResult::ok(sheet, 0)
 }
 

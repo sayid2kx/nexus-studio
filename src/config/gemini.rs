@@ -89,7 +89,10 @@ mod tests {
     /// Port of TS `should define display names for both models in GEMINI_MODELS`.
     #[test]
     fn display_names_for_both_models() {
-        assert_eq!(GeminiModel::FlashLatest.display_name(), "Gemini Flash Latest");
+        assert_eq!(
+            GeminiModel::FlashLatest.display_name(),
+            "Gemini Flash Latest"
+        );
         assert_eq!(
             GeminiModel::FlashLiteLatest.display_name(),
             "Gemini Flash Lite Latest"
@@ -129,10 +132,13 @@ mod tests {
         );
         assert!(LEGACY_SYSTEM_PROMPT
             .contains("- Always use markdown fenced code blocks with the language identifier when showing code\n"));
-        assert!(LEGACY_SYSTEM_PROMPT
-            .contains("Use **bold** for emphasis and `inline code` for identifiers, file names, and commands"));
-        assert!(LEGACY_SYSTEM_PROMPT
-            .ends_with("- When explaining concepts, include short runnable examples"));
+        assert!(LEGACY_SYSTEM_PROMPT.contains(
+            "Use **bold** for emphasis and `inline code` for identifiers, file names, and commands"
+        ));
+        assert!(
+            LEGACY_SYSTEM_PROMPT
+                .ends_with("- When explaining concepts, include short runnable examples")
+        );
         assert_eq!(
             LEGACY_SYSTEM_PROMPT.lines().count(),
             12,

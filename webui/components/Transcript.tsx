@@ -2,15 +2,18 @@
 
 // Scroll container + live zone (thought preview, draft, live tools, spinners).
 
-import { useEffect, useRef, useState } from "react";
-import { useNexus } from "@/lib/store";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { loadOlderHistory, pushToast, useNexus } from "@/lib/store";
 import { Markdown } from "./Markdown";
 import { AssistantTurn, Header, SystemNotice, ToolGroup, UserTurn, WelcomeHero } from "./Turns";
 import { Spinner } from "@/app/page";
 
 export default function Transcript() {
   const scrollRef = useRef<HTMLDivElement>(null);
+  const loadingOlderRef = useRef(false);
+  const scrollAnchorRef = useRef<{ sessionId: string; top: number; height: number } | null>(null);
   const [pinned, setPinned] = useState(true);
+  const [loadingOlder, setLoadingOlder] = useState(false);
   const s = useNexus((x) => x.session);
   const welcome = useNexus((x) => x.welcome);
   const draft = useNexus((x) => x.draft);
@@ -24,10 +27,47 @@ export default function Transcript() {
     if (!el) return;
     const onScroll = () => {
       setPinned(el.scrollHeight - el.scrollTop - el.clientHeight < 120);
+      const session = useNexus.getState().session;
+      if (
+        el.scrollTop < 80 &&
+        session?.historyHasMore &&
+        session.historyBefore > 0 &&
+        !loadingOlderRef.current
+      ) {
+        const sessionId = session.sessionId;
+        const before = session.historyBefore;
+        loadingOlderRef.current = true;
+        setLoadingOlder(true);
+        scrollAnchorRef.current = { sessionId, top: el.scrollTop, height: el.scrollHeight };
+        void loadOlderHistory(sessionId, before)
+          .then((added) => {
+            if (added === 0) scrollAnchorRef.current = null;
+          })
+          .catch((error: unknown) => {
+            scrollAnchorRef.current = null;
+            pushToast(error instanceof Error ? error.message : String(error));
+          })
+          .finally(() => {
+            loadingOlderRef.current = false;
+            setLoadingOlder(false);
+          });
+      }
     };
     el.addEventListener("scroll", onScroll, { passive: true });
     return () => el.removeEventListener("scroll", onScroll);
   }, []);
+
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    const anchor = scrollAnchorRef.current;
+    if (!el || !anchor) return;
+    if (anchor.sessionId !== s?.sessionId) {
+      scrollAnchorRef.current = null;
+      return;
+    }
+    el.scrollTop = anchor.top + (el.scrollHeight - anchor.height);
+    scrollAnchorRef.current = null;
+  }, [s?.sessionId, s?.history.length]);
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -38,8 +78,13 @@ export default function Transcript() {
 
   return (
     <div className="relative min-h-0 flex-1">
-      <div ref={scrollRef} className="h-full overflow-y-auto px-4">
+      <div ref={scrollRef} className="h-full overflow-y-auto px-4 [overflow-anchor:none]">
         <div key={reuseKey} className="mx-auto flex w-full max-w-[50rem] flex-col gap-7 px-1 pb-8 pt-7 sm:px-2 sm:pt-8">
+          {s?.historyHasMore && (
+            <div className="py-2 text-center text-[11px] text-frost-dim" aria-live="polite">
+              {loadingOlder ? "Loading earlier messages…" : "Scroll to the top to load earlier messages"}
+            </div>
+          )}
           {s?.history.length === 0 && !draft && welcome && <WelcomeHero w={welcome} />}
 
           {s?.history.map((m) =>

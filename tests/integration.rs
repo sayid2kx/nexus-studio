@@ -2,7 +2,9 @@
 
 use nexus_rs::chat::{ChatEngine, SendMessageOptions};
 use nexus_rs::config::gemini::get_api_key;
-use nexus_rs::types::{GeminiModel, Message, Role, StoredSession, TaskMode, ToolCallEntry, ToolStatus};
+use nexus_rs::types::{
+    GeminiModel, Message, Role, StoredSession, TaskMode, ToolCallEntry, ToolStatus,
+};
 
 async fn drain_until_turn_finished(
     rx: &mut tokio::sync::mpsc::UnboundedReceiver<nexus_rs::chat::ChatEvent>,
@@ -52,7 +54,10 @@ async fn session_reset_round_trip() {
     let engine = std::sync::Arc::new(ChatEngine::new(tx));
     let original_id = engine.session_id_snapshot();
     engine
-        .send_message("Fix the flaky login test in auth.rs".into(), SendMessageOptions::default())
+        .send_message(
+            "Fix the flaky login test in auth.rs".into(),
+            SendMessageOptions::default(),
+        )
         .await;
     let _ = drain_until_turn_finished(&mut rx).await;
     assert_eq!(engine.session_id_snapshot(), original_id);
@@ -84,7 +89,10 @@ async fn load_stored_session_restores_backend_state() {
         ],
     };
     let items = engine.load_stored_session(&stored);
-    assert!(matches!(items.first(), Some(nexus_rs::types::HistoryItem::Welcome(_))));
+    assert!(matches!(
+        items.first(),
+        Some(nexus_rs::types::HistoryItem::Welcome(_))
+    ));
     assert_eq!(items.len(), 3);
     assert_eq!(engine.session_id_snapshot(), "stored-1");
     assert_eq!(engine.token_count(), 4210);

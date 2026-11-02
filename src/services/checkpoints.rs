@@ -59,7 +59,9 @@ fn index_path(session: &str) -> Option<PathBuf> {
 static INDEX_LOCK: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
 
 fn read_index(session: &str) -> Vec<Checkpoint> {
-    let Some(path) = index_path(session) else { return Vec::new() };
+    let Some(path) = index_path(session) else {
+        return Vec::new();
+    };
     std::fs::read_to_string(path)
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
@@ -67,7 +69,9 @@ fn read_index(session: &str) -> Vec<Checkpoint> {
 }
 
 fn write_index(session: &str, entries: &[Checkpoint]) {
-    let Some(path) = index_path(session) else { return };
+    let Some(path) = index_path(session) else {
+        return;
+    };
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
@@ -154,7 +158,10 @@ pub fn restore(cp: &Checkpoint, session: &str) -> Result<String, String> {
     } else {
         // The file was created by the tool — undo removes it (after
         // snapshotting its current content so it can be re-applied).
-        if std::fs::metadata(&original).map(|m| m.is_file()).unwrap_or(false) {
+        if std::fs::metadata(&original)
+            .map(|m| m.is_file())
+            .unwrap_or(false)
+        {
             let _ = snapshot_file(&original, "undo", session);
         }
         match std::fs::remove_file(&original) {

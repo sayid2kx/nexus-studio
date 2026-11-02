@@ -37,7 +37,11 @@ pub fn build_gemini_history_opts(messages: &[Message], keep_trailing_user: bool)
         if m.role == Role::System {
             continue;
         }
-        let role: &'static str = if m.role == Role::User { "user" } else { "model" };
+        let role: &'static str = if m.role == Role::User {
+            "user"
+        } else {
+            "model"
+        };
 
         // TS `(m.modelPrompt || m.content || '')` — a falsy empty-string
         // modelPrompt falls through to the message content.
@@ -74,7 +78,10 @@ pub fn build_gemini_history_opts(messages: &[Message], keep_trailing_user: bool)
             if role != "user" {
                 continue;
             }
-            contents.push(Content { role: role.to_string(), parts: vec![Part::text(text)] });
+            contents.push(Content {
+                role: role.to_string(),
+                parts: vec![Part::text(text)],
+            });
             last_role = role;
         } else if role == last_role {
             // 4. Consecutive same-role messages append as an EXTRA text part
@@ -84,7 +91,10 @@ pub fn build_gemini_history_opts(messages: &[Message], keep_trailing_user: bool)
             let last_content = contents.last_mut().expect("checked non-empty");
             last_content.parts.push(Part::text(text));
         } else {
-            contents.push(Content { role: role.to_string(), parts: vec![Part::text(text)] });
+            contents.push(Content {
+                role: role.to_string(),
+                parts: vec![Part::text(text)],
+            });
             last_role = role;
         }
     }
@@ -146,10 +156,7 @@ fn push_truncated(out: &mut String, src: &str) {
 /// port of `tool-protocol.ts` `buildToolResponseParts` (sent as the next
 /// user turn). `results_by_index[i]` may be missing; TS optionality is kept:
 /// success without output → `success`, failure without error → `unknown error`.
-pub fn build_tool_response_parts(
-    calls: &[ToolCall],
-    results_by_index: &[ToolResult],
-) -> Vec<Part> {
+pub fn build_tool_response_parts(calls: &[ToolCall], results_by_index: &[ToolResult]) -> Vec<Part> {
     calls
         .iter()
         .enumerate()
@@ -325,12 +332,20 @@ mod tests {
     fn tool_summaries_error_precedence_matches_ts() {
         let mut m = msg(Role::Assistant, "");
         // Empty output → falsy in TS → falls through: no error → "success".
-        run_case_helper(&mut m, vec![done_call("run_command", "")], "[Executed run_command: success]");
+        run_case_helper(
+            &mut m,
+            vec![done_call("run_command", "")],
+            "[Executed run_command: success]",
+        );
 
         // Empty output + error → `Error: {error}`.
         let mut err_call = done_call("run_command", "");
         err_call.error = Some("exit 1".to_string());
-        run_case_helper(&mut m, vec![err_call], "[Executed run_command: Error: exit 1]");
+        run_case_helper(
+            &mut m,
+            vec![err_call],
+            "[Executed run_command: Error: exit 1]",
+        );
     }
 
     #[test]
@@ -357,7 +372,10 @@ mod tests {
     // ── build_tool_response_parts ─────────────────────────────────────
 
     fn call(name: &str) -> ToolCall {
-        ToolCall { name: name.to_string(), args: json!({}) }
+        ToolCall {
+            name: name.to_string(),
+            args: json!({}),
+        }
     }
 
     #[test]
@@ -367,7 +385,10 @@ mod tests {
         let parts = build_tool_response_parts(&calls, &results);
         assert_eq!(parts.len(), 2);
         for (i, name) in ["read_file", "list_directory"].iter().enumerate() {
-            let fr = parts[i].function_response.as_ref().expect("functionResponse part");
+            let fr = parts[i]
+                .function_response
+                .as_ref()
+                .expect("functionResponse part");
             assert_eq!(fr.name, *name);
             let expected_output = if i == 0 { "alpha" } else { "beta" };
             assert_eq!(fr.response, json!({ "output": expected_output }));
@@ -413,7 +434,15 @@ mod tests {
         );
         // Battery: missing error message on an existing failure entry also maps
         // to the TS nullish fallback.
-        let parts = build_tool_response_parts(&calls[..1], &[ToolResult { success: false, output: None, error: None, duration_ms: 1 }]);
+        let parts = build_tool_response_parts(
+            &calls[..1],
+            &[ToolResult {
+                success: false,
+                output: None,
+                error: None,
+                duration_ms: 1,
+            }],
+        );
         assert_eq!(
             parts[0].function_response.as_ref().unwrap().response,
             json!({ "output": "Error: unknown error" })

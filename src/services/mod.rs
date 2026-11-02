@@ -1,10 +1,10 @@
-pub mod permission;
-pub mod session_store;
+pub mod checkpoints;
 pub mod git_review;
 pub mod goal_engine;
-pub mod todo;
+pub mod permission;
 pub mod project_context;
-pub mod checkpoints;
+pub mod session_store;
+pub mod todo;
 
 /// Test-only helper shared by services that resolve `~` paths: mutates the
 /// process-global `HOME` while holding a lock so concurrent tests (which

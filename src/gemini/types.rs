@@ -91,11 +91,17 @@ impl Part {
 
 impl Content {
     pub fn user_text(t: impl Into<String>) -> Content {
-        Content { role: "user".into(), parts: vec![Part::text(t)] }
+        Content {
+            role: "user".into(),
+            parts: vec![Part::text(t)],
+        }
     }
 
     pub fn model_text(t: impl Into<String>) -> Content {
-        Content { role: "model".into(), parts: vec![Part::text(t)] }
+        Content {
+            role: "model".into(),
+            parts: vec![Part::text(t)],
+        }
     }
 
     /// A turn carrying function results back to the model (role: user).

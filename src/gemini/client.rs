@@ -12,11 +12,11 @@
 
 use std::time::Duration;
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{Result, anyhow, bail};
 use futures_util::StreamExt;
 use once_cell::sync::Lazy;
 use parking_lot::Mutex;
-use serde::{Serialize};
+use serde::Serialize;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
@@ -255,12 +255,17 @@ struct ToolsWire<'a> {
 }
 
 fn request_body_bytes(req: &GenerateRequest, contents: &[Content]) -> Result<Vec<u8>> {
-    let tools = (!req.tools.is_empty())
-        .then(|| [ToolsWire { function_declarations: &req.tools }]);
+    let tools = (!req.tools.is_empty()).then(|| {
+        [ToolsWire {
+            function_declarations: &req.tools,
+        }]
+    });
     serde_json::to_vec(&RequestBodyWire {
         contents,
         system_instruction: SystemInstructionWire {
-            parts: [InstructionPartWire { text: &req.system_instruction }],
+            parts: [InstructionPartWire {
+                text: &req.system_instruction,
+            }],
         },
         generation_config: GenerationConfigWire {
             temperature: req.temperature,
@@ -278,15 +283,28 @@ fn request_body_bytes(req: &GenerateRequest, contents: &[Content]) -> Result<Vec
 
 /// Incremental reader over raw HTTP (chunked) bytes, per the SSE spec framed
 /// as lines terminated by `\n` (optionally `\r\n`). Owns ONE growable
-/// buffer: chunks extend it, complete events are drained out of it, and the
-/// capacity is only given back when it went oversized.
+/// buffer: chunks extend it, complete payloads are copied into `scratch`,
+/// and a read cursor advances until an amortized compaction is needed.
 #[derive(Default)]
 pub(crate) struct SseParser {
     buf: Vec<u8>,
+    /// First unread byte. Completed events advance this cursor instead of
+    /// draining the front of the Vec, which would memmove the remaining SSE
+    /// frames once per event in a large HTTP chunk.
+    offset: usize,
 }
 
 impl SseParser {
     pub(crate) fn push(&mut self, chunk: &[u8]) {
+        // Compact only after a meaningful prefix has been consumed. Across a
+        // stream of small frames this makes buffer movement amortized rather
+        // than quadratic in the number of events.
+        if self.offset > 0 && (self.offset >= 32 * 1024 || self.offset >= self.buf.len() / 2) {
+            let unread = self.buf.len() - self.offset;
+            self.buf.copy_within(self.offset.., 0);
+            self.buf.truncate(unread);
+            self.offset = 0;
+        }
         self.buf.extend_from_slice(chunk);
     }
 
@@ -298,7 +316,7 @@ impl SseParser {
         let mut complete = false;
         let mut boundary = false; // a blank line terminated the event
         let mut consumed = 0usize; // bytes through the terminating blank line
-        let mut start = 0usize;
+        let mut start = self.offset;
 
         while let Some(rel) = self.buf[start..].iter().position(|&b| b == b'\n') {
             let nl = start + rel;
@@ -333,9 +351,18 @@ impl SseParser {
         // `data:` lines or chunk splits) — leave it buffered for a later
         // call or the end-of-stream flush in `finish`.
         if !(complete && boundary) {
+            // Drop fully consumed leading blank/comment frames without
+            // moving the still-unread suffix.
+            if consumed > 0 {
+                self.offset = consumed;
+            }
             return false;
         }
-        self.buf.drain(..consumed);
+        self.offset = consumed;
+        if self.offset == self.buf.len() {
+            self.buf.clear();
+            self.offset = 0;
+        }
         self.maybe_shrink();
         true
     }
@@ -345,7 +372,7 @@ impl SseParser {
     pub(crate) fn finish(&mut self, scratch: &mut Vec<u8>) -> bool {
         scratch.clear();
         let mut complete = false;
-        let mut start = 0usize;
+        let mut start = self.offset;
         while let Some(rel) = self.buf[start..].iter().position(|&b| b == b'\n') {
             let nl = start + rel;
             let mut line_end = nl;
@@ -372,6 +399,7 @@ impl SseParser {
             complete = true;
         }
         self.buf.clear();
+        self.offset = 0;
         self.maybe_shrink();
         complete
     }
@@ -440,10 +468,9 @@ pub(crate) fn apply_payload(
                 .filter(|v| !v.is_null())
                 .cloned()
                 .unwrap_or_else(|| Value::Object(serde_json::Map::new()));
-            let duplicate =
-                round.function_calls.last().is_some_and(|last| {
-                    last.name == name && json_args_key(&last.args) == json_args_key(&args)
-                });
+            let duplicate = round.function_calls.last().is_some_and(|last| {
+                last.name == name && json_args_key(&last.args) == json_args_key(&args)
+            });
             if !duplicate {
                 round.function_calls.push(FunctionCall {
                     name: name.to_string(),
@@ -457,7 +484,11 @@ pub(crate) fn apply_payload(
         // never exposes them, so they must not reach on_chunk as answer text
         // either. They stream to the caller as `Thought` chunks so the engine
         // can measure (and preview) the real thinking phase.
-        if part.get("thought").and_then(Value::as_bool).unwrap_or(false) {
+        if part
+            .get("thought")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
             if let Some(t) = part.get("text").and_then(Value::as_str) {
                 let safe = sanitize_model_text(t);
                 if !safe.is_empty() {
@@ -519,6 +550,23 @@ mod tests {
     fn parser_reads_all_events_from_a_single_chunk() {
         let events = events_of(&["data: {\"a\":1}\n\ndata: {\"b\":2}\n\n"]);
         assert_eq!(events, vec!["{\"a\":1}", "{\"b\":2}"]);
+    }
+
+    #[test]
+    fn parser_advances_a_cursor_between_frames_in_one_chunk() {
+        let mut parser = SseParser::default();
+        let mut scratch = Vec::new();
+        parser.push(b"data: first\n\ndata: second\n\n");
+        assert!(parser.next_payload(&mut scratch));
+        assert_eq!(scratch, b"first");
+        // The unread frame remains in place; the parser records its offset
+        // instead of shifting the Vec after every event.
+        assert!(!parser.buf.is_empty());
+        assert!(parser.offset > 0);
+        assert!(parser.next_payload(&mut scratch));
+        assert_eq!(scratch, b"second");
+        assert!(parser.buf.is_empty());
+        assert_eq!(parser.offset, 0);
     }
 
     #[test]
@@ -605,8 +653,13 @@ mod tests {
         });
         let mut round = GenerateRound::default();
         let mut usage = 0;
-        apply_payload(&mut round, &mut usage, payload.to_string().as_bytes(), &mut |_| {})
-            .unwrap();
+        apply_payload(
+            &mut round,
+            &mut usage,
+            payload.to_string().as_bytes(),
+            &mut |_| {},
+        )
+        .unwrap();
 
         // Function call with camelCase wire `functionCall`, name required.
         assert_eq!(round.function_calls.len(), 1);
@@ -623,8 +676,13 @@ mod tests {
             { "functionCall": {} }
         ]}, "usageMetadata": {}}]});
         let mut round = GenerateRound::default();
-        apply_payload(&mut round, &mut 0, payload.to_string().as_bytes(), &mut |_| {})
-            .unwrap();
+        apply_payload(
+            &mut round,
+            &mut 0,
+            payload.to_string().as_bytes(),
+            &mut |_| {},
+        )
+        .unwrap();
         assert_eq!(round.function_calls.len(), 1);
         assert_eq!(round.function_calls[0].name, ""); // TS `fc.name ?? ''`
         assert_eq!(round.function_calls[0].args, json!({})); // TS `fc.args ?? {}`
@@ -636,15 +694,33 @@ mod tests {
         let payload = json!({ "candidates": [{ "content": { "parts": [
             { "functionCall": { "name": "list_directory", "args": { "path": "." } } }
         ]}}]});
-        apply_payload(&mut round, &mut 0, payload.to_string().as_bytes(), &mut |_| {}).unwrap();
-        apply_payload(&mut round, &mut 0, payload.to_string().as_bytes(), &mut |_| {}).unwrap();
+        apply_payload(
+            &mut round,
+            &mut 0,
+            payload.to_string().as_bytes(),
+            &mut |_| {},
+        )
+        .unwrap();
+        apply_payload(
+            &mut round,
+            &mut 0,
+            payload.to_string().as_bytes(),
+            &mut |_| {},
+        )
+        .unwrap();
         assert_eq!(round.function_calls.len(), 1); // duplicate dropped
 
         // …but a different name or args still appends.
         let other = json!({ "candidates": [{ "content": { "parts": [
             { "functionCall": { "name": "list_directory", "args": { "path": "src" } } }
         ]}}]});
-        apply_payload(&mut round, &mut 0, other.to_string().as_bytes(), &mut |_| {}).unwrap();
+        apply_payload(
+            &mut round,
+            &mut 0,
+            other.to_string().as_bytes(),
+            &mut |_| {},
+        )
+        .unwrap();
         assert_eq!(round.function_calls.len(), 2);
     }
 
@@ -655,9 +731,21 @@ mod tests {
         let empty = json!({ "candidates": []});
         for total in [10i64, 187, 900] {
             let payload = json!({ "usageMetadata": { "totalTokenCount": total }, "candidates": []});
-            apply_payload(&mut round, &mut usage, payload.to_string().as_bytes(), &mut |_| {}).unwrap();
+            apply_payload(
+                &mut round,
+                &mut usage,
+                payload.to_string().as_bytes(),
+                &mut |_| {},
+            )
+            .unwrap();
         }
-        apply_payload(&mut round, &mut usage, empty.to_string().as_bytes(), &mut |_| {}).unwrap();
+        apply_payload(
+            &mut round,
+            &mut usage,
+            empty.to_string().as_bytes(),
+            &mut |_| {},
+        )
+        .unwrap();
         assert_eq!(usage, 900);
     }
 
@@ -667,7 +755,13 @@ mod tests {
         let payload = json!({ "candidates": [{ "content": { "parts": [
             { "text": "thinking…", "thought": true }
         ]}}]});
-        apply_payload(&mut round, &mut 0, payload.to_string().as_bytes(), &mut |_| {}).unwrap();
+        apply_payload(
+            &mut round,
+            &mut 0,
+            payload.to_string().as_bytes(),
+            &mut |_| {},
+        )
+        .unwrap();
         assert!(round.text.is_empty()); // thought text never aggregates
 
         let bad = b"not json{";
@@ -687,7 +781,11 @@ mod tests {
             &mut round,
             &mut 0,
             payload.to_string().as_bytes(),
-            &mut |s| if let StreamChunk::Text(t) = s { chunks.push(t.to_string()) },
+            &mut |s| {
+                if let StreamChunk::Text(t) = s {
+                    chunks.push(t.to_string())
+                }
+            },
         )
         .unwrap();
         // Aggregation plumbing: every non-empty sanitized part went through
@@ -744,11 +842,23 @@ mod tests {
             { "functionCall": { "name": "list_directory", "args": {} },
               "thoughtSignature": "SIG-B" }
         ]}}]});
-        apply_payload(&mut round, &mut 0, payload.to_string().as_bytes(), &mut |_| {}).unwrap();
+        apply_payload(
+            &mut round,
+            &mut 0,
+            payload.to_string().as_bytes(),
+            &mut |_| {},
+        )
+        .unwrap();
 
         // Each function call keeps its own signature…
-        assert_eq!(round.function_calls[0].thought_signature.as_deref(), Some("SIG-A"));
-        assert_eq!(round.function_calls[1].thought_signature.as_deref(), Some("SIG-B"));
+        assert_eq!(
+            round.function_calls[0].thought_signature.as_deref(),
+            Some("SIG-A")
+        );
+        assert_eq!(
+            round.function_calls[1].thought_signature.as_deref(),
+            Some("SIG-B")
+        );
         // …and no signed text part means no round-level signature.
         assert!(round.text_signature.is_none());
         // Thought parts never aggregate text.
@@ -759,14 +869,26 @@ mod tests {
         let signed = json!({ "candidates": [{ "content": { "parts": [
             { "text": "a" }, { "text": "b", "thoughtSignature": "SIG-T" }
         ]}}]});
-        apply_payload(&mut round, &mut 0, signed.to_string().as_bytes(), &mut |_| {}).unwrap();
+        apply_payload(
+            &mut round,
+            &mut 0,
+            signed.to_string().as_bytes(),
+            &mut |_| {},
+        )
+        .unwrap();
         assert_eq!(round.text_signature.as_deref(), Some("SIG-T"));
 
         // Unsigned/empty signatures never overwrite a captured one.
         let unsigned = json!({ "candidates": [{ "content": { "parts": [
             { "text": "c" }
         ]}}]});
-        apply_payload(&mut round, &mut 0, unsigned.to_string().as_bytes(), &mut |_| {}).unwrap();
+        apply_payload(
+            &mut round,
+            &mut 0,
+            unsigned.to_string().as_bytes(),
+            &mut |_| {},
+        )
+        .unwrap();
         assert_eq!(round.text_signature.as_deref(), Some("SIG-T"));
 
         // Replay serialization: the Part carries the signature on the wire.
@@ -816,10 +938,16 @@ mod tests {
             }],
         }];
         let body = build_request_body(&req, &contents);
-        assert_eq!(body["systemInstruction"], json!({ "parts": [ { "text": "SYS" } ] }));
-        assert_eq!(body["tools"], json!([ { "functionDeclarations": [
-            { "name": "read_file", "description": "r", "parameters": { "type": "OBJECT" } }
-        ]}]));
+        assert_eq!(
+            body["systemInstruction"],
+            json!({ "parts": [ { "text": "SYS" } ] })
+        );
+        assert_eq!(
+            body["tools"],
+            json!([ { "functionDeclarations": [
+                { "name": "read_file", "description": "r", "parameters": { "type": "OBJECT" } }
+            ]}])
+        );
         assert_eq!(
             body["generationConfig"],
             // Same literal the impl serializes (f32 wire, matches TS 0.2 numerically).
@@ -832,7 +960,11 @@ mod tests {
             body["contents"][0]["parts"][0]["functionCall"],
             json!({ "name": "f", "args": { "k": 1 } })
         );
-        assert!(body["contents"][0]["parts"][0].get("functionResponse").is_none());
+        assert!(
+            body["contents"][0]["parts"][0]
+                .get("functionResponse")
+                .is_none()
+        );
     }
 
     #[test]
@@ -899,7 +1031,10 @@ mod tests {
         assert_eq!(dom["contents"], direct["contents"]);
         assert_eq!(dom["systemInstruction"], direct["systemInstruction"]);
         assert_eq!(dom["tools"], direct["tools"]);
-        assert_eq!(dom["generationConfig"]["maxOutputTokens"], direct["generationConfig"]["maxOutputTokens"]);
+        assert_eq!(
+            dom["generationConfig"]["maxOutputTokens"],
+            direct["generationConfig"]["maxOutputTokens"]
+        );
         let (a, b) = (
             dom["generationConfig"]["temperature"].as_f64().unwrap(),
             direct["generationConfig"]["temperature"].as_f64().unwrap(),

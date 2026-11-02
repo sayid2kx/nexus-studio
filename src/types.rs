@@ -503,10 +503,20 @@ pub struct ToolResult {
 
 impl ToolResult {
     pub fn ok(output: impl Into<String>, duration_ms: u64) -> Self {
-        Self { success: true, output: Some(output.into()), error: None, duration_ms }
+        Self {
+            success: true,
+            output: Some(output.into()),
+            error: None,
+            duration_ms,
+        }
     }
     pub fn err(error: impl Into<String>, duration_ms: u64) -> Self {
-        Self { success: false, output: None, error: Some(error.into()), duration_ms }
+        Self {
+            success: false,
+            output: None,
+            error: Some(error.into()),
+            duration_ms,
+        }
     }
 
     /// Output fed back to the model: output on success, `Error: …` on failure.
@@ -643,9 +653,17 @@ pub enum TableAlign {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ContentBlock {
-    Paragraph { content: String },
-    CodeBlock { language: Option<String>, content: String },
-    Heading { level: u8, content: String },
+    Paragraph {
+        content: String,
+    },
+    CodeBlock {
+        language: Option<String>,
+        content: String,
+    },
+    Heading {
+        level: u8,
+        content: String,
+    },
     ListItem {
         content: String,
         ordered: bool,
@@ -669,14 +687,29 @@ pub enum ContentBlock {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum InlineSegment {
-    Text { content: String },
-    Bold { content: String },
-    Italic { content: String },
-    BoldItalic { content: String },
-    Code { content: String },
-    Strikethrough { content: String },
+    Text {
+        content: String,
+    },
+    Bold {
+        content: String,
+    },
+    Italic {
+        content: String,
+    },
+    BoldItalic {
+        content: String,
+    },
+    Code {
+        content: String,
+    },
+    Strikethrough {
+        content: String,
+    },
     #[serde(rename_all = "camelCase")]
-    Link { content: String, url: String },
+    Link {
+        content: String,
+        url: String,
+    },
 }
 
 impl InlineSegment {

@@ -78,14 +78,22 @@ pub fn build_tool_output_preview(
     max_width: usize,
 ) -> ToolOutputPreview {
     if raw.trim().is_empty() {
-        return ToolOutputPreview { lines: Vec::new(), total_lines: 0, truncated: false };
+        return ToolOutputPreview {
+            lines: Vec::new(),
+            total_lines: 0,
+            truncated: false,
+        };
     }
     let clean = sanitize_tool_bytes(raw);
     let all = clean_line_list(&clean, max_width);
     let total = all.len();
     let lines: Vec<String> = all.into_iter().take(max_lines).collect();
     let truncated = total > lines.len();
-    ToolOutputPreview { lines, total_lines: total, truncated }
+    ToolOutputPreview {
+        lines,
+        total_lines: total,
+        truncated,
+    }
 }
 
 // ── Full display policy (port of tool-output.ts `buildToolOutputPreview`) ──
@@ -107,7 +115,13 @@ pub struct ToolDisplayPreview {
 pub const COMMAND_PREVIEW_LINES: usize = 5;
 pub const LISTING_PREVIEW_LINES: usize = 4;
 
-const LISTING_TOOLS: [&str; 5] = ["list_directory", "search_files", "grep", "glob", "read_file"];
+const LISTING_TOOLS: [&str; 5] = [
+    "list_directory",
+    "search_files",
+    "grep",
+    "glob",
+    "read_file",
+];
 
 #[derive(Debug, Default)]
 struct RunCommandInfo {
@@ -172,9 +186,7 @@ fn parse_run_command_output(output: &str) -> RunCommandInfo {
 /// Compact run_command preview: status + the stream that matters, tail-first.
 fn preview_run_command(info: &RunCommandInfo) -> ToolDisplayPreview {
     // Failed or timed out → the error stream is the news. Succeeded → stdout.
-    let mut stream: &Vec<String> = if info.is_error
-        && info.stderr.iter().any(|l| !is_blank(l))
-    {
+    let mut stream: &Vec<String> = if info.is_error && info.stderr.iter().any(|l| !is_blank(l)) {
         &info.stderr
     } else {
         &info.stdout
@@ -256,7 +268,10 @@ pub fn build_tool_display(tool_name: &str, output: Option<&str>) -> ToolDisplayP
             let summary = meaningful[si].clone();
             // The executor's own `... [N more …]` note is the honest total —
             // always surface it, even when hit rows are capped.
-            let note = meaningful.iter().find(|l| l.starts_with("... [")).map(|l| l.to_string());
+            let note = meaningful
+                .iter()
+                .find(|l| l.starts_with("... ["))
+                .map(|l| l.to_string());
             let mut hits: Vec<String> = Vec::new();
             let mut hidden = 0usize;
             for (offset, line) in meaningful.iter().enumerate().skip(si + 1) {
@@ -283,11 +298,7 @@ pub fn build_tool_display(tool_name: &str, output: Option<&str>) -> ToolDisplayP
             return ToolDisplayPreview {
                 status_label: None,
                 is_error: false,
-                lines: [summary]
-                    .iter()
-                    .cloned()
-                    .chain(lines)
-                    .collect(),
+                lines: [summary].iter().cloned().chain(lines).collect(),
                 hidden_lines: hidden,
             };
         }
@@ -484,6 +495,11 @@ mod tests {
         let out = summarize_for_history(&long);
         assert!(out.starts_with(&"y".repeat(2000)));
         assert!(out.ends_with("... [output truncated]"));
-        assert_eq!(out.trim_end_matches("... [output truncated]").chars().count(), 2000);
+        assert_eq!(
+            out.trim_end_matches("... [output truncated]")
+                .chars()
+                .count(),
+            2000
+        );
     }
 }

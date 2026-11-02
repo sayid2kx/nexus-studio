@@ -6,7 +6,7 @@
 
 use crate::gemini::types::FunctionDeclaration;
 use once_cell::sync::Lazy;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 #[derive(Debug, Clone)]
 pub struct ToolDefinition {
@@ -216,7 +216,10 @@ static TOOL_DEFINITIONS: Lazy<Vec<ToolDefinition>> = Lazy::new(|| {
 
 /// All 8 tool function declarations for Gemini (order: TS map key order).
 pub fn tool_declarations() -> Vec<FunctionDeclaration> {
-    TOOL_DEFINITIONS.iter().map(|t| t.declaration.clone()).collect()
+    TOOL_DEFINITIONS
+        .iter()
+        .map(|t| t.declaration.clone())
+        .collect()
 }
 
 // ─── Control tools (SOTA harness, Rust-only — NOT part of the TS map) ──
@@ -370,14 +373,23 @@ mod tests {
     #[test]
     fn descriptions_are_verbatim() {
         let decl = get_tool_info("read_file").unwrap().declaration;
-        assert!(decl.description.starts_with("Read a text file with `cat -n` style line numbers"));
+        assert!(
+            decl.description
+                .starts_with("Read a text file with `cat -n` style line numbers")
+        );
         assert!(decl.description.ends_with("truncates overly large output."));
 
         let edit = get_tool_info("edit_file").unwrap().declaration;
-        assert!(edit.description.starts_with("Surgical text replacement in an existing file."));
+        assert!(
+            edit.description
+                .starts_with("Surgical text replacement in an existing file.")
+        );
 
         let glob = get_tool_info("glob").unwrap().declaration;
-        assert!(glob.description.starts_with("Find FILES whose paths match a glob pattern"));
+        assert!(
+            glob.description
+                .starts_with("Find FILES whose paths match a glob pattern")
+        );
     }
 
     #[test]
@@ -386,8 +398,22 @@ mod tests {
         let params = decl.parameters.expect("read_file has parameters");
         assert_eq!(params.get("type").and_then(Value::as_str), Some("OBJECT"));
         let props = params.get("properties").and_then(Value::as_object).unwrap();
-        assert_eq!(props.get("path").unwrap().get("type").and_then(Value::as_str), Some("STRING"));
-        assert_eq!(props.get("offset").unwrap().get("type").and_then(Value::as_str), Some("NUMBER"));
+        assert_eq!(
+            props
+                .get("path")
+                .unwrap()
+                .get("type")
+                .and_then(Value::as_str),
+            Some("STRING")
+        );
+        assert_eq!(
+            props
+                .get("offset")
+                .unwrap()
+                .get("type")
+                .and_then(Value::as_str),
+            Some("NUMBER")
+        );
         let required = params.get("required").and_then(Value::as_array).unwrap();
         assert_eq!(required.len(), 1);
         assert_eq!(required[0].as_str(), Some("path"));
@@ -436,14 +462,19 @@ mod tests {
         let rethink = get_tool_info("think_again").expect("think_again resolvable");
         assert_eq!(rethink.icon, "♻");
         assert!(matches!(rethink.danger_level, DangerLevel::Safe));
-        let params = rethink.declaration.parameters.expect("think_again has parameters");
+        let params = rethink
+            .declaration
+            .parameters
+            .expect("think_again has parameters");
         let required = params.get("required").and_then(Value::as_array).unwrap();
         assert_eq!(required.len(), 1);
         assert_eq!(required[0].as_str(), Some("reason"));
-        assert!(rethink
-            .declaration
-            .description
-            .starts_with("Grant yourself one more self-review round."));
+        assert!(
+            rethink
+                .declaration
+                .description
+                .starts_with("Grant yourself one more self-review round.")
+        );
 
         // `ask_user`: questions array schema with per-question options.
         let ask = get_tool_info("ask_user").expect("ask_user resolvable");
@@ -452,15 +483,26 @@ mod tests {
         let required = params.get("required").and_then(Value::as_array).unwrap();
         assert_eq!(required.len(), 1);
         assert_eq!(required[0].as_str(), Some("questions"));
-        assert!(ask.declaration.description.contains("Ask the user structured multiple-choice questions"));
+        assert!(
+            ask.declaration
+                .description
+                .contains("Ask the user structured multiple-choice questions")
+        );
 
         // `todo_write`: todos array with content/status/activeForm items.
         let todo = get_tool_info("todo_write").expect("todo_write resolvable");
         assert_eq!(todo.icon, "📋");
-        let params = todo.declaration.parameters.expect("todo_write has parameters");
+        let params = todo
+            .declaration
+            .parameters
+            .expect("todo_write has parameters");
         let required = params.get("required").and_then(Value::as_array).unwrap();
         assert_eq!(required.len(), 1);
         assert_eq!(required[0].as_str(), Some("todos"));
-        assert!(todo.declaration.description.starts_with("Record and maintain the structured todo list"));
+        assert!(
+            todo.declaration
+                .description
+                .starts_with("Record and maintain the structured todo list")
+        );
     }
 }

@@ -22,25 +22,196 @@ pub struct SlashCommandDef {
 /// commands (`/compact`, `/init`, `/memory`, `/undo`, `/redo`, `/plan`,
 /// `/go`, `/todo`, `/doctor`) added post-port.
 pub static SLASH_COMMANDS: [SlashCommandDef; 19] = [
-    SlashCommandDef { id: "/new", name: "/new", syntax: "/new", icon: "✨", description: "Start a fresh conversation", detailed_help: None, aliases: &[], show_in_picker: true },
-    SlashCommandDef { id: "/review", name: "/review", syntax: "/review", icon: "🔍", description: "Review git diffs, commits, branches, or staged changes", detailed_help: Some("/review [commit|last|branch|staged]"), aliases: &[], show_in_picker: true },
-    SlashCommandDef { id: "/goal", name: "/goal", syntax: "/goal", icon: "🎯", description: "Run autonomous multi-step goal engine to achieve complex tasks", detailed_help: Some("/goal <objective>"), aliases: &[], show_in_picker: true },
-    SlashCommandDef { id: "/plan", name: "/plan", syntax: "/plan", icon: "🧭", description: "Plan mode: read-only codebase research → implementation plan → approve", detailed_help: Some("/plan <objective>"), aliases: &[], show_in_picker: true },
-    SlashCommandDef { id: "/go", name: "/go", syntax: "/go", icon: "🚀", description: "Execute the approved plan task-by-task with a live todo checklist", detailed_help: Some("/go [focus]"), aliases: &["/implement"], show_in_picker: true },
-    SlashCommandDef { id: "/todo", name: "/todo", syntax: "/todo", icon: "📋", description: "Show the current todo checklist (clear resets it)", detailed_help: Some("/todo [clear]"), aliases: &[], show_in_picker: true },
-    SlashCommandDef { id: "/doctor", name: "/doctor", syntax: "/doctor", icon: "🩺", description: "Command readiness check: catalog + environment diagnostics", detailed_help: Some("/doctor"), aliases: &["/diag"], show_in_picker: true },
-    SlashCommandDef { id: "/redo", name: "/redo", syntax: "/redo", icon: "🔁", description: "Re-solve the last prompt from scratch with a corrected approach", detailed_help: Some("/redo [what was wrong]"), aliases: &["/retry"], show_in_picker: true },
-    SlashCommandDef { id: "/compact", name: "/compact", syntax: "/compact", icon: "🗜️", description: "Summarize the conversation to free context window space", detailed_help: None, aliases: &[], show_in_picker: true },
-    SlashCommandDef { id: "/init", name: "/init", syntax: "/init", icon: "🌱", description: "Analyze the repo and generate NEXUS.md project memory", detailed_help: None, aliases: &[], show_in_picker: true },
-    SlashCommandDef { id: "/memory", name: "/memory", syntax: "/memory", icon: "🧠", description: "Show the auto-loaded project memory file (NEXUS.md)", detailed_help: None, aliases: &[], show_in_picker: true },
-    SlashCommandDef { id: "/undo", name: "/undo", syntax: "/undo", icon: "↩️", description: "Checkpoint restore is not available in the browser yet", detailed_help: Some("/undo [list]"), aliases: &[], show_in_picker: true },
-    SlashCommandDef { id: "/sessions", name: "/sessions", syntax: "/sessions", icon: "💬", description: "Browse, resume, or start chat sessions stored in MongoDB", detailed_help: Some("/sessions [new|list|load|delete|clear]"), aliases: &["/session"], show_in_picker: true },
-    SlashCommandDef { id: "/commands", name: "/commands", syntax: "/commands", icon: "⚡", description: "Browse available slash commands", detailed_help: None, aliases: &["/"], show_in_picker: false },
-    SlashCommandDef { id: "/model", name: "/model", syntax: "/model", icon: "⚙️", description: "Choose Gemini model or switch with prompt (context preserved)", detailed_help: Some("/model [lite|flash] [prompt]"), aliases: &[], show_in_picker: true },
-    SlashCommandDef { id: "/mode", name: "/mode", syntax: "/mode", icon: "⚡", description: "Choose task mode or switch with prompt (context preserved)", detailed_help: Some("/mode [code|architect|debug|general|creative] [prompt]"), aliases: &[], show_in_picker: true },
-    SlashCommandDef { id: "/clear", name: "/clear", syntax: "/clear", icon: "🧹", description: "Start a clean conversation", detailed_help: None, aliases: &["/cls"], show_in_picker: true },
-    SlashCommandDef { id: "/help", name: "/help", syntax: "/help", icon: "❓", description: "Display available commands, modes, and tool guide", detailed_help: None, aliases: &["/h", "/?"], show_in_picker: true },
-    SlashCommandDef { id: "/exit", name: "/exit", syntax: "/exit", icon: "🚪", description: "Close the browser tab; the server keeps running", detailed_help: None, aliases: &["/quit", "/q"], show_in_picker: true },
+    SlashCommandDef {
+        id: "/new",
+        name: "/new",
+        syntax: "/new",
+        icon: "✨",
+        description: "Start a fresh conversation",
+        detailed_help: None,
+        aliases: &[],
+        show_in_picker: true,
+    },
+    SlashCommandDef {
+        id: "/review",
+        name: "/review",
+        syntax: "/review",
+        icon: "🔍",
+        description: "Review git diffs, commits, branches, or staged changes",
+        detailed_help: Some("/review [commit|last|branch|staged]"),
+        aliases: &[],
+        show_in_picker: true,
+    },
+    SlashCommandDef {
+        id: "/goal",
+        name: "/goal",
+        syntax: "/goal",
+        icon: "🎯",
+        description: "Run autonomous multi-step goal engine to achieve complex tasks",
+        detailed_help: Some("/goal <objective>"),
+        aliases: &[],
+        show_in_picker: true,
+    },
+    SlashCommandDef {
+        id: "/plan",
+        name: "/plan",
+        syntax: "/plan",
+        icon: "🧭",
+        description: "Plan mode: read-only codebase research → implementation plan → approve",
+        detailed_help: Some("/plan <objective>"),
+        aliases: &[],
+        show_in_picker: true,
+    },
+    SlashCommandDef {
+        id: "/go",
+        name: "/go",
+        syntax: "/go",
+        icon: "🚀",
+        description: "Execute the approved plan task-by-task with a live todo checklist",
+        detailed_help: Some("/go [focus]"),
+        aliases: &["/implement"],
+        show_in_picker: true,
+    },
+    SlashCommandDef {
+        id: "/todo",
+        name: "/todo",
+        syntax: "/todo",
+        icon: "📋",
+        description: "Show the current todo checklist (clear resets it)",
+        detailed_help: Some("/todo [clear]"),
+        aliases: &[],
+        show_in_picker: true,
+    },
+    SlashCommandDef {
+        id: "/doctor",
+        name: "/doctor",
+        syntax: "/doctor",
+        icon: "🩺",
+        description: "Command readiness check: catalog + environment diagnostics",
+        detailed_help: Some("/doctor"),
+        aliases: &["/diag"],
+        show_in_picker: true,
+    },
+    SlashCommandDef {
+        id: "/redo",
+        name: "/redo",
+        syntax: "/redo",
+        icon: "🔁",
+        description: "Re-solve the last prompt from scratch with a corrected approach",
+        detailed_help: Some("/redo [what was wrong]"),
+        aliases: &["/retry"],
+        show_in_picker: true,
+    },
+    SlashCommandDef {
+        id: "/compact",
+        name: "/compact",
+        syntax: "/compact",
+        icon: "🗜️",
+        description: "Summarize the conversation to free context window space",
+        detailed_help: None,
+        aliases: &[],
+        show_in_picker: true,
+    },
+    SlashCommandDef {
+        id: "/init",
+        name: "/init",
+        syntax: "/init",
+        icon: "🌱",
+        description: "Analyze the repo and generate NEXUS.md project memory",
+        detailed_help: None,
+        aliases: &[],
+        show_in_picker: true,
+    },
+    SlashCommandDef {
+        id: "/memory",
+        name: "/memory",
+        syntax: "/memory",
+        icon: "🧠",
+        description: "Show the auto-loaded project memory file (NEXUS.md)",
+        detailed_help: None,
+        aliases: &[],
+        show_in_picker: true,
+    },
+    SlashCommandDef {
+        id: "/undo",
+        name: "/undo",
+        syntax: "/undo",
+        icon: "↩️",
+        description: "Checkpoint restore is not available in the browser yet",
+        detailed_help: Some("/undo [list]"),
+        aliases: &[],
+        show_in_picker: true,
+    },
+    SlashCommandDef {
+        id: "/sessions",
+        name: "/sessions",
+        syntax: "/sessions",
+        icon: "💬",
+        description: "Browse, resume, or start chat sessions stored in MongoDB",
+        detailed_help: Some("/sessions [new|list|load|delete|clear]"),
+        aliases: &["/session"],
+        show_in_picker: true,
+    },
+    SlashCommandDef {
+        id: "/commands",
+        name: "/commands",
+        syntax: "/commands",
+        icon: "⚡",
+        description: "Browse available slash commands",
+        detailed_help: None,
+        aliases: &["/"],
+        show_in_picker: false,
+    },
+    SlashCommandDef {
+        id: "/model",
+        name: "/model",
+        syntax: "/model",
+        icon: "⚙️",
+        description: "Choose Gemini model or switch with prompt (context preserved)",
+        detailed_help: Some("/model [lite|flash] [prompt]"),
+        aliases: &[],
+        show_in_picker: true,
+    },
+    SlashCommandDef {
+        id: "/mode",
+        name: "/mode",
+        syntax: "/mode",
+        icon: "⚡",
+        description: "Choose task mode or switch with prompt (context preserved)",
+        detailed_help: Some("/mode [code|architect|debug|general|creative] [prompt]"),
+        aliases: &[],
+        show_in_picker: true,
+    },
+    SlashCommandDef {
+        id: "/clear",
+        name: "/clear",
+        syntax: "/clear",
+        icon: "🧹",
+        description: "Start a clean conversation",
+        detailed_help: None,
+        aliases: &["/cls"],
+        show_in_picker: true,
+    },
+    SlashCommandDef {
+        id: "/help",
+        name: "/help",
+        syntax: "/help",
+        icon: "❓",
+        description: "Display available commands, modes, and tool guide",
+        detailed_help: None,
+        aliases: &["/h", "/?"],
+        show_in_picker: true,
+    },
+    SlashCommandDef {
+        id: "/exit",
+        name: "/exit",
+        syntax: "/exit",
+        icon: "🚪",
+        description: "Close the browser tab; the server keeps running",
+        detailed_help: None,
+        aliases: &["/quit", "/q"],
+        show_in_picker: true,
+    },
 ];
 
 /// Case-insensitive, allocation-free `starts_with` (TS
@@ -288,10 +459,19 @@ mod tests {
     #[test]
     fn suggestion_and_picker_shapes() {
         let s = &find_matching_commands("/model")[0];
-        assert_eq!((s.name.as_str(), s.syntax.as_str(), s.icon.as_str()), ("/model", "/model", "⚙️"));
-        assert_eq!(s.description, "Choose Gemini model or switch with prompt (context preserved)");
+        assert_eq!(
+            (s.name.as_str(), s.syntax.as_str(), s.icon.as_str()),
+            ("/model", "/model", "⚙️")
+        );
+        assert_eq!(
+            s.description,
+            "Choose Gemini model or switch with prompt (context preserved)"
+        );
 
-        let p = get_picker_commands().into_iter().find(|o| o.id == "/new").unwrap();
+        let p = get_picker_commands()
+            .into_iter()
+            .find(|o| o.id == "/new")
+            .unwrap();
         assert_eq!(p.label, "/new");
         assert_eq!(p.icon.as_deref(), Some("✨"));
         assert!(p.description.is_none());
@@ -314,7 +494,11 @@ mod tests {
         let redo = find_matching_commands("/redo");
         assert_eq!(redo.len(), 1);
         assert_eq!(redo[0].name, "/redo");
-        assert!(find_matching_commands("/retry").iter().any(|c| c.name == "/redo"));
+        assert!(
+            find_matching_commands("/retry")
+                .iter()
+                .any(|c| c.name == "/redo")
+        );
 
         // Detailed help is wired so the picker can show usage syntax.
         let redo = SLASH_COMMANDS.iter().find(|c| c.id == "/redo").unwrap();
@@ -330,17 +514,42 @@ mod tests {
         let plan = find_matching_commands("/plan");
         assert_eq!(plan.len(), 1);
         assert_eq!(plan[0].name, "/plan");
-        assert_eq!(SLASH_COMMANDS.iter().find(|c| c.id == "/plan").unwrap().detailed_help, Some("/plan <objective>"));
+        assert_eq!(
+            SLASH_COMMANDS
+                .iter()
+                .find(|c| c.id == "/plan")
+                .unwrap()
+                .detailed_help,
+            Some("/plan <objective>")
+        );
 
         let go = find_matching_commands("/go");
         assert!(go.iter().any(|c| c.name == "/go"));
-        assert!(find_matching_commands("/implement").iter().any(|c| c.name == "/go"));
-        assert_eq!(SLASH_COMMANDS.iter().find(|c| c.id == "/go").unwrap().detailed_help, Some("/go [focus]"));
+        assert!(
+            find_matching_commands("/implement")
+                .iter()
+                .any(|c| c.name == "/go")
+        );
+        assert_eq!(
+            SLASH_COMMANDS
+                .iter()
+                .find(|c| c.id == "/go")
+                .unwrap()
+                .detailed_help,
+            Some("/go [focus]")
+        );
 
         let todo = find_matching_commands("/todo");
         assert_eq!(todo.len(), 1);
         assert_eq!(todo[0].name, "/todo");
-        assert_eq!(SLASH_COMMANDS.iter().find(|c| c.id == "/todo").unwrap().detailed_help, Some("/todo [clear]"));
+        assert_eq!(
+            SLASH_COMMANDS
+                .iter()
+                .find(|c| c.id == "/todo")
+                .unwrap()
+                .detailed_help,
+            Some("/todo [clear]")
+        );
 
         // /g prefix finds both goal and go (order: goal first).
         let g = find_matching_commands("/g");
@@ -356,7 +565,11 @@ mod tests {
         let doctor = find_command("/doctor").expect("doctor resolves");
         assert_eq!(doctor.aliases, &["/diag"]);
         assert_eq!(doctor.detailed_help, Some("/doctor"));
-        assert!(find_matching_commands("/diag").iter().any(|c| c.name == "/doctor"));
+        assert!(
+            find_matching_commands("/diag")
+                .iter()
+                .any(|c| c.name == "/doctor")
+        );
 
         // Requirement map used by /doctor and /help <command>.
         assert_eq!(command_requirement("/plan"), "GEMINI_API_KEY");
@@ -372,12 +585,18 @@ mod tests {
     #[test]
     fn detailed_picker_carries_descriptions_and_syntax() {
         let bare = get_picker_commands();
-        assert!(bare.iter().all(|o| o.description.is_none() && o.badge.is_none()));
+        assert!(
+            bare.iter()
+                .all(|o| o.description.is_none() && o.badge.is_none())
+        );
 
         let detailed = get_picker_commands_detailed();
         assert_eq!(detailed.len(), bare.len(), "same rows, richer payloads");
         let plan = detailed.iter().find(|o| o.id == "/plan").unwrap();
-        assert_eq!(plan.description.as_deref(), Some("Plan mode: read-only codebase research → implementation plan → approve"));
+        assert_eq!(
+            plan.description.as_deref(),
+            Some("Plan mode: read-only codebase research → implementation plan → approve")
+        );
         assert_eq!(plan.badge.as_deref(), Some("/plan"));
         assert_eq!(plan.icon.as_deref(), Some("🧭"));
     }

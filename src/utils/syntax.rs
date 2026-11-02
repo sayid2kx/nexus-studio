@@ -18,7 +18,14 @@ static YAML_LANGS: Lazy<HashSet<&'static str>> =
     Lazy::new(|| ["yaml", "yml"].into_iter().collect());
 static SHELL_LANGS: Lazy<HashSet<&'static str>> = Lazy::new(|| {
     [
-        "bash", "sh", "shell", "zsh", "console", "terminal", "powershell", "fish",
+        "bash",
+        "sh",
+        "shell",
+        "zsh",
+        "console",
+        "terminal",
+        "powershell",
+        "fish",
         "shellsession",
     ]
     .into_iter()
@@ -52,20 +59,99 @@ pub fn resolve_profile(language: Option<&str>) -> LanguageProfile {
 static CODE_KEYWORDS: Lazy<HashSet<&'static str>> = Lazy::new(|| {
     [
         // TS/JS
-        "const", "let", "var", "function", "return", "if", "else", "for", "while",
-        "do", "switch", "case", "break", "continue", "import", "export", "from",
-        "default", "class", "extends", "implements", "interface", "type", "enum",
-        "namespace", "declare", "new", "this", "super", "async", "await", "yield",
-        "try", "catch", "finally", "throw", "typeof", "instanceof", "in", "of",
-        "as", "satisfies", "keyof", "readonly", "public", "private", "protected",
-        "static", "abstract", "override", "get", "set", "delete",
-        "null", "undefined", "true", "false", "NaN", "Infinity",
+        "const",
+        "let",
+        "var",
+        "function",
+        "return",
+        "if",
+        "else",
+        "for",
+        "while",
+        "do",
+        "switch",
+        "case",
+        "break",
+        "continue",
+        "import",
+        "export",
+        "from",
+        "default",
+        "class",
+        "extends",
+        "implements",
+        "interface",
+        "type",
+        "enum",
+        "namespace",
+        "declare",
+        "new",
+        "this",
+        "super",
+        "async",
+        "await",
+        "yield",
+        "try",
+        "catch",
+        "finally",
+        "throw",
+        "typeof",
+        "instanceof",
+        "in",
+        "of",
+        "as",
+        "satisfies",
+        "keyof",
+        "readonly",
+        "public",
+        "private",
+        "protected",
+        "static",
+        "abstract",
+        "override",
+        "get",
+        "set",
+        "delete",
+        "null",
+        "undefined",
+        "true",
+        "false",
+        "NaN",
+        "Infinity",
         // Go / Rust / JVM-family / Python constants — responses routinely
         // quote these inside one 'code' block.
-        "func", "package", "go", "defer", "chan", "map", "struct", "impl", "fn",
-        "mut", "match", "use", "mod", "pub", "crate", "unsafe", "where",
-        "require", "include", "elif", "nil", "None", "True", "False", "end",
-        "module", "val", "var_", "when", "data", "sealed", "internal",
+        "func",
+        "package",
+        "go",
+        "defer",
+        "chan",
+        "map",
+        "struct",
+        "impl",
+        "fn",
+        "mut",
+        "match",
+        "use",
+        "mod",
+        "pub",
+        "crate",
+        "unsafe",
+        "where",
+        "require",
+        "include",
+        "elif",
+        "nil",
+        "None",
+        "True",
+        "False",
+        "end",
+        "module",
+        "val",
+        "var_",
+        "when",
+        "data",
+        "sealed",
+        "internal",
     ]
     .into_iter()
     .collect()
@@ -73,13 +159,55 @@ static CODE_KEYWORDS: Lazy<HashSet<&'static str>> = Lazy::new(|| {
 
 static CODE_TYPES: Lazy<HashSet<&'static str>> = Lazy::new(|| {
     [
-        "string", "number", "boolean", "bigint", "symbol", "any", "unknown",
-        "never", "object", "Promise", "Array", "Record", "Map", "Set",
-        "WeakMap", "Date", "Error", "RegExp", "int", "int8", "int32", "int64",
-        "uint", "uint32", "uint64", "float", "float32", "float64", "bool",
-        "byte", "rune", "usize", "isize", "str", "String", "Vec", "Option",
-        "Result", "long", "short", "char", "double", "signed", "unsigned",
-        "Iterable", "Partial", "Required", "ReturnType", "Buffer",
+        "string",
+        "number",
+        "boolean",
+        "bigint",
+        "symbol",
+        "any",
+        "unknown",
+        "never",
+        "object",
+        "Promise",
+        "Array",
+        "Record",
+        "Map",
+        "Set",
+        "WeakMap",
+        "Date",
+        "Error",
+        "RegExp",
+        "int",
+        "int8",
+        "int32",
+        "int64",
+        "uint",
+        "uint32",
+        "uint64",
+        "float",
+        "float32",
+        "float64",
+        "bool",
+        "byte",
+        "rune",
+        "usize",
+        "isize",
+        "str",
+        "String",
+        "Vec",
+        "Option",
+        "Result",
+        "long",
+        "short",
+        "char",
+        "double",
+        "signed",
+        "unsigned",
+        "Iterable",
+        "Partial",
+        "Required",
+        "ReturnType",
+        "Buffer",
     ]
     .into_iter()
     .collect()
@@ -87,9 +215,25 @@ static CODE_TYPES: Lazy<HashSet<&'static str>> = Lazy::new(|| {
 
 static CODE_BUILTINS: Lazy<HashSet<&'static str>> = Lazy::new(|| {
     [
-        "console", "process", "globalThis", "require", "module", "exports",
-        "Math", "JSON", "Object", "Array", "Promise", "Reflect", "crypto",
-        "Bun", "Deno", "fetch", "setTimeout", "clearTimeout", "setInterval",
+        "console",
+        "process",
+        "globalThis",
+        "require",
+        "module",
+        "exports",
+        "Math",
+        "JSON",
+        "Object",
+        "Array",
+        "Promise",
+        "Reflect",
+        "crypto",
+        "Bun",
+        "Deno",
+        "fetch",
+        "setTimeout",
+        "clearTimeout",
+        "setInterval",
     ]
     .into_iter()
     .collect()
@@ -97,11 +241,10 @@ static CODE_BUILTINS: Lazy<HashSet<&'static str>> = Lazy::new(|| {
 
 static PYTHON_KEYWORDS: Lazy<HashSet<&'static str>> = Lazy::new(|| {
     [
-        "def", "return", "if", "elif", "else", "for", "while", "in", "is", "not",
-        "and", "or", "import", "from", "as", "class", "pass", "break", "continue",
-        "try", "except", "finally", "raise", "with", "yield", "lambda", "global",
-        "nonlocal", "del", "assert", "async", "await", "self", "None", "True",
-        "False",
+        "def", "return", "if", "elif", "else", "for", "while", "in", "is", "not", "and", "or",
+        "import", "from", "as", "class", "pass", "break", "continue", "try", "except", "finally",
+        "raise", "with", "yield", "lambda", "global", "nonlocal", "del", "assert", "async",
+        "await", "self", "None", "True", "False",
     ]
     .into_iter()
     .collect()
@@ -109,10 +252,33 @@ static PYTHON_KEYWORDS: Lazy<HashSet<&'static str>> = Lazy::new(|| {
 
 static PYTHON_BUILTINS: Lazy<HashSet<&'static str>> = Lazy::new(|| {
     [
-        "print", "len", "range", "str", "int", "float", "bool", "list", "dict",
-        "set", "tuple", "open", "type", "isinstance", "super", "enumerate",
-        "zip", "sum", "min", "max", "sorted", "map", "filter", "any", "all",
-        "input", "format",
+        "print",
+        "len",
+        "range",
+        "str",
+        "int",
+        "float",
+        "bool",
+        "list",
+        "dict",
+        "set",
+        "tuple",
+        "open",
+        "type",
+        "isinstance",
+        "super",
+        "enumerate",
+        "zip",
+        "sum",
+        "min",
+        "max",
+        "sorted",
+        "map",
+        "filter",
+        "any",
+        "all",
+        "input",
+        "format",
     ]
     .into_iter()
     .collect()
@@ -120,22 +286,22 @@ static PYTHON_BUILTINS: Lazy<HashSet<&'static str>> = Lazy::new(|| {
 
 static SHELL_COMMANDS: Lazy<HashSet<&'static str>> = Lazy::new(|| {
     [
-        "bun", "bunx", "npm", "npx", "pnpm", "yarn", "node", "deno", "git",
-        "cd", "ls", "pwd", "cat", "rm", "cp", "mv", "mkdir", "rmdir", "touch",
-        "echo", "printf", "export", "unset", "source", "alias", "sudo", "grep",
-        "sed", "awk", "cut", "sort", "uniq", "wc", "head", "tail", "find",
-        "xargs", "chmod", "chown", "curl", "wget", "ssh", "scp", "tar", "zip",
-        "gunzip", "docker", "kubectl", "make", "cargo", "python", "python3",
-        "pip", "pip3", "bash", "sh", "zsh", "sleep", "kill", "ps", "env",
-        "which", "jq", "date", "diff", "tee", "ln", "type", "set", "bunx",
-        "npx", "test",
+        "bun", "bunx", "npm", "npx", "pnpm", "yarn", "node", "deno", "git", "cd", "ls", "pwd",
+        "cat", "rm", "cp", "mv", "mkdir", "rmdir", "touch", "echo", "printf", "export", "unset",
+        "source", "alias", "sudo", "grep", "sed", "awk", "cut", "sort", "uniq", "wc", "head",
+        "tail", "find", "xargs", "chmod", "chown", "curl", "wget", "ssh", "scp", "tar", "zip",
+        "gunzip", "docker", "kubectl", "make", "cargo", "python", "python3", "pip", "pip3", "bash",
+        "sh", "zsh", "sleep", "kill", "ps", "env", "which", "jq", "date", "diff", "tee", "ln",
+        "type", "set", "bunx", "npx", "test",
     ]
     .into_iter()
     .collect()
 });
 
 static YAML_CONSTANTS: Lazy<HashSet<&'static str>> = Lazy::new(|| {
-    ["true", "false", "null", "yes", "no", "on", "off"].into_iter().collect()
+    ["true", "false", "null", "yes", "no", "on", "off"]
+        .into_iter()
+        .collect()
 });
 static JSON_CONSTANTS: Lazy<HashSet<&'static str>> =
     Lazy::new(|| ["true", "false", "null"].into_iter().collect());
@@ -291,8 +457,28 @@ fn is_operator_text(run: &[char]) -> bool {
 const OP_CHAR: fn(char) -> bool = |c| {
     matches!(
         c,
-        '=' | '+' | '-' | '*' | '/' | '%' | '<' | '>' | '!' | '&' | '|' | '^' | '~' | '?'
-            | ':' | ';' | ',' | '(' | ')' | '[' | ']' | '{' | '}'
+        '=' | '+'
+            | '-'
+            | '*'
+            | '/'
+            | '%'
+            | '<'
+            | '>'
+            | '!'
+            | '&'
+            | '|'
+            | '^'
+            | '~'
+            | '?'
+            | ':'
+            | ';'
+            | ','
+            | '('
+            | ')'
+            | '['
+            | ']'
+            | '{'
+            | '}'
     )
 };
 
@@ -315,7 +501,10 @@ fn scan_line(s: &str, profile: LanguageProfile) -> Vec<RawMatch> {
             LanguageProfile::Json => false,
         };
         if line_comment_start {
-            matches.push(RawMatch { kind: RawKind::Comment, text: s[bi..].to_string() });
+            matches.push(RawMatch {
+                kind: RawKind::Comment,
+                text: s[bi..].to_string(),
+            });
             i = n;
             continue;
         }
@@ -332,7 +521,10 @@ fn scan_line(s: &str, profile: LanguageProfile) -> Vec<RawMatch> {
                 k += 1;
             }
             let end = close.map_or(n, |k| k + 2);
-            matches.push(RawMatch { kind: RawKind::Comment, text: slice_text(s, &chars, i, end) });
+            matches.push(RawMatch {
+                kind: RawKind::Comment,
+                text: slice_text(s, &chars, i, end),
+            });
             i = end;
             continue;
         }
@@ -340,7 +532,10 @@ fn scan_line(s: &str, profile: LanguageProfile) -> Vec<RawMatch> {
         // 3. Strings, with escape-aware closer.
         if c == '"' || c == '\'' || (profile == LanguageProfile::Code && c == '`') {
             let end = find_end_of_quoted(&chars, i, c).map_or(n, |k| k + 1);
-            matches.push(RawMatch { kind: RawKind::String, text: slice_text(s, &chars, i, end) });
+            matches.push(RawMatch {
+                kind: RawKind::String,
+                text: slice_text(s, &chars, i, end),
+            });
             i = end;
             continue;
         }
@@ -348,7 +543,10 @@ fn scan_line(s: &str, profile: LanguageProfile) -> Vec<RawMatch> {
         // 4. Numbers — hex for the code profile, plus decimals & exponents.
         if c.is_ascii_digit() {
             if let Some((end, text)) = scan_number(&chars, s, i, profile) {
-                matches.push(RawMatch { kind: RawKind::Number, text });
+                matches.push(RawMatch {
+                    kind: RawKind::Number,
+                    text,
+                });
                 i = end;
                 continue;
             }
@@ -363,7 +561,10 @@ fn scan_line(s: &str, profile: LanguageProfile) -> Vec<RawMatch> {
             while end < n && (is_word_char(chars[end].1) || chars[end].1 == '.') {
                 end += 1;
             }
-            matches.push(RawMatch { kind: RawKind::Decorator, text: slice_text(s, &chars, i, end) });
+            matches.push(RawMatch {
+                kind: RawKind::Decorator,
+                text: slice_text(s, &chars, i, end),
+            });
             i = end;
             continue;
         }
@@ -383,7 +584,10 @@ fn scan_line(s: &str, profile: LanguageProfile) -> Vec<RawMatch> {
                 while end < n && is_word_char(chars[end].1) {
                     end += 1;
                 }
-                matches.push(RawMatch { kind: RawKind::Variable, text: slice_text(s, &chars, i, end) });
+                matches.push(RawMatch {
+                    kind: RawKind::Variable,
+                    text: slice_text(s, &chars, i, end),
+                });
                 i = end;
                 continue;
             } else if matches!(
@@ -409,7 +613,10 @@ fn scan_line(s: &str, profile: LanguageProfile) -> Vec<RawMatch> {
                 while end < n && (is_word_char(chars[end].1) || chars[end].1 == '-') {
                     end += 1;
                 }
-                matches.push(RawMatch { kind: RawKind::Flag, text: slice_text(s, &chars, i, end) });
+                matches.push(RawMatch {
+                    kind: RawKind::Flag,
+                    text: slice_text(s, &chars, i, end),
+                });
                 i = end;
                 continue;
             }
@@ -421,7 +628,10 @@ fn scan_line(s: &str, profile: LanguageProfile) -> Vec<RawMatch> {
             while end < n && (is_word_char(chars[end].1) || chars[end].1 == '$') {
                 end += 1;
             }
-            matches.push(RawMatch { kind: RawKind::Word, text: slice_text(s, &chars, i, end) });
+            matches.push(RawMatch {
+                kind: RawKind::Word,
+                text: slice_text(s, &chars, i, end),
+            });
             i = end;
             continue;
         }
@@ -432,12 +642,20 @@ fn scan_line(s: &str, profile: LanguageProfile) -> Vec<RawMatch> {
             while end < n && OP_CHAR(chars[end].1) {
                 end += 1;
             }
-            let kind = if is_operator_text(&chars[i..end].iter().map(|&(_, ch)| ch).collect::<Vec<char>>()) {
+            let kind = if is_operator_text(
+                &chars[i..end]
+                    .iter()
+                    .map(|&(_, ch)| ch)
+                    .collect::<Vec<char>>(),
+            ) {
                 RawKind::Operator
             } else {
                 RawKind::Default
             };
-            matches.push(RawMatch { kind, text: slice_text(s, &chars, i, end) });
+            matches.push(RawMatch {
+                kind,
+                text: slice_text(s, &chars, i, end),
+            });
             i = end;
             continue;
         }
@@ -448,11 +666,17 @@ fn scan_line(s: &str, profile: LanguageProfile) -> Vec<RawMatch> {
             while end < n && chars[end].1.is_whitespace() {
                 end += 1;
             }
-            matches.push(RawMatch { kind: RawKind::Default, text: slice_text(s, &chars, i, end) });
+            matches.push(RawMatch {
+                kind: RawKind::Default,
+                text: slice_text(s, &chars, i, end),
+            });
             i = end;
             continue;
         }
-        matches.push(RawMatch { kind: RawKind::Default, text: c.to_string() });
+        matches.push(RawMatch {
+            kind: RawKind::Default,
+            text: c.to_string(),
+        });
         i += 1;
     }
 
@@ -631,7 +855,10 @@ fn rescan(s: &str, profile: LanguageProfile) -> (Vec<Token>, SpanState) {
         } else {
             raw_to_token_type(m.kind)
         };
-        matches.push(Token { token_type, text: m.text.clone() });
+        matches.push(Token {
+            token_type,
+            text: m.text.clone(),
+        });
         cursor += m.text.chars().count();
     }
     let span = detect_span_open(&raw, profile);
@@ -650,7 +877,10 @@ fn consume_span_line(
     if state == SpanState::CodeComment {
         match line.find("*/") {
             None => {
-                tokens.push(Token { token_type: TokenType::Comment, text: line.to_string() });
+                tokens.push(Token {
+                    token_type: TokenType::Comment,
+                    text: line.to_string(),
+                });
                 (tokens, state, quote_opt) // still open
             }
             Some(close_idx) => {
@@ -673,7 +903,10 @@ fn consume_span_line(
         let quote = quote_opt.unwrap_or("`");
         match line.find(quote) {
             None => {
-                tokens.push(Token { token_type: TokenType::String, text: line.to_string() });
+                tokens.push(Token {
+                    token_type: TokenType::String,
+                    text: line.to_string(),
+                });
                 (tokens, state, quote_opt) // still open
             }
             Some(close_idx) => {
@@ -825,7 +1058,17 @@ mod tests {
     fn resolves_profile_sets() {
         assert_eq!(resolve_profile(Some("yaml")), LP::Yaml);
         assert_eq!(resolve_profile(Some("yml")), LP::Yaml);
-        for lang in ["bash", "sh", "shell", "zsh", "console", "terminal", "powershell", "fish", "shellsession"] {
+        for lang in [
+            "bash",
+            "sh",
+            "shell",
+            "zsh",
+            "console",
+            "terminal",
+            "powershell",
+            "fish",
+            "shellsession",
+        ] {
             assert_eq!(resolve_profile(Some(lang)), LP::Shell, "{lang}");
         }
         for lang in ["json", "jsonc", "json5"] {
@@ -864,14 +1107,16 @@ mod tests {
     #[test]
     fn block_comments_span_lines() {
         let mut hl = Highlighter::new(Some("ts"));
-        assert!(hl
-            .highlight_line("/* start")
-            .iter()
-            .all(|t| t.token_type == TT::Comment));
-        assert!(hl
-            .highlight_line("still inside")
-            .iter()
-            .all(|t| t.token_type == TT::Comment));
+        assert!(
+            hl.highlight_line("/* start")
+                .iter()
+                .all(|t| t.token_type == TT::Comment)
+        );
+        assert!(
+            hl.highlight_line("still inside")
+                .iter()
+                .all(|t| t.token_type == TT::Comment)
+        );
         let last = hl.highlight_line("end */ const ok = true;");
         assert!(last.iter().any(|t| t.token_type == TT::Comment));
         assert!(last.iter().any(|t| t.token_type == TT::Keyword));
@@ -908,14 +1153,38 @@ mod tests {
         assert_eq!(
             hl.highlight_line("tail`; const done = 1;"),
             vec![
-                Token { token_type: TT::String, text: "tail`".into() },
-                Token { token_type: TT::Default, text: "; ".into() },
-                Token { token_type: TT::Keyword, text: "const".into() },
-                Token { token_type: TT::Default, text: " done ".into() },
-                Token { token_type: TT::Operator, text: "=".into() },
-                Token { token_type: TT::Default, text: " ".into() },
-                Token { token_type: TT::Number, text: "1".into() },
-                Token { token_type: TT::Default, text: ";".into() },
+                Token {
+                    token_type: TT::String,
+                    text: "tail`".into()
+                },
+                Token {
+                    token_type: TT::Default,
+                    text: "; ".into()
+                },
+                Token {
+                    token_type: TT::Keyword,
+                    text: "const".into()
+                },
+                Token {
+                    token_type: TT::Default,
+                    text: " done ".into()
+                },
+                Token {
+                    token_type: TT::Operator,
+                    text: "=".into()
+                },
+                Token {
+                    token_type: TT::Default,
+                    text: " ".into()
+                },
+                Token {
+                    token_type: TT::Number,
+                    text: "1".into()
+                },
+                Token {
+                    token_type: TT::Default,
+                    text: ";".into()
+                },
             ]
         );
     }
@@ -933,7 +1202,13 @@ mod tests {
         let mut hl = Highlighter::new(Some("python"));
         hl.highlight_line("x = \"\"\"start");
         let mid = hl.highlight_line("middle line");
-        assert_eq!(mid, vec![Token { token_type: TT::String, text: "middle line".into() }]);
+        assert_eq!(
+            mid,
+            vec![Token {
+                token_type: TT::String,
+                text: "middle line".into()
+            }]
+        );
         let end = hl.highlight_line("end\"\"\""); // closes; no content follows
         assert_eq!(end[0].token_type, TT::String);
     }

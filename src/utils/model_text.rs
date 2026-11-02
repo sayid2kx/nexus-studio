@@ -89,7 +89,8 @@ mod tests {
     #[test]
     fn removes_tail_sentence_premature_line() {
         // The second warning sentence can arrive on its own line.
-        let text = "answer line\nPlease refer to the non text parts for a full response from model.\nmore";
+        let text =
+            "answer line\nPlease refer to the non text parts for a full response from model.\nmore";
         assert_eq!(sanitize_model_text(text), "answer line\nmore");
     }
 }

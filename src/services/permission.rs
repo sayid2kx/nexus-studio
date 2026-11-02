@@ -93,8 +93,10 @@ impl PermissionService {
         if let Some(parent) = self.grants_file_path().parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        let payload = serde_json::to_string_pretty(&GrantFile { grants: keys.to_vec() })
-            .unwrap_or_default();
+        let payload = serde_json::to_string_pretty(&GrantFile {
+            grants: keys.to_vec(),
+        })
+        .unwrap_or_default();
         let _ = std::fs::write(self.grants_file_path(), payload); // best-effort
         // Keep the mirror consistent with the bytes we just wrote (the mtime
         // we record must reflect the file, so re-stat is skipped next call).
@@ -242,7 +244,10 @@ fn clean(p: &Path) -> PathBuf {
 }
 
 fn str_field(args: &serde_json::Value, key: &str) -> String {
-    args.get(key).and_then(|v| v.as_str()).unwrap_or_default().to_string()
+    args.get(key)
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string()
 }
 
 // ─── Destructive shell command detection ───────
@@ -251,14 +256,12 @@ static DELETERS_RE: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r#"(^|[\s;&|(`])(sudo\s+)?(rm|rmdir|unlink|shred|dd|mkfs|truncate|mv|tee)\b"#)
         .unwrap()
 });
-static SED_INPLACE_RE: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r#"\bsed\b[^;&|]*\s-i(\w+)?\b"#).unwrap()
-});
+static SED_INPLACE_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r#"\bsed\b[^;&|]*\s-i(\w+)?\b"#).unwrap());
 // `>` or `>>` writing to a file: the following (post-space) char must not be
 // `&` — that covers the harmless `2>&1` fd-duplication idiom.
-static REDIRECT_RE: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r#"(^|[^&>])>{1,2}[ \t]*[^\s&]"#).unwrap()
-});
+static REDIRECT_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r#"(^|[^&>])>{1,2}[ \t]*[^\s&]"#).unwrap());
 
 static QUOTED_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r#"'[^']*'|"[^"]*""#).unwrap());
 
@@ -301,7 +304,11 @@ fn make_preview(text: &str) -> Option<String> {
         })
         .collect();
     let joined = clipped.join("\n");
-    if joined.is_empty() { None } else { Some(joined) }
+    if joined.is_empty() {
+        None
+    } else {
+        Some(joined)
+    }
 }
 
 // ─────────────────────────────────────────────
@@ -337,18 +344,39 @@ mod tests {
     #[test]
     fn find_permission_request_gate_map() {
         let svc = PermissionService::new();
-        assert!(svc.find_permission_request("read_file", &json!({})).is_none());
+        assert!(
+            svc.find_permission_request("read_file", &json!({}))
+                .is_none()
+        );
         assert!(svc.find_permission_request("grep", &json!({})).is_none());
-        assert!(svc.find_permission_request("write_file", &json!({"path":"a.txt","content":"hi"})).is_some());
-        assert!(svc.find_permission_request("edit_file", &json!({"path":"a.txt","old_text":"x","new_text":"y"})).is_some());
-        assert!(svc.find_permission_request("run_command", &json!({"command":"ls"})).is_none());
-        assert!(svc.find_permission_request("run_command", &json!({"command":"rm -rf build"})).is_some());
+        assert!(
+            svc.find_permission_request("write_file", &json!({"path":"a.txt","content":"hi"}))
+                .is_some()
+        );
+        assert!(
+            svc.find_permission_request(
+                "edit_file",
+                &json!({"path":"a.txt","old_text":"x","new_text":"y"})
+            )
+            .is_some()
+        );
+        assert!(
+            svc.find_permission_request("run_command", &json!({"command":"ls"}))
+                .is_none()
+        );
+        assert!(
+            svc.find_permission_request("run_command", &json!({"command":"rm -rf build"}))
+                .is_some()
+        );
     }
 
     #[test]
     fn key_scoping() {
         let svc = PermissionService::new();
-        assert!(svc.key_for("run_command", " npm test ").starts_with("cmd::npm test"));
+        assert!(
+            svc.key_for("run_command", " npm test ")
+                .starts_with("cmd::npm test")
+        );
         assert!(svc.key_for("write_file", "src/a.rs").starts_with("path::"));
     }
 }

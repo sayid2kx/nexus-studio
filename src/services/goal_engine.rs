@@ -15,7 +15,7 @@ use crate::types::{
 };
 use once_cell::sync::Lazy;
 use regex::Regex;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
@@ -130,9 +130,7 @@ pub fn parse_goal_plan(plan_text: &str) -> Vec<GoalStep> {
         let trimmed = line.trim();
         if let Some(caps) = RE_PLAN_STEP.captures(trimmed) {
             let step_title = caps.get(1).map(|m| m.as_str().trim()).unwrap_or("");
-            if step_title.chars().count() > 3
-                && !step_title.to_lowercase().starts_with("plan:")
-            {
+            if step_title.chars().count() > 3 && !step_title.to_lowercase().starts_with("plan:") {
                 steps.push(GoalStep {
                     id: format!("step-{}", steps.len() + 1),
                     title: step_title.to_string(),
@@ -146,10 +144,30 @@ pub fn parse_goal_plan(plan_text: &str) -> Vec<GoalStep> {
     // Fallback default steps if model gave unformatted response.
     if steps.is_empty() {
         return vec![
-            GoalStep { id: "step-1".into(), title: "Inspect workspace and existing files".into(), status: StepStatus::Pending, summary: None },
-            GoalStep { id: "step-2".into(), title: "Implement required modifications".into(), status: StepStatus::Pending, summary: None },
-            GoalStep { id: "step-3".into(), title: "Verify changes with build & tests".into(), status: StepStatus::Pending, summary: None },
-            GoalStep { id: "step-4".into(), title: "Final review and summary".into(), status: StepStatus::Pending, summary: None },
+            GoalStep {
+                id: "step-1".into(),
+                title: "Inspect workspace and existing files".into(),
+                status: StepStatus::Pending,
+                summary: None,
+            },
+            GoalStep {
+                id: "step-2".into(),
+                title: "Implement required modifications".into(),
+                status: StepStatus::Pending,
+                summary: None,
+            },
+            GoalStep {
+                id: "step-3".into(),
+                title: "Verify changes with build & tests".into(),
+                status: StepStatus::Pending,
+                summary: None,
+            },
+            GoalStep {
+                id: "step-4".into(),
+                title: "Final review and summary".into(),
+                status: StepStatus::Pending,
+                summary: None,
+            },
         ];
     }
 
@@ -210,7 +228,9 @@ async fn stream_once(
         // (mirrors the chat engine's Text/Thought split).
         StreamChunk::Thought(_) => {}
     };
-    client.stream_generate(req, history, cancel, &mut on_chunk).await
+    client
+        .stream_generate(req, history, cancel, &mut on_chunk)
+        .await
 }
 
 /// Append the model's turn (text part + one functionCall part per call) so the
@@ -239,7 +259,10 @@ fn record_model_turn(history: &mut Vec<Content>, round: &GenerateRound) {
         });
     }
     if !parts.is_empty() {
-        history.push(Content { role: "model".into(), parts });
+        history.push(Content {
+            role: "model".into(),
+            parts,
+        });
     }
 }
 
@@ -255,7 +278,10 @@ fn tool_responses(
             let text = if *success {
                 output.clone().unwrap_or_else(|| "success".into())
             } else {
-                format!("Error: {}", error.clone().unwrap_or_else(|| "unknown error".into()))
+                format!(
+                    "Error: {}",
+                    error.clone().unwrap_or_else(|| "unknown error".into())
+                )
             };
             (name.clone(), json!({ "output": text }))
         })
@@ -291,7 +317,10 @@ pub async fn run_goal_engine(options: RunGoalOptions) -> GoalState {
         final_summary: None,
     };
 
-    call_log(&mut callbacks, &format!("🎯 Starting Goal: \"{objective}\""));
+    call_log(
+        &mut callbacks,
+        &format!("🎯 Starting Goal: \"{objective}\""),
+    );
     emit_state(&state, &mut callbacks);
 
     let req = make_request(model_id, mode);
@@ -308,7 +337,15 @@ pub async fn run_goal_engine(options: RunGoalOptions) -> GoalState {
         let plan_res = if cancel.is_cancelled() {
             anyhow::Result::<GenerateRound>::Err(anyhow::anyhow!("goal was cancelled"))
         } else {
-            stream_once(&client, &req, &contents, &cancel, &mut callbacks, &mut plan_text).await
+            stream_once(
+                &client,
+                &req,
+                &contents,
+                &cancel,
+                &mut callbacks,
+                &mut plan_text,
+            )
+            .await
         };
 
         match plan_res {
@@ -377,17 +414,24 @@ pub async fn run_goal_engine(options: RunGoalOptions) -> GoalState {
         history.push(Content::user_text(next_prompt.clone()));
         let mut iteration_text = String::new();
 
-        let round = match stream_once(&client, &req, &history, &cancel, &mut callbacks, &mut iteration_text).await {
+        let round = match stream_once(
+            &client,
+            &req,
+            &history,
+            &cancel,
+            &mut callbacks,
+            &mut iteration_text,
+        )
+        .await
+        {
             Ok(r) => r,
             Err(e) => {
                 history.truncate(history_base);
-                push_log(
-                    &mut state,
-                    format!("[{}] Iteration error: {e}", now_ts()),
-                );
+                push_log(&mut state, format!("[{}] Iteration error: {e}", now_ts()));
                 emit_state(&state, &mut callbacks);
-                next_prompt =
-                    format!("An error occurred: {e}. Please adjust approach and continue toward the goal.");
+                next_prompt = format!(
+                    "An error occurred: {e}. Please adjust approach and continue toward the goal."
+                );
                 continue;
             }
         };
@@ -424,8 +468,7 @@ pub async fn run_goal_engine(options: RunGoalOptions) -> GoalState {
         // rejects ANY turn other than function responses after an unanswered
         // function-call turn).
         if had_tool_calls {
-            state.current_action =
-                format!("Executing {} tool action(s)...", current_calls.len());
+            state.current_action = format!("Executing {} tool action(s)...", current_calls.len());
             emit_state(&state, &mut callbacks);
 
             let mut tool_rounds: u32 = 0;
@@ -497,7 +540,11 @@ pub async fn run_goal_engine(options: RunGoalOptions) -> GoalState {
                             "[{}] {} → {} ({}ms)",
                             now_ts(),
                             name,
-                            if tool_result.success { "success" } else { "failed" },
+                            if tool_result.success {
+                                "success"
+                            } else {
+                                "failed"
+                            },
                             duration_ms
                         ),
                     );
@@ -519,19 +566,13 @@ pub async fn run_goal_engine(options: RunGoalOptions) -> GoalState {
 
                 // Advance milestone only when this round's tools all
                 // succeeded — a failed read/command must not complete a step.
-                let all_succeeded =
-                    !round_results.is_empty() && round_results.iter().all(|r| r.0);
+                let all_succeeded = !round_results.is_empty() && round_results.iter().all(|r| r.0);
                 let current_idx = state.current_step_index;
                 if all_succeeded
-                    && state
-                        .steps
-                        .get(current_idx)
-                        .map(|s| s.status)
-                        == Some(StepStatus::Running)
+                    && state.steps.get(current_idx).map(|s| s.status) == Some(StepStatus::Running)
                 {
                     state.steps[current_idx].status = StepStatus::Completed;
-                    let next_idx =
-                        (current_idx + 1).min(state.steps.len().saturating_sub(1));
+                    let next_idx = (current_idx + 1).min(state.steps.len().saturating_sub(1));
                     if next_idx != current_idx
                         && state.steps[next_idx].status == StepStatus::Pending
                     {
@@ -544,8 +585,14 @@ pub async fn run_goal_engine(options: RunGoalOptions) -> GoalState {
                 // Prune completed/failed tool entries after each round so
                 // activeToolCalls never accumulates forever across iterations.
                 // (GoalDisplay renders running-only entries live.)
-                if state.active_tool_calls.iter().any(|t| t.status != ToolStatus::Running) {
-                    state.active_tool_calls.retain(|t| t.status == ToolStatus::Running);
+                if state
+                    .active_tool_calls
+                    .iter()
+                    .any(|t| t.status != ToolStatus::Running)
+                {
+                    state
+                        .active_tool_calls
+                        .retain(|t| t.status == ToolStatus::Running);
                     emit_state(&state, &mut callbacks);
                 }
 
@@ -554,7 +601,12 @@ pub async fn run_goal_engine(options: RunGoalOptions) -> GoalState {
                 history.push(Content::function_responses(responses));
 
                 let round = match stream_once(
-                    &client, &req, &history, &cancel, &mut callbacks, &mut iteration_text,
+                    &client,
+                    &req,
+                    &history,
+                    &cancel,
+                    &mut callbacks,
+                    &mut iteration_text,
                 )
                 .await
                 {
@@ -601,7 +653,10 @@ pub async fn run_goal_engine(options: RunGoalOptions) -> GoalState {
         // Completion markers can also appear inside tool-round responses —
         // the final round is text-only, so the marker must be honored now.
         if RE_GOAL_COMPLETE.is_match(&iteration_text) {
-            state.steps.iter_mut().for_each(|s| s.status = StepStatus::Completed);
+            state
+                .steps
+                .iter_mut()
+                .for_each(|s| s.status = StepStatus::Completed);
             state.status = GoalStatus::Completed;
             state.current_action = "Goal accomplished successfully!".into();
             state.end_time = Some(chrono::Utc::now());
@@ -712,10 +767,7 @@ Here is the plan to achieve the goal:
         let steps = parse_goal_plan(raw_text);
         assert!(!steps.is_empty());
         assert!(!steps[0].title.is_empty());
-        assert_eq!(
-            steps[0].title,
-            "Inspect workspace and existing files"
-        );
+        assert_eq!(steps[0].title, "Inspect workspace and existing files");
     }
 
     #[test]

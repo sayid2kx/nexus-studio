@@ -17,8 +17,8 @@ use crate::types::{PermissionDecision, PermissionRequest};
 use async_trait::async_trait;
 use serde_json::json;
 use std::path::Path;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 // ─── In-test permission gate ───────────────────────────────────────────
 
@@ -57,7 +57,10 @@ impl crate::types::PermissionGate for AlwaysGate {
 
 fn gate_ctx(cwd: &Path, decision: u8) -> (ToolContext, Arc<AtomicUsize>) {
     let prompted = Arc::new(AtomicUsize::new(0));
-    let gate = TestGate { decision, prompted: Arc::clone(&prompted) };
+    let gate = TestGate {
+        decision,
+        prompted: Arc::clone(&prompted),
+    };
     (
         ToolContext {
             cwd: cwd.to_path_buf(),
@@ -78,7 +81,14 @@ fn tmp_dir(tag: &str) -> PathBuf {
 
 async fn run_tool(name: &str, args: serde_json::Value) -> ToolResult {
     let (ctx, _) = gate_ctx(Path::new("/tmp"), ONCE);
-    execute_tool(&ToolCall { name: name.into(), args }, &ctx).await
+    execute_tool(
+        &ToolCall {
+            name: name.into(),
+            args,
+        },
+        &ctx,
+    )
+    .await
 }
 
 // ─── think_again (self-review control tool) ───────────────────────────
@@ -97,8 +107,18 @@ async fn think_again_acks_without_touching_fs_or_gate() {
     )
     .await;
     assert!(result.success, "{:?}", result.error);
-    assert!(result.output.as_deref().unwrap_or_default().contains("Rethink round granted"));
-    assert_eq!(prompted.load(Ordering::SeqCst), 0, "control tool is ungated");
+    assert!(
+        result
+            .output
+            .as_deref()
+            .unwrap_or_default()
+            .contains("Rethink round granted")
+    );
+    assert_eq!(
+        prompted.load(Ordering::SeqCst),
+        0,
+        "control tool is ungated"
+    );
 
     // Args are optional for the static ack (the engine rewrites them anyway).
     let bare = run_tool("think_again", json!({})).await;
@@ -132,12 +152,22 @@ async fn todo_write_validates_and_acks_canonically() {
         Some(crate::services::todo::TODO_ACK),
         "the model must see the exact canonical ack"
     );
-    assert_eq!(prompted.load(Ordering::SeqCst), 0, "control tool is ungated");
+    assert_eq!(
+        prompted.load(Ordering::SeqCst),
+        0,
+        "control tool is ungated"
+    );
 
     // Shape errors are descriptive tool errors (the model retries).
     let missing = run_tool("todo_write", json!({})).await;
     assert!(!missing.success);
-    assert!(missing.error.as_deref().unwrap_or_default().contains("`todos` array"));
+    assert!(
+        missing
+            .error
+            .as_deref()
+            .unwrap_or_default()
+            .contains("`todos` array")
+    );
 
     let empty = run_tool("todo_write", json!({ "todos": [] })).await;
     assert!(!empty.success);
@@ -145,7 +175,13 @@ async fn todo_write_validates_and_acks_canonically() {
 
     let no_content = run_tool("todo_write", json!({ "todos": [{ "status": "pending" }] })).await;
     assert!(!no_content.success);
-    assert!(no_content.error.as_deref().unwrap_or_default().contains("item 0"));
+    assert!(
+        no_content
+            .error
+            .as_deref()
+            .unwrap_or_default()
+            .contains("item 0")
+    );
 }
 
 // ─── ask_user (structured clarification control tool) ─────────────────
@@ -223,24 +259,45 @@ async fn ask_user_validates_shapes_and_clips_headers() {
     )
     .await;
     assert!(degraded.success);
-    assert!(degraded
-        .output
-        .as_deref()
-        .unwrap_or_default()
-        .contains("State your assumptions explicitly"));
+    assert!(
+        degraded
+            .output
+            .as_deref()
+            .unwrap_or_default()
+            .contains("State your assumptions explicitly")
+    );
 
     let (ctx, prompted) = gate_ctx(Path::new("/tmp"), ONCE);
     async fn ask(args: serde_json::Value, ctx: &ToolContext) -> ToolResult {
-        execute_tool(&ToolCall { name: "ask_user".into(), args }, ctx).await
+        execute_tool(
+            &ToolCall {
+                name: "ask_user".into(),
+                args,
+            },
+            ctx,
+        )
+        .await
     }
 
     let missing = ask(json!({}), &ctx).await;
     assert!(!missing.success);
-    assert!(missing.error.as_deref().unwrap_or_default().contains("`questions` array"));
+    assert!(
+        missing
+            .error
+            .as_deref()
+            .unwrap_or_default()
+            .contains("`questions` array")
+    );
 
     let empty = ask(json!({ "questions": [] }), &ctx).await;
     assert!(!empty.success);
-    assert!(empty.error.as_deref().unwrap_or_default().contains("at least one question"));
+    assert!(
+        empty
+            .error
+            .as_deref()
+            .unwrap_or_default()
+            .contains("at least one question")
+    );
 
     // 5 questions exceed the 4-question cap.
     let five: Vec<serde_json::Value> = (0..5)
@@ -248,7 +305,13 @@ async fn ask_user_validates_shapes_and_clips_headers() {
         .collect();
     let too_many = ask(json!({ "questions": five }), &ctx).await;
     assert!(!too_many.success);
-    assert!(too_many.error.as_deref().unwrap_or_default().contains("at most 4"));
+    assert!(
+        too_many
+            .error
+            .as_deref()
+            .unwrap_or_default()
+            .contains("at most 4")
+    );
 
     // One option is not a choice.
     let one_opt = ask(json!({ "questions": [{ "header": "X", "question": "q?", "options": [{ "label": "only" }] }] }), &ctx).await;
@@ -258,7 +321,13 @@ async fn ask_user_validates_shapes_and_clips_headers() {
     // Empty label → itemized error.
     let empty_label = ask(json!({ "questions": [{ "header": "X", "question": "q?", "options": [{ "label": "  " }, { "label": "b" }] }] }), &ctx).await;
     assert!(!empty_label.success);
-    assert!(empty_label.error.as_deref().unwrap_or_default().contains("option 0"));
+    assert!(
+        empty_label
+            .error
+            .as_deref()
+            .unwrap_or_default()
+            .contains("option 0")
+    );
 
     // Header clips to 12 chars (never splits a codepoint).
     struct CaptureGate(Arc<parking_lot::Mutex<Option<crate::types::QuestionRequest>>>);
@@ -295,15 +364,37 @@ async fn ask_user_validates_shapes_and_clips_headers() {
 #[tokio::test]
 async fn write_then_read_creates_and_reads_back() {
     let file = tmp_dir("writeread").join("test.txt");
-    let write_res = run_tool("write_file", json!({ "path": file, "content": "line 1\nline 2\nline 3" })).await;
+    let write_res = run_tool(
+        "write_file",
+        json!({ "path": file, "content": "line 1\nline 2\nline 3" }),
+    )
+    .await;
     assert!(write_res.success, "{:?}", write_res.error);
 
     let read_res = run_tool("read_file", json!({ "path": file })).await;
     assert!(read_res.success, "{:?}", read_res.error);
     // read_file emits cat -n style numbered lines for edit anchoring
-    assert!(read_res.output.as_deref().unwrap_or("").contains("1\tline 1"));
-    assert!(read_res.output.as_deref().unwrap_or("").contains("2\tline 2"));
-    assert!(read_res.output.as_deref().unwrap_or("").contains("3\tline 3"));
+    assert!(
+        read_res
+            .output
+            .as_deref()
+            .unwrap_or("")
+            .contains("1\tline 1")
+    );
+    assert!(
+        read_res
+            .output
+            .as_deref()
+            .unwrap_or("")
+            .contains("2\tline 2")
+    );
+    assert!(
+        read_res
+            .output
+            .as_deref()
+            .unwrap_or("")
+            .contains("3\tline 3")
+    );
 }
 
 // ─── edit_file (single-line & multi-line) ──────────────────────────────
@@ -311,16 +402,30 @@ async fn write_then_read_creates_and_reads_back() {
 #[tokio::test]
 async fn edit_performs_single_line_replacement() {
     let file = tmp_dir("edit").join("test.txt");
-    run_tool("write_file", json!({ "path": file, "content": "const status = \"pending\";\nconst count = 0;" })).await;
+    run_tool(
+        "write_file",
+        json!({ "path": file, "content": "const status = \"pending\";\nconst count = 0;" }),
+    )
+    .await;
 
-    let edit_res = run_tool("edit_file", json!({
-        "path": file,
-        "old_text": "const status = \"pending\";",
-        "new_text": "const status = \"completed\";",
-    })).await;
+    let edit_res = run_tool(
+        "edit_file",
+        json!({
+            "path": file,
+            "old_text": "const status = \"pending\";",
+            "new_text": "const status = \"completed\";",
+        }),
+    )
+    .await;
 
     assert!(edit_res.success, "{:?}", edit_res.error);
-    assert!(edit_res.output.as_deref().unwrap_or("").contains("replaced 1 occurrence(s)"));
+    assert!(
+        edit_res
+            .output
+            .as_deref()
+            .unwrap_or("")
+            .contains("replaced 1 occurrence(s)")
+    );
 
     let read_res = run_tool("read_file", json!({ "path": file })).await;
     let out = read_res.output.as_deref().unwrap_or("");
@@ -339,25 +444,41 @@ async fn edit_performs_multi_line_block_replacement() {
         "  }",
         "  return total;",
         "}",
-    ].join("\n");
+    ]
+    .join("\n");
 
-    run_tool("write_file", json!({ "path": file, "content": initial_code })).await;
+    run_tool(
+        "write_file",
+        json!({ "path": file, "content": initial_code }),
+    )
+    .await;
 
     let old_multi_line = [
         "  for (let i = 0; i < items.length; i++) {",
         "    total += items[i].price;",
         "  }",
-    ].join("\n");
+    ]
+    .join("\n");
     let new_multi_line = "  total = items.reduce((acc, item) => acc + item.price, 0);";
 
-    let edit_res = run_tool("edit_file", json!({
-        "path": file,
-        "old_text": old_multi_line,
-        "new_text": new_multi_line,
-    })).await;
+    let edit_res = run_tool(
+        "edit_file",
+        json!({
+            "path": file,
+            "old_text": old_multi_line,
+            "new_text": new_multi_line,
+        }),
+    )
+    .await;
 
     assert!(edit_res.success, "{:?}", edit_res.error);
-    assert!(edit_res.output.as_deref().unwrap_or("").contains("3 line(s) → 1 line(s)"));
+    assert!(
+        edit_res
+            .output
+            .as_deref()
+            .unwrap_or("")
+            .contains("3 line(s) → 1 line(s)")
+    );
 
     let read_res = run_tool("read_file", json!({ "path": file })).await;
     let out = read_res.output.as_deref().unwrap_or("");
@@ -370,17 +491,31 @@ async fn edit_handles_crlf_vs_lf_line_endings() {
     let file = tmp_dir("edit").join("test.txt");
     // Simulate file saved with Windows CRLF endings
     let crlf_content = "line 1\r\nline 2\r\nline 3\r\nline 4";
-    run_tool("write_file", json!({ "path": file, "content": crlf_content })).await;
+    run_tool(
+        "write_file",
+        json!({ "path": file, "content": crlf_content }),
+    )
+    .await;
 
     // Model sends standard Unix LF newlines
-    let edit_res = run_tool("edit_file", json!({
-        "path": file,
-        "old_text": "line 2\nline 3",
-        "new_text": "line 2 (modified)\nline 3 (modified)",
-    })).await;
+    let edit_res = run_tool(
+        "edit_file",
+        json!({
+            "path": file,
+            "old_text": "line 2\nline 3",
+            "new_text": "line 2 (modified)\nline 3 (modified)",
+        }),
+    )
+    .await;
 
     assert!(edit_res.success, "{:?}", edit_res.error);
-    assert!(edit_res.output.as_deref().unwrap_or("").contains("line endings normalized"));
+    assert!(
+        edit_res
+            .output
+            .as_deref()
+            .unwrap_or("")
+            .contains("line endings normalized")
+    );
 
     let read_res = run_tool("read_file", json!({ "path": file })).await;
     let out = read_res.output.as_deref().unwrap_or("");
@@ -393,14 +528,22 @@ async fn edit_tolerates_trailing_whitespace_differences() {
     let file = tmp_dir("edit").join("test.txt");
     // File has trailing spaces on lines
     let content_with_spaces = "const a = 1;   \nconst b = 2; \nconst c = 3;";
-    run_tool("write_file", json!({ "path": file, "content": content_with_spaces })).await;
+    run_tool(
+        "write_file",
+        json!({ "path": file, "content": content_with_spaces }),
+    )
+    .await;
 
     // LLM sends clean lines without trailing spaces
-    let edit_res = run_tool("edit_file", json!({
-        "path": file,
-        "old_text": "const a = 1;\nconst b = 2;",
-        "new_text": "const a = 100;\nconst b = 200;",
-    })).await;
+    let edit_res = run_tool(
+        "edit_file",
+        json!({
+            "path": file,
+            "old_text": "const a = 1;\nconst b = 2;",
+            "new_text": "const a = 100;\nconst b = 200;",
+        }),
+    )
+    .await;
 
     assert!(edit_res.success, "{:?}", edit_res.error);
 
@@ -413,13 +556,21 @@ async fn edit_tolerates_trailing_whitespace_differences() {
 #[tokio::test]
 async fn edit_returns_informative_error_when_unmatched() {
     let file = tmp_dir("edit").join("test.txt");
-    run_tool("write_file", json!({ "path": file, "content": "const status = \"pending\";" })).await;
+    run_tool(
+        "write_file",
+        json!({ "path": file, "content": "const status = \"pending\";" }),
+    )
+    .await;
 
-    let edit_res = run_tool("edit_file", json!({
-        "path": file,
-        "old_text": "non_existent_text_xyz",
-        "new_text": "something_else",
-    })).await;
+    let edit_res = run_tool(
+        "edit_file",
+        json!({
+            "path": file,
+            "old_text": "non_existent_text_xyz",
+            "new_text": "something_else",
+        }),
+    )
+    .await;
 
     assert!(!edit_res.success);
     let err = edit_res.error.as_deref().unwrap_or("");
@@ -435,11 +586,15 @@ async fn search_finds_files_by_content() {
     std::fs::write(dir.join("a.rs"), "fn run_executor_here() {}\n").unwrap();
     std::fs::write(dir.join("b.txt"), "nothing to see\n").unwrap();
 
-    let res = run_tool("search_files", json!({
-        "pattern": "run_executor_here",
-        "path": dir,
-        "content_search": true,
-    })).await;
+    let res = run_tool(
+        "search_files",
+        json!({
+            "pattern": "run_executor_here",
+            "path": dir,
+            "content_search": true,
+        }),
+    )
+    .await;
 
     assert!(res.success, "{:?}", res.error);
     let out = res.output.as_deref().unwrap_or("");
@@ -454,11 +609,15 @@ async fn search_finds_files_by_filename_pattern() {
     std::fs::write(dir.join("src/executor.rs"), "// tool runner\n").unwrap();
     std::fs::write(dir.join("other.rs"), "//\n").unwrap();
 
-    let res = run_tool("search_files", json!({
-        "pattern": "*executor.rs",
-        "path": dir,
-        "content_search": false,
-    })).await;
+    let res = run_tool(
+        "search_files",
+        json!({
+            "pattern": "*executor.rs",
+            "path": dir,
+            "content_search": false,
+        }),
+    )
+    .await;
 
     assert!(res.success, "{:?}", res.error);
     assert!(res.output.as_deref().unwrap_or("").contains("executor.rs"));
@@ -470,13 +629,22 @@ async fn search_finds_files_by_fuzzy_substring_name() {
     std::fs::write(dir.join("my_executor.rs"), "//\n").unwrap();
     std::fs::write(dir.join("README.md"), "doc\n").unwrap();
 
-    let res = run_tool("search_files", json!({
-        "pattern": "executor",
-        "path": dir,
-    })).await;
+    let res = run_tool(
+        "search_files",
+        json!({
+            "pattern": "executor",
+            "path": dir,
+        }),
+    )
+    .await;
 
     assert!(res.success, "{:?}", res.error);
-    assert!(res.output.as_deref().unwrap_or("").contains("my_executor.rs"));
+    assert!(
+        res.output
+            .as_deref()
+            .unwrap_or("")
+            .contains("my_executor.rs")
+    );
 }
 
 // ─── run_command & edge cases ──────────────────────────────────────────
@@ -495,17 +663,30 @@ async fn run_command_executes_and_returns_stdout() {
 async fn run_command_reports_nonzero_exit_with_stderr() {
     let res = run_tool("run_command", json!({ "command": "echo boom >&2; exit 3" })).await;
     assert!(!res.success);
-    assert!(res.error.as_deref().unwrap_or("").contains("Command exited with code 3"));
+    assert!(
+        res.error
+            .as_deref()
+            .unwrap_or("")
+            .contains("Command exited with code 3")
+    );
     assert!(res.output.as_deref().unwrap_or("").contains("boom"));
 }
 
 #[tokio::test]
 async fn run_command_kills_runaway_commands() {
     let start = std::time::Instant::now();
-    let res = run_tool("run_command", json!({ "command": "sleep 60", "timeout": 2000 })).await;
+    let res = run_tool(
+        "run_command",
+        json!({ "command": "sleep 60", "timeout": 2000 }),
+    )
+    .await;
     assert!(!res.success);
     assert!(res.error.as_deref().unwrap_or("").contains("timed out"));
-    assert!(start.elapsed().as_millis() < 10_000, "elapsed {:?}", start.elapsed());
+    assert!(
+        start.elapsed().as_millis() < 10_000,
+        "elapsed {:?}",
+        start.elapsed()
+    );
 }
 
 #[tokio::test]
@@ -513,18 +694,30 @@ async fn run_command_does_not_hang_on_backgrounded_grandchildren() {
     let start = std::time::Instant::now();
     // The backgrounded `sleep 60 &` holds the pipes; the timer must resolve
     // the run instead of awaiting EOF forever.
-    let res = run_tool("run_command", json!({ "command": "sleep 60 &", "timeout": 2000 })).await;
+    let res = run_tool(
+        "run_command",
+        json!({ "command": "sleep 60 &", "timeout": 2000 }),
+    )
+    .await;
     assert!(res.error.as_deref().unwrap_or("").contains("timed out"));
-    assert!(start.elapsed().as_millis() < 10_000, "elapsed {:?}", start.elapsed());
+    assert!(
+        start.elapsed().as_millis() < 10_000,
+        "elapsed {:?}",
+        start.elapsed()
+    );
 }
 
 #[tokio::test]
 async fn run_command_errors_on_missing_cwd() {
     let dir = tmp_dir("cwd");
-    let res = run_tool("run_command", json!({
-        "command": "echo hi",
-        "cwd": dir.join("missing-dir-xyz"),
-    })).await;
+    let res = run_tool(
+        "run_command",
+        json!({
+            "command": "echo hi",
+            "cwd": dir.join("missing-dir-xyz"),
+        }),
+    )
+    .await;
     assert!(!res.success);
     assert!(res.error.is_some());
 }
@@ -545,17 +738,24 @@ async fn external_abort_kills_the_process_group() {
         ..ProcessOpts::default()
     };
     let start = std::time::Instant::now();
-    let res = run_process(&["bash", "-c", "sleep 30"], &opts).await.unwrap();
+    let res = run_process(&["bash", "-c", "sleep 30"], &opts)
+        .await
+        .unwrap();
     assert!(res.aborted);
     assert!(!res.timed_out);
     assert_eq!(res.exit_code, -1);
-    assert!(start.elapsed().as_millis() < 10_000, "elapsed {:?}", start.elapsed());
+    assert!(
+        start.elapsed().as_millis() < 10_000,
+        "elapsed {:?}",
+        start.elapsed()
+    );
 }
 
 #[tokio::test]
 async fn run_process_with_timeout_helper_returns_exit_code_and_stdout() {
-    let (code, stdout) =
-        run_process_with_timeout("echo hi".into(), PathBuf::new(), 5000).await.unwrap();
+    let (code, stdout) = run_process_with_timeout("echo hi".into(), PathBuf::new(), 5000)
+        .await
+        .unwrap();
     assert_eq!(code, 0);
     assert_eq!(stdout.trim_end(), "hi");
 }
@@ -568,7 +768,12 @@ async fn write_file_rejects_missing_content_argument() {
     let file = dir.join("tool-test.txt");
     let res = run_tool("write_file", json!({ "path": file })).await;
     assert!(!res.success);
-    assert!(res.error.as_deref().unwrap_or("").contains("requires a string `content`"));
+    assert!(
+        res.error
+            .as_deref()
+            .unwrap_or("")
+            .contains("requires a string `content`")
+    );
     assert!(!file.exists());
 }
 
@@ -637,7 +842,12 @@ async fn list_directory_survives_broken_symlinks() {
     }
     let res = run_tool("list_directory", json!({ "path": dir })).await;
     assert!(res.success, "{:?}", res.error);
-    assert!(res.output.as_deref().unwrap_or("").contains("[inaccessible]"));
+    assert!(
+        res.output
+            .as_deref()
+            .unwrap_or("")
+            .contains("[inaccessible]")
+    );
 }
 
 // ─── read_file ranges ──────────────────────────────────────────────────
@@ -662,9 +872,16 @@ impl AgenticFixture {
             .join("\n"),
         )
         .unwrap();
-        std::fs::write(base.join("src/lib/util.ts"), "export const helper = () => \"alpha\";\n")
-            .unwrap();
-        std::fs::write(base.join("README.md"), "# alpha docs\nbeta mentioned too.\n").unwrap();
+        std::fs::write(
+            base.join("src/lib/util.ts"),
+            "export const helper = () => \"alpha\";\n",
+        )
+        .unwrap();
+        std::fs::write(
+            base.join("README.md"),
+            "# alpha docs\nbeta mentioned too.\n",
+        )
+        .unwrap();
         Self { base }
     }
 }
@@ -672,11 +889,15 @@ impl AgenticFixture {
 #[tokio::test]
 async fn read_file_offset_and_limit_ranges() {
     let f = AgenticFixture::new();
-    let res = run_tool("read_file", json!({
-        "path": f.base.join("src/app.ts"),
-        "offset": 3,
-        "limit": 2,
-    })).await;
+    let res = run_tool(
+        "read_file",
+        json!({
+            "path": f.base.join("src/app.ts"),
+            "offset": 3,
+            "limit": 2,
+        }),
+    )
+    .await;
     assert!(res.success, "{:?}", res.error);
     let out = res.output.as_deref().unwrap_or("");
     assert!(out.contains("3\t}"));
@@ -688,10 +909,14 @@ async fn read_file_offset_and_limit_ranges() {
 #[tokio::test]
 async fn read_file_offset_alone_reads_to_eof() {
     let f = AgenticFixture::new();
-    let res = run_tool("read_file", json!({
-        "path": f.base.join("src/app.ts"),
-        "offset": 5,
-    })).await;
+    let res = run_tool(
+        "read_file",
+        json!({
+            "path": f.base.join("src/app.ts"),
+            "offset": 5,
+        }),
+    )
+    .await;
     assert!(res.success, "{:?}", res.error);
     let out = res.output.as_deref().unwrap_or("");
     assert!(out.contains("5\texport const gamma = 3;"));
@@ -711,9 +936,13 @@ async fn write_dup(base: &Path) -> PathBuf {
 async fn edit_refuses_ambiguous_edits() {
     let f = AgenticFixture::new();
     let dup = write_dup(&f.base).await;
-    let res = run_tool("edit_file", json!({
-        "path": dup, "old_text": "reset();", "new_text": "purge();",
-    })).await;
+    let res = run_tool(
+        "edit_file",
+        json!({
+            "path": dup, "old_text": "reset();", "new_text": "purge();",
+        }),
+    )
+    .await;
     assert!(!res.success);
     let err = res.error.as_deref().unwrap_or("");
     assert!(err.contains("3 times"));
@@ -727,11 +956,20 @@ async fn edit_refuses_ambiguous_edits() {
 async fn edit_replace_all_replaces_every_occurrence() {
     let f = AgenticFixture::new();
     let dup = write_dup(&f.base).await;
-    let res = run_tool("edit_file", json!({
-        "path": dup, "old_text": "reset();", "new_text": "purge();", "replace_all": true,
-    })).await;
+    let res = run_tool(
+        "edit_file",
+        json!({
+            "path": dup, "old_text": "reset();", "new_text": "purge();", "replace_all": true,
+        }),
+    )
+    .await;
     assert!(res.success, "{:?}", res.error);
-    assert!(res.output.as_deref().unwrap_or("").contains("replaced 3 occurrence(s)"));
+    assert!(
+        res.output
+            .as_deref()
+            .unwrap_or("")
+            .contains("replaced 3 occurrence(s)")
+    );
     let read = run_tool("read_file", json!({ "path": dup })).await;
     let out = read.output.as_deref().unwrap_or("");
     assert!(!out.contains("reset();"));
@@ -750,15 +988,22 @@ async fn edit_replace_all_trailing_ws_multi_anchor() {
     let content = "const a = 1;  \nmid();\nconst a = 1;\t\nmid();\nconst a = 1; \nmid();\n";
     std::fs::write(&file, content).unwrap();
 
-    let res = run_tool("edit_file", json!({
-        "path": file,
-        "old_text": "const a = 1;\nmid();",
-        "new_text": "const b = 2;\nmid2();",
-        "replace_all": true,
-    })).await;
+    let res = run_tool(
+        "edit_file",
+        json!({
+            "path": file,
+            "old_text": "const a = 1;\nmid();",
+            "new_text": "const b = 2;\nmid2();",
+            "replace_all": true,
+        }),
+    )
+    .await;
     assert!(res.success, "{:?}", res.error);
     let out = res.output.as_deref().unwrap_or("");
-    assert!(out.contains("replaced 3 occurrence(s) (replace_all, 3 occurrence(s))"), "{out}");
+    assert!(
+        out.contains("replaced 3 occurrence(s) (replace_all, 3 occurrence(s))"),
+        "{out}"
+    );
     assert!(out.contains("with trailing whitespace tolerance"), "{out}");
     assert_eq!(
         std::fs::read_to_string(&file).unwrap(),
@@ -772,11 +1017,15 @@ async fn edit_replace_all_single_stripped_anchor() {
     let file = f.base.join("ws-one.txt");
     std::fs::write(&file, "before\nconst a = 1;\t\nmid();\nafter\n").unwrap();
 
-    let res = run_tool("edit_file", json!({
-        "path": file,
-        "old_text": "const a = 1;\nmid();",
-        "new_text": "const b = 2;\nmid2();",
-    })).await;
+    let res = run_tool(
+        "edit_file",
+        json!({
+            "path": file,
+            "old_text": "const a = 1;\nmid();",
+            "new_text": "const b = 2;\nmid2();",
+        }),
+    )
+    .await;
     assert!(res.success, "{:?}", res.error);
     let out = res.output.as_deref().unwrap_or("");
     assert!(out.contains("replaced 1 occurrence(s)"), "{out}");
@@ -799,15 +1048,22 @@ async fn edit_replace_all_anchor_sharing_is_replaced_exactly_once() {
     let file = f.base.join("ws-recreate.txt");
     std::fs::write(&file, "a \nb\na\t\nb\n").unwrap();
 
-    let res = run_tool("edit_file", json!({
-        "path": file,
-        "old_text": "a\nb",
-        "new_text": "a\nb\n",
-        "replace_all": true,
-    })).await;
+    let res = run_tool(
+        "edit_file",
+        json!({
+            "path": file,
+            "old_text": "a\nb",
+            "new_text": "a\nb\n",
+            "replace_all": true,
+        }),
+    )
+    .await;
     assert!(res.success, "{:?}", res.error);
     let out = res.output.as_deref().unwrap_or("");
-    assert!(out.contains("replaced 2 occurrence(s) (replace_all, 2 occurrence(s))"), "{out}");
+    assert!(
+        out.contains("replaced 2 occurrence(s) (replace_all, 2 occurrence(s))"),
+        "{out}"
+    );
     // Each original anchor replaced exactly once (anchor 1's replacement
     // ["a","b",""] then anchor 2's); the sequential re-scan used to
     // re-consume the re-created first pattern and leave `a\t\nb` raw.
@@ -818,13 +1074,22 @@ async fn edit_replace_all_anchor_sharing_is_replaced_exactly_once() {
 async fn edit_unique_edits_unaffected_by_gate() {
     let f = AgenticFixture::new();
     let dup = write_dup(&f.base).await;
-    let res = run_tool("edit_file", json!({
-        "path": dup,
-        "old_text": "load();\nreset();",
-        "new_text": "load();\nreload();",
-    })).await;
+    let res = run_tool(
+        "edit_file",
+        json!({
+            "path": dup,
+            "old_text": "load();\nreset();",
+            "new_text": "load();\nreload();",
+        }),
+    )
+    .await;
     assert!(res.success, "{:?}", res.error);
-    assert!(res.output.as_deref().unwrap_or("").contains("replaced 1 occurrence(s)"));
+    assert!(
+        res.output
+            .as_deref()
+            .unwrap_or("")
+            .contains("replaced 1 occurrence(s)")
+    );
 }
 
 // ─── grep tool ─────────────────────────────────────────────────────────
@@ -842,9 +1107,13 @@ async fn grep_files_with_matches_default() {
 #[tokio::test]
 async fn grep_content_mode_numbered_lines() {
     let f = AgenticFixture::new();
-    let res = run_tool("grep", json!({
-        "pattern": "beta", "path": f.base, "output_mode": "content",
-    })).await;
+    let res = run_tool(
+        "grep",
+        json!({
+            "pattern": "beta", "path": f.base, "output_mode": "content",
+        }),
+    )
+    .await;
     assert!(res.success, "{:?}", res.error);
     let out = res.output.as_deref().unwrap_or("");
     assert!(out.contains("README.md:2:"));
@@ -854,9 +1123,13 @@ async fn grep_content_mode_numbered_lines() {
 #[tokio::test]
 async fn grep_count_mode_per_file_counts() {
     let f = AgenticFixture::new();
-    let res = run_tool("grep", json!({
-        "pattern": "alpha", "path": f.base, "output_mode": "count",
-    })).await;
+    let res = run_tool(
+        "grep",
+        json!({
+            "pattern": "alpha", "path": f.base, "output_mode": "count",
+        }),
+    )
+    .await;
     assert!(res.success, "{:?}", res.error);
     let out = res.output.as_deref().unwrap_or("");
     assert!(out.contains("src/app.ts: 1"));
@@ -866,9 +1139,13 @@ async fn grep_count_mode_per_file_counts() {
 #[tokio::test]
 async fn grep_honors_ignore_case() {
     let f = AgenticFixture::new();
-    let res = run_tool("grep", json!({
-        "pattern": "ALPHA", "path": f.base, "ignore_case": true,
-    })).await;
+    let res = run_tool(
+        "grep",
+        json!({
+            "pattern": "ALPHA", "path": f.base, "ignore_case": true,
+        }),
+    )
+    .await;
     assert!(res.success, "{:?}", res.error);
     assert!(res.output.as_deref().unwrap_or("").contains("src/app.ts"));
 }
@@ -884,9 +1161,13 @@ async fn grep_case_sensitive_default_misses_uppercase() {
 #[tokio::test]
 async fn grep_honors_glob_filter() {
     let f = AgenticFixture::new();
-    let res = run_tool("grep", json!({
-        "pattern": "alpha", "path": f.base, "glob": "*.ts",
-    })).await;
+    let res = run_tool(
+        "grep",
+        json!({
+            "pattern": "alpha", "path": f.base, "glob": "*.ts",
+        }),
+    )
+    .await;
     assert!(res.success, "{:?}", res.error);
     let out = res.output.as_deref().unwrap_or("");
     assert!(out.contains("src/app.ts"));
@@ -910,13 +1191,22 @@ async fn glob_empty_success_for_non_matching_pattern() {
     let f = AgenticFixture::new();
     let res = run_tool("glob", json!({ "pattern": "**/*.rs", "path": f.base })).await;
     assert!(res.success, "{:?}", res.error);
-    assert!(res.output.as_deref().unwrap_or("").contains("No files matching"));
+    assert!(
+        res.output
+            .as_deref()
+            .unwrap_or("")
+            .contains("No files matching")
+    );
 }
 
 #[tokio::test]
 async fn glob_errors_on_nonexistent_base_directory() {
     let f = AgenticFixture::new();
-    let res = run_tool("glob", json!({ "pattern": "**/*", "path": f.base.join("gone") })).await;
+    let res = run_tool(
+        "glob",
+        json!({ "pattern": "**/*", "path": f.base.join("gone") }),
+    )
+    .await;
     assert!(!res.success);
     assert!(res.error.as_deref().unwrap_or("").contains("not found"));
 }
@@ -929,13 +1219,20 @@ async fn gate_write_file_runs_when_user_allows() {
     let file = dir.join("out.md");
     let (ctx, prompted) = gate_ctx(&dir, ONCE);
     let result = execute_tool(
-        &ToolCall { name: "write_file".into(), args: json!({ "path": file, "content": "hello" }) },
+        &ToolCall {
+            name: "write_file".into(),
+            args: json!({ "path": file, "content": "hello" }),
+        },
         &ctx,
     )
     .await;
     assert!(result.success, "{:?}", result.error);
     assert_eq!(prompted.load(Ordering::SeqCst), 1);
-    assert!(std::fs::read_to_string(&file).unwrap_or_default().contains("hello"));
+    assert!(
+        std::fs::read_to_string(&file)
+            .unwrap_or_default()
+            .contains("hello")
+    );
 }
 
 #[tokio::test]
@@ -944,12 +1241,21 @@ async fn gate_write_file_is_denied_without_touching_path() {
     let file = dir.join("nope.md");
     let (ctx, _) = gate_ctx(&dir, NO);
     let result = execute_tool(
-        &ToolCall { name: "write_file".into(), args: json!({ "path": file, "content": "nope" }) },
+        &ToolCall {
+            name: "write_file".into(),
+            args: json!({ "path": file, "content": "nope" }),
+        },
         &ctx,
     )
     .await;
     assert!(!result.success);
-    assert!(result.error.as_deref().unwrap_or("").contains("Permission denied"));
+    assert!(
+        result
+            .error
+            .as_deref()
+            .unwrap_or("")
+            .contains("Permission denied")
+    );
     assert!(!file.exists());
 }
 
@@ -957,12 +1263,21 @@ async fn gate_write_file_is_denied_without_touching_path() {
 async fn gated_destructive_run_command_can_be_denied() {
     let (ctx, _prompted) = gate_ctx(Path::new("/tmp"), NO);
     let result = execute_tool(
-        &ToolCall { name: "run_command".into(), args: json!({ "command": "rm -rf /tmp/xx" }) },
+        &ToolCall {
+            name: "run_command".into(),
+            args: json!({ "command": "rm -rf /tmp/xx" }),
+        },
         &ctx,
     )
     .await;
     assert!(!result.success);
-    assert!(result.error.as_deref().unwrap_or("").contains("Permission denied"));
+    assert!(
+        result
+            .error
+            .as_deref()
+            .unwrap_or("")
+            .contains("Permission denied")
+    );
 }
 
 #[tokio::test]
@@ -974,7 +1289,10 @@ async fn gate_existing_always_grant_skips_prompt() {
     // A gate that would deny everything — success proves the prompt was skipped.
     let (ctx, prompted) = gate_ctx(&dir, NO);
     let result = execute_tool(
-        &ToolCall { name: "write_file".into(), args: json!({ "path": file, "content": "ok" }) },
+        &ToolCall {
+            name: "write_file".into(),
+            args: json!({ "path": file, "content": "ok" }),
+        },
         &ctx,
     )
     .await;
@@ -982,7 +1300,11 @@ async fn gate_existing_always_grant_skips_prompt() {
     let times_prompted = prompted.load(Ordering::SeqCst);
     // Clean up the persisted grant so the shared grants file stays tidy.
     PERMISSIONS.revoke_grant("write_file", &target);
-    assert!(ok, "Always grant should skip the prompt: {:?}", result.error);
+    assert!(
+        ok,
+        "Always grant should skip the prompt: {:?}",
+        result.error
+    );
     assert_eq!(times_prompted, 0);
 }
 
@@ -990,7 +1312,10 @@ async fn gate_existing_always_grant_skips_prompt() {
 async fn gate_harmless_run_command_never_prompts() {
     let (ctx, prompted) = gate_ctx(Path::new("/tmp"), NO);
     let result = execute_tool(
-        &ToolCall { name: "run_command".into(), args: json!({ "command": "echo gate-ok" }) },
+        &ToolCall {
+            name: "run_command".into(),
+            args: json!({ "command": "echo gate-ok" }),
+        },
         &ctx,
     )
     .await;
@@ -1002,7 +1327,14 @@ async fn gate_harmless_run_command_never_prompts() {
 #[tokio::test]
 async fn unknown_tool_names_fail_fast() {
     let (ctx, prompted) = gate_ctx(Path::new("/tmp"), ONCE);
-    let result = execute_tool(&ToolCall { name: "no_such_tool".into(), args: json!({}) }, &ctx).await;
+    let result = execute_tool(
+        &ToolCall {
+            name: "no_such_tool".into(),
+            args: json!({}),
+        },
+        &ctx,
+    )
+    .await;
     assert!(!result.success);
     assert_eq!(result.error.as_deref(), Some("Unknown tool: no_such_tool"));
     assert_eq!(prompted.load(Ordering::SeqCst), 0);

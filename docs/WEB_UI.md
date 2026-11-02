@@ -7,8 +7,8 @@
 > **Owner mandate:** premium + unique design language — *not* a ChatGPT or
 > Claude.ai clone. Browser is now the primary (and only) surface.
 >
-> Last updated: 2026-11-01 · Rust suite: **362 passed + 5 integration, 5
-> ignored** · `bun run check` and production web build clean · browser chat,
+> Last updated: 2026-11-02 · Rust: **368 unit + 5 integration passed, 5
+> MongoDB tests ignored** · `bun run check`, lint, and production build clean · browser chat,
 > multiline Markdown tables, complete generated-code panels, and model error
 > states visually verified in light and dark themes.
 
@@ -18,7 +18,7 @@
 
 | Decision | Choice |
 |---|---|
-| Engine | **Rust** — `ChatEngine` wrapped, never modified. Zero engine edits so far; all adapter code. |
+| Engine | **Rust** — `ChatEngine` owns the turn lifecycle, persistence and model/tool loop; production event delivery is bounded and browser history is paged. |
 | Server | axum 0.8 in-repo (`src/web/` + `nexus-server` bin target) — REST for actions, ONE SSE stream for events |
 | Frontend | **Next.js (App Router) + Bun**, Tailwind **v4**, `webui/` folder (monorepo) |
 | Data | Optional MongoDB (`SessionStore`) for browser session persistence |
@@ -39,13 +39,13 @@ permission/question modals need — `POST /api/permission` /
 ## 2. Architecture
 
 ```
-Browser (Next.js + Bun)              axum server (src/web/)                engine (src/chat.rs, untouched)
+Browser (Next.js + Bun)              axum server (src/web/)                engine (src/chat.rs)
 ──────────────────────              ─────────────────────────              ──────────────────────────────
 POST /api/message            ───▶   busy latch → spawn send_message   ───▶ turn loop (stream · tools ·
 GET  /api/events (SSE)       ◀───   event pump: rx → broadcast        ◀───  think_again · permission pauses)
 POST /api/permission|question       ChatEvent → JSON envelopes             UiGate (oneshot per request)
 POST /api/plan  (execute/discard)   (conv.rs) — plus synthetic             SessionStore → shared MongoDB
-GET  /api/state                 ◀───  envelopes: state,                       welcome/context helpers
+GET  /api/state                 ◀───  envelopes: bounded state,                welcome/context helpers
 session CRUD: /api/session/…         sessionStarted, historyBatch
 ```
 
@@ -58,7 +58,8 @@ Key invariants worth keeping:
 - **Cancel mirrors Esc priority**: `plan_running` → `cancel_plan()`, else
   `cancel_turn()` (graceful; partial text commits; `TurnFinished` still
   fires — cancellation is never shown as an error).
-- **Reconnection = re-open SSE + `GET /api/state`.** Every mutation is a
+- **Reconnection = re-open SSE + bounded state snapshot.** Transcript
+  history is paged and older messages load on demand. Every mutation is a
   small idempotent POST.
 
 ---
@@ -66,11 +67,11 @@ Key invariants worth keeping:
 ## 3. Wire protocol (as implemented in Rust)
 
 ### SSE — `GET /api/events`
-First data frame: `{"type":"state", …full snapshot…}`. Then envelopes.
+First data frame: `{"type":"state", …bounded snapshot…}`. Then envelopes.
 
 | `type` | Payload | Source |
 |---|---|---|
-| `state` | full snapshot (see below) | boot / reconnect |
+| `state` | snapshot with the latest 100 messages and a history cursor (see below) | boot / reconnect / lag recovery |
 | `busy` | `busy: bool` | server turn latch |
 | `historyCommitted` | `item` = full `HistoryItem` serde (`type:"welcome"\|"message"` + fields) | engine |
 | `streamDelta` | `text` | engine |
@@ -87,14 +88,16 @@ First data frame: `{"type":"state", …full snapshot…}`. Then envelopes.
 | `passthroughDone` | — | engine |
 | `sessionReset` | — | engine (85% auto-roll) |
 | `sessionStarted` | `welcome: {model, modelId, hasApiKey, mode, modeIcon, cwd?, gitBranch?, contextFile?}` | server |
-| `historyBatch` | `items: HistoryItem[]` (replaces transcript wholesale) | server |
+| `historyBatch` | `sessionId, items: HistoryItem[]` (welcome + latest page), `before`, `hasMore` | server |
 | `lagged` | `missed: n` — hint to re-`GET /api/state` | server |
 
 ### REST
 
 | Endpoint | Method | Body | Notes |
 |---|---|---|---|
-| `/api/state` | GET | — | snapshot: `sessionId, sessionTitle, model, modelName, mode, modeName, tokensUsed, contextWindow(1048576), busy, planRunning, autoMode, hasApiKey, cwd, gitBranch, contextFile, history[Message], todos, pendingPlan?, sessions[]` |
+| `/api/health` | GET | — | cheap readiness probe `{ok:true}`; no MongoDB or workspace scan |
+| `/api/state` | GET | — | session metadata plus `history` (latest 100), `historyBefore`, `historyHasMore`, todos, pending plan, and up to 100 session summaries |
+| `/api/history?sessionId=…&before=…&limit=100` | GET | — | preceding transcript page; limit is clamped to 1–100 and stale sessions get 409 |
 | `/api/sessions?limit=20` | GET | — | `StoredSessionSummary[]` |
 | `/api/message` | POST | `{content, model?, mode?, planObjective?}` | 409 while busy/plan; **`classify()` runs FIRST** — `/`-prefixed submits resolve through the server-side slash ladder (`src/web/slash.rs`) and never reach the model as chat text; plain text drives `send_message` |
 | `/api/cancel` | POST | — | Esc parity |
@@ -105,9 +108,26 @@ First data frame: `{"type":"state", …full snapshot…}`. Then envelopes.
 | `/api/mode` | POST | `{mode}` | code/architect/debug/general/creative |
 | `/api/title` | POST | `{title}` | current session title |
 | `/api/session/new` | POST | — | fresh session; broadcasts `sessionStarted` |
-| `/api/session/load` | POST | `{id}` | broadcasts `sessionReset` → `historyBatch` → `sessionStarted` |
+| `/api/session/load` | POST | `{id}` | broadcasts `sessionReset` → bounded `historyBatch` → `sessionStarted` |
 | `/api/session/rename` | POST | `{id, title}` | Mongo + live engine title |
 | `/api/session/{id}` | DELETE | — | Mongo delete |
+
+The engine-to-web event queue is bounded at 256 events. If it fills, low
+priority presentation events are counted and the browser receives `lagged`
+to fetch a fresh snapshot; permission and question prompts wait for queue
+space so a turn cannot park behind a missing modal. The browser fan-out bus
+is bounded at 512 envelopes; per-client lag uses the same recovery path.
+
+History snapshots and session-load batches contain at most 100 messages.
+`GET /api/history` fetches older pages by an exclusive message index, so a
+long session is not copied into every reconnect response or rendered into
+the browser at once. This bounds transport and UI memory; the engine and
+MongoDB still retain the complete transcript for model context and
+persistence.
+
+These are structural bounds; no throughput benchmark harness exists in the
+repository, so the changes have not been presented as measured throughput
+gains. The engine still retains full chat history in memory for generation.
 
 Authentication is deferred; all API routes are currently open on the local
 server.
@@ -124,16 +144,18 @@ Response shim: `{"ok":true}` / `{"ok":false,"error":"…"}` with 400/409.
   `AppState`, `DEFAULT_ADDR = "127.0.0.1:7421"`).
 - `src/web/conv.rs` — engine event → JSON envelope mapper (manual shapes for
   `PermissionRequest`, `PlanProposal`, `GoalState` which carry no serde;
-  `PermissionDecision` parsed from `once|always|no`). 8 tests.
+  `PermissionDecision` parsed from `once|always|no`; direct serde for hot
+  streamed event shapes). 9 tests.
 - `src/web/state.rs` — `AppState` (engine + broadcast bus 512 + busy latch +
   workspace cwd), welcome builders (boot + engine-live;
   model detail, mode chip, env key,
   `abbreviate_home`, `get_current_branch_raw`, `project_context::load`),
-  event pump (`mpsc rx → broadcast`), `build_state` snapshot, session
-  summaries, history batch serde. 7 tests.
+  bounded engine event pump (`mpsc rx → broadcast`), `build_state` latest-100
+  snapshot, session summaries, and history-page serde. 7 tests.
 - `src/web/routes.rs` — full router above, CORS (permissive for dev), SSE (`stream::unfold`
   over broadcast receiver + keepalive + lagged resync), turn/plan/permission/
-  question/model/mode/title handlers, session CRUD. Response shim
+  question/model/mode/title handlers, health and history-page endpoints,
+  session CRUD. Response shim
   `ConsoleResult` (`ok`/`error` + codes). `new_session_flow` /
   `load_session_flow` / `broadcast_session_started` are `pub(crate)` so the
   slash arms reuse the exact REST flows. 1 test.
@@ -151,12 +173,12 @@ Response shim: `{"ok":true}` / `{"ok":false,"error":"…"}` with 400/409.
 - `src/lib.rs` — `pub mod web;` registered.
 - `cargo check --bin nexus-server` ✅ clean.
 
-Engine helpers consumed (all public, zero engine edits):
+Engine integration points (including the bounded event sender and page API):
 `ChatEngine::{new, send_message, resolve_permission, resolve_question,
 cancel_turn, cancel_plan, plan_running, snapshot_history, todos,
 update_todo_state, clear_todo_state, pending_plan, clear_pending_plan,
 execute_plan, switch_model, switch_mode, start_new_session,
-load_stored_session, token_count, session_id_snapshot, session_title,
+restore_stored_session, snapshot_history_page, token_count, session_id_snapshot, session_title,
 set_session_title, auto_mode}`, `ChatEngine::store`
 (`list_sessions/load_session/rename_session/delete_session`),
 `CONTEXT_WINDOW_TOKENS`, `config::gemini::{get_api_key, get_model_detail,
@@ -186,7 +208,8 @@ surface; request, model, tool, and offline-session diagnostics stay out of
 the terminal.
 
 **Smoke-verified (curl, browser-less):**
-- `GET /api/state` → full snapshot without a token
+- `GET /api/state` → bounded snapshot without a token; scrollback is fetched
+  through `GET /api/history`
 - `POST /api/message` → SSE frames: `state` → `historyCommitted(user)` →
   `historyCommitted(system, "GEMINI_API_KEY not set")` →
   `turnFinished`

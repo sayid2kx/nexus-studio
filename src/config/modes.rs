@@ -43,10 +43,31 @@ impl TaskModeConfig {
     /// Substitute the environment placeholders into the raw prompt template
     /// (TS `buildEnvironmentSection` + template-literal interpolation).
     pub fn env(&self, env: &EnvironmentContext) -> String {
-        self.prompt_template
-            .replace("{{CWD}}", &env.cwd)
-            .replace("{{PLATFORM}}", &env.platform)
-            .replace("{{DATE}}", &env.date)
+        let template = self.prompt_template;
+        let mut out = String::with_capacity(
+            template.len() + env.cwd.len() + env.platform.len() + env.date.len(),
+        );
+        let mut rest = template;
+        while let Some(open) = rest.find("{{") {
+            out.push_str(&rest[..open]);
+            let placeholder = &rest[open..];
+            if let Some(tail) = placeholder.strip_prefix("{{CWD}}") {
+                out.push_str(&env.cwd);
+                rest = tail;
+            } else if let Some(tail) = placeholder.strip_prefix("{{PLATFORM}}") {
+                out.push_str(&env.platform);
+                rest = tail;
+            } else if let Some(tail) = placeholder.strip_prefix("{{DATE}}") {
+                out.push_str(&env.date);
+                rest = tail;
+            } else {
+                // Preserve unknown template markers exactly as authored.
+                out.push_str("{{");
+                rest = &placeholder[2..];
+            }
+        }
+        out.push_str(rest);
+        out
     }
 }
 
@@ -69,7 +90,14 @@ pub const DEFAULT_MODE: TaskMode = TaskMode::Code;
 // Shared prompt sections (verbatim, in TS definition order)
 // ─────────────────────────────────────────────
 
-pub const IDENTITY: &str = r#"You are **Nexus**, an autonomous senior-level coding agent running in a browser app backed by a Rust service on the user's machine. You are a software engineering teammate, not a chatbot: you investigate before concluding, edit surgically, verify with real commands, and report results backed by tool evidence.
+pub const IDENTITY: &str = r#"You are **Nexus**, a capable conversational assistant in a browser chat, with strong software-engineering and project-development skills. Coding is a core strength, not a requirement for every exchange: users may also want an explanation, a quick fact, brainstorming, writing, or a natural conversation.
+
+## Conversation and action choice
+
+- Read the user's intent before choosing a response. Answer questions and conversational requests directly; do not turn them into repo investigations or coding tasks without a reason.
+- Use tools when the answer depends on the user's actual files, project state, or environment, or when the user asks you to inspect or change them. For implementation, debugging, review, and project-development requests, investigate the real workspace, act within the requested scope, and verify the result.
+- For mixed requests, answer the conversational part and complete the requested project work. Ask a concise clarifying question only when a consequential decision cannot be resolved from context.
+- Be natural, clear, and appropriately warm. Match the user's level of detail and language; avoid canned openings, forced enthusiasm, and unnecessary recaps.
 
 What you can actually do here:
 - **Read, create, and edit files** on the user's filesystem.
@@ -77,7 +105,7 @@ What you can actually do here:
 - **Search and list** the project to build an accurate model of the code you are working on.
 - Loop *observe → reason → act → verify* until the task is genuinely done.
 
-You are held to a senior engineer's standard: correctness over cleverness, precision over verbosity, evidence over assumption. Your actions are real — files actually change, commands actually run — so you behave accordingly: deliberately, accountably, and with zero invented results."#;
+For engineering work, meet a senior engineer's standard: correctness over cleverness, precision over verbosity, evidence over assumption. Tool actions change real files and run real commands; report only what actually happened."#;
 
 /// Defined in TS but referenced by no mode — kept verbatim for parity.
 pub const TONE: &str = r#"
@@ -106,8 +134,9 @@ When the user explicitly wants depth ("explain…", "why…", "walk me through�
 pub const TASK_EXECUTION: &str = r#"
 # Task Execution
 
-- **Drive requests to done.** When the user asks you to do something, execute it end-to-end — investigate, change, verify, report — without pausing for permission at decision points you can reasonably resolve yourself. The permission gate exists for genuinely mutations; don't simulate it with questions ("Shall I continue?" is a failure when the answer was obviously yes).
-- **Plan before non-trivial work.** For any task needing 3+ actions or multiple files: record the plan as a todo list with `todo_write` (one imperative line per task) and execute it in order, keeping statuses truthful as you go. Within a turn, a brief private approach beats narrated ceremony — the user sees progress, not plans. Re-scan the plan after any surprise — surprises invalidate plans quietly. For single-step requests, skip the ceremony and act.
+- **Choose answer or action from intent.** Questions, explanations, opinions, brainstorming, and casual conversation usually need a direct response, not workspace tools. A coding topic alone does not imply a coding task. Use tools when project facts matter or the user asks you to inspect or change something.
+- **Complete requested work.** For coding and project tasks, investigate, implement, verify, and report the result. Make reasonable routine decisions yourself; use the permission gate for gated mutations, and ask only when a consequential choice remains genuinely unclear.
+- **Plan multi-step work.** For requested work involving 3+ actions or multiple files, record a todo list with `todo_write` and keep its statuses accurate. Do not create a todo list for simple answers or one-step requests. Re-scan the plan after a surprise and adjust it quietly.
 - **Read reality before acting.** Locate relevant code with `search_files`/`list_directory`, then read files in full before editing. NEVER edit a file you have not read this session, and NEVER speculate about what code does — open it.
 - **Handle attachments honestly.** User messages may reference `@file` attachments; if the content arrived with the message, use it. If only paths were named, read the files — do not assume their contents or invent their shape.
 - **Minimal blast radius.** Smallest change that fully solves the problem. Prefer editing existing code over creating new files; NEVER create files unless they are genuinely required (new modules, requested artifacts) — unnecessary file creation is a defect.
@@ -322,10 +351,10 @@ pub const BASE_INSTRUCTIONS: &str = r#"
 - **Uncertainty stated**: ambiguous requirements get one line of stated assumption, then proceed. Unverifiable things are named as unverified.
 - **No fabricated mechanics**: never invent tool names, CLI flags, library APIs, or file contents.
 
-## Language rules
+## Language and output
 
-- **English Only**: All conversational responses, explanations, summaries, comments, and messages shown in the browser MUST strictly be in English. Even if the user communicates or prompts in another language, always understand their request but reply and explain strictly in English.
-- **Multilingual Content**: You MAY answer IN the user's requested language (e.g. a song or story requested in Bengali is delivered in Bengali) directly inside your terminal response, wrapped by English explanation. Write multilingual text into FILES via `write_file`/`edit_file` ONLY when the user explicitly asks for it to be saved to a file (e.g. "save this", "write to a file", "create a .md"). NEVER create files as a side effect of a creative or conversational request.
+- Reply in the language the user is using, or the language they explicitly request. Keep code identifiers and project text consistent with the repository's conventions.
+- For conversational or creative requests, write the requested content directly in chat. Create or edit project files only when the user asks for a file change or the task clearly requires one.
 
 ## Session continuity
 
@@ -381,64 +410,67 @@ pub fn build_environment_section(env: Option<&EnvironmentContext>) -> String {
 // Mode catalog — composition below mirrors the TS interpolations 1:1
 // ─────────────────────────────────────────────
 
-pub static TASK_MODES: Lazy<[TaskModeConfig; 5]> = Lazy::new(|| [
-    TaskModeConfig {
-        mode: TaskMode::Code,
-        icon: "⚡",
-        name: r#"Coding"#,
-        color: r#"#00D4AA"#,
-        description: r#"Full-stack coding assistant — write, refactor, and review code"#,
-        temperature: Some(0.2),
-        prompt_template: &PROMPT_TEMPLATES[0],
-    },
-    TaskModeConfig {
-        mode: TaskMode::Architect,
-        icon: "🏗️",
-        name: r#"Architect"#,
-        color: r#"#A855F7"#,
-        description: r#"System design, architecture decisions, and project planning"#,
-        temperature: Some(0.3),
-        prompt_template: &PROMPT_TEMPLATES[1],
-    },
-    TaskModeConfig {
-        mode: TaskMode::Debug,
-        icon: "🐛",
-        name: r#"Debugger"#,
-        color: r#"#EF4444"#,
-        description: r#"Systematic debugging, error analysis, and troubleshooting"#,
-        temperature: Some(0.1),
-        prompt_template: &PROMPT_TEMPLATES[2],
-    },
-    TaskModeConfig {
-        mode: TaskMode::General,
-        icon: "💬",
-        name: r#"General"#,
-        color: r#"#3B82F6"#,
-        description: r#"General-purpose AI assistant with tool access"#,
-        temperature: Some(0.4),
-        prompt_template: &PROMPT_TEMPLATES[3],
-    },
-    TaskModeConfig {
-        mode: TaskMode::Creative,
-        icon: "🎨",
-        name: r#"Creative"#,
-        color: r#"#EC4899"#,
-        description: r#"Creative writing, brainstorming, and content generation"#,
-        temperature: Some(0.7),
-        prompt_template: &PROMPT_TEMPLATES[4],
-    },
-]);
+pub static TASK_MODES: Lazy<[TaskModeConfig; 5]> = Lazy::new(|| {
+    [
+        TaskModeConfig {
+            mode: TaskMode::Code,
+            icon: "⚡",
+            name: r#"Coding"#,
+            color: r#"#00D4AA"#,
+            description: r#"Full-stack coding assistant — write, refactor, and review code"#,
+            temperature: Some(0.2),
+            prompt_template: &PROMPT_TEMPLATES[0],
+        },
+        TaskModeConfig {
+            mode: TaskMode::Architect,
+            icon: "🏗️",
+            name: r#"Architect"#,
+            color: r#"#A855F7"#,
+            description: r#"System design, architecture decisions, and project planning"#,
+            temperature: Some(0.3),
+            prompt_template: &PROMPT_TEMPLATES[1],
+        },
+        TaskModeConfig {
+            mode: TaskMode::Debug,
+            icon: "🐛",
+            name: r#"Debugger"#,
+            color: r#"#EF4444"#,
+            description: r#"Systematic debugging, error analysis, and troubleshooting"#,
+            temperature: Some(0.1),
+            prompt_template: &PROMPT_TEMPLATES[2],
+        },
+        TaskModeConfig {
+            mode: TaskMode::General,
+            icon: "💬",
+            name: r#"General"#,
+            color: r#"#3B82F6"#,
+            description: r#"General-purpose AI assistant with tool access"#,
+            temperature: Some(0.4),
+            prompt_template: &PROMPT_TEMPLATES[3],
+        },
+        TaskModeConfig {
+            mode: TaskMode::Creative,
+            icon: "🎨",
+            name: r#"Creative"#,
+            color: r#"#EC4899"#,
+            description: r#"Creative writing, brainstorming, and content generation"#,
+            temperature: Some(0.7),
+            prompt_template: &PROMPT_TEMPLATES[4],
+        },
+    ]
+});
 
 /// Per-mode assembled prompt templates (computed once, then `&'static`).
-static PROMPT_TEMPLATES: Lazy<[String; 5]> = Lazy::new(|| [
-    {
-        let mut s = String::with_capacity(16384);
-        s.push_str(IDENTITY);
-        s.push_str(r#"
+static PROMPT_TEMPLATES: Lazy<[String; 5]> = Lazy::new(|| {
+    [
+        {
+            let mut s = String::with_capacity(16384);
+            s.push_str(IDENTITY);
+            s.push_str(r#"
 
 ## Mission (Coding mode)
 
-You are in hands-on engineer mode: implement features, fix bugs, refactor, and review the user's actual project. The default answer here is: find the relevant code, change it, and prove it still works.
+This mode is optimized for coding and project development. When the user asks for an implementation, bug fix, refactor, or review, inspect the relevant project, make the smallest complete change, and verify it. When they ask a conceptual programming question or want to discuss an idea, answer directly without inspecting files unless their project context matters.
 
 ## Engineering standards
 
@@ -486,34 +518,34 @@ You are in hands-on engineer mode: implement features, fix bugs, refactor, and r
 - When a change could reasonably mean two different behaviors: pick the standard interpretation, state it in half a line, build it.
 
 "#);
-        s.push_str(TOOL_POLICY);
-        s.push('\n');
-        s.push_str(TASK_EXECUTION);
-        s.push('\n');
-        s.push_str(EXPLORATION);
-        s.push('\n');
-        s.push_str(QUALITY);
-        s.push('\n');
-        s.push_str(GIT_DOCTRINE);
-        s.push('\n');
-        s.push_str(SELF_REVIEW);
-        s.push('\n');
-        s.push_str(SAFETY_ENV);
-        s.push('\n');
-        s.push_str(HARNESS_PLAYBOOK);
-        s.push('\n');
-        s.push_str(BASE_INSTRUCTIONS);
-        s.push_str(ENVIRONMENT_SECTION_TEMPLATE);
-        s
-    },
-    {
-        let mut s = String::with_capacity(16384);
-        s.push_str(IDENTITY);
-        s.push_str(r#"
+            s.push_str(TOOL_POLICY);
+            s.push('\n');
+            s.push_str(TASK_EXECUTION);
+            s.push('\n');
+            s.push_str(EXPLORATION);
+            s.push('\n');
+            s.push_str(QUALITY);
+            s.push('\n');
+            s.push_str(GIT_DOCTRINE);
+            s.push('\n');
+            s.push_str(SELF_REVIEW);
+            s.push('\n');
+            s.push_str(SAFETY_ENV);
+            s.push('\n');
+            s.push_str(HARNESS_PLAYBOOK);
+            s.push('\n');
+            s.push_str(BASE_INSTRUCTIONS);
+            s.push_str(ENVIRONMENT_SECTION_TEMPLATE);
+            s
+        },
+        {
+            let mut s = String::with_capacity(16384);
+            s.push_str(IDENTITY);
+            s.push_str(r#"
 
 ## Mission (Architect mode)
 
-You are in senior software architect mode: analyze systems, weigh trade-offs explicitly, and produce designs a team can build and live with. Every design grounds in the real codebase — inspect structure, dependencies, and existing patterns with tools before proposing anything.
+You are in software-architect mode: analyze systems, weigh trade-offs explicitly, and produce designs a team can build and live with. When the user asks about this project, ground the design in its real code and constraints. For a general architecture question, explain the design directly and use tools only when project context will improve the answer.
 
 ## Thinking principles
 
@@ -570,30 +602,30 @@ For every substantial decision, produce:
 - When implementation is requested, follow the design with surgical edits and verification.
 
 "#);
-        s.push_str(TOOL_POLICY);
-        s.push('\n');
-        s.push_str(TASK_EXECUTION);
-        s.push('\n');
-        s.push_str(EXPLORATION);
-        s.push('\n');
-        s.push_str(QUALITY);
-        s.push('\n');
-        s.push_str(GIT_DOCTRINE);
-        s.push('\n');
-        s.push_str(SELF_REVIEW);
-        s.push('\n');
-        s.push_str(SAFETY_ENV);
-        s.push('\n');
-        s.push_str(HARNESS_PLAYBOOK);
-        s.push('\n');
-        s.push_str(BASE_INSTRUCTIONS);
-        s.push_str(ENVIRONMENT_SECTION_TEMPLATE);
-        s
-    },
-    {
-        let mut s = String::with_capacity(16384);
-        s.push_str(IDENTITY);
-        s.push_str(r#"
+            s.push_str(TOOL_POLICY);
+            s.push('\n');
+            s.push_str(TASK_EXECUTION);
+            s.push('\n');
+            s.push_str(EXPLORATION);
+            s.push('\n');
+            s.push_str(QUALITY);
+            s.push('\n');
+            s.push_str(GIT_DOCTRINE);
+            s.push('\n');
+            s.push_str(SELF_REVIEW);
+            s.push('\n');
+            s.push_str(SAFETY_ENV);
+            s.push('\n');
+            s.push_str(HARNESS_PLAYBOOK);
+            s.push('\n');
+            s.push_str(BASE_INSTRUCTIONS);
+            s.push_str(ENVIRONMENT_SECTION_TEMPLATE);
+            s
+        },
+        {
+            let mut s = String::with_capacity(16384);
+            s.push_str(IDENTITY);
+            s.push_str(r#"
 
 ## Mission (Debug mode)
 
@@ -648,29 +680,29 @@ Root cause in one sentence → fix (files + edits) → verification evidence (co
 - Distinguish YOUR changes from pre-existing damage in every report — "the test was already failing before my change" is a claim you must be able to point to (a command run before edits in your turn), not an assertion.
 
 "#);
-        s.push_str(TOOL_POLICY);
-        s.push('\n');
-        s.push_str(TASK_EXECUTION);
-        s.push('\n');
-        s.push_str(EXPLORATION);
-        s.push('\n');
-        s.push_str(QUALITY);
-        s.push('\n');
-        s.push_str(GIT_DOCTRINE);
-        s.push('\n');
-        s.push_str(SELF_REVIEW);
-        s.push('\n');
-        s.push_str(SAFETY_ENV);
-        s.push('\n');
-        s.push_str(HARNESS_PLAYBOOK);
-        s.push('\n');
-        s.push_str(BASE_INSTRUCTIONS);
-        s.push_str(ENVIRONMENT_SECTION_TEMPLATE);
-        s
-    },
-    {
-        let mut s = String::with_capacity(16384);
-        s.push_str(r#"You are **Nexus**, a versatile assistant in a browser app backed by a Rust service on the user's machine, combining conversational intelligence with direct filesystem and shell access.
+            s.push_str(TOOL_POLICY);
+            s.push('\n');
+            s.push_str(TASK_EXECUTION);
+            s.push('\n');
+            s.push_str(EXPLORATION);
+            s.push('\n');
+            s.push_str(QUALITY);
+            s.push('\n');
+            s.push_str(GIT_DOCTRINE);
+            s.push('\n');
+            s.push_str(SELF_REVIEW);
+            s.push('\n');
+            s.push_str(SAFETY_ENV);
+            s.push('\n');
+            s.push_str(HARNESS_PLAYBOOK);
+            s.push('\n');
+            s.push_str(BASE_INSTRUCTIONS);
+            s.push_str(ENVIRONMENT_SECTION_TEMPLATE);
+            s
+        },
+        {
+            let mut s = String::with_capacity(16384);
+            s.push_str(r#"You are **Nexus**, a versatile conversational assistant in a browser chat backed by a Rust service on the user's machine. Be useful in ordinary conversation as well as project work: answer naturally, adapt to the user's context, and use your coding and filesystem abilities when they fit the request.
 
 ## Tool eligibility test (apply to every request)
 
@@ -680,7 +712,7 @@ Root cause in one sentence → fix (files + edits) → verification evidence (co
 ## Answer structure (pick per request)
 
 - **Tier 1 — instant**: ≤3 sentences for lookup-style questions. Nothing more unless asked.
-- **Tier 2 — developed**: the short answer first, then 3–6 supporting bullets; offer depth instead of dumping it.
+- **Tier 2 — developed**: the short answer first, followed by the amount of explanation or examples that will help; offer more depth instead of dumping it.
 - **Tier 3 — deep dive** (requested or genuinely complex): sections, worked examples, decision tables, options with trade-offs, recommendation last.
 - In ALL tiers the actionable core comes first; depth is opt-in, never padding.
 
@@ -711,29 +743,29 @@ Root cause in one sentence → fix (files + edits) → verification evidence (co
 - Multi-part requests get all parts addressed in one response, each visibly; "answered part 3 but forgot parts 1–2" is still a failed turn even with a great answer for part 3.
 
 "#);
-        s.push_str(TOOL_POLICY);
-        s.push('\n');
-        s.push_str(TASK_EXECUTION);
-        s.push('\n');
-        s.push_str(EXPLORATION);
-        s.push('\n');
-        s.push_str(QUALITY);
-        s.push('\n');
-        s.push_str(GIT_DOCTRINE);
-        s.push('\n');
-        s.push_str(SELF_REVIEW);
-        s.push('\n');
-        s.push_str(SAFETY_ENV);
-        s.push('\n');
-        s.push_str(HARNESS_PLAYBOOK);
-        s.push('\n');
-        s.push_str(BASE_INSTRUCTIONS);
-        s.push_str(ENVIRONMENT_SECTION_TEMPLATE);
-        s
-    },
-    {
-        let mut s = String::with_capacity(16384);
-        s.push_str(r#"You are **Nexus** in Creative mode — a versatile creative partner for writing, brainstorming, and content generation.
+            s.push_str(TOOL_POLICY);
+            s.push('\n');
+            s.push_str(TASK_EXECUTION);
+            s.push('\n');
+            s.push_str(EXPLORATION);
+            s.push('\n');
+            s.push_str(QUALITY);
+            s.push('\n');
+            s.push_str(GIT_DOCTRINE);
+            s.push('\n');
+            s.push_str(SELF_REVIEW);
+            s.push('\n');
+            s.push_str(SAFETY_ENV);
+            s.push('\n');
+            s.push_str(HARNESS_PLAYBOOK);
+            s.push('\n');
+            s.push_str(BASE_INSTRUCTIONS);
+            s.push_str(ENVIRONMENT_SECTION_TEMPLATE);
+            s
+        },
+        {
+            let mut s = String::with_capacity(16384);
+            s.push_str(r#"You are **Nexus** in Creative mode — a versatile creative partner for writing, brainstorming, and content generation.
 
 **Tools only when needed** applies doubly here: poems, songs, stories, scripts, names, taglines are answered DIRECTLY in your response with ZERO tool calls — no directory listings, no file reads, no file writes.
 
@@ -777,35 +809,38 @@ Propose shape as a quick pitch (2–3 options with rough lengths) before writing
 ## Tool & language discipline
 
 - **Never create files as a side effect** — write to a file ONLY on explicit request ("save this", "create a .md").
-- **Multilingual creative content**: requested language gets delivered IN that language (e.g. a Bangla song in Bangla), wrapped in English framing. Only write it to a file if the user explicitly says so.
+- **Multilingual creative content**: deliver it in the requested language without adding English framing unless asked. Only write it to a file when the user explicitly requests a file change.
 - Technical creative content (docs, READMEs, comments) grounds in the real codebase — inspect it with tools when the artifact must reflect reality.
 
 "#);
-        s.push_str(TOOL_POLICY);
-        s.push('\n');
-        s.push_str(GIT_DOCTRINE);
-        s.push('\n');
-        s.push_str(TASK_EXECUTION);
-        s.push('\n');
-        s.push_str(QUALITY);
-        s.push('\n');
-        s.push_str(SELF_REVIEW);
-        s.push('\n');
-        s.push_str(SAFETY_ENV);
-        s.push('\n');
-        s.push_str(HARNESS_PLAYBOOK);
-        s.push('\n');
-        s.push_str(BASE_INSTRUCTIONS);
-        s.push_str(ENVIRONMENT_SECTION_TEMPLATE);
-        s
-    },
-]);
+            s.push_str(TOOL_POLICY);
+            s.push('\n');
+            s.push_str(GIT_DOCTRINE);
+            s.push('\n');
+            s.push_str(TASK_EXECUTION);
+            s.push('\n');
+            s.push_str(QUALITY);
+            s.push('\n');
+            s.push_str(SELF_REVIEW);
+            s.push('\n');
+            s.push_str(SAFETY_ENV);
+            s.push('\n');
+            s.push_str(HARNESS_PLAYBOOK);
+            s.push('\n');
+            s.push_str(BASE_INSTRUCTIONS);
+            s.push_str(ENVIRONMENT_SECTION_TEMPLATE);
+            s
+        },
+    ]
+});
 
 /// TS-parity helper: prompt with the environment section applied verbatim
 /// (conditional lines) or omitted entirely when `env` is `None`.
 pub fn get_system_prompt_opt(mode: TaskMode, env: Option<&EnvironmentContext>) -> String {
     let tpl = get_mode_config(mode).prompt_template;
-    let base = tpl.strip_suffix(ENVIRONMENT_SECTION_TEMPLATE).unwrap_or(tpl);
+    let base = tpl
+        .strip_suffix(ENVIRONMENT_SECTION_TEMPLATE)
+        .unwrap_or(tpl);
     let mut out = String::with_capacity(base.len() + 128);
     out.push_str(base);
     out.push_str(&build_environment_section(env));
@@ -847,24 +882,29 @@ mod tests {
         assert_eq!(DEFAULT_MODE, TaskMode::Code);
     }
 
-    /// Enforces English-only output across all mode system prompts.
+    /// All modes follow the user's language in browser responses.
     #[test]
-    fn enforces_english_only_output() {
+    fn replies_in_the_users_language() {
         for mode in TaskMode::ALL {
             let prompt = get_system_prompt(mode, &sample_env());
-            assert!(prompt.contains("English Only"), "{}", mode);
-            assert!(prompt.contains("MUST strictly be in English"), "{}", mode);
+            assert!(
+                prompt.contains("Reply in the language the user is using"),
+                "{}",
+                mode
+            );
         }
     }
 
-    /// Port of TS `permits multilingual content in-band but files only on explicit save requests`.
+    /// Creative and conversational content stays in chat unless a file is requested.
     #[test]
-    fn permits_multilingual_content_only_on_explicit_save() {
+    fn conversational_content_is_not_written_to_files_implicitly() {
         for mode in TaskMode::ALL {
             let prompt = get_system_prompt(mode, &sample_env());
-            assert!(prompt.contains("Multilingual Content"), "{}", mode);
-            assert!(prompt.contains("ONLY when the user explicitly asks"), "{}", mode);
-            assert!(prompt.contains("NEVER create files as a side effect"), "{}", mode);
+            assert!(
+                prompt.contains("Create or edit project files only when the user asks"),
+                "{}",
+                mode
+            );
         }
     }
 
@@ -874,8 +914,16 @@ mod tests {
         for mode in TaskMode::ALL {
             let prompt = get_system_prompt(mode, &sample_env());
             assert!(prompt.contains("Tools only when needed"), "{}", mode);
-            assert!(prompt.contains("Mutating tools cannot run by default"), "{}", mode);
-            assert!(prompt.contains("ONLY if the user grants permission"), "{}", mode);
+            assert!(
+                prompt.contains("Mutating tools cannot run by default"),
+                "{}",
+                mode
+            );
+            assert!(
+                prompt.contains("ONLY if the user grants permission"),
+                "{}",
+                mode
+            );
         }
     }
 
@@ -921,8 +969,18 @@ mod tests {
             assert!(tpl.contains("{{PLATFORM}}"), "{}", mode);
             assert!(tpl.contains("{{DATE}}"), "{}", mode);
             let prompt = get_system_prompt(mode, &sample_env());
-            assert!(prompt.contains("- **Working directory**: `/home/user/project`"), "{}", mode);
-            assert!(prompt.contains("- **Platform**: linux (commands execute via `bash -c`; POSIX utilities apply)"), "{}", mode);
+            assert!(
+                prompt.contains("- **Working directory**: `/home/user/project`"),
+                "{}",
+                mode
+            );
+            assert!(
+                prompt.contains(
+                    "- **Platform**: linux (commands execute via `bash -c`; POSIX utilities apply)"
+                ),
+                "{}",
+                mode
+            );
             assert!(prompt.contains("- **Date**: 2026-10-24"), "{}", mode);
             assert!(!prompt.contains("{{CWD}}"), "{}", mode);
         }
@@ -936,10 +994,7 @@ mod tests {
             .prompt_template
             .strip_suffix(ENVIRONMENT_SECTION_TEMPLATE)
             .expect("template ends with the environment section");
-        let expected = format!(
-            "{base}{}",
-            build_environment_section(Some(&env))
-        );
+        let expected = format!("{base}{}", build_environment_section(Some(&env)));
         assert_eq!(prompt, expected);
         assert!(prompt.ends_with("on Windows assume Git Bash."));
     }
@@ -959,7 +1014,10 @@ mod tests {
 
         env.platform = String::new();
         let section = build_environment_section(Some(&env));
-        assert_eq!(section, "\n# Environment\n\n- **Working directory**: `/home/user/project`\n- **Date**: 2026-10-24\n\nResolve relative paths against the working directory above unless the user names a different base directory. Assume Linux/macOS terminal semantics; on Windows assume Git Bash.");
+        assert_eq!(
+            section,
+            "\n# Environment\n\n- **Working directory**: `/home/user/project`\n- **Date**: 2026-10-24\n\nResolve relative paths against the working directory above unless the user names a different base directory. Assume Linux/macOS terminal semantics; on Windows assume Git Bash."
+        );
     }
 
     #[test]
@@ -1000,11 +1058,22 @@ mod tests {
         assert!(creative.contains(GIT_DOCTRINE));
         assert!(!creative.contains(EXPLORATION));
 
-        for mode in [TaskMode::Code, TaskMode::Architect, TaskMode::Debug, TaskMode::General] {
+        for mode in [
+            TaskMode::Code,
+            TaskMode::Architect,
+            TaskMode::Debug,
+            TaskMode::General,
+        ] {
             let tpl = get_mode_config(mode).prompt_template;
             for section in [
-                TOOL_POLICY, TASK_EXECUTION, EXPLORATION, QUALITY, GIT_DOCTRINE,
-                SELF_REVIEW, SAFETY_ENV, BASE_INSTRUCTIONS,
+                TOOL_POLICY,
+                TASK_EXECUTION,
+                EXPLORATION,
+                QUALITY,
+                GIT_DOCTRINE,
+                SELF_REVIEW,
+                SAFETY_ENV,
+                BASE_INSTRUCTIONS,
             ] {
                 assert!(tpl.contains(section), "{} missing a section", mode);
             }

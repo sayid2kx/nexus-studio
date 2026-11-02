@@ -82,6 +82,13 @@ export interface StoredSessionSummary {
   tokenCount: number;
 }
 
+export interface HistoryPage {
+  sessionId: string;
+  before: number;
+  hasMore: boolean;
+  items: MessageItem[];
+}
+
 export interface PermissionRequestWire {
   id: string;
   tool: string;
@@ -154,6 +161,9 @@ export interface SessionState {
   cwd: string;
   gitBranch?: string;
   contextFile?: string;
+  /** Exclusive message index used to request the preceding transcript page. */
+  historyBefore: number;
+  historyHasMore: boolean;
   history: MessageItem[];
   todos: TodoItem[];
   pendingPlan?: PlanProposalWire;
@@ -183,5 +193,5 @@ export type Envelope =
   | { type: "passthroughDone" }
   | { type: "sessionReset" }
   | { type: "sessionStarted"; welcome: WelcomeInfo }
-  | { type: "historyBatch"; items: HistoryItem[] }
+  | { type: "historyBatch"; sessionId: string; items: HistoryItem[]; before: number; hasMore: boolean }
   | { type: "lagged"; missed: number };

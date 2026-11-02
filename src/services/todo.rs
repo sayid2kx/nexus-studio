@@ -16,8 +16,7 @@ use serde_json::Value;
 pub const MAX_TODOS: usize = 20;
 
 /// Canonical replacement-capture ack (Claude TodoWrite wording).
-pub const TODO_ACK: &str =
-    "Todos have been modified successfully. Ensure that you continue using the \
+pub const TODO_ACK: &str = "Todos have been modified successfully. Ensure that you continue using the \
      todo list to track your progress.";
 
 /// Parse + validate a `todo_write` call's args into `TodoItem`s.
@@ -33,7 +32,7 @@ pub fn parse_todo_args(args: &Value) -> Result<Vec<TodoItem>, String> {
         None => {
             return Err("todo_write requires a `todos` array argument \
                         (each item: { content, status, activeForm })"
-                .into())
+                .into());
         }
     };
     if todos.is_empty() {
@@ -87,7 +86,12 @@ pub fn parse_todo_args(args: &Value) -> Result<Vec<TodoItem>, String> {
 pub fn render_prompt_state(todos: &[TodoItem]) -> String {
     let mut s = String::with_capacity(todos.len() * 48 + 64);
     for (i, t) in todos.iter().enumerate() {
-        s.push_str(&format!("{}. [{}] {}\n", i + 1, t.status.as_str(), t.content));
+        s.push_str(&format!(
+            "{}. [{}] {}\n",
+            i + 1,
+            t.status.as_str(),
+            t.content
+        ));
     }
     s.trim_end().to_string()
 }
@@ -164,7 +168,10 @@ pub fn all_done(todos: &[TodoItem]) -> bool {
 /// `n/m` completed-progress counter for panels and notices.
 pub fn done_ratio(todos: &[TodoItem]) -> (usize, usize) {
     let total = todos.len();
-    let done = todos.iter().filter(|t| t.status == TodoStatus::Completed).count();
+    let done = todos
+        .iter()
+        .filter(|t| t.status == TodoStatus::Completed)
+        .count();
     (done, total)
 }
 
@@ -219,8 +226,9 @@ mod tests {
 
     #[test]
     fn parse_caps_list_size() {
-        let items: Vec<Value> =
-            (0..MAX_TODOS + 1).map(|i| json!({ "content": format!("task {i}") })).collect();
+        let items: Vec<Value> = (0..MAX_TODOS + 1)
+            .map(|i| json!({ "content": format!("task {i}") }))
+            .collect();
         let err = parse_todo_args(&json!({ "todos": items })).unwrap_err();
         assert!(err.contains("at most"), "{err}");
     }
@@ -228,9 +236,21 @@ mod tests {
     #[test]
     fn prompt_state_uses_bracket_statuses() {
         let todos = vec![
-            TodoItem { content: "a".into(), active_form: "a".into(), status: TodoStatus::Completed },
-            TodoItem { content: "b".into(), active_form: "b".into(), status: TodoStatus::InProgress },
-            TodoItem { content: "c".into(), active_form: "c".into(), status: TodoStatus::Pending },
+            TodoItem {
+                content: "a".into(),
+                active_form: "a".into(),
+                status: TodoStatus::Completed,
+            },
+            TodoItem {
+                content: "b".into(),
+                active_form: "b".into(),
+                status: TodoStatus::InProgress,
+            },
+            TodoItem {
+                content: "c".into(),
+                active_form: "c".into(),
+                status: TodoStatus::Pending,
+            },
         ];
         let s = render_prompt_state(&todos);
         assert_eq!(s, "1. [completed] a\n2. [in_progress] b\n3. [pending] c");
@@ -247,7 +267,10 @@ mod tests {
         assert!(todos.iter().all(|t| t.status == TodoStatus::Pending));
         // `N.` with no separating space (e.g. "1.5x faster") is NOT a task
         // marker — the regex requires whitespace after the number.
-        assert_eq!(todos_from_plan("1.5x faster than before\n2.Broken", "f").len(), 1);
+        assert_eq!(
+            todos_from_plan("1.5x faster than before\n2.Broken", "f").len(),
+            1
+        );
     }
 
     #[test]
@@ -261,7 +284,11 @@ mod tests {
     fn queue_state_shifts() {
         let base: Vec<TodoItem> = ["a", "b", "c"]
             .iter()
-            .map(|c| TodoItem { content: (*c).into(), active_form: (*c).into(), status: TodoStatus::Pending })
+            .map(|c| TodoItem {
+                content: (*c).into(),
+                active_form: (*c).into(),
+                status: TodoStatus::Pending,
+            })
             .collect();
         assert_eq!(with_running(&base, 1)[1].status, TodoStatus::InProgress);
         assert_eq!(with_running(&base, 1)[0].status, TodoStatus::Pending);

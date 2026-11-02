@@ -11,9 +11,11 @@
 
 use crate::chat::{ChatEvent, PlanProposal};
 use crate::types::{
-    GoalState, GoalStatus, PermissionDecision, PermissionRequest, StepStatus,
+    GoalState, GoalStatus, HistoryItem, PermissionDecision, PermissionRequest, StepStatus,
+    ToolCallEntry,
 };
-use serde_json::{json, Value};
+use serde::Serialize;
+use serde_json::{Value, json};
 
 // ─────────────────────────────────────────────
 // PermissionDecision (no serde in types.rs — string-only on the wire)
@@ -42,7 +44,7 @@ pub fn event_to_json(ev: &ChatEvent) -> Value {
             "type": "historyCommitted",
             // Whole-item serialization keeps the enum's `type` tag
             // (`welcome`|`message`) intact — the browser maps off it.
-            "item": serde_json::to_value(item).unwrap_or(Value::Null),
+            "item": serde_json::to_value(item.as_ref()).unwrap_or(Value::Null),
         }),
         ChatEvent::StreamDelta(text) => json!({ "type": "streamDelta", "text": text }),
         ChatEvent::ThoughtDelta(text) => json!({ "type": "thoughtDelta", "text": text }),
@@ -52,7 +54,13 @@ pub fn event_to_json(ev: &ChatEvent) -> Value {
         }
         ChatEvent::TokensUpdated(used) => json!({ "type": "tokens", "used": used }),
         ChatEvent::PermissionRequested(req) => {
-            let PermissionRequest { id, tool, action, target, preview } = &**req;
+            let PermissionRequest {
+                id,
+                tool,
+                action,
+                target,
+                preview,
+            } = &**req;
             json!({
                 "type": "permission",
                 "id": id,
@@ -70,11 +78,13 @@ pub fn event_to_json(ev: &ChatEvent) -> Value {
             // panel styling keys off `as_str` instead.
             let mapped: Vec<Value> = todos
                 .iter()
-                .map(|t| json!({
-                    "content": t.content,
-                    "activeForm": t.active_form,
-                    "status": t.status.as_str(),
-                }))
+                .map(|t| {
+                    json!({
+                        "content": t.content,
+                        "activeForm": t.active_form,
+                        "status": t.status.as_str(),
+                    })
+                })
                 .collect();
             json!({ "type": "todos", "todos": mapped })
         }
@@ -87,6 +97,98 @@ pub fn event_to_json(ev: &ChatEvent) -> Value {
         ChatEvent::PassthroughDone => json!({ "type": "passthroughDone" }),
         ChatEvent::SessionReset => json!({ "type": "sessionReset" }),
     }
+}
+
+/// Serialize hot event shapes directly.
+///
+/// This avoids a temporary `serde_json::Value` tree for streamed text and
+/// tool-call snapshots. The Value mapper remains the fallback for less
+/// frequent hand-shaped events and unexpected serializer failures.
+pub fn event_to_json_string(ev: &ChatEvent) -> String {
+    match ev {
+        ChatEvent::StreamDelta(text) => serialize(
+            &TextEnvelope {
+                kind: "streamDelta",
+                text,
+            },
+            ev,
+        ),
+        ChatEvent::ThoughtDelta(text) => serialize(
+            &TextEnvelope {
+                kind: "thoughtDelta",
+                text,
+            },
+            ev,
+        ),
+        ChatEvent::Thinking(active) => serialize(
+            &BoolEnvelope {
+                kind: "thinking",
+                active: *active,
+            },
+            ev,
+        ),
+        ChatEvent::TokensUpdated(used) => serialize(
+            &TokensEnvelope {
+                kind: "tokens",
+                used: *used,
+            },
+            ev,
+        ),
+        ChatEvent::ToolCallsUpdated(calls) => serialize(
+            &ToolCallsEnvelope {
+                kind: "toolCalls",
+                calls: calls.as_slice(),
+            },
+            ev,
+        ),
+        ChatEvent::HistoryCommitted(item) => serialize(
+            &HistoryEnvelope {
+                kind: "historyCommitted",
+                item: item.as_ref(),
+            },
+            ev,
+        ),
+        _ => event_to_json(ev).to_string(),
+    }
+}
+
+fn serialize<T: Serialize>(envelope: &T, fallback: &ChatEvent) -> String {
+    serde_json::to_string(envelope).unwrap_or_else(|_| event_to_json(fallback).to_string())
+}
+
+#[derive(Serialize)]
+struct TextEnvelope<'a> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    text: &'a str,
+}
+
+#[derive(Serialize)]
+struct BoolEnvelope {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    active: bool,
+}
+
+#[derive(Serialize)]
+struct TokensEnvelope {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    used: i64,
+}
+
+#[derive(Serialize)]
+struct ToolCallsEnvelope<'a> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    calls: &'a [ToolCallEntry],
+}
+
+#[derive(Serialize)]
+struct HistoryEnvelope<'a> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    item: &'a HistoryItem,
 }
 
 /// Record a `/plan` turn finished with a pending plan.
@@ -156,7 +258,10 @@ pub fn goal_to_json(g: &GoalState) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::{HistoryItem, Message, Role, TodoItem, ToolCallEntry, ToolStatus, UserQuestion, QuestionOption};
+    use crate::types::{
+        HistoryItem, Message, QuestionOption, Role, TodoItem, ToolCallEntry, ToolStatus,
+        UserQuestion,
+    };
     use std::sync::Arc;
 
     #[test]
@@ -183,14 +288,46 @@ mod tests {
         assert_eq!(spin["type"], "thinking");
         assert_eq!(spin["active"], true);
 
-        assert_eq!(json!(event_to_json(&ChatEvent::TurnFinished))["type"], "turnFinished");
-        assert_eq!(json!(event_to_json(&ChatEvent::PassthroughDone))["type"], "passthroughDone");
-        assert_eq!(json!(event_to_json(&ChatEvent::SessionReset))["type"], "sessionReset");
+        assert_eq!(
+            json!(event_to_json(&ChatEvent::TurnFinished))["type"],
+            "turnFinished"
+        );
+        assert_eq!(
+            json!(event_to_json(&ChatEvent::PassthroughDone))["type"],
+            "passthroughDone"
+        );
+        assert_eq!(
+            json!(event_to_json(&ChatEvent::SessionReset))["type"],
+            "sessionReset"
+        );
+    }
+
+    #[test]
+    fn direct_hot_event_serialization_matches_the_value_mapper() {
+        let call = ToolCallEntry::call("read_file", json!({"path": "a.rs"}));
+        let events = [
+            ChatEvent::StreamDelta("snow ☃ and \"quotes\"".into()),
+            ChatEvent::ThoughtDelta("thinking".into()),
+            ChatEvent::Thinking(true),
+            ChatEvent::TokensUpdated(42),
+            ChatEvent::ToolCallsUpdated(Arc::new(vec![call])),
+            ChatEvent::HistoryCommitted(Box::new(HistoryItem::Message(Message::new(
+                Role::User,
+                "hello",
+            )))),
+        ];
+        for event in &events {
+            let direct: Value = serde_json::from_str(&event_to_json_string(event)).unwrap();
+            assert_eq!(direct, event_to_json(event));
+        }
     }
 
     #[test]
     fn history_committed_wraps_the_serde_ready_item() {
-        let ev = ChatEvent::HistoryCommitted(HistoryItem::Message(Message::new(Role::User, "yo")));
+        let ev = ChatEvent::HistoryCommitted(Box::new(HistoryItem::Message(Message::new(
+            Role::User,
+            "yo",
+        ))));
         let v = json!(event_to_json(&ev));
         assert_eq!(v["type"], "historyCommitted");
         // Inner HistoryItem serde tag stays intact for the Mongo-facing shape.
@@ -203,7 +340,9 @@ mod tests {
     fn tool_calls_and_todos_serialize_snapshots() {
         let mut call = ToolCallEntry::call("read_file", serde_json::json!({"path": "a.rs"}));
         call.status = ToolStatus::Running;
-        let v = json!(event_to_json(&ChatEvent::ToolCallsUpdated(Arc::new(vec![call.clone()]))));
+        let v = json!(event_to_json(&ChatEvent::ToolCallsUpdated(Arc::new(vec![
+            call.clone()
+        ]))));
         assert_eq!(v["type"], "toolCalls");
         assert_eq!(v["calls"][0]["name"], "read_file");
         assert_eq!(v["calls"][0]["status"], "running");
@@ -230,7 +369,9 @@ mod tests {
             target: "/tmp/opencode/x.rs".into(),
             preview: Some("fn main() {}".into()),
         };
-        let v = json!(event_to_json(&ChatEvent::PermissionRequested(Box::new(req))));
+        let v = json!(event_to_json(&ChatEvent::PermissionRequested(Box::new(
+            req
+        ))));
         assert_eq!(v["type"], "permission");
         assert_eq!(v["id"], "p1");
         assert_eq!(v["tool"], "write_file");
@@ -262,10 +403,12 @@ mod tests {
 
     #[test]
     fn plan_ready_carries_objective_and_text() {
-        let v = json!(event_to_json(&ChatEvent::PlanReady(Box::new(PlanProposal {
-            objective: "Refactor SSE".into(),
-            plan_text: "1. do x".into(),
-        }))));
+        let v = json!(event_to_json(&ChatEvent::PlanReady(Box::new(
+            PlanProposal {
+                objective: "Refactor SSE".into(),
+                plan_text: "1. do x".into(),
+            }
+        ))));
         assert_eq!(v["type"], "planReady");
         assert_eq!(v["objective"], "Refactor SSE");
         assert_eq!(v["planText"], "1. do x");
@@ -298,7 +441,12 @@ mod tests {
         assert_eq!(v["steps"][0]["status"], "running");
         assert_eq!(v["iteration"], 2);
         assert_eq!(v["maxIterations"], 5);
-        assert!(v["startTime"].as_str().map(|s| s.contains('T')).unwrap_or(false));
+        assert!(
+            v["startTime"]
+                .as_str()
+                .map(|s| s.contains('T'))
+                .unwrap_or(false)
+        );
         assert_eq!(v["endTime"], serde_json::Value::Null);
     }
 }

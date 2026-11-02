@@ -27,9 +27,12 @@ const MAX_UNTRACKED_SECTIONS: usize = 20;
 /// Stable output settings for every git invocation: no pager, no ANSI color,
 /// no quote-path escaping so paths render raw.
 pub const GIT_CONFIG_ARGS: [&str; 6] = [
-    "-c", "core.pager=cat",
-    "-c", "color.ui=never",
-    "-c", "core.quotePath=off",
+    "-c",
+    "core.pager=cat",
+    "-c",
+    "color.ui=never",
+    "-c",
+    "core.quotePath=off",
 ];
 
 static FULL_SHA_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"^[0-9a-fA-F]{40}$").unwrap());
@@ -122,7 +125,12 @@ pub struct CommitSummary {
 pub fn recent_commits(cwd: &Path, limit: u32) -> anyhow::Result<Vec<CommitSummary>> {
     let limit_arg = format!("-{limit}");
     let log = run_git(
-        &["log", "--date=short", &limit_arg, "--format=%H%x1f%h%x1f%an%x1f%ad%x1f%s"],
+        &[
+            "log",
+            "--date=short",
+            &limit_arg,
+            "--format=%H%x1f%h%x1f%an%x1f%ad%x1f%s",
+        ],
         cwd,
     )?;
     Ok(log
@@ -297,8 +305,7 @@ fn gather_by_type(
                 };
                 let shown_cutoff = (raw.len() as u64).min(MAX_UNTRACKED_FILE_BYTES) as usize;
                 let shown = String::from_utf8_lossy(&raw[..shown_cutoff]).to_string();
-                untracked_sections
-                    .push_str(&format!("\n\n--- NEW FILE: {rel_path} ---\n{shown}"));
+                untracked_sections.push_str(&format!("\n\n--- NEW FILE: {rel_path} ---\n{shown}"));
                 if raw.len() as u64 > MAX_UNTRACKED_FILE_BYTES {
                     untracked_sections
                         .push_str(&format!("\n... [truncated: {}KB total]", kb(raw.len())));
@@ -309,10 +316,7 @@ fn gather_by_type(
             Ok(GitReviewData {
                 is_repo: true,
                 branch: branch.to_string(),
-                target_description: format!(
-                    "Uncommitted changes ({} files)",
-                    files_changed.len()
-                ),
+                target_description: format!("Uncommitted changes ({} files)", files_changed.len()),
                 files_changed,
                 stat_summary,
                 diff: format!(
@@ -338,7 +342,11 @@ fn gather_by_type(
             let files_changed: Vec<String> = if files_changed_list.is_empty() {
                 Vec::new()
             } else {
-                files_changed_list.split('\n').filter(|f| !f.is_empty()).map(String::from).collect()
+                files_changed_list
+                    .split('\n')
+                    .filter(|f| !f.is_empty())
+                    .map(String::from)
+                    .collect()
             };
             let has_changes = !diff.is_empty();
 
@@ -365,9 +373,15 @@ fn gather_by_type(
         ReviewTargetType::Commit => {
             // SECURITY: the commit ref comes from user input (`/review commit <hash>`).
             // Verify it and use only the resolved SHA for every subsequent command.
-            let resolved_hash = resolve_commit_ref(target.commit_hash.as_deref().unwrap_or("HEAD"), cwd)?;
+            let resolved_hash =
+                resolve_commit_ref(target.commit_hash.as_deref().unwrap_or("HEAD"), cwd)?;
             let commit_info = run_git(
-                &["log", "-1", "--format=%H%n%an <%ae>%n%ad%n%s", &resolved_hash],
+                &[
+                    "log",
+                    "-1",
+                    "--format=%H%n%an <%ae>%n%ad%n%s",
+                    &resolved_hash,
+                ],
                 cwd,
             )?;
             let mut info_lines = commit_info.split('\n');
@@ -376,7 +390,11 @@ fn gather_by_type(
             let date = info_lines.next().unwrap_or("");
             let subject = info_lines.next().unwrap_or("");
             let short_hash: String = {
-                let src = if full_hash.is_empty() { resolved_hash.as_str() } else { full_hash.as_str() };
+                let src = if full_hash.is_empty() {
+                    resolved_hash.as_str()
+                } else {
+                    full_hash.as_str()
+                };
                 src.chars().take(8).collect()
             };
             let stat_summary = run_git(&["show", "--stat", "--format=", &resolved_hash], cwd)?;
@@ -395,7 +413,11 @@ fn gather_by_type(
             let files_changed: Vec<String> = if files_changed_list.is_empty() {
                 Vec::new()
             } else {
-                files_changed_list.split('\n').filter(|f| !f.is_empty()).map(String::from).collect()
+                files_changed_list
+                    .split('\n')
+                    .filter(|f| !f.is_empty())
+                    .map(String::from)
+                    .collect()
             };
             let has_changes = !diff.is_empty();
 
@@ -405,7 +427,11 @@ fn gather_by_type(
                 target_description: format!(
                     "Commit {}: \"{}\"",
                     short_hash,
-                    if subject.is_empty() { "No message" } else { subject }
+                    if subject.is_empty() {
+                        "No message"
+                    } else {
+                        subject
+                    }
                 ),
                 files_changed,
                 stat_summary,
@@ -438,11 +464,7 @@ fn gather_by_type(
         }
 
         ReviewTargetType::Branch => {
-            let target_branch = target
-                .branch_name
-                .as_deref()
-                .unwrap_or("main")
-                .to_string();
+            let target_branch = target.branch_name.as_deref().unwrap_or("main").to_string();
             // SECURITY: branch names are user input — validate as a commit and use
             // the resolved SHA (a branch tip SHA ranges over the same commits as
             // the branch ref for A...HEAD asymmetric diffs).
@@ -464,7 +486,11 @@ fn gather_by_type(
             let files_changed: Vec<String> = if files_changed_list.is_empty() {
                 Vec::new()
             } else {
-                files_changed_list.split('\n').filter(|f| !f.is_empty()).map(String::from).collect()
+                files_changed_list
+                    .split('\n')
+                    .filter(|f| !f.is_empty())
+                    .map(String::from)
+                    .collect()
             };
             let has_changes = !diff.is_empty();
 
@@ -594,7 +620,10 @@ pub fn split_review_args(arg_string: &str) -> (GitReviewTarget, Option<String>) 
     let (consumed, target) = match sub.as_str() {
         "staged" | "cached" => (
             1,
-            GitReviewTarget { target_type: ReviewTargetType::Staged, ..Default::default() },
+            GitReviewTarget {
+                target_type: ReviewTargetType::Staged,
+                ..Default::default()
+            },
         ),
         "commit" | "c" => (
             parts.len().min(2),
@@ -608,9 +637,7 @@ pub fn split_review_args(arg_string: &str) -> (GitReviewTarget, Option<String>) 
             parts.len().min(2),
             GitReviewTarget {
                 target_type: ReviewTargetType::LastCommits,
-                count: Some(
-                    js_parse_int(parts.get(1).copied().unwrap_or("2")).unwrap_or(2) as u32
-                ),
+                count: Some(js_parse_int(parts.get(1).copied().unwrap_or("2")).unwrap_or(2) as u32),
                 ..Default::default()
             },
         ),
@@ -624,11 +651,14 @@ pub fn split_review_args(arg_string: &str) -> (GitReviewTarget, Option<String>) 
         ),
         _ => {
             if looks_like_commit_ref(parts[0]) {
-                (1, GitReviewTarget {
-                    target_type: ReviewTargetType::Commit,
-                    commit_hash: Some(parts[0].to_string()),
-                    ..Default::default()
-                })
+                (
+                    1,
+                    GitReviewTarget {
+                        target_type: ReviewTargetType::Commit,
+                        commit_hash: Some(parts[0].to_string()),
+                        ..Default::default()
+                    },
+                )
             } else {
                 // Free text → focus on the default (uncommitted) review.
                 return (GitReviewTarget::default(), Some(trimmed.to_string()));
@@ -698,7 +728,10 @@ mod tests {
             assert!(st.status.success(), "git {:?} failed", args);
         }
         std::fs::write(dir.join("initial.txt"), "one\ntwo\n").unwrap();
-        for args in [vec!["add", "."], vec!["commit", "-q", "-m", "initial commit"]] {
+        for args in [
+            vec!["add", "."],
+            vec!["commit", "-q", "-m", "initial commit"],
+        ] {
             let st = ChildCommand::new("git")
                 .args(&args)
                 .current_dir(&dir)
@@ -711,7 +744,13 @@ mod tests {
 
     // ── Pure arg parsing ─────────────────────────
 
-    fn eq(a: GitReviewTarget, ty: ReviewTargetType, hash: Option<&str>, count: Option<u32>, branch: Option<&str>) -> bool {
+    fn eq(
+        a: GitReviewTarget,
+        ty: ReviewTargetType,
+        hash: Option<&str>,
+        count: Option<u32>,
+        branch: Option<&str>,
+    ) -> bool {
         a.target_type == ty
             && a.commit_hash.as_deref() == hash
             && a.count == count
@@ -810,7 +849,8 @@ mod tests {
 
     #[test]
     fn review_prompt_embeds_focus_section_and_directive() {
-        let prompt = build_review_prompt_with_focus(&sample_data(), Some("check the race in save()"));
+        let prompt =
+            build_review_prompt_with_focus(&sample_data(), Some("check the race in save()"));
         assert!(prompt.contains("### 🎯 Review Focus\ncheck the race in save()"));
         assert!(prompt.contains("top priority"));
         assert!(prompt.contains("still flag anything critical"));
@@ -879,14 +919,15 @@ mod tests {
     fn detects_git_repository_in_fixture() {
         let dir = setup_fixture("detect");
         assert!(is_git_repository(&dir));
-        assert!(!is_git_repository(Path::new("/tmp/opencode/nexus-no-repo-probe-x")));
+        assert!(!is_git_repository(Path::new(
+            "/tmp/opencode/nexus-no-repo-probe-x"
+        )));
     }
 
     #[test]
     fn never_executes_shell_metacharacters_from_user_commit_refs() {
         let dir = setup_fixture("inject");
-        let pwn_file =
-            std::env::temp_dir().join("opencode/nexus-pwn-probe");
+        let pwn_file = std::env::temp_dir().join("opencode/nexus-pwn-probe");
         let _ = std::fs::remove_file(&pwn_file);
 
         let data = gather_git_review_data(
@@ -975,7 +1016,10 @@ mod tests {
     fn not_a_git_repo_returns_structured_error() {
         let empty = unique_fixture_dir("emptydir");
         let data = gather_git_review_data(
-            &GitReviewTarget { target_type: ReviewTargetType::WorkingTree, ..Default::default() },
+            &GitReviewTarget {
+                target_type: ReviewTargetType::WorkingTree,
+                ..Default::default()
+            },
             &empty,
         );
         assert!(!data.is_repo);
@@ -1006,10 +1050,7 @@ mod tests {
             &dir,
         );
         assert_eq!(data.stat_summary, "No staged changes");
-        assert!(
-            data.diff
-                .contains("No staged changes found. Use `git add`")
-        );
+        assert!(data.diff.contains("No staged changes found. Use `git add`"));
         assert!(!data.has_changes);
     }
 
@@ -1038,8 +1079,15 @@ mod tests {
     fn recent_commits_lists_newest_first_with_parsed_fields() {
         let dir = setup_fixture("pickcommits");
         std::fs::write(dir.join("b.txt"), "two\n").unwrap();
-        for args in [vec!["add", "."], vec!["commit", "-q", "-m", "second: with spaces & :colons"]] {
-            let st = ChildCommand::new("git").args(&args).current_dir(&dir).output().unwrap();
+        for args in [
+            vec!["add", "."],
+            vec!["commit", "-q", "-m", "second: with spaces & :colons"],
+        ] {
+            let st = ChildCommand::new("git")
+                .args(&args)
+                .current_dir(&dir)
+                .output()
+                .unwrap();
             assert!(st.status.success());
         }
         let commits = recent_commits(&dir, 10).unwrap();
@@ -1050,7 +1098,13 @@ mod tests {
         assert!(!commits[0].short.is_empty());
         assert!(!commits[0].author.is_empty());
         // Short date shape (--date=short).
-        assert!(commits[0].date.chars().next().is_some_and(|c| c.is_ascii_digit()));
+        assert!(
+            commits[0]
+                .date
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_digit())
+        );
     }
 
     #[test]

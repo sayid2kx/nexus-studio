@@ -14,10 +14,10 @@ use crate::types::{GeminiModel, Message, StoredSession, StoredSessionSummary, Ta
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use futures_util::StreamExt;
-use std::collections::HashMap;
-use mongodb::bson::{doc, from_document, to_document, Bson, Document};
+use mongodb::bson::{Bson, Document, doc, from_document, to_document};
 use mongodb::options::ClientOptions;
 use mongodb::{Client, Collection};
+use std::collections::HashMap;
 use std::time::Duration;
 
 /// TS connect() defaults (`serverSelectionTimeoutMS` / `connectTimeoutMS`).
@@ -135,13 +135,21 @@ impl SessionStore {
             .create_index(
                 mongodb::IndexModel::builder()
                     .keys(doc! { "id": 1 })
-                    .options(mongodb::options::IndexOptions::builder().unique(true).build())
+                    .options(
+                        mongodb::options::IndexOptions::builder()
+                            .unique(true)
+                            .build(),
+                    )
                     .build(),
             )
             .await?;
         // createIndex({ updatedAt: -1 })
         collection
-            .create_index(mongodb::IndexModel::builder().keys(doc! { "updatedAt": -1 }).build())
+            .create_index(
+                mongodb::IndexModel::builder()
+                    .keys(doc! { "updatedAt": -1 })
+                    .build(),
+            )
             .await?;
         Ok(())
     }
@@ -169,7 +177,9 @@ impl SessionStore {
     async fn disconnect(&self) {
         let taken = self.client.lock().await.take();
         if let Some(client) = taken {
-            let _ = tokio::time::timeout(Duration::from_millis(SHUTDOWN_GRACE_MS), client.shutdown()).await;
+            let _ =
+                tokio::time::timeout(Duration::from_millis(SHUTDOWN_GRACE_MS), client.shutdown())
+                    .await;
         }
     }
 
@@ -239,7 +249,9 @@ impl SessionStore {
     ) -> Result<()> {
         let mut messages = Vec::with_capacity(session.messages.len());
         for m in &session.messages {
-            messages.push(Bson::Document(to_document(&SessionStore::sanitize_message(m))?));
+            messages.push(Bson::Document(to_document(
+                &SessionStore::sanitize_message(m),
+            )?));
         }
 
         let mut set_doc = Document::new();
@@ -314,9 +326,9 @@ impl SessionStore {
     ) -> Result<bool> {
         let mut appended = Vec::with_capacity(session.messages.len() - from);
         for m in &session.messages[from..] {
-            appended.push(Bson::Document(
-                to_document(&SessionStore::sanitize_message(m))?,
-            ));
+            appended.push(Bson::Document(to_document(
+                &SessionStore::sanitize_message(m),
+            )?));
         }
         let res = collection
             .update_one(
@@ -353,7 +365,10 @@ impl SessionStore {
         let Some(collection) = self.ensure_collection().await else {
             return Ok(None);
         };
-        match collection.find_one(doc! { "id": Bson::String(id.to_string()) }).await {
+        match collection
+            .find_one(doc! { "id": Bson::String(id.to_string()) })
+            .await
+        {
             Ok(Some(d)) => Ok(session_from_doc(&d)),
             Ok(None) => Ok(None),
             Err(_) => Ok(None),
@@ -470,7 +485,11 @@ impl Default for SessionStore {
 /// Smart first-prompt title: first line, cut to 47 chars + "…".
 pub fn smart_title_from(content: &str) -> String {
     let first = content.lines().next().unwrap_or("").trim();
-    let first = if first.is_empty() { content.trim() } else { first };
+    let first = if first.is_empty() {
+        content.trim()
+    } else {
+        first
+    };
     if first.chars().count() > 50 {
         let cut: String = first.chars().take(47).collect();
         return cut + "...";
@@ -514,7 +533,10 @@ fn model_from_doc(d: &Document) -> GeminiModel {
 }
 
 fn mode_from_doc(d: &Document) -> TaskMode {
-    d.get_str("mode").ok().and_then(TaskMode::parse).unwrap_or_default()
+    d.get_str("mode")
+        .ok()
+        .and_then(TaskMode::parse)
+        .unwrap_or_default()
 }
 
 /// `doc.messages` entries: deserialize via serde (camelCase + RFC3339 dates);
@@ -668,7 +690,10 @@ mod tests {
         d.insert("id", Bson::String("s-1".into()));
         d.insert("model", Bson::String("gemini-flash-latest".into()));
         d.insert("mode", Bson::String("code".into()));
-        d.insert("updatedAt", Bson::String("2026-01-02T00:00:00+00:00".into()));
+        d.insert(
+            "updatedAt",
+            Bson::String("2026-01-02T00:00:00+00:00".into()),
+        );
 
         let s = session_from_doc(&d).expect("id present");
         assert_eq!(s.id, "s-1");
@@ -694,7 +719,10 @@ mod tests {
         md.insert("content", Bson::String("answer text".into()));
         md.insert("toolCalls", Bson::Null);
         md.insert("attachments", Bson::Null);
-        md.insert("timestamp", Bson::String("2026-01-02T00:00:00+00:00".into()));
+        md.insert(
+            "timestamp",
+            Bson::String("2026-01-02T00:00:00+00:00".into()),
+        );
         let m = message_from_doc(md).expect("null toolCalls must not kill the message");
         assert!(matches!(m.role, Role::Assistant));
         assert_eq!(m.content, "answer text");
@@ -708,7 +736,10 @@ mod tests {
         mdoc.insert("id", Bson::String("m-1".into()));
         mdoc.insert("role", Bson::String("user".into()));
         mdoc.insert("content", Bson::String("Hello Nexus!".into()));
-        mdoc.insert("timestamp", Bson::String("2026-01-02T03:04:05+00:00".into()));
+        mdoc.insert(
+            "timestamp",
+            Bson::String("2026-01-02T03:04:05+00:00".into()),
+        );
         let mut d = Document::new();
         d.insert("id", Bson::String("s-2".into()));
         d.insert("messages", Bson::Array(vec![Bson::Document(mdoc)]));
@@ -785,7 +816,8 @@ mod tests {
     // ── Live MongoDB tests — ignored unless a local MongoDB is running ──
 
     fn live_store() -> SessionStore {
-        let uri = std::env::var("MONGODB_URI").unwrap_or_else(|_| "mongodb://localhost:27017".into());
+        let uri =
+            std::env::var("MONGODB_URI").unwrap_or_else(|_| "mongodb://localhost:27017".into());
         SessionStore::with_config(&uri, "nexus_cli_test")
     }
 
@@ -813,12 +845,19 @@ mod tests {
             message_count: 2,
             messages: vec![
                 Message::new(crate::types::Role::User, "Hello Nexus!"),
-                Message::new(crate::types::Role::Assistant, "Hello! How can I help you today?"),
+                Message::new(
+                    crate::types::Role::Assistant,
+                    "Hello! How can I help you today?",
+                ),
             ],
         };
 
         store.save_session(&session).await;
-        let loaded = store.load_session(&id).await.unwrap().expect("saved session");
+        let loaded = store
+            .load_session(&id)
+            .await
+            .unwrap()
+            .expect("saved session");
         assert_eq!(loaded.id, id);
         assert_eq!(loaded.title, "Testing MongoDB persistence in Nexus CLI");
         assert_eq!(loaded.model, GeminiModel::FlashLiteLatest);
@@ -926,8 +965,12 @@ mod tests {
         assert_eq!(store.saved_counts.lock().get(&id).copied(), Some(2));
 
         // Turn continues: two new messages land via $push $each.
-        session.messages.push(Message::new(crate::types::Role::User, "three"));
-        session.messages.push(Message::new(crate::types::Role::Assistant, "four"));
+        session
+            .messages
+            .push(Message::new(crate::types::Role::User, "three"));
+        session
+            .messages
+            .push(Message::new(crate::types::Role::Assistant, "four"));
         store.save_session(&session).await;
         assert_eq!(store.saved_counts.lock().get(&id).copied(), Some(4));
 

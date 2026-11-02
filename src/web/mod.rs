@@ -17,7 +17,7 @@ pub mod slash;
 pub mod state;
 
 pub use routes::router;
-pub use state::{spawn_pump, AppState, DEFAULT_ADDR};
+pub use state::{AppState, DEFAULT_ADDR, spawn_pump};
 
 pub mod prelude {
     pub use super::conv::{event_to_json, goal_to_json, parse_decision};
