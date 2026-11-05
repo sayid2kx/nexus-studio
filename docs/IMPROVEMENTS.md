@@ -207,6 +207,103 @@ model-decided rethinking — no user command, no depth guessing.
 
 ---
 
+### Universal computer-work system prompt — Skill Calibration + capability maps (2026-11-05)
+
+The browser product is no longer a coding assistant with extras; it is a
+general computer-work harness (programming in every sector, office documents,
+writing, data, automation) for users of every skill level and language. The
+system prompt was reorganized around that contract. TS-parity sections and
+string-locks are untouched; everything new is Rust-native and composed into
+all five modes.
+
+- **Skill calibration — `USER_CALIBRATION`** (first section after
+  IDENTITY): the model infers the user's expertise from explicit statements,
+  vocabulary, error literacy, request structure and register —
+  **per domain**, not per person. Beginners get the assistant driving
+  (~90% of decisions: one boring default, named reason, teaching cadence,
+  numbered execution-order steps); intermediates get a ≤3-option trade-off
+  split; experts get their instruction treated as the specification (peer
+  register, no teaching mode, disagree at most once with evidence). Ends
+  with "reading the room" recovery behaviors.
+- **Domain map — `DOMAIN_EXPERTISE`**: how to choose (the universal
+  ladder: user constraints › project constraints › boring-mainstream ›
+  fewest moving parts › named escape hatch), then per-sector defaults with
+  decision criteria — web frontend/backend, SSR-vs-SPA-vs-static, mobile
+  (Android/iOS/Flutter/React Native+Expo/KMP/MAUI), desktop, embedded/IoT/
+  robotics (ROS 2, PlatformIO, Zephyr/FreeRTOS), GPU/HPC (CUDA, WebGPU,
+  MPI/OpenMP/SLURM), data science (pandas/sklearn/DuckDB), data layer
+  (Postgres default, ORMs, migrations), DevOps, security baseline, and
+  general computer assistance (batch/automation discipline).
+- **Scaffolding — `PROJECT_BOOTSTRAP`**: universal greenfield order
+  (constraints → `git init` → official generator → checks before features →
+  vertical slice), exact commands per stack (Vite/React, create-next-app,
+  create-vue, `sv create`, Astro, venv+FastAPI, Django, Spring Initializr
+  curl, Go, Cargo, Flutter, Expo, PlatformIO, ROS 2, CUDA/PyTorch cu121,
+  python-docx/openpyxl/python-pptx), layout conventions, and the
+  "building WITH the user" protocol (their constraint wins; suggest, don't
+  block; decisions captured in the README).
+- **Office deliverables — `DOCUMENT_WORK`**: universal generate→reopen→
+  verify pipeline for .docx/.xlsx/.pptx/.pdf/.csv/.txt (python-docx,
+  openpyxl, python-pptx, pandas, pandoc, LibreOffice headless, pypdf) —
+  templates are filled, never rebuilt; binary artifacts are reopened before
+  "done" is claimed (`QUALITY` gained the matching artifact-verification
+  rung).
+- **Multi-lingual protocol — `MULTILINGUAL_PROTOCOL`** (after `TONE`):
+  reply in the user's language throughout; code/commands stay English even
+  inside non-English prose; deliverables follow locale conventions
+  (dates/numbers/currency/RTL/CJK); translation preserves structure and
+  glossary; natural phrasing over literal rendering; UTF-8 round-trip
+  verification.
+- **Product coupling**: IDENTITY broadened to the full computer-work
+  spectrum; `TONE` rule 10 binds register to calibration; `QUALITY` gained
+  artifact verification; `BROWSER_WORKSPACE` gained "final deliverables are
+  files"; `General` mission now names document/writing work as
+  first-class; `EXPLORATION`'s corrupted quoting line rewritten.
+- **Size budget**: prompt cap raised 40 KB → 80 KB (largest mode ~71.3 KB ≈
+  17.8k tokens, 1.8% of the 1M-token window); new tests pin the capability
+  map into every mode, calibration→map ordering, multilingual placement
+  between TONE and BROWSER_WORKSPACE, and absence of stray `{{` template
+  markers in the new sections. `cargo test` = 347 unit + 5 integration green.
+
+### Testing doctrine — `TESTING_STRATEGY` (2026-11-05)
+
+A product is its expectations, and each expectation needs a guard. The
+system prompt gained a dedicated testing section between `QUALITY` and
+`SELF_REVIEW` in every mode, built around one principle: **a test is an
+executable statement of a user-visible expectation** — if its failure names
+no harmed user, the test is noise.
+
+- **The expectation ladder** — 18 test types, each mapped to whose
+  expectation it protects, per-stack tooling, and when to write it: unit,
+  integration, contract, component/UI, E2E journeys, acceptance/BDD, visual
+  regression, accessibility, property-based, snapshot/golden, regression
+  (every bug fix — no exceptions), performance/load, security, migration,
+  chaos, HIL/SIL for embedded, Gazebo simulation for robotics, and golden
+  artifact reopening for generated office documents.
+- **Per-domain playbooks** — web frontend (role/text queries, user-event,
+  Playwright journeys, axe), web backend (real/containerized DB, contract
+  snapshots, load tests), mobile (unit + emulator journeys + permission
+  flows), embedded (host-unit, SIL/QEMU, HIL timing, driver fakes), robotics
+  (recorded-data unit tests, rosbag replay, real-target confirmation), GPU
+  (CPU-reference parity, compute-sanitizer, perf gate), data/ML (data
+  invariants, seeded metric regression), documents (open the docx/xlsx/pptx/
+  pdf — structural assertions are the test suite), multi-lingual
+  (pseudolocalization, per-locale smoke, RTL, UTF-8 round-trip).
+- **Eleven rules that matter** — behavior over implementation, pyramid
+  follows risk, red-first regression tests, edge cases are the user's real
+  inputs, error paths are features, determinism or death, coverage is a
+  floor not a verdict, CI blocks red, weakening a test to go green is
+  forbidden, test the artifact not the intention, characterize untested
+  code before changing it. Plus the TDD loop and cost discipline (one
+  strong test per behavior, never a vanity suite).
+- Composition/tests: inserted after `QUALITY` in all five modes; pins into
+  the capability-map test, a new `testing_strategy_follows_quality_before_
+  self_review` ordering test, and the template-marker guard. Prompt cap
+  raised to 80 KB (~71.3 KB largest ≈ 17.8k tokens). `cargo test` = 348
+  unit + 5 integration green.
+
+---
+
 ## 2. Benchmark & Performance Notes (port debt paid)
 
 The port exists to remove the TS runtime's costs; the contract lives in
