@@ -18,12 +18,17 @@ use mongodb::bson::{Bson, Document, doc, from_document, to_document};
 use mongodb::options::ClientOptions;
 use mongodb::{Client, Collection};
 use std::collections::HashMap;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// TS connect() defaults (`serverSelectionTimeoutMS` / `connectTimeoutMS`).
 const CONNECT_TIMEOUT_MS: u64 = 2_500;
 /// Hard outer guard so an unreachable host can never exceed the TS budget.
 const PING_GUARD_MS: u64 = 4_000;
+/// A failed connect suppresses further attempts for this long. Persistence is
+/// an enhancement: a dev machine without MongoDB must not pay the 2.5s
+/// server-selection timeout on every browser boot and session-list refresh.
+/// An explicit post-error reconnect (`disconnect`) clears the backoff.
+const CONNECT_RETRY_BACKOFF: Duration = Duration::from_secs(15);
 /// Connections are closed (client dropped via `shutdown`) so the pooled
 /// sockets don't leak across reconnect attempts.
 const SHUTDOWN_GRACE_MS: u64 = 2_000;
@@ -53,6 +58,10 @@ pub struct SessionStore {
     /// by construction; any doubt (write error, missing doc) drops the
     /// entry and the next save self-heals with a full rewrite.
     saved_counts: parking_lot::Mutex<HashMap<String, u64>>,
+    /// When the last connect attempt failed, no further attempt is made until
+    /// this instant. Without it every boot/reconnect/session-list refresh pays
+    /// the full server-selection timeout while MongoDB is simply not running.
+    connect_backoff_until: parking_lot::Mutex<Option<std::time::Instant>>,
 }
 
 /// What a save must transmit for one session, given the count already
@@ -69,7 +78,7 @@ enum SavePlan {
     PushFrom(usize),
 }
 
-fn save_plan(cached: Option<u64>, current_len: usize) -> SavePlan {
+const fn save_plan(cached: Option<u64>, current_len: usize) -> SavePlan {
     match cached {
         None => SavePlan::Full,
         Some(n) => {
@@ -100,6 +109,7 @@ impl SessionStore {
             client: tokio::sync::Mutex::new(None),
             save_chain: tokio::sync::Mutex::new(()),
             saved_counts: parking_lot::Mutex::new(HashMap::new()),
+            connect_backoff_until: parking_lot::Mutex::new(None),
         }
     }
 
@@ -116,13 +126,14 @@ impl SessionStore {
         let client = Client::with_options(opts)?;
         let admin = client.database("admin");
         let command = admin.run_command(doc! { "ping": 1 });
-        if tokio::time::timeout(Duration::from_millis(PING_GUARD_MS), command)
-            .await
-            .is_err()
-        {
-            anyhow::bail!("connection attempt timed out");
+        match tokio::time::timeout(Duration::from_millis(PING_GUARD_MS), command).await {
+            Ok(Ok(_)) => Ok(client),
+            // The ping itself failed (server selection exhausted): returning
+            // the dead client here used to poison the cache, so every later
+            // op paid another selection timeout before degrading.
+            Ok(Err(err)) => Err(err.into()),
+            Err(_) => anyhow::bail!("connection attempt timed out"),
         }
-        Ok(client)
     }
 
     /// Idempotent index creation, mirroring the TS connect() path. A failed
@@ -157,6 +168,9 @@ impl SessionStore {
     /// Returns the sessions collection, lazily (re)connecting on demand.
     /// `None` → offline; every op must degrade to a sensible empty value.
     async fn ensure_collection(&self) -> Option<Collection<Document>> {
+        if self.in_backoff() {
+            return None;
+        }
         let mut guard = self.client.lock().await;
         if let Some(existing) = guard.as_ref() {
             return Some(existing.database(&self.db_name).collection("sessions"));
@@ -166,15 +180,28 @@ impl SessionStore {
                 let collection = new_client.database(&self.db_name).collection("sessions");
                 let _ = SessionStore::create_indexes(&collection).await;
                 *guard = Some(new_client);
+                *self.connect_backoff_until.lock() = None;
                 Some(collection)
             }
-            Err(_) => None,
+            Err(_) => {
+                *self.connect_backoff_until.lock() = Some(Instant::now() + CONNECT_RETRY_BACKOFF);
+                None
+            }
         }
+    }
+
+    /// True while a recent connect failure suppresses retries.
+    fn in_backoff(&self) -> bool {
+        self.connect_backoff_until
+            .lock()
+            .is_some_and(|until| Instant::now() < until)
     }
 
     /// Force-close the pooled connection so a transient error triggers a real
     /// reconnect on the next operation (TS closes the client on save failure).
     async fn disconnect(&self) {
+        // An explicit reconnect (post-error) must not wait out the backoff.
+        *self.connect_backoff_until.lock() = None;
         let taken = self.client.lock().await.take();
         if let Some(client) = taken {
             let _ =
@@ -502,7 +529,7 @@ pub fn sanitize_date(value: Option<&DateTime<Utc>>, fallback: DateTime<Utc>) -> 
 }
 
 /// Raw JSON numbers may arrive as Int32 — coerce both int widths.
-fn bson_i64(v: Option<&Bson>) -> Option<i64> {
+const fn bson_i64(v: Option<&Bson>) -> Option<i64> {
     match v {
         Some(Bson::Int64(n)) => Some(*n),
         Some(Bson::Int32(n)) => Some(*n as i64),
@@ -788,6 +815,33 @@ mod tests {
 
     /// Port 1 on localhost is closed → connect fails fast without a network
     /// hop. Every method must degrade to a safe value instead of throwing.
+    #[tokio::test]
+    async fn failed_connect_backs_off_instead_of_retrying_every_call() {
+        let store = SessionStore::with_config("mongodb://127.0.0.1:1", "nexus_offline_backoff");
+        // First call attempts a real connect (and fails fast on port 1).
+        assert!(store.list_sessions(5).await.unwrap().is_empty());
+        assert!(store.in_backoff(), "failure arms the backoff");
+        // Subsequent calls are no-ops: immediate, no second timeout.
+        let started = std::time::Instant::now();
+        assert!(store.list_sessions(5).await.unwrap().is_empty());
+        store.save_session(&StoredSession {
+            id: "backoff-1".into(),
+            title: "no db".into(),
+            model: GeminiModel::FlashLiteLatest,
+            mode: TaskMode::Code,
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+            token_count: 0,
+            message_count: 0,
+            messages: Vec::new(),
+        }).await; // no-op under backoff; must not hang
+        assert!(
+            started.elapsed() < Duration::from_millis(500),
+            "backoff kept the calls cheap: {:?}",
+            started.elapsed()
+        );
+    }
+
     #[tokio::test]
     async fn offline_store_degrades_gracefully() {
         let offline = SessionStore::with_config("mongodb://localhost:1", "nexus_offline_x");

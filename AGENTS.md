@@ -21,7 +21,7 @@ Build & verify (run from `/home/sayid2kx/Documents/nexus-rs`):
 ```bash
 cargo check                # must be error-free before you finish
 cargo test                 # your module's tests must pass
-cargo test <module_name>   # e.g. cargo test markdown
+cargo test <module_name>   # e.g. cargo test history
 ```
 
 rustc 1.99.1 / cargo 1.96. Edition 2024.
@@ -42,7 +42,7 @@ all `mod.rs` files.
 |---|---|---|
 | **A config** | `src/config/gemini.rs`, `src/config/modes.rs`, `src/config/commands.rs` | `src/config/gemini.ts`, `system-prompts.ts`, `commands.ts` + their `.test.ts` |
 | **B tools** | `src/tools/executor.rs`, `src/tools/definitions.rs`, (may add `src/tools/*.rs` helpers) | `src/tools/executor.ts`, `tools/definitions.ts`, `tools/executor.test.ts` |
-| **C utils-core** | `src/utils/markdown.rs`, `src/utils/syntax.rs`, `src/utils/model_text.rs`, `src/utils/tool_output.rs`, (may add `src/utils/text.rs`) | `src/utils/markdown.ts`, `syntax-highlight.ts`, `model-text.ts`, `tool-output.ts` + `.test.ts` files |
+| **C utils-core** | `src/utils/model_text.rs`, `src/utils/tool_output.rs`, `src/utils/text.rs`, `src/utils/path.rs` | `src/utils/model-text.ts`, `tool-output.ts` (sanitizer only — the terminal markdown/syntax renderers were deleted with the TUI) |
 | **D attachments** | `src/utils/file_attachments.rs`, `src/utils/context_bridge.rs` | `src/utils/file-attachments.ts`, `context-bridge.ts` + `.test.ts` files |
 | **E services** | `src/services/session_store.rs`, `src/services/git_review.rs`, `src/services/goal_engine.rs` | `src/services/session-store.ts`, `git-review.ts`, `goal-engine.ts` + `.test.ts` files |
 | **F gemini** | `src/gemini/client.rs`, `src/gemini/history.rs`, (may add `src/gemini/sse.rs`) | `src/hooks/useChat.ts` (buildGeminiHistory + stream aggregation), `src/utils/tool-protocol.ts`, Gemini REST API semantics |
@@ -154,6 +154,145 @@ adapter → `webui/` browser app → `bun run check` and `bun run build`.
 The entries below document the earlier terminal-port implementation and its
 Rust behavior parity. They are retained as implementation history; the
 current product surface is only the browser UI.
+
+## Browser-hardening & performance pass (2026-11-02)
+
+A senior-engineering pass over the Rust backend for the browser product.
+`cargo check` is clean and the suite is green: **339 unit + 5 integration**
+(5 MongoDB-live tests remain `#[ignore]`).
+
+### Event transport — one ordered queue, no stalls
+
+- **`ChatEventSender` → `ChatEventQueue`** (`src/chat.rs`). The old design was
+  a bounded mpsc plus a side "overflow" buffer for state events. That had two
+  problems: a slow consumer stalled nothing but could reorder events (a
+  parked `HistoryCommitted` could overtake queued `StreamDelta`s, which the
+  append-only transcript cannot survive), and the two-lane bookkeeping was
+  hard to reason about. Production now uses ONE bounded, ordered
+  `VecDeque` guarded by a `parking_lot::Mutex` + `Notify`: `send` never
+  blocks, presentation deltas are shed once the soft cap (256) is reached,
+  state-bearing events are always enqueued, and the hard cap (4 096) evicts
+  the oldest with a `lagged` report rather than growing without bound.
+  `Unbounded` remains for tests/embedders that own the receiver.
+- **Pump batching** (`src/web/state.rs`): `pop_batch(256)` takes a burst in
+  one lock; `coalesce` merges adjacent deltas and collapses superseded full
+  snapshots (tool calls, tokens, thinking, todos, goals) while treating every
+  other event as an ordering barrier. A 2 000-delta burst becomes ~9 SSE
+  frames (bench: `pump: queue -> SSE frames`).
+- **Zero-copy fan-out**: the broadcast bus carries `Arc<str>` instead of
+  `String`, so N tabs clone refcounts, not JSON bodies.
+- **Live-turn snapshots**: the engine owns `live_draft`/`live_thought`/
+  `live_tools`; `/api/state` and the first SSE frame carry `liveDraft`,
+  `liveThought`, `liveTools`, so a fresh tab or reconnect renders the
+  in-flight turn instead of a bare spinner (SSE has no replay).
+- **RAII turn latch** (`BusyGuard`): a panic or cancelled task no longer
+  leaves the composer disabled forever; every spawn arms the guard.
+
+### Reliability & security
+
+- **MongoDB**: `open_connection` used to return the client even when the
+  `ping` failed, poisoning the cache so every later op paid another 2.5s
+  server-selection timeout. It now fails the connect, and a 15s backoff
+  (`CONNECT_RETRY_BACKOFF`) suppresses retries while the database is simply
+  not running — the offline unit suite dropped from ~25s to ~2.5s.
+- **CORS** (`src/web/routes.rs`): `CorsLayer::permissive()` replaced with a
+  predicate that accepts loopback origins (`localhost`, `127.0.0.0/8`,
+  `[::1]`, any port) plus exact origins from `NEXUS_CORS_ORIGINS`. This
+  backend can run shell commands with the user's privileges; any web page the
+  user visits must not be able to drive it.
+- **Bind guard** (`src/bin/nexus-server.rs`): non-loopback binds are refused
+  unless `NEXUS_ALLOW_REMOTE=1`. The server also logs the URL and workspace
+  it is serving.
+
+### Frontend
+
+- `webui/lib/store.ts` buffers `streamDelta`/`thoughtDelta` and commits once
+  per `FLUSH_MS` (50ms) window; every non-delta envelope flushes first, so
+  ordering is unchanged. This cuts markdown re-renders by roughly the token
+  rate / 20.
+- `state` envelopes adopt the server's live turn when this tab has not been
+  watching it, while a tab that already rendered a draft keeps its copy (a
+  late snapshot can never rewind it).
+
+### Removals
+
+- `src/utils/markdown.rs` (1 005 lines) and `src/utils/syntax.rs` (1 262
+  lines) were terminal renderers with no remaining callers; deleted.
+  `src/utils/tool_output.rs` keeps only `sanitize_tool_bytes` (plus tests) —
+  the preview builders were TUI-only.
+
+### System prompt
+
+- `TONE` (defined in TS, never composed) is now the shared
+  **Response Discipline** section in every mode: answer-first, no preamble,
+  structure follows content, receipts over recaps, one `ask_user` batch,
+  never claim what the transcript cannot corroborate.
+- New `BROWSER_WORKSPACE` section in every mode: what the browser renders
+  (streamed markdown, tool cards, permission dialogs, todo/plan panels,
+  attachment chips, session sidebar), and the rules that follow — never
+  narrate tool mechanics, keep files in the workspace and summarize in chat,
+  markdown/renderer constraints, never leak the harness, continuity across
+  reloads, Esc/denial semantics.
+
+### Web UI senior pass — 2026-11-03 (frontend hardening + redesign)
+
+A Next.js-focused pass over `webui/`; `bun run check` (now = cargo check +
+tsc + web unit tests), lint and production build are clean.
+
+- **Initial JS for `/` cut ~3×**: shiki no longer ships in the entry graph —
+  `lib/highlighter.ts` loads core + a JS regex engine (`forgiving`, no wasm)
+  and per-grammar chunks on demand; highlight emits shiki's `light-dark()`
+  so theme switches never re-highlight. ~785 KB → ~258 KB.
+- **Memoized transcript**: all turn components (`UserTurn`, `AssistantTurn`,
+  `SystemNotice`, `ToolGroup`, `ToolCard`, `Header`) are `memo`; markdown
+  component map hoisted; `mergeHistory` parses timestamps once; scroll effect
+  no longer forces layout per render.
+- **Bug — question modal asked only the last question** of a multi-question
+  `ask_user` batch; it now walks questions in wire order with progress dots.
+- **Bug — slash palette executed on selection**: selection now inserts
+  `/{id} ` (so `/review the last commit` works verbatim); bare interactive
+  commands open their browser surface (`/review` picker, `/plan`/`/goal`
+  forms, `/model`/`/mode` pickers, `/clear`/`/compact` confirmations,
+  `/sessions` vault) instead of hitting the server's CLI usage notice.
+  Verified end-to-end with headless Chromium.
+- **Tool / permission / question redesign**: collapsible Tool activity group
+  (live/done/failed counts + total time), two-line cards with status pips
+  and an indeterminate hairline for running calls; permission gate is now an
+  `alertdialog` with risk-tinted kicker, action-first headline, copyable
+  target, labeled preview, single row of Once/Always/Deny (kbd 1/2/3, Esc =
+  deny) and an accurate grant-scope footnote; question sheet asks
+  sequentially with progress dots, radio/checkbox rows and recorded-answer
+  chips.
+- **Next.js hygiene**: experimental `cacheComponents`/`partialPrefetching`
+  removed; security headers added (`X-Frame-Options: DENY`, nosniff,
+  referrer + permissions policy); `themeColor` media-paired; metadata
+  `noindex`; `app/error.tsx`, `app/global-error.tsx`, `app/not-found.tsx`
+  added; page↔Transcript import cycle removed (`Spinner` extracted).
+- **Web unit tests**: `bun test` — 30 tests (compact-pipe-table repair,
+  slash suggestions, history merge, lazy highlighter); wired into root
+  `bun run check` (`bun run test:web` for just the web suite).
+- **System prompt**: `BROWSER_WORKSPACE` now documents the slash palette and
+  stop control, a GFM-only rendering contract (no LaTeX/raw HTML), first
+  copy-paste fidelity rules and reconnect-aware continuity.
+- Verified: production build clean; headless-Chromium check of the full
+  boot → composer → `/review` flows; Rust suite unchanged (339 + 5 green).
+
+## Benchmarks
+
+`cargo bench --bench hot_paths` (dependency-free, `harness = false`; also
+`bun run bench`). Release-profile, best-of-9 numbers from this machine:
+
+| Hot path | Time | Notes |
+|---|---|---|
+| SSE framing (200 B reads) | 7.8 µs / 10.9 KB | 64 events, ~1.3 GiB/s |
+| SSE payload → round | 1.6 µs | 161 B JSON, 408 B text |
+| Gemini request body | 32 µs | 200 turns, 57.7 KB, ~1.7 GiB/s |
+| Build Gemini history | 42 µs | 200 messages, 275 KiB |
+| Envelope: stream delta | 155 ns | 152 B |
+| Envelope: tool snapshot (8) | 5.8 µs | 7.6 KB |
+| Coalesce pump batch | 3.2 µs | 205 events → 11 frames |
+| Sanitize tool output | 2.1 µs clean / 33 µs ANSI | 3–4 KiB |
+| Pump end-to-end | 131 ns/delta | 2 000 deltas → 9 frames |
 
 ## ✅ Status — INTEGRATION COMPLETE (2026-10-25; historical)
 

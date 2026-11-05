@@ -32,8 +32,10 @@ authentication is deferred for now, so keep the server on localhost.
 | `bun run dev:web` | Start only the browser app |
 | `bun run dev:backend` | Start only the Rust API |
 | `bun run build` | Release-build the Rust server and build the web app |
-| `bun run check` | Check Rust and type-check the web app |
+| `bun run check` | cargo check + type-check and web unit tests |
 | `bun run test` | Run the Rust backend test suite |
+| `bun run test:web` | Run the web UI unit tests (bun:test) |
+| `bun run bench` | Run the release-profile hot-path benchmarks |
 | `bun run lint` | Lint the web app |
 | `bun run start:backend` | Start the optimized Rust server |
 | `bun run start:web` | Start the production Next.js server |
@@ -42,12 +44,22 @@ The app supports streamed chat, Markdown and code rendering, tool execution
 with permission prompts, structured questions, task plans, session history,
 model/mode selection, and dark/light themes.
 
+The transport is a single ordered event queue: state-bearing events are never
+dropped, presentation deltas are coalesced (or shed under backpressure with a
+`lagged` resync), and `/api/state` carries the in-flight turn so a reconnect
+mid-answer renders the partial text instead of a spinner.
+
 ## Configuration
 
 - `GEMINI_API_KEY` — required to generate model responses.
 - `MONGODB_URI` — optional session storage; the engine remains usable if the
   database is offline.
 - `NEXUS_WEB_ADDR` — server bind address (default `127.0.0.1:7421`).
+- `NEXUS_ALLOW_REMOTE` — set to `1` to allow a non-loopback bind. The API has
+  no authentication and can run tools with your privileges, so only do this
+  behind a trusted proxy.
+- `NEXUS_CORS_ORIGINS` — comma-separated extra browser origins allowed to
+  call the API (loopback origins are always allowed).
 - `NEXT_PUBLIC_NEXUS_API` — optional API base URL for the browser app.
 
 See [docs/WEB_UI.md](docs/WEB_UI.md) for the API protocol and web architecture.

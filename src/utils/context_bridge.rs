@@ -26,7 +26,7 @@ pub struct ContextBridgeOptions {
 }
 
 impl ContextBridgeOptions {
-    pub fn new(to_model: GeminiModel, to_mode: TaskMode) -> Self {
+    pub const fn new(to_model: GeminiModel, to_mode: TaskMode) -> Self {
         Self {
             from_model: None,
             to_model,
@@ -35,7 +35,7 @@ impl ContextBridgeOptions {
         }
     }
 
-    pub fn with_previous(
+    pub const fn with_previous(
         mut self,
         from_model: Option<GeminiModel>,
         from_mode: Option<TaskMode>,
@@ -50,7 +50,7 @@ const DEFAULT_MAX_CHARS: usize = 20_000;
 const DEFAULT_MAX_TOOL_OUTPUT_CHARS: usize = 2_000;
 
 /// `TASK_MODES[id].name` from `config/system-prompts.ts` (verbatim).
-fn mode_display_name(mode: TaskMode) -> &'static str {
+const fn mode_display_name(mode: TaskMode) -> &'static str {
     match mode {
         TaskMode::Code => "Coding",
         TaskMode::Architect => "Architect",
@@ -216,9 +216,10 @@ pub fn format_previous_context_with_options(
         const HARD_TRUNC_MARKER: &str = " [context truncated]";
         let join_overhead = (formatted_turns.len() - 1) * 2; // "\n\n" separators
         let marker_overhead = formatted_turns.len() * HARD_TRUNC_MARKER.len();
-        let budget = ((max_chars as i64 - join_overhead as i64 - marker_overhead as i64)
-            / formatted_turns.len() as i64) as usize;
-        let per_turn_cap = budget.max(1);
+        let per_turn_cap = (max_chars as i64 - join_overhead as i64 - marker_overhead as i64)
+            .checked_div(formatted_turns.len() as i64)
+            .unwrap_or(1)
+            .max(1) as usize;
 
         full_text = formatted_turns
             .iter()
@@ -276,9 +277,9 @@ fn format_turn(message: &Message, max_tool_chars: usize) -> String {
                     .tool_calls
                     .iter()
                     .map(|tc| {
-                        let mut out = match &tc.output {
-                            Some(output) if !output.is_empty() => output.clone(),
-                            Some(error) if !error.is_empty() => format!("Error: {error}"),
+                        let mut out = match (&tc.output, &tc.error) {
+                            (Some(output), _) if !output.is_empty() => output.clone(),
+                            (_, Some(error)) if !error.is_empty() => format!("Error: {error}"),
                             _ => "success".to_string(),
                         };
                         if char_len(&out) > max_tool_chars {

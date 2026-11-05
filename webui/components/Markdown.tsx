@@ -5,27 +5,29 @@
 import { memo, useEffect, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { codeToHtml } from "shiki";
-import type { ReactNode } from "react";
+import type { AnchorHTMLAttributes, ReactNode } from "react";
 import { repairCompactPipeTables } from "@/lib/markdown";
+import { highlightCode } from "@/lib/highlighter";
+
+const remarkPlugins = [remarkGfm];
+
+// Stable component mapping — a fresh object every render defeats react-markdown's
+// internal reconciliation of the hast tree.
+const markdownComponents = {
+  pre: PreBlock,
+  table: ({ children }: { children?: ReactNode }) => (
+    <div className="nexus-table-scroll" role="region" aria-label="Scrollable table" tabIndex={0}>
+      <table>{children}</table>
+    </div>
+  ),
+  a: (p: AnchorHTMLAttributes<HTMLAnchorElement>) => <a {...p} target="_blank" rel="noreferrer" />,
+};
 
 export const Markdown = memo(function Markdown({ text }: { text: string }) {
-  const renderableText = repairCompactPipeTables(text);
   return (
     <div className="nexus-prose">
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
-        components={{
-          pre: PreBlock,
-          table: ({ children }) => (
-            <div className="nexus-table-scroll" role="region" aria-label="Scrollable table" tabIndex={0}>
-              <table>{children}</table>
-            </div>
-          ),
-          a: (p) => <a {...p} target="_blank" rel="noreferrer" />,
-        }}
-      >
-        {renderableText}
+      <ReactMarkdown remarkPlugins={remarkPlugins} components={markdownComponents}>
+        {repairCompactPipeTables(text)}
       </ReactMarkdown>
     </div>
   );
@@ -50,46 +52,26 @@ export const CodeCard = memo(function CodeCard({
   const [highlighted, setHighlighted] = useState<{
     code: string;
     language: string;
-    theme: "light" | "dark";
     html: string;
   } | null>(null);
   const [copied, setCopied] = useState(false);
-  const [theme, setTheme] = useState<"light" | "dark">(() =>
-    typeof document !== "undefined" && document.documentElement.dataset.theme === "dark"
-      ? "dark"
-      : "light",
-  );
   const safeLanguage = language.toLowerCase();
-  let lineCount = 1;
-  for (let i = 0; i < code.length; i += 1) {
-    if (code.charCodeAt(i) === 10 && i !== code.length - 1) lineCount += 1;
-    else if (i === code.length - 1 && code.charCodeAt(i) !== 10) lineCount += 1;
-  }
-
-  useEffect(() => {
-    const syncTheme = (event: Event) => {
-      const selected = (event as CustomEvent<string>).detail;
-      setTheme(selected === "dark" ? "dark" : "light");
-    };
-    window.addEventListener("nexus-theme-change", syncTheme);
-    return () => window.removeEventListener("nexus-theme-change", syncTheme);
-  }, []);
+  const lineCount = countLines(code);
 
   useEffect(() => {
     let alive = true;
     const timer = window.setTimeout(() => {
-      codeToHtml(code, {
-        lang: LANGS.has(safeLanguage) ? safeLanguage : "text",
-        theme: theme === "dark" ? "vesper" : "github-light",
-      })
-        .then((out) => alive && setHighlighted({ code, language: safeLanguage, theme, html: out }))
-        .catch(() => undefined);
+      void highlightCode(code, safeLanguage).then((out) => {
+        if (alive && out !== null) {
+          setHighlighted({ code, language: safeLanguage, html: out });
+        }
+      });
     }, 120);
     return () => {
       alive = false;
       window.clearTimeout(timer);
     };
-  }, [code, safeLanguage, theme]);
+  }, [code, safeLanguage]);
 
   const copy = async () => {
     try {
@@ -102,9 +84,7 @@ export const CodeCard = memo(function CodeCard({
   };
 
   const html =
-    highlighted?.code === code &&
-    highlighted.language === safeLanguage &&
-    highlighted.theme === theme
+    highlighted?.code === code && highlighted.language === safeLanguage
       ? highlighted.html
       : null;
 
@@ -165,6 +145,15 @@ function CodeShell({
   );
 }
 
+function countLines(code: string): number {
+  if (code.length === 0) return 1;
+  let lines = 1;
+  for (let i = 0; i < code.length; i += 1) {
+    if (code.charCodeAt(i) === 10) lines += 1;
+  }
+  return code.endsWith("\n") ? lines - 1 : lines;
+}
+
 function extractRawCode(node: ReactNode): string {
   if (typeof node === "string") return node;
   if (Array.isArray(node)) return node.map(extractRawCode).join("");
@@ -196,9 +185,3 @@ const EXTENSIONS: Record<string, string> = {
   rb: "ruby", rs: "rust", scss: "scss", sh: "bash", sql: "sql", swift: "swift",
   toml: "toml", ts: "typescript", tsx: "tsx", txt: "text", yaml: "yaml", yml: "yaml",
 };
-
-const LANGS = new Set([
-  "bash", "c", "cpp", "css", "diff", "dockerfile", "go", "graphql", "h", "html",
-  "java", "javascript", "jsx", "json", "kt", "markdown", "php", "python", "ruby",
-  "rust", "scss", "sql", "swift", "text", "toml", "typescript", "tsx", "yaml",
-]);

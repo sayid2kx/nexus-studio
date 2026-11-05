@@ -12,9 +12,14 @@ export default function ThemeToggle() {
     } catch {
       // The current page still changes theme when storage is unavailable.
     }
-    const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
-    if (meta) meta.content = next === "dark" ? "#111713" : "#f3f7f2";
-    window.dispatchEvent(new CustomEvent("nexus-theme-change", { detail: next }));
+    // Pin every theme-color meta to the chosen scheme (a manual choice
+    // outranks prefers-color-scheme for browser chrome).
+    const themeColor = next === "dark" ? "#111713" : "#f3f7f2";
+    document
+      .querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')
+      .forEach((meta) => {
+        meta.content = themeColor;
+      });
   };
 
   return (

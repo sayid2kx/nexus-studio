@@ -28,17 +28,42 @@ fn main() {
 }
 
 async fn run() -> anyhow::Result<()> {
-    let addr = std::env::var("NEXUS_WEB_ADDR").unwrap_or_else(|_| web::DEFAULT_ADDR.to_string());
+    let requested = std::env::var("NEXUS_WEB_ADDR").unwrap_or_else(|_| web::DEFAULT_ADDR.to_string());
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
 
-    let (tx, rx, overflow) = bounded_chat_event_channel(CHAT_EVENT_CAPACITY);
+    let resolved: Vec<std::net::SocketAddr> = tokio::net::lookup_host(&requested)
+        .await
+        .map_err(|err| anyhow::anyhow!("NEXUS_WEB_ADDR={requested}: {err}"))?
+        .collect();
+    let Some(&bind) = resolved.first() else {
+        anyhow::bail!("NEXUS_WEB_ADDR={requested} resolved to no addresses");
+    };
+    // The API is unauthenticated by design: it reads/writes files, runs
+    // commands and spends the user's Gemini key with the server process's
+    // privileges. Loopback is the only safe default.
+    if !resolved.iter().all(|addr| addr.ip().is_loopback())
+        && std::env::var("NEXUS_ALLOW_REMOTE").as_deref() != Ok("1")
+    {
+        anyhow::bail!(
+            "refusing to bind {bind}: nexus-server has no authentication and can execute \
+             tools with your privileges. Keep it on loopback, or set NEXUS_ALLOW_REMOTE=1 \
+             deliberately (only behind a trusted proxy)."
+        );
+    }
+
+    let (tx, queue) = bounded_chat_event_channel(CHAT_EVENT_CAPACITY);
     let engine = Arc::new(ChatEngine::new(tx));
-    let (bus, _) = broadcast::channel::<String>(BUS_CAPACITY);
-    web::spawn_pump(rx, overflow, bus.clone());
+    let (bus, _) = broadcast::channel::<Arc<str>>(BUS_CAPACITY);
+    web::spawn_pump(queue, bus.clone());
 
     let state = AppState::new(engine, bus, cwd.clone());
 
-    let listener = tokio::net::TcpListener::bind(&addr).await?;
+    let listener = tokio::net::TcpListener::bind(bind).await?;
+    println!(
+        "nexus-server listening on http://{} (workspace: {})",
+        listener.local_addr()?,
+        cwd.display()
+    );
     axum::serve(listener, web::router(state)).await?;
     Ok(())
 }

@@ -165,8 +165,18 @@ export interface SessionState {
   historyBefore: number;
   historyHasMore: boolean;
   history: MessageItem[];
+  /**
+   * In-flight turn captured by the server (SSE has no replay). A fresh or
+   * reconnecting tab renders these instead of a bare spinner.
+   */
+  liveDraft?: string;
+  liveThought?: string;
+  liveTools?: ToolCallEntry[];
   todos: TodoItem[];
   pendingPlan?: PlanProposalWire;
+  /** A prompt parked server-side — re-attached on reconnect (SSE has no replay). */
+  pendingPermission?: PermissionRequestWire | null;
+  pendingQuestion?: QuestionRequestWire | null;
   goal?: GoalStateWire | null;
   sessions: StoredSessionSummary[];
 }

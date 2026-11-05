@@ -12,7 +12,7 @@ use crate::types::{GeminiModel, TaskMode};
 use axum::{
     Json, Router,
     extract::{Query, State},
-    http::StatusCode,
+    http::{HeaderValue, Method, StatusCode, header},
     response::{IntoResponse, Response, Sse},
     routing::{delete, get, post},
 };
@@ -22,6 +22,7 @@ use std::collections::HashMap;
 use std::convert::Infallible;
 use std::sync::Arc;
 use tokio::sync::broadcast;
+use tower_http::cors::{AllowOrigin, CorsLayer};
 
 // Router
 // ─────────────────────────────────────────────
@@ -45,8 +46,74 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/model", post(post_model))
         .route("/api/mode", post(post_mode))
         .route("/api/title", post(post_title))
-        .layer(tower_http::cors::CorsLayer::permissive())
+        .layer(cors_layer())
         .with_state(state)
+}
+
+/// Origins allowed to call the API from a browser.
+///
+/// This backend is a localhost sidecar: it has no authentication of its own
+/// and every request runs with the user's filesystem access and API key. A
+/// permissive CORS policy would let any web page the user visits drive it, so
+/// only loopback origins (Next dev on `:3000`, preview on `:3001`, …) and the
+/// exact origins listed in `NEXUS_CORS_ORIGINS` are accepted.
+fn cors_layer() -> CorsLayer {
+    CorsLayer::new()
+        .allow_origin(AllowOrigin::predicate(move |origin: &HeaderValue, _| {
+            let Ok(origin) = origin.to_str() else {
+                return false;
+            };
+            is_loopback_origin(origin) || extra_origins().iter().any(|o| o == origin)
+        }))
+        .allow_methods([Method::GET, Method::POST, Method::DELETE])
+        .allow_headers([header::CONTENT_TYPE])
+}
+
+/// Parsed `NEXUS_CORS_ORIGINS` (comma-separated exact origins).
+fn extra_origins() -> &'static [String] {
+    static EXTRA: once_cell::sync::Lazy<Vec<String>> = once_cell::sync::Lazy::new(|| {
+        std::env::var("NEXUS_CORS_ORIGINS")
+            .unwrap_or_default()
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect()
+    });
+    EXTRA.as_slice()
+}
+
+/// `http(s)://<loopback host>[:port]` — the host must be exactly `localhost`,
+/// an IPv4 loopback or `[::1]`. User-info, paths and other schemes are
+/// rejected (`http://localhost.evil.com` and `http://127.0.0.1@evil.com` both
+/// fail the host check).
+fn is_loopback_origin(origin: &str) -> bool {
+    let Some(rest) = origin
+        .strip_prefix("http://")
+        .or_else(|| origin.strip_prefix("https://"))
+    else {
+        return false;
+    };
+    if rest.is_empty() || rest.contains('/') || rest.contains('@') {
+        return false;
+    }
+    let host = if let Some(after) = rest.strip_prefix('[') {
+        match after.split_once(']') {
+            Some((host, tail)) if tail.is_empty() || tail.starts_with(':') => host,
+            _ => return false,
+        }
+    } else {
+        match rest.split_once(':') {
+            Some((host, port)) if !port.is_empty() => host,
+            Some(_) => return false,
+            None => rest,
+        }
+    };
+    host.eq_ignore_ascii_case("localhost")
+        || host == "::1"
+        || host
+            .parse::<std::net::Ipv4Addr>()
+            .is_ok_and(|ip| ip.is_loopback())
 }
 
 // ─────────────────────────────────────────────
@@ -154,12 +221,16 @@ fn sse_response(
 // ─────────────────────────────────────────────
 
 #[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct MessageBody {
     content: String,
     #[serde(default)]
     model: Option<String>,
     #[serde(default)]
     mode: Option<String>,
+    /// Wire name is `planObjective` (camelCase like the rest of the surface;
+    /// the browser REST client sends that — snake_case used to silently
+    /// deserialize to `None`).
     #[serde(default)]
     plan_objective: Option<String>,
 }
@@ -178,24 +249,33 @@ async fn post_message(
     if let Some(action) = super::slash::classify(&content) {
         return super::slash::handle(&st, action).await;
     }
-    // Mode/model overrides ride the request (the composer's pickers).
-    if let Some(model_id) = body.model.as_deref() {
-        match GeminiModel::parse(model_id) {
-            Some(m) => st.engine.switch_model(m),
-            None => return ConsoleResult::err(format!("Unknown model: {model_id}")),
-        }
-    }
-    if let Some(mode_id) = body.mode.as_deref() {
-        match TaskMode::parse(mode_id) {
-            Some(m) => st.engine.switch_mode(m),
-            None => return ConsoleResult::err(format!("Unknown mode: {mode_id}")),
-        }
-    }
+    // Mode/model overrides ride the request (the composer's pickers) — but
+    // a busy turn keeps the running model/mode: validate first, switch only
+    // after the latch is ours, or a racy caller changes the model of a turn
+    // that already started (and its 409 would come with the switch stuck).
+    let model = body.model.as_deref().map(|model_id| match GeminiModel::parse(model_id) {
+        Some(m) => Ok(m),
+        None => Err(format!("Unknown model: {model_id}")),
+    }).transpose();
+    let mode = body.mode.as_deref().map(|mode_id| match TaskMode::parse(mode_id) {
+        Some(m) => Ok(m),
+        None => Err(format!("Unknown mode: {mode_id}")),
+    }).transpose();
+    let (model, mode) = match (model, mode) {
+        (Ok(model), Ok(mode)) => (model, mode),
+        (Err(e), _) | (_, Err(e)) => return ConsoleResult::err(e),
+    };
     if st.engine.plan_running() {
         return ConsoleResult::err_code(StatusCode::CONFLICT, "A plan is executing".into());
     }
     if !st.try_claim_busy() {
         return ConsoleResult::err_code(StatusCode::CONFLICT, "A turn is already running".into());
+    }
+    if let Some(model) = model {
+        st.engine.switch_model(model);
+    }
+    if let Some(mode) = mode {
+        st.engine.switch_mode(mode);
     }
 
     let plan_objective = body
@@ -204,8 +284,12 @@ async fn post_message(
         .filter(|s| !s.is_empty());
 
     let engine = st.engine.clone();
-    let latch = st.clone();
+    // The turn is over (permission pauses included) — the composer turns
+    // back on. A graceful cancel finalizes the same way; a panic still drops
+    // the guard and clears the latch instead of leaving the input disabled.
+    let latch = st.busy_guard();
     tokio::spawn(async move {
+        let _latch = latch;
         engine
             .send_message(
                 content,
@@ -215,10 +299,6 @@ async fn post_message(
                 },
             )
             .await;
-        // The turn is over (permission pauses included) — the composer
-        // turns back on. A graceful cancel finalizes the same way, so the
-        // latch clears identically.
-        latch.release_busy();
     });
     ConsoleResult::ok()
 }
@@ -243,8 +323,13 @@ async fn post_permission(
 ) -> ConsoleResult {
     match super::conv::parse_decision(&body.decision) {
         Some(d) => {
-            st.engine.resolve_permission(d);
-            ConsoleResult::ok()
+            // The decision is bound to the prompt the user actually saw —
+            // a stale dialog (turn aborted, second tab) resolves nothing.
+            if st.engine.resolve_permission(body.id.as_deref(), d) {
+                ConsoleResult::ok()
+            } else {
+                ConsoleResult::err_code(StatusCode::CONFLICT, "No matching permission is pending".into())
+            }
         }
         None => ConsoleResult::err("decision must be once|always|no".into()),
     }
@@ -253,17 +338,19 @@ async fn post_permission(
 #[derive(serde::Deserialize)]
 struct DecisionBody {
     decision: String,
+    #[serde(default)]
+    id: Option<String>,
 }
 
 async fn post_question(
     State(st): State<Arc<AppState>>,
     Json(body): Json<QuestionBody>,
 ) -> ConsoleResult {
-    let answered = st.engine.resolve_question(body.answers);
+    let answered = st.engine.resolve_question(body.id.as_deref(), body.answers);
     if answered {
         ConsoleResult::ok()
     } else {
-        // No prompt pending — the turn moved on; never a hard failure.
+        // No matching prompt pending — the turn moved on; never a hard failure.
         ConsoleResult::err_code(StatusCode::CONFLICT, "No question is pending".into())
     }
 }
@@ -272,6 +359,8 @@ async fn post_question(
 struct QuestionBody {
     #[serde(default)]
     answers: Vec<String>,
+    #[serde(default)]
+    id: Option<String>,
 }
 
 // ─────────────────────────────────────────────
@@ -303,10 +392,10 @@ async fn post_plan(State(st): State<Arc<AppState>>, Json(body): Json<PlanBody>) 
             // loop unwinds.
             let engine = st.engine.clone();
             let focus = body.focus.filter(|f| !f.trim().is_empty());
-            let latch = st.clone();
+            let latch = st.busy_guard();
             tokio::spawn(async move {
+                let _latch = latch;
                 engine.execute_plan(focus).await;
-                latch.release_busy();
             });
             ConsoleResult::ok()
         }
@@ -330,6 +419,10 @@ struct ModelBody {
 async fn post_model(State(st): State<Arc<AppState>>, Json(body): Json<ModelBody>) -> ConsoleResult {
     match GeminiModel::parse(&body.model) {
         Some(m) => {
+            if st.engine.plan_running() || st.busy.load(std::sync::atomic::Ordering::Acquire) {
+                // Don't mutate the model underneath a running turn.
+                return ConsoleResult::err_code(StatusCode::CONFLICT, "A turn is running — switch model after it finishes".into());
+            }
             st.engine.switch_model(m);
             ConsoleResult::ok()
         }
@@ -345,6 +438,9 @@ struct ModeBody {
 async fn post_mode(State(st): State<Arc<AppState>>, Json(body): Json<ModeBody>) -> ConsoleResult {
     match TaskMode::parse(&body.mode) {
         Some(m) => {
+            if st.engine.plan_running() || st.busy.load(std::sync::atomic::Ordering::Acquire) {
+                return ConsoleResult::err_code(StatusCode::CONFLICT, "A turn is running — switch mode after it finishes".into());
+            }
             st.engine.switch_mode(m);
             ConsoleResult::ok()
         }
@@ -378,13 +474,13 @@ async fn session_new(State(st): State<Arc<AppState>>) -> ConsoleResult {
 /// slash arm — id/tokens/plan/todos reset, the previous id drains to Mongo
 /// (fire-and-forget) inside the engine, then `sessionStarted` fans out so
 /// every connected browser resets to the welcome view.
-pub(crate) async fn new_session_flow(st: &AppState) -> ConsoleResult {
+pub(crate) async fn new_session_flow(st: &Arc<AppState>) -> ConsoleResult {
     if !st.try_claim_busy() {
         return ConsoleResult::err_code(StatusCode::CONFLICT, "A turn is running".into());
     }
+    let _latch = st.busy_guard();
     let id = st.engine.start_new_session();
     st.clear_goal();
-    st.release_busy();
     // Same fan-out shape as the load flow (reset → started): connected
     // browsers clear confidently on `sessionReset` and `sessionStarted`
     // carries only the fresh welcome.
@@ -417,28 +513,22 @@ async fn session_load(
 /// Load flow shared by `POST /api/session/load` and `/sessions load <id>`
 /// (slash) — engine swap, then `sessionReset` → `historyBatch` →
 /// `sessionStarted` fan-out.
-pub(crate) async fn load_session_flow(st: &AppState, id: &str) -> ConsoleResult {
+pub(crate) async fn load_session_flow(st: &Arc<AppState>, id: &str) -> ConsoleResult {
     if !st.try_claim_busy() {
         return ConsoleResult::err_code(StatusCode::CONFLICT, "A turn is running".into());
     }
+    let _latch = st.busy_guard();
     let load = st.engine.store.load_session(id).await;
     let stored = match load {
         Ok(Some(s)) => s,
-        Ok(None) => {
-            st.release_busy();
-            return ConsoleResult::err(format!("Could not find session {id}"));
-        }
-        Err(e) => {
-            st.release_busy();
-            return ConsoleResult::err(format!("Could not load session: {e}"));
-        }
+        Ok(None) => return ConsoleResult::err(format!("Could not find session {id}")),
+        Err(e) => return ConsoleResult::err(format!("Could not load session: {e}")),
     };
     let welcome = st.engine.restore_stored_session(&stored);
     let page = st
         .engine
         .snapshot_history_page(None, state::HISTORY_PAGE_SIZE);
     st.clear_goal();
-    st.release_busy();
     st.publish(json!({ "type": "sessionReset" }).to_string());
     let mut items = Vec::with_capacity(page.messages.len() + 1);
     items.push(welcome);
@@ -493,8 +583,23 @@ async fn session_delete(
     State(st): State<Arc<AppState>>,
     axum::extract::Path(id): axum::extract::Path<String>,
 ) -> ConsoleResult {
+    // Don't yank a session out from under a running turn or the live one —
+    // the engine's next auto-save would resurrect the deleted doc.
+    if st.engine.plan_running() || st.busy.load(std::sync::atomic::Ordering::Acquire) {
+        return ConsoleResult::err_code(StatusCode::CONFLICT, "A turn is running — delete sessions after it finishes".into());
+    }
+    if id == st.engine.session_id_snapshot() {
+        return ConsoleResult::err_code(
+            StatusCode::CONFLICT,
+            "That session is active — start a new chat first".into(),
+        );
+    }
     match st.engine.store.delete_session(&id).await {
-        Ok(true) => ConsoleResult::ok(),
+        Ok(true) => {
+            // The session's checkpointed file snapshots are useless without it.
+            crate::services::checkpoints::delete_all(&id);
+            ConsoleResult::ok()
+        }
         Ok(false) => ConsoleResult::err(format!("Could not find session {id}")),
         Err(e) => ConsoleResult::err(format!("Delete failed: {e}")),
     }
@@ -514,22 +619,22 @@ pub enum ConsoleResult {
 }
 
 impl ConsoleResult {
-    pub(crate) fn ok() -> Self {
+    pub(crate) const fn ok() -> Self {
         Self::Ok
     }
-    pub(crate) fn json(v: Value) -> Self {
+    pub(crate) const fn json(v: Value) -> Self {
         Self::Json(v)
     }
-    pub(crate) fn err(msg: String) -> Self {
+    pub(crate) const fn err(msg: String) -> Self {
         Self::Err(msg)
     }
-    pub(crate) fn err_code(code: StatusCode, msg: String) -> Self {
+    pub(crate) const fn err_code(code: StatusCode, msg: String) -> Self {
         Self::ErrWithStatus(code, msg)
     }
     /// Slash arms re-run shared flows (`/new`, `/sessions load`) and need to
     /// tell success apart from conflict to decide whether the CLI-parity
     /// system notice should follow.
-    pub(crate) fn is_ok(&self) -> bool {
+    pub(crate) const fn is_ok(&self) -> bool {
         !matches!(self, Self::Err(_) | Self::ErrWithStatus(_, _))
     }
 }
@@ -558,10 +663,49 @@ impl IntoResponse for ConsoleResult {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn cors_accepts_loopback_origins_only() {
+        for ok in [
+            "http://localhost:3000",
+            "http://localhost",
+            "http://127.0.0.1:7421",
+            "https://[::1]:3000",
+            "http://127.0.0.5",
+        ] {
+            assert!(super::is_loopback_origin(ok), "{ok} should be allowed");
+        }
+        for bad in [
+            "https://app.example.com",
+            "http://localhost.evil.com",
+            "http://127.0.0.1@evil.com",
+            "http://127.0.0.1:3000/path",
+            "http://localhost:",
+            "null",
+            "file://localhost",
+        ] {
+            assert!(!super::is_loopback_origin(bad), "{bad} must be refused");
+        }
+    }
+
+    #[test]
     fn decision_bodies_reject_unknown_verbs() {
         // route-level shape test lives here as a doc contract: unknown
         // decisions map to 400s via parse_decision, not panics.
         assert!(super::super::conv::parse_decision("once").is_some());
         assert!(super::super::conv::parse_decision("sometimes").is_none());
+    }
+
+    #[test]
+    fn message_body_accepts_camel_case_plan_objective() {
+        // The browser REST client sends camelCase (`planObjective`); the
+        // snake_case field name used to silently deserialize to `None`,
+        // dropping the plan objective from browser-driven /plan turns.
+        let body: super::MessageBody = serde_json::from_str(
+            r#"{ "content": "hi", "planObjective": "Build a thing" }"#,
+        )
+        .expect("camelCase planObjective deserializes");
+        assert_eq!(body.plan_objective.as_deref(), Some("Build a thing"));
+        let bare: super::MessageBody =
+            serde_json::from_str(r#"{ "content": "hi" }"#).expect("bare body deserializes");
+        assert!(bare.plan_objective.is_none());
     }
 }

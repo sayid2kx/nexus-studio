@@ -61,6 +61,16 @@ pub struct HistoryPage {
     pub has_more: bool,
 }
 
+/// The in-flight turn as the browser would have rendered it from the live
+/// stream: partial answer, reasoning preview, tool cards. Used by the
+/// reconnect snapshot (SSE has no replay for a fresh subscriber).
+#[derive(Debug, Clone, Default)]
+pub struct LiveTurn {
+    pub draft: String,
+    pub thought: String,
+    pub tools: Vec<ToolCallEntry>,
+}
+
 pub const MAX_HISTORY_PAGE_SIZE: usize = 100;
 
 /// Events flowing from the chat engine to the UI event loop.
@@ -97,84 +107,151 @@ pub enum ChatEvent {
     SessionReset,
 }
 
+impl ChatEvent {
+    /// Presentation-only events. Losing one mid-turn is recoverable (the
+    /// browser resyncs against the engine snapshot); losing a committed
+    /// message, a turn boundary, or a prompt would strand the UI.
+    pub const fn is_droppable(&self) -> bool {
+        matches!(self, Self::StreamDelta(_) | Self::ThoughtDelta(_))
+    }
+}
+
+/// Engine events the web adapter consumes.
+///
+/// `Unbounded` is for tests and embedders that own the receiver directly; the
+/// server uses one [`ChatEventQueue`] so the engine never blocks and the pump
+/// reads a single ordered stream.
 #[derive(Clone)]
 enum ChatEventSenderKind {
-    Bounded(mpsc::Sender<ChatEvent>),
+    Queue(Arc<ChatEventQueue>),
     Unbounded(mpsc::UnboundedSender<ChatEvent>),
 }
 
 /// Submits engine events to the UI path.
 ///
-/// Production uses a bounded queue; dropped presentation events trigger a
-/// browser state resync. Permission/question prompts wait for queue space.
+/// Production uses a bounded, ordered [`ChatEventQueue`]: `send` never blocks,
+/// presentation deltas are dropped first when the consumer falls behind (the
+/// browser resyncs against the engine snapshot), and every state-bearing
+/// event — committed messages, turn boundaries, permission and question
+/// prompts — is enqueued, so backpressure can never strand the transcript or
+/// the input latch. A single queue (rather than a channel plus side buffer)
+/// keeps event order exact, which the browser's append-only transcript
+/// depends on.
 #[derive(Clone)]
 pub struct ChatEventSender {
     kind: ChatEventSenderKind,
-    overflow: Option<Arc<ChatEventOverflow>>,
 }
 
-pub struct ChatEventOverflow {
-    dropped: AtomicU64,
+/// Ordered, bounded hand-off from the engine to the event pump.
+pub struct ChatEventQueue {
+    inner: parking_lot::Mutex<std::collections::VecDeque<ChatEvent>>,
     notify: Notify,
+    dropped: AtomicU64,
+    /// Deltas stop being accepted past this depth; state events keep flowing.
+    soft_cap: usize,
 }
 
-impl ChatEventOverflow {
-    fn mark_dropped(&self) {
-        self.dropped.fetch_add(1, Ordering::Release);
-        self.notify.notify_one();
+/// Hard ceiling. Past this the oldest event is evicted (and the loss is
+/// reported, so the browser resyncs) — a consumer that stopped forever must
+/// not be able to OOM the server.
+const EVENT_QUEUE_HARD_CAP: usize = 4_096;
+
+impl ChatEventQueue {
+    fn new(soft_cap: usize) -> Self {
+        Self {
+            inner: parking_lot::Mutex::new(std::collections::VecDeque::new()),
+            notify: Notify::new(),
+            dropped: AtomicU64::new(0),
+            soft_cap: soft_cap.max(1),
+        }
     }
 
+    fn push(&self, event: ChatEvent) -> Result<(), Box<ChatEvent>> {
+        let mut queue = self.inner.lock();
+        if queue.len() >= self.soft_cap && event.is_droppable() {
+            self.dropped.fetch_add(1, Ordering::Release);
+            return Err(Box::new(event));
+        }
+        if queue.len() >= EVENT_QUEUE_HARD_CAP {
+            // Consumer is gone or hopelessly behind: evict the oldest
+            // DROPPABLE event — never a state-bearing one (committed
+            // messages, turn boundaries, permission/question prompts). If
+            // the queue holds nothing droppable, drop the incoming event
+            // only if it is droppable — a state event may exceed the cap:
+            // correctness beats boundedness. Either way the browser is told
+            // (`lagged`) to rebuild from the engine snapshot.
+            match queue.iter().position(|e| e.is_droppable()) {
+                Some(pos) => {
+                    queue.remove(pos);
+                    self.dropped.fetch_add(1, Ordering::Release);
+                }
+                None => {
+                    if event.is_droppable() {
+                        self.dropped.fetch_add(1, Ordering::Release);
+                        return Err(Box::new(event));
+                    }
+                    // All-state queue (practically impossible): enqueue
+                    // anyway rather than lose the event.
+                }
+            }
+        }
+        queue.push_back(event);
+        drop(queue);
+        self.notify.notify_one();
+        Ok(())
+    }
+
+    /// Drain up to `max` events in order. Empty when the pump is caught up.
+    pub(crate) fn pop_batch(&self, max: usize) -> Vec<ChatEvent> {
+        let mut queue = self.inner.lock();
+        let take = max.min(queue.len());
+        queue.drain(..take).collect()
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.inner.lock().is_empty()
+    }
+
+    /// Resolve once something is queued. `Notify` stores one permit, so a
+    /// push that lands between `is_empty()` and `wait()` cannot be lost.
+    pub(crate) async fn wait(&self) {
+        self.notify.notified().await;
+    }
+
+    /// Deltas (or, at the hard cap, older events) the consumer missed.
     pub(crate) fn take_dropped(&self) -> u64 {
         self.dropped.swap(0, Ordering::AcqRel)
     }
 
-    pub(crate) async fn notified(&self) {
-        self.notify.notified().await;
+    /// Current depth (diagnostics/tests).
+    #[cfg(test)]
+    pub(crate) fn depth(&self) -> usize {
+        self.inner.lock().len()
     }
 }
 
+/// Presentation backlog the queue accepts before it starts shedding deltas.
 pub const CHAT_EVENT_CAPACITY: usize = 256;
 
-/// Construct the bounded production event path and its overflow signal.
+/// Construct the production event path: one ordered queue the pump drains.
 pub fn bounded_chat_event_channel(
     capacity: usize,
-) -> (
-    ChatEventSender,
-    mpsc::Receiver<ChatEvent>,
-    Arc<ChatEventOverflow>,
-) {
-    let (tx, rx) = mpsc::channel(capacity.max(1));
-    let overflow = Arc::new(ChatEventOverflow {
-        dropped: AtomicU64::new(0),
-        notify: Notify::new(),
-    });
-    let sender = ChatEventSender {
-        kind: ChatEventSenderKind::Bounded(tx),
-        overflow: Some(overflow.clone()),
-    };
-    (sender, rx, overflow)
+) -> (ChatEventSender, Arc<ChatEventQueue>) {
+    let queue = Arc::new(ChatEventQueue::new(capacity));
+    (
+        ChatEventSender {
+            kind: ChatEventSenderKind::Queue(queue.clone()),
+        },
+        queue,
+    )
 }
 
 impl ChatEventSender {
+    /// Non-blocking submit. Presentation deltas may be dropped once the queue
+    /// is saturated; state-bearing events are always enqueued in order.
     pub fn send(&self, event: ChatEvent) -> Result<(), Box<ChatEvent>> {
         match &self.kind {
-            ChatEventSenderKind::Bounded(tx) => match tx.try_send(event) {
-                Ok(()) => Ok(()),
-                Err(mpsc::error::TrySendError::Full(event)) => {
-                    if let Some(overflow) = &self.overflow {
-                        overflow.mark_dropped();
-                    }
-                    Err(Box::new(event))
-                }
-                Err(mpsc::error::TrySendError::Closed(event)) => Err(Box::new(event)),
-            },
-            ChatEventSenderKind::Unbounded(tx) => tx.send(event).map_err(|err| Box::new(err.0)),
-        }
-    }
-
-    pub async fn send_critical(&self, event: ChatEvent) -> Result<(), Box<ChatEvent>> {
-        match &self.kind {
-            ChatEventSenderKind::Bounded(tx) => tx.send(event).await.map_err(|err| Box::new(err.0)),
+            ChatEventSenderKind::Queue(queue) => queue.push(event),
             ChatEventSenderKind::Unbounded(tx) => tx.send(event).map_err(|err| Box::new(err.0)),
         }
     }
@@ -184,7 +261,6 @@ impl From<mpsc::UnboundedSender<ChatEvent>> for ChatEventSender {
     fn from(tx: mpsc::UnboundedSender<ChatEvent>) -> Self {
         Self {
             kind: ChatEventSenderKind::Unbounded(tx),
-            overflow: None,
         }
     }
 }
@@ -240,7 +316,6 @@ fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
-// ─────────────────────────────────────────────
 // Permission gate bridging the executor ↔ UI prompt
 // ─────────────────────────────────────────────
 
@@ -251,6 +326,10 @@ struct UiGate {
     /// every request is auto-approved once (never persisted as a grant).
     /// Shared with the question gate (one flag covers both modals).
     auto: std::sync::Arc<RwLock<bool>>,
+    /// Shared Esc token — re-checked after the resolver is planted.
+    turn_cancel: std::sync::Arc<Mutex<tokio_util::sync::CancellationToken>>,
+    /// The full request currently parked (shown in snapshots, bound to ids).
+    pending: std::sync::Arc<parking_lot::Mutex<Option<PermissionRequest>>>,
 }
 
 #[async_trait::async_trait]
@@ -261,18 +340,33 @@ impl crate::types::PermissionGate for UiGate {
         }
         let (tx, rx) = oneshot::channel();
         *self.resolver.lock() = Some(tx);
+        *self.pending.lock() = Some(req.clone());
+        // An Esc that landed between the cancel and this plant (or during
+        // the gap before any resolver existed) must not park forever —
+        // deny immediately instead.
+        if self.turn_cancel.lock().is_cancelled() {
+            self.resolver.lock().take();
+            *self.pending.lock() = None;
+            return PermissionDecision::No;
+        }
         if self
             .events
-            .send_critical(ChatEvent::PermissionRequested(Box::new(req)))
-            .await
+            .send(ChatEvent::PermissionRequested(Box::new(req)))
             .is_err()
         {
             self.resolver.lock().take();
+            *self.pending.lock() = None;
             return PermissionDecision::No;
         }
         match rx.await {
-            Ok(d) => d,
-            Err(_) => PermissionDecision::No, // UI gone — deny safely
+            Ok(d) => {
+                *self.pending.lock() = None;
+                d
+            }
+            Err(_) => {
+                *self.pending.lock() = None;
+                PermissionDecision::No // UI gone — deny safely
+            }
         }
     }
 }
@@ -285,6 +379,10 @@ struct UiQuestions {
     events: ChatEventSender,
     resolver: Mutex<Option<oneshot::Sender<Vec<String>>>>,
     auto: std::sync::Arc<RwLock<bool>>,
+    /// Shared Esc token — re-checked after the resolver is planted.
+    turn_cancel: std::sync::Arc<Mutex<tokio_util::sync::CancellationToken>>,
+    /// The batch currently parked (shown in snapshots, bound to ids).
+    pending: std::sync::Arc<parking_lot::Mutex<Option<QuestionRequest>>>,
 }
 
 #[async_trait::async_trait]
@@ -295,19 +393,27 @@ impl crate::types::QuestionGate for UiQuestions {
         }
         let (tx, rx) = oneshot::channel();
         *self.resolver.lock() = Some(tx);
+        *self.pending.lock() = Some(req.clone());
+        // Same Esc window as UiGate: a stop already requested must degrade
+        // to "dismissed" instead of parking a prompt nobody can answer.
+        if self.turn_cancel.lock().is_cancelled() {
+            self.resolver.lock().take();
+            *self.pending.lock() = None;
+            return None;
+        }
         if self
             .events
-            .send_critical(ChatEvent::QuestionAsked(Box::new(req)))
-            .await
+            .send(ChatEvent::QuestionAsked(Box::new(req)))
             .is_err()
         {
             self.resolver.lock().take();
+            *self.pending.lock() = None;
             return None;
         }
-        match rx.await {
-            Ok(answers) => Some(answers),
-            Err(_) => None, // UI dropped the prompt — dismissed
-        }
+        // The UI dropping the prompt means it was dismissed.
+        let answers = rx.await.ok();
+        *self.pending.lock() = None;
+        answers
     }
 }
 
@@ -337,7 +443,7 @@ pub struct ChatEngine {
     /// Esc-to-stop: interrupt token for the in-flight turn (refreshed per
     /// turn). Cancelling makes `stream_generate` return the partial round
     /// gracefully and unblocks a pending permission prompt.
-    turn_cancel: Mutex<tokio_util::sync::CancellationToken>,
+    turn_cancel: std::sync::Arc<Mutex<tokio_util::sync::CancellationToken>>,
     /// `/compact` 80% hint emitted at most once per session.
     compact_warned: RwLock<bool>,
     /// Structured handoff produced by `/compact` (rides on every turn's
@@ -360,6 +466,16 @@ pub struct ChatEngine {
     /// before it are carried by the rolling digest. [`NO_DISTILL_BOUNDARY`]
     /// means no distillation has happened yet.
     distill_boundary: RwLock<usize>,
+    /// Partial answer of the in-flight turn. Mirrors what already streamed so
+    /// a browser that connects/reconnects mid-turn renders the text instead of
+    /// a bare spinner (the bus has no replay). Cleared at turn finalize.
+    live_draft: RwLock<String>,
+    /// Reasoning preview of the in-flight turn (same reconnect rationale).
+    live_thought: RwLock<String>,
+    /// Tool-call cards of the in-flight turn. Engine-owned so the batch
+    /// snapshots broadcast to the UI and the reconnect snapshot read the same
+    /// list (only one turn can run at a time).
+    live_tools: RwLock<Vec<ToolCallEntry>>,
 }
 
 #[derive(Default, Debug, Clone)]
@@ -714,58 +830,71 @@ impl ChatEngine {
             );
             return;
         };
-        self.clear_pending_plan();
         self.refresh_plan_token();
         self.set_plan_running(true);
+        // RAII: a panic anywhere in the loop releases the latch instead of
+        // leaving every future turn behind a permanent "A plan is executing".
+        let _plan_guard = PlanRunGuard(self.clone());
         self.add_system_message(format!(
             "🧭 **Executing plan**{} — converting it into the todo list first; \
 each task then runs as its own focused round. Press `Esc` anytime to stop.",
             if focus.is_some() { " (with focus)" } else { "" }
         ));
 
-        // ── Phase 1: plan → todo list ──
-        let todo_prompt = build_plan_todo_prompt(&plan, focus.as_deref());
-        self.send_message(
-            "🧭 /go · recording tasks".to_string(),
-            SendMessageOptions {
-                prompt_for_model: Some(todo_prompt),
-                ..Default::default()
-            },
-        )
-        .await;
-        if matches!(
-            snapshot_history_last(self.snapshot_history())
-                .map(|m| m.content.starts_with("**Error:")),
-            Some(true)
-        ) {
-            self.set_plan_running(false);
-            self.add_system_message(
-                "⚠️ **Task recording errored** — the plan stays on hold. Run `/go` to retry.",
-            );
-            return;
-        }
-        if self.plan_loop_should_stop(None) {
-            self.set_plan_running(false);
-            self.add_system_message(
-                "🛑 **Plan execution stopped** before the task list was recorded. Run `/go` again to resume.",
-            );
-            return;
-        }
+        // ── Phase 1: plan → todo list — skipped on /go resume when the
+        // list already exists (completed tasks stay completed) ──
         let mut queue = self.todos();
         if queue.is_empty() {
-            queue = crate::services::todo::todos_from_plan(&plan.plan_text, &plan.objective);
-            self.update_todo_state(queue.clone());
+            let todo_prompt = build_plan_todo_prompt(&plan, focus.as_deref());
+            self.send_message(
+                "🧭 /go · recording tasks".to_string(),
+                SendMessageOptions {
+                    prompt_for_model: Some(todo_prompt),
+                    ..Default::default()
+                },
+            )
+            .await;
+            if self.last_turn_is_engine_error() {
+                // The plan stays pending — /go retries phase 1.
+                self.add_system_message(
+                    "⚠️ **Task recording errored** — the plan stays on hold. Run `/go` to retry.",
+                );
+                return;
+            }
+            if self.plan_loop_should_stop(None) {
+                // Esc before the list was recorded — the plan stays pending.
+                self.add_system_message(
+                    "🛑 **Plan execution stopped** before the task list was recorded. Run `/go` again to resume.",
+                );
+                return;
+            }
+            queue = self.todos();
+            if queue.is_empty() {
+                queue = crate::services::todo::todos_from_plan(&plan.plan_text, &plan.objective);
+                self.update_todo_state(queue.clone());
+                self.add_system_message(format!(
+                    "📋 The model did not record a todo list — decomposed the plan into {} task(s) automatically.",
+                    queue.len()
+                ));
+            }
+        } else {
+            // Resume: the recorded list is authoritative — finished tasks
+            // keep their completed marks.
             self.add_system_message(format!(
-                "📋 The model did not record a todo list — decomposed the plan into {} task(s) automatically.",
-                queue.len()
+                "🧭 **Resuming the plan** — {} task(s) remain on the board.",
+                queue.iter().filter(|t| t.status != TodoStatus::Completed).count()
             ));
         }
         let n = queue.len();
 
         // ── Phase 2: one focused round per task ──
+        let mut phase2_errored = false;
         for idx in 0..n {
+            if queue[idx].status == TodoStatus::Completed {
+                continue; // resumed /go: already finished
+            }
             let content = queue[idx].content.clone();
-            if self.plan_loop_should_stop(Some(&queue)) {
+            if self.plan_loop_should_stop(Some(&self.todos())) {
                 break;
             }
             self.update_todo_state(crate::services::todo::with_running(&queue, idx));
@@ -779,13 +908,10 @@ each task then runs as its own focused round. Press `Esc` anytime to stop.",
                 },
             )
             .await;
-            if matches!(
-                snapshot_history_last(self.snapshot_history())
-                    .map(|m| m.content.starts_with("**Error:")),
-                Some(true)
-            ) {
+            if self.last_turn_is_engine_error() {
                 // The task turn errored (bad API case). Leave the task
                 // unmarked and stop — the user can inspect and resume.
+                phase2_errored = true;
                 self.add_system_message(format!(
                     "⚠️ **Plan task {}/{} errored** — execution stopped; the task stays pending. Fix the issue and run `/go` to resume.",
                     idx + 1,
@@ -799,17 +925,18 @@ each task then runs as its own focused round. Press `Esc` anytime to stop.",
                 break;
             }
             // Harness enforcement: the model was told to mark the task via
-            // todo_write; if it restructured/renamed instead, force the
-            // queue-normalised state so the panel always reflects reality.
+            // todo_write; if it restructured/renamed instead, force the live
+            // list forward so the panel always reflects reality — merging
+            // into the live list, never resurrecting dropped rows.
             if !self.mark_todo_completed(&content) {
-                self.update_todo_state(crate::services::todo::with_through(&queue, idx));
+                self.update_todo_state(force_complete_through(&self.todos(), &content));
             }
         }
 
-        self.set_plan_running(false);
         if self.plan_cancel.lock().is_cancelled() {
             // Demote a half-finished in_progress row to pending — the stop
             // notice promises "the rest are pending", the panel matches.
+            // (The plan stays pending so `/go` can resume.)
             let mut todos = self.todos();
             let mut demoted = false;
             for t in todos.iter_mut() {
@@ -824,7 +951,14 @@ each task then runs as its own focused round. Press `Esc` anytime to stop.",
             self.add_system_message(
                 "🛑 **Plan execution stopped** — completed tasks stay marked, the rest are pending. Run `/go` to resume.",
             );
+        } else if phase2_errored {
+            // The board keeps completed tasks; `/go` resumes where it stopped.
+            self.add_system_message(
+                "⚠️ **Plan paused** — completed tasks stay marked. Fix the issue and run `/go` to resume.",
+            );
         } else {
+            // Clean completion — release the plan so the next `/go` starts fresh.
+            self.clear_pending_plan();
             let todos = self.todos();
             let (done, total) = crate::services::todo::done_ratio(&todos);
             self.add_system_message(format!(
@@ -834,15 +968,55 @@ each task then runs as its own focused round. Press `Esc` anytime to stop.",
     }
 
     /// Stop conditions shared by the plan loop: Esc (`plan_running` flipped
-    /// off), plan token cancelled, or all tasks done.
-    fn plan_loop_should_stop(&self, _queue: Option<&[TodoItem]>) -> bool {
-        !self.plan_running() || self.plan_cancel.lock().is_cancelled()
+    /// off), plan token cancelled, or every task on the board completed.
+    fn plan_loop_should_stop(&self, queue: Option<&[TodoItem]>) -> bool {
+        if !self.plan_running() || self.plan_cancel.lock().is_cancelled() {
+            return true;
+        }
+        queue.is_some_and(crate::services::todo::all_done)
+    }
+
+    /// True when the previous turn ended as an engine-written error notice.
+    /// The engine only writes the `**Error:` prefix on System messages —
+    /// the model's own prose must never abort the `/go` loop.
+    fn last_turn_is_engine_error(&self) -> bool {
+        matches!(
+            self.raw_history.read().last(),
+            Some(m) if m.role == Role::System && m.content.starts_with("**Error:")
+        )
     }
 }
 
-/// Last raw-history message (for the post-turn failure sniff above).
-fn snapshot_history_last(messages: Vec<Message>) -> Option<Message> {
-    messages.into_iter().next_back()
+/// RAII release of the `/go` latch — a panic anywhere in the loop flips
+/// `plan_running` back instead of bricking every future turn behind a
+/// phantom "A plan is executing".
+struct PlanRunGuard(std::sync::Arc<ChatEngine>);
+
+impl Drop for PlanRunGuard {
+    fn drop(&mut self) {
+        self.0.set_plan_running(false);
+    }
+}
+
+/// Mark `content` and every preceding row completed **in the live list** —
+/// preserving any restructuring the model did mid-run (dropped or renamed
+/// rows survive). Falls back to the untouched live list when `content` is
+/// gone.
+fn force_complete_through(live: &[TodoItem], content: &str) -> Vec<TodoItem> {
+    match live.iter().position(|t| t.content == content) {
+        Some(pos) => live
+            .iter()
+            .enumerate()
+            .map(|(i, t)| {
+                if i <= pos && t.status != TodoStatus::Completed {
+                    TodoItem { status: TodoStatus::Completed, ..t.clone() }
+                } else {
+                    t.clone()
+                }
+            })
+            .collect(),
+        None => live.to_vec(),
+    }
 }
 
 // ─────────────────────────────────────────────
@@ -904,6 +1078,11 @@ impl ChatEngine {
     pub fn new(events: impl Into<ChatEventSender>) -> Self {
         let auto_flag = Arc::new(RwLock::new(false));
         let events = events.into();
+        // Shared with the permission/question gates so they can re-check
+        // the Esc token after planting their resolver.
+        let turn_cancel = std::sync::Arc::new(Mutex::new(tokio_util::sync::CancellationToken::new()));
+        let pending_permission = std::sync::Arc::new(parking_lot::Mutex::new(None));
+        let pending_question = std::sync::Arc::new(parking_lot::Mutex::new(None));
         Self {
             events: events.clone(),
             permission: Arc::new(PermissionService::new()),
@@ -912,6 +1091,8 @@ impl ChatEngine {
                 events: events.clone(),
                 resolver: Mutex::new(None),
                 auto: auto_flag.clone(),
+                turn_cancel: turn_cancel.clone(),
+                pending: pending_permission,
             }),
             raw_history: RwLock::new(Vec::new()),
             model: RwLock::new(GeminiModel::default()),
@@ -922,20 +1103,25 @@ impl ChatEngine {
             change_info: RwLock::new(ChangeInfo::default()),
             clients: Mutex::new(HashMap::new()),
             client_order: Mutex::new(Vec::new()),
-            turn_cancel: Mutex::new(tokio_util::sync::CancellationToken::new()),
+            turn_cancel: turn_cancel.clone(),
             compact_warned: RwLock::new(false),
             compact_summary: RwLock::new(None),
             todos: RwLock::new(Vec::new()),
             question_gate: Arc::new(UiQuestions {
                 events,
                 resolver: Mutex::new(None),
-                auto: auto_flag.clone(),
+                auto: auto_flag,
+                turn_cancel,
+                pending: pending_question,
             }),
             pending_plan: RwLock::new(None),
             plan_cancel: Mutex::new(CancellationToken::new()),
             plan_running: RwLock::new(false),
             distill_turns: RwLock::new(0),
             distill_boundary: RwLock::new(NO_DISTILL_BOUNDARY),
+            live_draft: RwLock::new(String::new()),
+            live_thought: RwLock::new(String::new()),
+            live_tools: RwLock::new(Vec::new()),
         }
     }
 
@@ -962,6 +1148,14 @@ impl ChatEngine {
         let cancel = CancellationToken::new();
         *self.turn_cancel.lock() = cancel.clone();
         cancel
+    }
+
+    /// Fresh Esc-to-stop token, created synchronously at claim time (never
+    /// inside the spawned turn) so a cancel that lands between the busy claim
+    /// and the turn's first token use still stops the turn instead of the
+    /// previous one.
+    pub fn refresh_turn_cancel(&self) {
+        *self.turn_cancel.lock() = CancellationToken::new();
     }
 
     fn turn_cancelled(&self) -> bool {
@@ -1011,19 +1205,93 @@ impl ChatEngine {
         }
     }
 
-    /// Resolve an on-screen permission prompt (app calls with user decision).
-    pub fn resolve_permission(&self, decision: PermissionDecision) {
-        if let Some(tx) = self.gate.resolver.lock().take() {
-            let _ = tx.send(decision);
+    /// Snapshot of the in-flight turn — what has streamed but not committed.
+    /// The browser merges it on boot/reconnect; it is empty while idle.
+    #[cfg(test)]
+    pub(crate) fn push_live_tool(&self, entry: ToolCallEntry) {
+        self.live_tools.write().push(entry);
+    }
+
+    pub fn live_turn(&self) -> LiveTurn {
+        LiveTurn {
+            draft: self.live_draft.read().clone(),
+            thought: self.live_thought.read().clone(),
+            tools: self.live_tools.read().clone(),
         }
     }
 
+    pub(crate) fn reset_live_turn(&self) {
+        self.live_draft.write().clear();
+        self.live_thought.write().clear();
+        self.live_tools.write().clear();
+    }
+
+    pub(crate) fn append_live_delta(&self, text: &str) {
+        self.live_draft.write().push_str(text);
+    }
+
+    pub(crate) fn append_live_thought(&self, text: &str) {
+        self.live_thought.write().push_str(text);
+    }
+
+    /// Resolve an on-screen permission prompt, bound to the request id the
+    /// user actually saw. When `id` is `Some` and does not match the parked
+    /// request, nothing is resolved (`false`) — a stale dialog must never
+    /// approve whatever call happens to be parked next. `None` keeps the
+    /// legacy "resolve whatever is pending" behavior for non-browser callers.
+    pub fn resolve_permission(
+        &self,
+        id: Option<&str>,
+        decision: PermissionDecision,
+    ) -> bool {
+        if let Some(expected) = id {
+            let current = self.gate.pending.lock();
+            match current.as_ref() {
+                Some(req) if req.id == expected => {}
+                _ => return false,
+            }
+        }
+        if let Some(tx) = self.gate.resolver.lock().take() {
+            // Clear synchronously so any snapshot after this handler returns
+            // sees no stale prompt (the gate drops its own reference too).
+            let req = self.gate.pending.lock().take();
+            let _ = tx.send(decision);
+            // Persist "Always" grants to the executor's shared grant store so
+            // the chat engine's permission check and execute_tool stay in sync.
+            if let (Some(req), PermissionDecision::Always) = (req, decision) {
+                crate::tools::executor::permission_service()
+                    .grant_always(&req.tool, &req.target);
+            }
+            return true;
+        }
+        false
+    }
+
+    /// The permission request currently parked (for reconnect snapshots).
+    pub fn pending_permission(&self) -> Option<PermissionRequest> {
+        self.gate.pending.lock().clone()
+    }
+
+    /// The `ask_user` batch currently parked (for reconnect snapshots).
+    pub fn pending_question(&self) -> Option<QuestionRequest> {
+        self.question_gate.pending.lock().clone()
+    }
+
     /// Resolve an open question prompt (`ask_user`) with the user's answer
-    /// sheet — one entry per question, `""` for skipped. Returns `false` when
-    /// no prompt was pending.
-    pub fn resolve_question(&self, answers: Vec<String>) -> bool {
+    /// sheet — one entry per question, `""` for skipped. Bound to the request
+    /// id when supplied (stale dialogs resolve nothing). Returns `false` when
+    /// no matching prompt was pending.
+    pub fn resolve_question(&self, id: Option<&str>, answers: Vec<String>) -> bool {
+        if let Some(expected) = id {
+            let current = self.question_gate.pending.lock();
+            match current.as_ref() {
+                Some(req) if req.id == expected => {}
+                _ => return false,
+            }
+        }
         match self.question_gate.resolver.lock().take() {
             Some(tx) => {
+                *self.question_gate.pending.lock() = None;
                 let _ = tx.send(answers);
                 true
             }
@@ -1196,6 +1464,7 @@ impl ChatEngine {
         *self.compact_summary.write() = None;
         self.reset_distill_state();
         *self.pending_plan.write() = None;
+        self.reset_live_turn();
         self.clear_todo_state();
 
         let cfg = get_mode_config(stored.mode);
@@ -1232,6 +1501,7 @@ impl ChatEngine {
         *self.compact_summary.write() = None;
         self.reset_distill_state();
         *self.pending_plan.write() = None;
+        self.reset_live_turn();
         self.clear_todo_state();
         id
     }
@@ -1276,7 +1546,7 @@ impl ChatEngine {
             return Ok(());
         }
         let allowed = ATTACHMENT_BUNDLE_TOKEN_MAX.min(remaining_window_tokens.max(0) as usize);
-        if bundle_tokens as usize <= allowed {
+        if bundle_tokens <= allowed {
             return Ok(());
         }
         if remaining_window_tokens < ATTACHMENT_BUNDLE_TOKEN_MAX as i64 {
@@ -1356,6 +1626,7 @@ impl ChatEngine {
         *self.compact_summary.write() = carry;
         self.reset_distill_state();
         *self.pending_plan.write() = None;
+        self.reset_live_turn();
         // Todos intentionally survive the roll — they ARE the remaining
         // work; re-broadcast so the panel re-renders on the blank screen.
         let _ = self.events.send(ChatEvent::SessionReset);
@@ -1408,7 +1679,7 @@ impl ChatEngine {
         let round = client
             .stream_generate(
                 &req,
-                &[Content::user_text(&format!(
+                &[Content::user_text(format!(
                     "{COMPACT_USER_HEADER}\n\n{transcript}"
                 ))],
                 &cancel,
@@ -1575,7 +1846,7 @@ impl ChatEngine {
     /// plan-internal or interrupted turns reset the cadence (plan/task
     /// state lives in the plan/todos, and a cancelled turn shouldn't shape
     /// what the model will remember).
-    pub async fn maybe_run_distill(self: &Arc<Self>, allow: bool) {
+    pub async fn maybe_run_distill(self: &Arc<Self>, allow: bool, cancel: &CancellationToken) {
         if !allow {
             self.reset_distill_state();
             return;
@@ -1608,12 +1879,14 @@ impl ChatEngine {
             max_output_tokens: Some(DEFAULT_MAX_OUTPUT_TOKENS),
         };
         let client = self.client_for_key(&api_key);
-        let cancel = CancellationToken::new();
+        // The digest round obeys the turn's Esc token — a user who pressed
+        // stop never waits on (or pays for) an invisible extra round-trip.
+        let cancel = cancel.clone();
         let mut text = String::new();
         let merged = match client
             .stream_generate(
                 &req,
-                &[Content::user_text(&Self::digest_user_payload(
+                &[Content::user_text(Self::digest_user_payload(
                     existing.as_deref(),
                     &transcript,
                 ))],
@@ -1635,7 +1908,12 @@ impl ChatEngine {
             Err(e) => Err(anyhow!("distillation request failed: {e:#}")),
         };
         match merged {
-            Ok(summary) => self.apply_digest(boundary, summary).await,
+            Ok(summary) => {
+                if cancel.is_cancelled() {
+                    return; // Esc won — discard the digest, keep full history
+                }
+                self.apply_digest(boundary, summary).await
+            }
             Err(err) => {
                 self.add_system_message(format!(
                     "⚠️ Context distillation failed ({err}) — the full history stays; \
@@ -1731,15 +2009,29 @@ impl ChatEngine {
             return Ok(());
         };
 
+        // ── Esc-to-stop token: refreshed synchronously at busy-claim time
+        // (`AppState::try_claim_busy`), so a cancel landing between the claim
+        // and this point still stops THIS turn. Auto-compaction below is
+        // interruptible by the same token. ──
+        let cancel = self.turn_cancel.lock().clone();
+
         // ── Auto-compaction at the 85% line, then a fresh-session roll
         // with the handoff carried over — the turn itself runs on an empty
         // transcript (SOTA behavior — long sessions restart clean instead
         // of silently degrading) ──
         self.auto_compact_if_needed().await;
+        if cancel.is_cancelled() {
+            // Esc during (or just before) compaction: stop the turn before
+            // the model round launches — the stop the user asked for must
+            // actually stop, not run anyway.
+            let _ = self.events.send(ChatEvent::Thinking(false));
+            let _ = self.events.send(ChatEvent::TurnFinished);
+            return Ok(());
+        }
 
         // ── Determine active model/mode for this turn ──
-        let target_model = options.model_id.unwrap_or(*self.model.read());
-        let target_mode = options.mode.unwrap_or(*self.mode.read());
+        let target_model = options.model_id.unwrap_or_else(|| *self.model.read());
+        let target_mode = options.mode.unwrap_or_else(|| *self.mode.read());
         if target_model != *self.model.read() {
             self.change_info.write().from_model = Some(*self.model.read());
             *self.model.write() = target_model;
@@ -1791,14 +2083,12 @@ impl ChatEngine {
         }
         let turn_started_epoch = now_ms();
         self.persist(target_model, target_mode);
+        // A fresh turn owns the live zone; nothing from a previous turn may
+        // leak into the reconnect snapshot.
+        self.reset_live_turn();
 
         let _ = self.events.send(ChatEvent::Thinking(true));
         let turn_started = std::time::Instant::now();
-
-        // ── Esc-to-stop token: fresh per turn; a (late) cancel from a
-        // previous turn never leaks into this one ──
-        *self.turn_cancel.lock() = tokio_util::sync::CancellationToken::new();
-        let cancel = self.turn_cancel.lock().clone();
 
         // ── GenerateRequest (port of TS createChat config) ──
         // Project memory (`NEXUS.md` and friends) rides on every turn's
@@ -1890,7 +2180,6 @@ impl ChatEngine {
 
         // ── Multi-round tool loop for the draft (port of executeToolCalls) ──
         let env = ToolLoopEnv {
-            slots: Arc::new(RwLock::new(Vec::new())),
             tool_ctx: crate::types::ToolContext {
                 cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
                 prompt: self.gate.clone(),
@@ -1933,18 +2222,19 @@ impl ChatEngine {
                 &identity,
                 turn_started,
                 first_thinking_ms,
-                env.slots.read().clone(),
+                self.live_tools.read().clone(),
                 true,
             );
         }
 
         // ── End-of-turn housekeeping ──
         let _ = self.events.send(ChatEvent::Thinking(false));
-        if !env.slots.read().is_empty() {
+        if !self.live_tools.read().is_empty() {
             let _ = self
                 .events
                 .send(ChatEvent::ToolCallsUpdated(Arc::new(Vec::new())));
         }
+        self.reset_live_turn();
         *self.token_count.write() = context_tokens;
         let _ = self.events.send(ChatEvent::TokensUpdated(context_tokens));
         // One-shot 80% hint: amber status rail + a `/compact` suggestion.
@@ -1967,67 +2257,85 @@ impl ChatEngine {
         let distill_allowed = !options.plan_objective.is_some()
             && !cancel.is_cancelled()
             && !*self.plan_running.read();
-        self.maybe_run_distill(distill_allowed).await;
+        self.maybe_run_distill(distill_allowed, &cancel).await;
 
         self.persist(target_model, target_mode);
         let _ = self.events.send(ChatEvent::TurnFinished);
         // `/plan` turns: capture the final answer as the pending plan and
         // invite approval. Emitted AFTER `TurnFinished` so the app opens the
         // approval picker while idle (never over a working spinner).
-        if let Some(objective) = options.plan_objective {
-            if !cancel.is_cancelled() && !sanitized_draft.is_empty() {
-                self.record_plan(objective, sanitized_draft);
-            }
+        if let Some(objective) = options.plan_objective
+            && !cancel.is_cancelled()
+            && !sanitized_draft.is_empty()
+        {
+            self.record_plan(objective, sanitized_draft);
         }
         Ok(())
     }
 
     /// One tool call: status transitions, gating, execution, write-back into
-    /// `slots[idx]`, broadcasting snapshots to the UI. `gated` is the
-    /// permission request resolved ONCE at batch-partition time (the engine's
-    /// `find_permission_request` is pure on `(tool, args)` — re-deriving it
-    /// per call site was throwing away the parse work).
+    /// the engine's live tool list, broadcasting snapshots to the UI. `gated`
+    /// is the permission request resolved ONCE at batch-partition time (the
+    /// engine's `find_permission_request` is pure on `(tool, args)` —
+    /// re-deriving it per call site was throwing away the parse work).
     async fn run_tool_entry(
         engine: Arc<ChatEngine>,
         ctx: crate::types::ToolContext,
         idx: usize,
-        slots: Arc<RwLock<Vec<ToolCallEntry>>>,
         entry: ToolCallEntry,
         gated: Option<PermissionRequest>,
     ) {
-        let needs_prompt = gated.as_ref().is_some_and(|r| engine.needs_permission(r));
+        // Esc before this call could start: never park a prompt or touch the
+        // filesystem — report the slot as stopped and let the turn unwind.
+        if engine.turn_cancelled() {
+            let snapshot = {
+                let mut slots = engine.live_tools.write();
+                if let Some(slot) = slots.get_mut(idx) {
+                    slot.status = ToolStatus::Error;
+                    slot.error = Some("Stopped by user before execution.".to_string());
+                    slot.duration_ms = Some(0);
+                }
+                Arc::new(slots.clone())
+            };
+            let _ = engine.events.send(ChatEvent::ToolCallsUpdated(snapshot));
+            return;
+        }
+        let needs_prompt = gated.as_ref().is_some_and(|r| {
+            engine.needs_permission(r)
+                && !crate::tools::executor::permission_service().has_grant(&r.tool, &r.target)
+        });
 
         {
-            let mut w = slots.write();
-            let slot = &mut w[idx];
+            let mut slots = engine.live_tools.write();
+            let slot = &mut slots[idx];
             slot.status = if needs_prompt {
                 ToolStatus::Awaiting
             } else {
                 ToolStatus::Running
             };
             slot.started_at = Some(now_ms());
+            let snapshot = Arc::new(slots.clone());
+            drop(slots);
+            let _ = engine.events.send(ChatEvent::ToolCallsUpdated(snapshot));
         }
-        let _ = engine
-            .events
-            .send(ChatEvent::ToolCallsUpdated(Arc::new(slots.read().clone())));
 
         // Checkpoint (SOTA `/undo`): snapshot the target before every gated
         // file mutation. Best-effort — a snapshot failure never blocks the
         // tool. The permission service resolves the exact absolute target.
-        if matches!(entry.name.as_str(), "write_file" | "edit_file") {
-            if let Some(req) = gated {
-                let session = engine.session_id.read().clone();
-                let target = req.target;
-                let tool = entry.name.clone();
-                let _ = tokio::task::spawn_blocking(move || {
-                    crate::services::checkpoints::snapshot_file(
-                        std::path::Path::new(&target),
-                        &tool,
-                        &session,
-                    )
-                })
-                .await;
-            }
+        if matches!(entry.name.as_str(), "write_file" | "edit_file")
+            && let Some(req) = gated
+        {
+            let session = engine.session_id.read().clone();
+            let target = req.target;
+            let tool = entry.name.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                crate::services::checkpoints::snapshot_file(
+                    std::path::Path::new(&target),
+                    &tool,
+                    &session,
+                )
+            })
+            .await;
         }
 
         let started = std::time::Instant::now();
@@ -2058,20 +2366,20 @@ impl ChatEngine {
         }
 
         {
-            let mut w = slots.write();
-            let slot = &mut w[idx];
+            let mut slots = engine.live_tools.write();
+            let slot = &mut slots[idx];
             slot.status = if result.success {
                 ToolStatus::Done
             } else {
                 ToolStatus::Error
             };
-            slot.output = result.output.clone();
-            slot.error = result.error.clone();
+            slot.output = result.output;
+            slot.error = result.error;
             slot.duration_ms = Some(started.elapsed().as_millis() as u64);
+            let snapshot = Arc::new(slots.clone());
+            drop(slots);
+            let _ = engine.events.send(ChatEvent::ToolCallsUpdated(snapshot));
         }
-        let _ = engine
-            .events
-            .send(ChatEvent::ToolCallsUpdated(Arc::new(slots.read().clone())));
     }
 
     /// Build + commit one assistant bubble of the active turn (the draft
@@ -2121,7 +2429,6 @@ impl ChatEngine {
         round: &mut GenerateRound,
         env: &ToolLoopEnv,
     ) -> Result<(Vec<String>, Option<i64>)> {
-        let slots = &env.slots;
         let tool_ctx = env.tool_ctx.clone();
         let cancel = env.cancel.clone();
         let mut extra_texts: Vec<String> = Vec::new();
@@ -2138,21 +2445,22 @@ impl ChatEngine {
         // with what streamed so far.
         while !fcs.is_empty() && iteration < TOOL_LOOP_MAX_ITERATIONS && !cancel.is_cancelled() {
             iteration += 1;
-            let base = slots.read().len();
+            let base = self.live_tools.read().len();
 
             // Register the batch in the model's original call order.
             let mut batch: Vec<(usize, ToolCallEntry)> = Vec::with_capacity(fcs.len());
             for fc in fcs.drain(..) {
                 let entry = ToolCallEntry::call(&fc.name, fc.args);
                 let idx = {
-                    let mut w = slots.write();
-                    let idx = w.len();
-                    w.push(entry.clone());
+                    let mut slots = self.live_tools.write();
+                    let idx = slots.len();
+                    slots.push(entry.clone());
                     idx
                 };
                 batch.push((idx, entry));
             }
-            let snapshot: std::sync::Arc<Vec<ToolCallEntry>> = Arc::new(slots.read().clone());
+            let snapshot: std::sync::Arc<Vec<ToolCallEntry>> =
+                Arc::new(self.live_tools.read().clone());
             let _ = self.events.send(ChatEvent::ToolCallsUpdated(snapshot));
 
             // Partition: ungated read-only calls run concurrently; gated
@@ -2181,7 +2489,6 @@ impl ChatEngine {
                         self.clone(),
                         tool_ctx.clone(),
                         idx,
-                        slots.clone(),
                         entry,
                         req,
                     )
@@ -2193,7 +2500,6 @@ impl ChatEngine {
                         self.clone(),
                         tool_ctx.clone(),
                         idx,
-                        slots.clone(),
                         entry,
                         req,
                     )
@@ -2205,7 +2511,6 @@ impl ChatEngine {
                     self.clone(),
                     tool_ctx.clone(),
                     idx,
-                    slots.clone(),
                     entry,
                     req,
                 )
@@ -2218,11 +2523,11 @@ impl ChatEngine {
             // away. Slot output is rewritten so the UI row and the
             // function response stay in agreement.
             let mut grants = {
-                let r = slots.read();
+                let r = self.live_tools.read();
                 r[..base].iter().filter(|e| e.name == "think_again").count()
             };
             {
-                let mut w = slots.write();
+                let mut w = self.live_tools.write();
                 for e in w[base..].iter_mut() {
                     if e.name != "think_again" {
                         continue;
@@ -2243,7 +2548,7 @@ impl ChatEngine {
             // model sees); failures here are silently ignored — the model
             // received the validation error instead.
             {
-                let snapshot = slots.read().clone();
+                let snapshot = self.live_tools.read().clone();
                 for e in snapshot.iter().skip(base) {
                     if e.name != "todo_write" || e.status != ToolStatus::Done {
                         continue;
@@ -2255,7 +2560,7 @@ impl ChatEngine {
             }
 
             // Function-response turn in the original call order.
-            let snapshot = slots.read().clone();
+            let snapshot = self.live_tools.read().clone();
             let responses: Vec<(String, serde_json::Value)> = snapshot
                 .iter()
                 .skip(base)
@@ -2313,6 +2618,7 @@ impl ChatEngine {
                             *t = Some(std::time::Instant::now());
                         }
                         drop(t);
+                        self.append_live_thought(s);
                         let _ = events.send(ChatEvent::ThoughtDelta(s.to_string()));
                     }
                     StreamChunk::Text(s) => {
@@ -2326,6 +2632,9 @@ impl ChatEngine {
                             // First answer token: the thinking phase is over.
                             let _ = events.send(ChatEvent::Thinking(false));
                         }
+                        // Mirror the stream into the reconnect snapshot before
+                        // handing the delta to the (lossy) presentation queue.
+                        self.append_live_delta(s);
                         let _ = events.send(ChatEvent::StreamDelta(s.to_string()));
                     }
                 }
@@ -2385,6 +2694,7 @@ impl ChatEngine {
     }
 
     async fn handle_turn_error(self: &Arc<Self>, err: anyhow::Error) {
+        self.reset_live_turn();
         let _ = self.events.send(ChatEvent::Thinking(false));
         // Rescue the permission state machine: never leave a dangling prompt.
         if let Some(tx) = self.gate.resolver.lock().take() {
@@ -2427,10 +2737,10 @@ struct TurnIdentity {
     mode: TaskMode,
 }
 
-/// Shared tool-loop environment: the call slots the UI observes, the
-/// execution context, and the Esc-to-stop token.
+/// Shared tool-loop environment: the execution context and the Esc-to-stop
+/// token. The call slots live on the engine (`live_tools`) so the reconnect
+/// snapshot and the broadcast stream observe the same list.
 struct ToolLoopEnv {
-    slots: Arc<RwLock<Vec<ToolCallEntry>>>,
     tool_ctx: crate::types::ToolContext,
     cancel: CancellationToken,
 }
@@ -2440,30 +2750,73 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn bounded_event_channel_counts_overflow_for_resync() {
-        let (events, mut rx, overflow) = bounded_chat_event_channel(1);
-        assert!(events.send(ChatEvent::Thinking(true)).is_ok());
-        assert!(events.send(ChatEvent::Thinking(false)).is_err());
-        assert_eq!(overflow.take_dropped(), 1);
-        assert!(matches!(rx.recv().await, Some(ChatEvent::Thinking(true))));
+    async fn bounded_event_queue_sheds_deltas_and_reports_the_loss() {
+        let (events, queue) = bounded_chat_event_channel(1);
+        assert!(events.send(ChatEvent::StreamDelta("a".into())).is_ok());
+        assert!(
+            events.send(ChatEvent::StreamDelta("b".into())).is_err(),
+            "presentation deltas drop once the queue is saturated"
+        );
+        assert_eq!(queue.take_dropped(), 1);
+        tokio::time::timeout(std::time::Duration::from_millis(50), queue.wait())
+            .await
+            .expect("queued work wakes the pump");
+        let batch = queue.pop_batch(8);
+        assert!(matches!(&batch[0], ChatEvent::StreamDelta(text) if text == "a"));
+        assert!(queue.is_empty());
     }
 
     #[tokio::test]
-    async fn critical_event_waits_for_bounded_channel_space() {
-        let (events, mut rx, _) = bounded_chat_event_channel(1);
-        events.send(ChatEvent::Thinking(true)).unwrap();
+    async fn bounded_event_queue_keeps_state_events_in_order() {
+        let (events, queue) = bounded_chat_event_channel(1);
+        assert!(events.send(ChatEvent::StreamDelta("a".into())).is_ok());
+        // Full queue: the turn boundary and a commit must still land, and in
+        // send order (the transcript is append-only).
+        assert!(events.send(ChatEvent::Thinking(true)).is_ok());
+        assert!(events.send(ChatEvent::TurnFinished).is_ok());
+        assert!(events.send(ChatEvent::StreamDelta("b".into())).is_err());
+        assert_eq!(queue.take_dropped(), 1, "only the delta was dropped");
+        assert_eq!(queue.depth(), 3);
 
-        let sender = events.clone();
-        let pending = tokio::spawn(async move {
-            sender
-                .send_critical(ChatEvent::Thinking(false))
-                .await
-                .is_ok()
-        });
-        tokio::task::yield_now().await;
-        assert!(matches!(rx.recv().await, Some(ChatEvent::Thinking(true))));
-        assert!(pending.await.unwrap());
-        assert!(matches!(rx.recv().await, Some(ChatEvent::Thinking(false))));
+        let batch = queue.pop_batch(16);
+        assert!(matches!(&batch[0], ChatEvent::StreamDelta(t) if t == "a"));
+        assert!(matches!(&batch[1], ChatEvent::Thinking(true)));
+        assert!(matches!(&batch[2], ChatEvent::TurnFinished));
+        assert!(queue.is_empty());
+    }
+
+    #[tokio::test]
+    async fn event_queue_evicts_oldest_at_the_hard_cap() {
+        // Only droppable events (StreamDelta) can be evicted at the hard cap;
+        // state events are always kept. Use deltas to exercise eviction.
+        let (events, queue) = bounded_chat_event_channel(EVENT_QUEUE_HARD_CAP);
+        for _ in 0..=EVENT_QUEUE_HARD_CAP {
+            // The soft-cap drop on the final delta is expected — ignore the Err.
+            let _ = events.send(ChatEvent::StreamDelta("x".into()));
+        }
+        assert_eq!(queue.take_dropped(), 1);
+        assert_eq!(queue.depth(), EVENT_QUEUE_HARD_CAP);
+        assert_eq!(queue.pop_batch(EVENT_QUEUE_HARD_CAP).len(), EVENT_QUEUE_HARD_CAP);
+    }
+
+    #[test]
+    fn presentation_deltas_are_the_only_droppable_events() {
+        assert!(ChatEvent::StreamDelta("x".into()).is_droppable());
+        assert!(ChatEvent::ThoughtDelta("x".into()).is_droppable());
+        for event in [
+            ChatEvent::Thinking(false),
+            ChatEvent::TokensUpdated(1),
+            ChatEvent::TurnFinished,
+            ChatEvent::SessionReset,
+            ChatEvent::TodoUpdated(Arc::new(Vec::new())),
+            ChatEvent::ToolCallsUpdated(Arc::new(Vec::new())),
+            ChatEvent::HistoryCommitted(Box::new(HistoryItem::Message(Message::new(
+                Role::User,
+                "x",
+            )))),
+        ] {
+            assert!(!event.is_droppable(), "{event:?} must survive backpressure");
+        }
     }
 
     #[test]
@@ -2640,10 +2993,10 @@ mod tests {
             }
             other => panic!("expected QuestionAsked, got {other:?}"),
         }
-        assert!(engine.resolve_question(vec!["SQLite".into()]));
+        assert!(engine.resolve_question(None, vec!["SQLite".into()]));
         assert_eq!(parked.await.unwrap(), Some(vec!["SQLite".into()]));
         // Nothing pending afterwards.
-        assert!(!engine.resolve_question(vec!["late".into()]));
+        assert!(!engine.resolve_question(None, vec!["late".into()]));
     }
 
     #[tokio::test]
@@ -2663,7 +3016,7 @@ mod tests {
             })
             .await;
         assert!(answer.is_none());
-        assert!(!engine.resolve_question(vec![]), "no resolver was parked");
+        assert!(!engine.resolve_question(None, vec![]), "no resolver was parked");
     }
 
     #[tokio::test]
@@ -3036,12 +3389,12 @@ mod tests {
             Message::new(Role::User, "hello"),
             Message::new(Role::Assistant, "hi"),
         ]);
-        engine.maybe_run_distill(false).await; // cancelled/plan turn → reset
+        engine.maybe_run_distill(false, &CancellationToken::new()).await; // cancelled/plan turn → reset
         assert_eq!(*engine.distill_turns.read(), 0);
-        engine.maybe_run_distill(true).await; // 1
-        engine.maybe_run_distill(true).await; // 2
+        engine.maybe_run_distill(true, &CancellationToken::new()).await; // 1
+        engine.maybe_run_distill(true, &CancellationToken::new()).await; // 2
         assert!(*engine.distill_turns.read() > 0);
-        engine.maybe_run_distill(true).await; // 3 → due → finds nothing → reset
+        engine.maybe_run_distill(true, &CancellationToken::new()).await; // 3 → due → finds nothing → reset
         assert_eq!(*engine.distill_turns.read(), 0);
         // Nothing was distilled: no events whatsoever.
         assert!(

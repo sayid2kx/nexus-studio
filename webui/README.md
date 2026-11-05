@@ -1,36 +1,108 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# nexus webui
 
-## Getting Started
+Browser client for **nexus** — a local coding agent. Next.js (App Router) +
+React 19 + Tailwind v4 + Zustand, talking to the Rust backend in `..` over
+REST + one SSE stream.
 
-First, run the development server:
+## Run it
+
+The web UI needs the Rust server (default `http://127.0.0.1:7421`).
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+# from the repository root — builds the backend, starts both processes
+bun run dev
+# open http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Or run the two halves yourself:
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+```bash
+cargo run --bin nexus-server        # terminal 1 (repo root)
+cd webui && bun run dev             # terminal 2 → http://localhost:3000
+```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+Production:
 
-## Learn More
+```bash
+bun run build                       # repo root: release backend + web build
+bun run start:backend               # terminal 1
+bun run start:web                   # terminal 2 → http://localhost:3000
+```
 
-To learn more about Next.js, take a look at the following resources:
+### Backend URL
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+The client reads `NEXT_PUBLIC_NEXUS_API` at build time (default
+`http://127.0.0.1:7421`). Point it elsewhere with a `.env.local`:
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+```
+NEXT_PUBLIC_NEXUS_API=http://127.0.0.1:7421
+```
 
-## Deploy on Vercel
+The Rust server only accepts browser calls from loopback origins unless
+`NEXUS_CORS_ORIGINS` lists yours.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+## Scripts
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+| Command | What it does |
+|---|---|
+| `bun run dev` | Next dev server (hot reload) |
+| `bun run build` | Production build |
+| `bun run start` | Serve the production build |
+| `bun run lint` | ESLint (next/core-web-vitals + TS) |
+| `bun run typecheck` | `tsc --noEmit` |
+| `bun run test` | Unit tests (bun:test) |
+
+## Layout
+
+```
+app/
+  layout.tsx        fonts, metadata, inline theme bootstrap (no flash)
+  page.tsx          boot probe → SSE open → workspace shell
+  error.tsx         segment error boundary (retry in place)
+  global-error.tsx  root failure page (self-contained document)
+  not-found.tsx     404
+  globals.css       design tokens (sage paper / moss night) + prose styles
+components/
+  Rail / WorkspaceHeader / Sessions   workspace chrome + chats vault
+  Transcript / Turns                  transcript, live zone, tool cards
+  Markdown                            GFM + lazy shiki code cards
+  Composer                            input, slash palette, model/mode/review/
+                                      plan/goal/clear/compact surfaces
+  Modals                              permission, question, plan card
+  TodoPanel / GoalPanel               live harness surfaces
+lib/
+  store.ts          zustand store, envelope reducer, delta batching
+  sse.ts            EventSource lifecycle + reconnect
+  api.ts            REST client (15s timeout, typed)
+  highlighter.ts    lazy shiki (JS regex engine, per-language chunks)
+  markdown.ts       compact-pipe-table repair
+  commands.ts       slash catalog + suggestions
+  risk.ts           tool-risk classification shared by cards + modals
+  use-modal-focus.ts dialog focus management
+types/wire.ts       exact mirror of the Rust wire protocol
+test/               bun:test suites for the pure logic
+```
+
+## Behavior notes
+
+- **Streaming**: SSE deltas are batched per 50 ms window in the store and
+  flushed before any ordering-bearing envelope, so the transcript stays
+  append-only. A reconnect re-syncs via `GET /api/state`; the snapshot
+  includes the in-flight turn (`liveDraft`/`liveThought`/`liveTools`).
+- **Slash palette**: selecting a command inserts `/{id} ` for you to add
+  arguments; bare interactive commands (`/review`, `/plan`, `/sessions`, …)
+  open their picker/form client-side instead of hitting the server's CLI
+  usage notices.
+- **Theme**: `data-theme` on `<html>`, set before first paint by an inline
+  script (saved choice, else system preference). Code highlighting uses
+  shiki's `light-dark()` output, so theme switches never re-highlight.
+- **Keyboard**: `Esc` stops the active turn (or denies a permission prompt),
+  `1/2/3` answer permission dialogs, `⌘K`/`Ctrl+K` opens the chats vault,
+  `Enter` sends, `Shift+Enter` adds a newline.
+
+## Tests
+
+Pure logic is covered with `bun test` (markdown repair, slash suggestions,
+store merging, the lazy highlighter). Suite lives in `test/`; run with
+`bun test` from `webui/`, or `bun run check` from the repo root (cargo check
++ tsc + web tests).

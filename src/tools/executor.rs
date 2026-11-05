@@ -149,7 +149,7 @@ struct Slot<T> {
     sender: tokio::sync::watch::Sender<Option<T>>,
 }
 
-impl<T: Clone> Slot<T> {
+impl<T: Clone + Send + Sync> Slot<T> {
     fn new() -> Self {
         Self {
             sender: tokio::sync::watch::channel(None).0,
@@ -164,7 +164,9 @@ impl<T: Clone> Slot<T> {
     /// racing select arm) and safe to await again afterwards.
     async fn wait(&self) -> T {
         let mut rx = self.sender.subscribe();
-        let _ = rx.wait_for(|v| v.is_some()).await;
+        while rx.borrow().is_none() {
+            let _ = rx.changed().await;
+        }
         rx.borrow().clone().expect("slot was just set")
     }
 }
@@ -207,10 +209,10 @@ pub async fn run_process(argv: &[&str], opts: &ProcessOpts) -> anyhow::Result<Pr
 
     let mut cmd = tokio::process::Command::new(argv[0]);
     cmd.args(&argv[1..]);
-    if let Some(cwd) = &opts.cwd {
-        if !cwd.as_os_str().is_empty() {
-            cmd.current_dir(cwd);
-        }
+    if let Some(cwd) = &opts.cwd
+        && !cwd.as_os_str().is_empty()
+    {
+        cmd.current_dir(cwd);
     }
     use std::process::Stdio;
     cmd.stdin(Stdio::null())
@@ -493,7 +495,7 @@ fn truthy(v: Option<&Value>) -> bool {
     match v {
         None | Some(Value::Null) => false,
         Some(Value::Bool(b)) => *b,
-        Some(Value::Number(n)) => n.as_f64().map_or(false, |f| f != 0.0),
+        Some(Value::Number(n)) => n.as_f64().is_some_and(|f| f != 0.0),
         Some(Value::String(s)) => !s.is_empty(),
         Some(Value::Array(a)) => !a.is_empty(),
         Some(Value::Object(_)) => true,
@@ -636,6 +638,12 @@ async fn exec_read_file(args: &Value) -> ToolResult {
     } else {
         1
     };
+    if has_offset && offset_line > total_lines {
+        return ToolResult::err(
+            format!("Offset {offset_line} is past the end of the file ({total_lines} lines)."),
+            dur(),
+        );
+    }
     let limit_lines: i64 = if has_limit {
         floored_min_1(args.get("limit")).min(2000)
     } else {
@@ -654,9 +662,9 @@ async fn exec_read_file(args: &Value) -> ToolResult {
     let number_width = (end_line.to_string().len()).max(3);
     let mut range_text = String::with_capacity(16 * 1024);
     for (i, line) in slice.iter().enumerate() {
-        let _ = write!(
+        let _ = writeln!(
             range_text,
-            "{:>width$}\t{}\n",
+            "{:>width$}\t{}",
             displayed_start + i as i64,
             line,
             width = number_width
@@ -708,12 +716,11 @@ async fn exec_write_file(args: &Value) -> ToolResult {
     };
 
     // Create parent directories if needed
-    if let Some(dir) = file_path.parent() {
-        if !dir.as_os_str().is_empty() {
-            if let Err(e) = tokio::fs::create_dir_all(dir).await {
-                return ToolResult::err(format!("Failed to write file: {e}"), dur());
-            }
-        }
+    if let Some(dir) = file_path.parent()
+        && !dir.as_os_str().is_empty()
+        && let Err(e) = tokio::fs::create_dir_all(dir).await
+    {
+        return ToolResult::err(format!("Failed to write file: {e}"), dur());
     }
 
     if let Err(e) = tokio::fs::write(&file_path, &content).await {
@@ -1448,7 +1455,7 @@ async fn exec_grep(args: &Value) -> ToolResult {
         let shown: String = raw_lines
             .iter()
             .take(head_limit)
-            .map(|l| *l)
+            .copied()
             .collect::<Vec<_>>()
             .join("\n");
         let omitted = raw_lines
@@ -1476,7 +1483,7 @@ async fn exec_grep(args: &Value) -> ToolResult {
     let entries: Vec<String> = raw_lines
         .iter()
         .take(head_limit)
-        .map(|line| match line.split_once(':') {
+        .filter_map(|line| match line.split_once(':') {
             Some((file, rest)) => {
                 let rel = relative_path(&search_path, Path::new(file));
                 let rel = if rel.is_empty() {
@@ -1485,16 +1492,14 @@ async fn exec_grep(args: &Value) -> ToolResult {
                     rel
                 };
                 if output_mode == "count" {
-                    format!(
-                        "{rel}: {}",
-                        if rest.is_empty() {
-                            "1".to_string()
-                        } else {
-                            rest.to_string()
-                        }
-                    )
+                    // `grep -c` prints `file:0` for non-matching files — drop them.
+                    let count: i64 = rest.trim().parse().unwrap_or(1);
+                    if count == 0 {
+                        return None;
+                    }
+                    Some(format!("{rel}: {count}"))
                 } else {
-                    rel
+                    Some(rel)
                 }
             }
             None => {
@@ -1505,9 +1510,9 @@ async fn exec_grep(args: &Value) -> ToolResult {
                     rel
                 };
                 if output_mode == "count" {
-                    format!("{rel}: 1")
+                    Some(format!("{rel}: 1"))
                 } else {
-                    rel
+                    Some(rel)
                 }
             }
         })
@@ -1598,10 +1603,10 @@ async fn exec_glob(args: &Value) -> ToolResult {
     .await
     .unwrap_or_default();
 
-    let head_limit = (num_or(args.get("head_limit"), MAX_RESULTS as f64)
-        .clamp(1.0, MAX_RESULTS as f64) as usize)
-        .max(1)
-        .min(MAX_RESULTS);
+    // `.clamp(1.0, MAX_RESULTS as f64)` already bounds the result; the
+    // `as usize` cast truncates toward zero and stays inside `[1, MAX_RESULTS]`.
+    let head_limit =
+        num_or(args.get("head_limit"), MAX_RESULTS as f64).clamp(1.0, MAX_RESULTS as f64) as usize;
     matched.sort_by(|a, b| locale_cmp(a, b));
     let raw_total = matched.len();
     matched.truncate(head_limit);
@@ -1659,24 +1664,24 @@ pub async fn execute_tool(call: &ToolCall, ctx: &ToolContext) -> ToolResult {
     // Mutating tools (write_file, edit_file, destructive run_command)
     // must be granted before they run. Existing "Always" grants skip
     // the prompt entirely.
-    if let Some(req) = PERMISSIONS.find_permission_request(&call.name, &call.args) {
-        if !PERMISSIONS.has_grant(&req.tool, &req.target) {
-            let decision = ctx.prompt.request(req.clone()).await;
-            match decision {
-                PermissionDecision::No => {
-                    return ToolResult::err(
-                        format!(
-                            "Permission denied by the user for this {0}. Do NOT retry this operation and do NOT use other tools as a workaround. Continue responding conversationally; mention that the user declined.",
-                            req.action
-                        ),
-                        0,
-                    );
-                }
-                PermissionDecision::Always => {
-                    PERMISSIONS.grant_always(&req.tool, &req.target);
-                }
-                PermissionDecision::Once => {}
+    if let Some(req) = PERMISSIONS.find_permission_request(&call.name, &call.args)
+        && !PERMISSIONS.has_grant(&req.tool, &req.target)
+    {
+        let decision = ctx.prompt.request(req.clone()).await;
+        match decision {
+            PermissionDecision::No => {
+                return ToolResult::err(
+                    format!(
+                        "Permission denied by the user for this {0}. Do NOT retry this operation and do NOT use other tools as a workaround. Continue responding conversationally; mention that the user declined.",
+                        req.action
+                    ),
+                    0,
+                );
             }
+            PermissionDecision::Always => {
+                PERMISSIONS.grant_always(&req.tool, &req.target);
+            }
+            PermissionDecision::Once => {}
         }
     }
 
@@ -1864,10 +1869,11 @@ assumptions — do not ask the same questions again.",
     };
 
     // Compact answer sheet for the model.
+    let answered_count = answered.iter().filter(|a| !a.trim().is_empty()).count();
     let mut sheet = String::with_capacity(256);
     sheet.push_str(&format!(
         "The user answered {answered_n} of {n} question(s):\n",
-        answered_n = n
+        answered_n = answered_count
     ));
     let headers: Vec<String> = raw
         .iter()

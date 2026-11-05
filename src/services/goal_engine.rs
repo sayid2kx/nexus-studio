@@ -49,13 +49,18 @@ static RE_PLAN_STEP: Lazy<Regex> = Lazy::new(|| {
 static RE_GOAL_COMPLETE: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)\[GOAL_COMPLETE\]").unwrap());
 static RE_GOAL_BLOCKED: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)\[GOAL_BLOCKED\]").unwrap());
 
+/// Tool-call progress callback (start / completion of one `ToolCallEntry`).
+pub type ToolCallCallback = Option<Box<dyn FnMut(&ToolCallEntry) + Send>>;
+/// Text-stream callback (one incremental model chunk).
+pub type ChunkCallback = Option<Box<dyn FnMut(&str) + Send>>;
+
 /// Callbacks invoked as the loop progresses (UI subscribes a channel sender).
 pub struct GoalRunnerCallbacks {
     pub on_state_change: Option<Box<dyn FnMut(GoalState) + Send>>,
-    pub on_tool_call_start: Option<Box<dyn FnMut(&ToolCallEntry) + Send>>,
-    pub on_tool_call_done: Option<Box<dyn FnMut(&ToolCallEntry) + Send>>,
+    pub on_tool_call_start: ToolCallCallback,
+    pub on_tool_call_done: ToolCallCallback,
     pub on_log: Option<Box<dyn FnMut(String) + Send>>,
-    pub on_chunk: Option<Box<dyn FnMut(&str) + Send>>,
+    pub on_chunk: ChunkCallback,
 }
 
 pub struct RunGoalOptions {
@@ -178,7 +183,7 @@ pub fn parse_goal_plan(plan_text: &str) -> Vec<GoalStep> {
 /// `status: 'pending' | 'running' | 'completed' | 'failed'` wire strings as
 /// shown inside the TS prompt brackets.
 impl StepStatus {
-    fn as_str(self) -> &'static str {
+    const fn as_str(self) -> &'static str {
         match self {
             StepStatus::Pending => "pending",
             StepStatus::Running => "running",
@@ -448,9 +453,6 @@ pub async fn run_goal_engine(options: RunGoalOptions) -> GoalState {
         record_model_turn(&mut history, &round);
 
         // Completion/blocked detection: only the explicit bracketed markers
-        // from the system prompt count. Loose substring matching (bare
-        // 'GOAL_COMPLETE' or "goal completed successfully" in narration)
-        // caused premature completions in the TS original.</think><tool_call>edit<arg_key>newString</arg_key><arg_value>        // Completion/blocked detection: only the explicit bracketed markers
         // from the system prompt count. Loose substring matching (bare
         // 'GOAL_COMPLETE' or "goal completed successfully" in narration)
         // caused premature completions in the TS original.

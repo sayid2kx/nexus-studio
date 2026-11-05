@@ -130,10 +130,10 @@ fn serialize_tool_summaries(tool_calls: &[ToolCallEntry]) -> String {
 }
 
 fn tool_output_of(tc: &ToolCallEntry) -> Cow<'_, str> {
-    if let Some(output) = tc.output.as_deref() {
-        if !output.is_empty() {
-            return Cow::Borrowed(output);
-        }
+    if let Some(output) = tc.output.as_deref()
+        && !output.is_empty()
+    {
+        return Cow::Borrowed(output);
     }
     match tc.error.as_deref() {
         Some(error) if !error.is_empty() => Cow::Owned(format!("Error: {error}")),

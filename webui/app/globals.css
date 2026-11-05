@@ -451,6 +451,49 @@ textarea:focus-visible {
   outline-offset: -2px;
   border-radius: 13px;
 }
+.group-chevron { transition: transform 180ms cubic-bezier(0.22, 0.72, 0, 1); }
+.group-chevron[data-open="true"] { transform: rotate(90deg); }
+
+/* Keyboard hint chip for modal footers and buttons */
+.kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.35rem;
+  border: 1px solid var(--color-line);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  padding: 0 0.3rem;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  line-height: 1.5;
+  color: var(--color-frost-faint);
+  background: var(--surface-inline);
+  user-select: none;
+}
+
+/* kbd sits on the solid teal primary button */
+.kbd-on-solid {
+  border-color: rgb(255 255 255 / 0.35);
+  background: rgb(255 255 255 / 0.14);
+  color: rgb(255 255 255 / 0.92);
+}
+
+/* Indeterminate progress hairline for running tool cards */
+@keyframes nexus-progress {
+  0% { background-position: 0% 50%; }
+  100% { background-position: 200% 50%; }
+}
+.tool-progress {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--color-teal-bright) 62%, transparent) 35%,
+    transparent 70%
+  );
+  background-size: 200% 100%;
+  animation: nexus-progress 1.5s linear infinite;
+}
 
 .theme-icon-sun { display: block; }
 .theme-icon-moon { display: none; }

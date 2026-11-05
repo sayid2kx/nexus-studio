@@ -1,9 +1,11 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { openNexusStream, closeNexusStream } from "@/lib/sse";
+import { openNexusStream, closeNexusStream, resyncState } from "@/lib/sse";
 import { api } from "@/lib/api";
 import { pushToast, useNexus } from "@/lib/store";
+import Spinner from "@/components/Spinner";
+
 import Rail from "@/components/Rail";
 import Transcript from "@/components/Transcript";
 import TodoPanel from "@/components/TodoPanel";
@@ -59,9 +61,11 @@ export default function NexusRoot() {
         if (state.permission || state.question || state.vault) return;
         if (state.session?.busy || state.session?.planRunning) {
           e.preventDefault();
-          void api.cancel().catch((err: unknown) =>
-            pushToast(err instanceof Error ? err.message : String(err)),
-          );
+          void api.cancel()
+            .catch((err: unknown) =>
+              pushToast(err instanceof Error ? err.message : String(err)),
+            )
+            .finally(() => resyncState().catch(() => undefined));
         }
         return;
       }
@@ -92,20 +96,34 @@ export default function NexusRoot() {
       <Modals />
       <Sessions />
       {toast && (
-        <div className="fixed left-1/2 top-4 z-50 -translate-x-1/2 anim-sheet">
-          <div className="glass rounded-full px-4 py-2 text-[13px] font-medium text-ember">
-            {toast}
-          </div>
-        </div>
+        <FloatingPill className="text-ember" role="status">
+          {toast}
+        </FloatingPill>
       )}
       {conn === "reconnecting" && (
-        <div className="fixed left-1/2 top-4 z-50 -translate-x-1/2 anim-sheet">
-          <div className="glass rounded-full px-4 py-2 text-[13px] font-medium text-amber-hint anim-shimmer">
-            reconnecting to workspace…
-          </div>
-        </div>
+        <FloatingPill className="text-amber-hint anim-shimmer" role="status">
+          reconnecting to workspace…
+        </FloatingPill>
       )}
     </main>
+  );
+}
+
+function FloatingPill({
+  children,
+  className = "",
+  role,
+}: {
+  children: React.ReactNode;
+  className?: string;
+  role?: "status" | "alert";
+}) {
+  return (
+    <div className="fixed left-1/2 top-4 z-50 -translate-x-1/2 anim-sheet" role={role}>
+      <div className={`glass rounded-full px-4 py-2 text-[13px] font-medium ${className}`}>
+        {children}
+      </div>
+    </div>
   );
 }
 
@@ -113,17 +131,6 @@ function BootSplash() {
   return (
     <div className="grid h-dvh place-items-center">
       <Spinner />
-    </div>
-  );
-}
-
-export function Spinner() {
-  return (
-    <div className="relative h-5 w-5">
-      <div className="absolute inset-0 rounded-full border border-ink-700" />
-      <div className="anim-orbit absolute inset-0">
-        <span className="absolute left-1/2 top-[-1px] h-1 w-1 -translate-x-1/2 rounded-full bg-teal-bright shadow-[0_0_8px_2px_rgb(79_121_87/0.35)]" />
-      </div>
     </div>
   );
 }

@@ -254,7 +254,7 @@ struct ToolsWire<'a> {
     function_declarations: &'a [crate::gemini::types::FunctionDeclaration],
 }
 
-fn request_body_bytes(req: &GenerateRequest, contents: &[Content]) -> Result<Vec<u8>> {
+pub fn request_body_bytes(req: &GenerateRequest, contents: &[Content]) -> Result<Vec<u8>> {
     let tools = (!req.tools.is_empty()).then(|| {
         [ToolsWire {
             function_declarations: &req.tools,
@@ -286,7 +286,7 @@ fn request_body_bytes(req: &GenerateRequest, contents: &[Content]) -> Result<Vec
 /// buffer: chunks extend it, complete payloads are copied into `scratch`,
 /// and a read cursor advances until an amortized compaction is needed.
 #[derive(Default)]
-pub(crate) struct SseParser {
+pub struct SseParser {
     buf: Vec<u8>,
     /// First unread byte. Completed events advance this cursor instead of
     /// draining the front of the Vec, which would memmove the remaining SSE
@@ -295,7 +295,9 @@ pub(crate) struct SseParser {
 }
 
 impl SseParser {
-    pub(crate) fn push(&mut self, chunk: &[u8]) {
+    /// Append raw bytes from the HTTP body. Exposed for benchmarks and
+    /// embedders that own their own transport.
+    pub fn push(&mut self, chunk: &[u8]) {
         // Compact only after a meaningful prefix has been consumed. Across a
         // stream of small frames this makes buffer movement amortized rather
         // than quadratic in the number of events.
@@ -311,7 +313,7 @@ impl SseParser {
     /// Extracts the next complete event payload (`data:` lines joined with
     /// `\n`, terminated by an empty line) into `scratch`, if one is fully
     /// buffered. Returns `true` when an event was emitted.
-    pub(crate) fn next_payload(&mut self, scratch: &mut Vec<u8>) -> bool {
+    pub fn next_payload(&mut self, scratch: &mut Vec<u8>) -> bool {
         scratch.clear();
         let mut complete = false;
         let mut boundary = false; // a blank line terminated the event
@@ -369,7 +371,7 @@ impl SseParser {
 
     /// End-of-stream flush: emits a final event whose blank-line terminator
     /// never arrived.
-    pub(crate) fn finish(&mut self, scratch: &mut Vec<u8>) -> bool {
+    pub fn finish(&mut self, scratch: &mut Vec<u8>) -> bool {
         scratch.clear();
         let mut complete = false;
         let mut start = self.offset;
@@ -430,7 +432,7 @@ impl SseParser {
 ///   consecutive identical repeats (same name + args) suppressed defensively;
 /// - the last text-part `thoughtSignature` seen lands in
 ///   `round.text_signature` for the same replay requirement.
-pub(crate) fn apply_payload(
+pub fn apply_payload(
     round: &mut GenerateRound,
     usage: &mut i64,
     payload: &[u8],

@@ -233,7 +233,8 @@ async fn ask_user_formats_answer_sheet_from_gate() {
     .await;
     assert!(result.success, "{:?}", result.error);
     let out = result.output.as_deref().unwrap_or_default();
-    assert!(out.contains("answered 2 of 2"), "{out}");
+    // The Deploy answer is empty → skipped, so only 1 of 2 was answered.
+    assert!(out.contains("answered 1 of 2"), "{out}");
     assert!(out.contains("- Database: Postgres"), "{out}");
     assert!(out.contains("- Deploy: (skipped)"), "{out}");
     assert!(out.contains("do not re-ask"), "{out}");

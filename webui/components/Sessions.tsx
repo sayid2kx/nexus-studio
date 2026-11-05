@@ -11,6 +11,7 @@ import { resyncState } from "@/lib/sse";
 import { useNexus, pushToast } from "@/lib/store";
 import type { StoredSessionSummary } from "@/types/wire";
 import { fmtTokens } from "./Rail";
+import { useModalFocus } from "@/lib/use-modal-focus";
 
 export function openVault() {
   useNexus.getState().setVault(true);
@@ -26,6 +27,7 @@ export default function Sessions() {
   const [renaming, setRenaming] = useState<string | null>(null);
   const [draftTitle, setDraftTitle] = useState("");
   const [confirming, setConfirming] = useState<string | null>(null);
+  const vaultRef = useModalFocus<HTMLDivElement>(open ? "vault" : null);
 
   useEffect(() => {
     if (!open) return;
@@ -82,13 +84,16 @@ export default function Sessions() {
       }}
     >
       <div
-        className="glass flex max-h-[80dvh] w-full max-w-[34rem] flex-col overflow-hidden rounded-dialog anim-sheet"
+        ref={vaultRef}
+        tabIndex={-1}
+        className="glass flex max-h-[80dvh] w-full max-w-[34rem] flex-col overflow-hidden rounded-dialog anim-sheet outline-none"
         role="dialog"
-        aria-label="Chats"
+        aria-modal="true"
+        aria-labelledby="vault-title"
       >
         {/* header */}
         <div className="flex items-center gap-3 px-5 pb-1 pt-4">
-          <h2 className="flex-1 text-[17px] font-semibold tracking-[-0.014em] text-frost">
+          <h2 id="vault-title" className="flex-1 text-[17px] font-semibold tracking-[-0.014em] text-frost">
             Chats
           </h2>
           <button
@@ -209,7 +214,7 @@ export default function Sessions() {
                           <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-frost-faint">
                             <span>{timeAgo(it.updatedAt)}</span>
                             <span className="text-[8px]">●</span>
-                            <span className="font-mono">{MODE_LABEL[it.mode] ?? it.mode}</span>
+                            <span className="font-mono">{it.mode}</span>
                             <span className="text-[8px]">●</span>
                             <span>{it.messageCount} messages</span>
                           </div>
@@ -253,14 +258,6 @@ export default function Sessions() {
   );
 }
 
-const MODE_LABEL: Record<string, string> = {
-  code: "code",
-  architect: "architect",
-  debug: "debug",
-  general: "general",
-  creative: "creative",
-};
-
 function SessionGlyph({ active }: { active: boolean }) {
   return (
     <div
@@ -276,21 +273,20 @@ function SessionGlyph({ active }: { active: boolean }) {
 }
 
 function group(list: StoredSessionSummary[]): [string, StoredSessionSummary[]][] {
-  const out: [string, StoredSessionSummary[]][] = [];
+  const buckets = new Map<string, StoredSessionSummary[]>();
   const now = Date.now();
   const dayMs = 86_400_000;
   for (const it of list) {
     const age = now - new Date(it.updatedAt).getTime();
     const label =
       age < dayMs ? "Today" : age < 7 * dayMs ? "This week" : age < 30 * dayMs ? "This month" : "Older";
-    let bucket = out.find(([l]) => l === label);
-    if (!bucket) {
-      bucket = [label, []];
-      out.push(bucket);
-    }
-    bucket[1].push(it);
+    const bucket = buckets.get(label);
+    if (bucket) bucket.push(it);
+    else buckets.set(label, [it]);
   }
-  return out;
+  // Preserve recency ordering: buckets are inserted in encounter order,
+  // and the list arrives sorted by recency from the server.
+  return [...buckets.entries()];
 }
 
 function filter(list: StoredSessionSummary[], q: string): StoredSessionSummary[] {

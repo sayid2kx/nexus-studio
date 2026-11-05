@@ -36,48 +36,95 @@ pub const GIT_CONFIG_ARGS: [&str; 6] = [
 ];
 
 static FULL_SHA_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"^[0-9a-fA-F]{40}$").unwrap());
+/// A git ref as typed by a user: no leading dash, no whitespace, nothing
+/// outside the safe punctuation set (`--help`, `-c …`, `--git-dir=…` all fail).
+static REF_INPUT_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"^[A-Za-z0-9._/~^{}][A-Za-z0-9._/~^{}-]*$").unwrap());
 
 /// `Math.round(x / 1024)` on integer KB sizes.
-fn kb(bytes: usize) -> usize {
+const fn kb(bytes: usize) -> usize {
     (bytes + 512) / 1024
+}
+
+/// Read at most `cap + 1` bytes from `reader` — enough to know whether the
+/// child exceeded the buffer. Never accumulates more than the cap itself.
+fn read_capped(mut reader: impl std::io::Read, cap: usize) -> std::io::Result<(Vec<u8>, bool)> {
+    let mut buf = Vec::with_capacity(8192);
+    let mut chunk = [0u8; 8192];
+    loop {
+        match reader.read(&mut chunk) {
+            Ok(0) => return Ok((buf, false)),
+            Ok(n) => {
+                buf.extend_from_slice(&chunk[..n]);
+                if buf.len() > cap {
+                    return Ok((buf, true));
+                }
+            }
+            Err(e) => return Err(e),
+        }
+    }
 }
 
 /// Runs `git [args]` WITHOUT a shell (Command with explicit argv).
 /// Mirrors the TS `execFileSync` error mapping: nonzero exit → error carrying
-/// the trimmed stderr (when present).
+/// the trimmed stderr (when present). Stdout/stderr are capped at read time —
+/// a giant `git show`/`git diff` kills the child instead of buffering GBs.
 pub fn run_git(args: &[&str], cwd: &Path) -> anyhow::Result<String> {
-    let out = Command::new("git")
+    let mut child = Command::new("git")
         .args(GIT_CONFIG_ARGS)
         .args(args)
         .current_dir(cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .output()
+        .spawn()
         .map_err(|e| anyhow::anyhow!("failed to spawn git: {e}"))?;
 
-    if out.stdout.len() + out.stderr.len() > MAX_OUTPUT_BYTES {
+    let stdout = child.stdout.take().expect("stdout piped");
+    let stderr = child.stderr.take().expect("stderr piped");
+    let stdout_handle = std::thread::spawn(move || read_capped(stdout, MAX_OUTPUT_BYTES));
+    let stderr_handle = std::thread::spawn(move || read_capped(stderr, MAX_OUTPUT_BYTES));
+    let (out, stdout_truncated) = stdout_handle
+        .join()
+        .map_err(|_| anyhow::anyhow!("git stdout reader panicked"))??;
+    let (err, stderr_truncated) = stderr_handle
+        .join()
+        .map_err(|_| anyhow::anyhow!("git stderr reader panicked"))??;
+    if stdout_truncated || stderr_truncated {
+        let _ = child.kill();
+        let _ = child.wait();
         anyhow::bail!("stdout maxBuffer exceeded");
     }
-    if out.status.success() {
-        return Ok(String::from_utf8_lossy(&out.stdout).trim().to_string());
+    let status = child
+        .wait()
+        .map_err(|e| anyhow::anyhow!("failed to wait on git: {e}"))?;
+
+    if status.success() {
+        return Ok(String::from_utf8_lossy(&out).trim().to_string());
     }
-    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    let stderr = String::from_utf8_lossy(&err).trim().to_string();
     if !stderr.is_empty() {
         anyhow::bail!("{stderr}");
     }
-    anyhow::bail!("git exited with status {}", out.status);
+    anyhow::bail!("git exited with status {status}");
 }
 
 /// Validates a user-supplied git ref by resolving it to a concrete SHA.
 /// Never returns the raw input — malicious strings fail verification here
 /// instead of being echoed into later commands.
 pub fn resolve_commit_ref(git_ref: &str, cwd: &Path) -> anyhow::Result<String> {
-    if git_ref.trim().is_empty() {
+    let trimmed = git_ref.trim();
+    if trimmed.is_empty() {
         anyhow::bail!("Empty git ref.");
     }
+    // Reject anything that could be mistaken for a flag before it reaches
+    // the command line (`--help`, `-c …`): refs are hashes, names, tags,
+    // or `~`/`^` suffix chains, never leading dashes.
+    if !REF_INPUT_RE.is_match(trimmed) {
+        anyhow::bail!("Invalid git ref: `{git_ref}`");
+    }
     let resolved = run_git(
-        &["rev-parse", "--verify", &format!("{git_ref}^{{commit}}")],
+        &["rev-parse", "--verify", "--end-of-options", &format!("{trimmed}^{{commit}}")],
         cwd,
     )
     .map_err(|_| anyhow::anyhow!("Invalid git ref: `{git_ref}`"))?;
@@ -170,7 +217,7 @@ fn slice3(line: &str) -> &str {
 }
 
 /// JS-style integer division: `Math.round(len / 1024)` via integer rounding.
-fn round_kb(bytes: usize) -> usize {
+const fn round_kb(bytes: usize) -> usize {
     kb(bytes)
 }
 
@@ -629,7 +676,7 @@ pub fn split_review_args(arg_string: &str) -> (GitReviewTarget, Option<String>) 
             parts.len().min(2),
             GitReviewTarget {
                 target_type: ReviewTargetType::Commit,
-                commit_hash: parts.get(1).map(|s| s.to_string()).or(Some("HEAD".into())),
+                commit_hash: parts.get(1).map(|s| s.to_string()).or_else(|| Some("HEAD".into())),
                 ..Default::default()
             },
         ),
@@ -645,7 +692,7 @@ pub fn split_review_args(arg_string: &str) -> (GitReviewTarget, Option<String>) 
             parts.len().min(2),
             GitReviewTarget {
                 target_type: ReviewTargetType::Branch,
-                branch_name: parts.get(1).map(|s| s.to_string()).or(Some("main".into())),
+                branch_name: parts.get(1).map(|s| s.to_string()).or_else(|| Some("main".into())),
                 ..Default::default()
             },
         ),

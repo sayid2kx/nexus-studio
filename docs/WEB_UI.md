@@ -7,10 +7,11 @@
 > **Owner mandate:** premium + unique design language — *not* a ChatGPT or
 > Claude.ai clone. Browser is now the primary (and only) surface.
 >
-> Last updated: 2026-11-02 · Rust: **368 unit + 5 integration passed, 5
-> MongoDB tests ignored** · `bun run check`, lint, and production build clean · browser chat,
-> multiline Markdown tables, complete generated-code panels, and model error
-> states visually verified in light and dark themes.
+> Last updated: 2026-11-03 · Rust: **339 unit + 5 integration passed, 5
+> MongoDB tests ignored** · web: `bun test` **30 passed** · `bun run check`,
+> lint, production build clean · frontend hardening pass landed (perf,
+> a11y, slash-palette semantics, tool/permission/question redesign — see
+> §7.7).
 
 ---
 
@@ -42,7 +43,7 @@ permission/question modals need — `POST /api/permission` /
 Browser (Next.js + Bun)              axum server (src/web/)                engine (src/chat.rs)
 ──────────────────────              ─────────────────────────              ──────────────────────────────
 POST /api/message            ───▶   busy latch → spawn send_message   ───▶ turn loop (stream · tools ·
-GET  /api/events (SSE)       ◀───   event pump: rx → broadcast        ◀───  think_again · permission pauses)
+GET  /api/events (SSE)       ◀───   event pump: queue → coalesce → bus ◀───  think_again · permission pauses)
 POST /api/permission|question       ChatEvent → JSON envelopes             UiGate (oneshot per request)
 POST /api/plan  (execute/discard)   (conv.rs) — plus synthetic             SessionStore → shared MongoDB
 GET  /api/state                 ◀───  envelopes: bounded state,                welcome/context helpers
@@ -58,9 +59,15 @@ Key invariants worth keeping:
 - **Cancel mirrors Esc priority**: `plan_running` → `cancel_plan()`, else
   `cancel_turn()` (graceful; partial text commits; `TurnFinished` still
   fires — cancellation is never shown as an error).
-- **Reconnection = re-open SSE + bounded state snapshot.** Transcript
-  history is paged and older messages load on demand. Every mutation is a
-  small idempotent POST.
+- **Reconnection = re-open SSE + bounded state snapshot.** The snapshot also
+  carries the in-flight turn (`liveDraft`, `liveThought`, `liveTools`), so a
+  fresh tab or a reconnect mid-answer renders the partial turn instead of a
+  bare spinner (SSE has no replay). Transcript history is paged and older
+  messages load on demand. Every mutation is a small idempotent POST.
+- **One ordered event queue.** Presentation deltas are shed under
+  backpressure (with a `lagged` notice); every state-bearing event is always
+  delivered in engine order. The transcript is append-only, so reordering is
+  not recoverable.
 
 ---
 
@@ -71,7 +78,7 @@ First data frame: `{"type":"state", …bounded snapshot…}`. Then envelopes.
 
 | `type` | Payload | Source |
 |---|---|---|
-| `state` | snapshot with the latest 100 messages and a history cursor (see below) | boot / reconnect / lag recovery |
+| `state` | snapshot with the latest 100 messages, a history cursor (see below), and the live turn (`liveDraft`, `liveThought`, `liveTools`) | boot / reconnect / lag recovery |
 | `busy` | `busy: bool` | server turn latch |
 | `historyCommitted` | `item` = full `HistoryItem` serde (`type:"welcome"\|"message"` + fields) | engine |
 | `streamDelta` | `text` | engine |
@@ -96,7 +103,7 @@ First data frame: `{"type":"state", …bounded snapshot…}`. Then envelopes.
 | Endpoint | Method | Body | Notes |
 |---|---|---|---|
 | `/api/health` | GET | — | cheap readiness probe `{ok:true}`; no MongoDB or workspace scan |
-| `/api/state` | GET | — | session metadata plus `history` (latest 100), `historyBefore`, `historyHasMore`, todos, pending plan, and up to 100 session summaries |
+| `/api/state` | GET | — | session metadata plus `history` (latest 100), `historyBefore`, `historyHasMore`, the in-flight turn (`liveDraft`/`liveThought`/`liveTools`), todos, pending plan, and up to 100 session summaries |
 | `/api/history?sessionId=…&before=…&limit=100` | GET | — | preceding transcript page; limit is clamped to 1–100 and stale sessions get 409 |
 | `/api/sessions?limit=20` | GET | — | `StoredSessionSummary[]` |
 | `/api/message` | POST | `{content, model?, mode?, planObjective?}` | 409 while busy/plan; **`classify()` runs FIRST** — `/`-prefixed submits resolve through the server-side slash ladder (`src/web/slash.rs`) and never reach the model as chat text; plain text drives `send_message` |
@@ -112,22 +119,35 @@ First data frame: `{"type":"state", …bounded snapshot…}`. Then envelopes.
 | `/api/session/rename` | POST | `{id, title}` | Mongo + live engine title |
 | `/api/session/{id}` | DELETE | — | Mongo delete |
 
-The engine-to-web event queue is bounded at 256 events. If it fills, low
-priority presentation events are counted and the browser receives `lagged`
-to fetch a fresh snapshot; permission and question prompts wait for queue
-space so a turn cannot park behind a missing modal. The browser fan-out bus
-is bounded at 512 envelopes; per-client lag uses the same recovery path.
+The engine-to-web path is ONE bounded, ordered queue (soft cap 256 events;
+hard cap 4 096). `send` never blocks: once the soft cap is reached,
+presentation deltas (`streamDelta`/`thoughtDelta`) are shed and counted, and
+the browser receives `lagged` to fetch a fresh snapshot. Every other event —
+commits, turn boundaries, permission and question prompts, todos, plans — is
+always enqueued in order. At the hard cap the oldest event is evicted with
+the same `lagged` report, so a dead consumer cannot grow the queue without
+bound or strand the input latch.
+
+The pump drains in bursts (`pop_batch(256)`) and coalesces them before
+fan-out: adjacent deltas merge into one frame and superseded full snapshots
+(tool calls, tokens, todos, goals) collapse to the newest, while every other
+event acts as an ordering barrier. A 2 000-delta burst becomes ~9 SSE
+frames. The fan-out bus carries `Arc<str>` (zero-copy across tabs) and is
+bounded at 512 envelopes; per-client lag uses the same recovery path.
 
 History snapshots and session-load batches contain at most 100 messages.
 `GET /api/history` fetches older pages by an exclusive message index, so a
 long session is not copied into every reconnect response or rendered into
 the browser at once. This bounds transport and UI memory; the engine and
 MongoDB still retain the complete transcript for model context and
-persistence.
+persistence. The engine still holds the full history in memory for
+generation.
 
-These are structural bounds; no throughput benchmark harness exists in the
-repository, so the changes have not been presented as measured throughput
-gains. The engine still retains full chat history in memory for generation.
+These bounds are measured, not assumed: `cargo bench --bench hot_paths`
+(`bun run bench`) is a dependency-free release-profile harness covering SSE
+framing, request-body serialization, history building, envelope encoding,
+burst coalescing, sanitizers, and the pump end-to-end. Current numbers live
+in `AGENTS.md` ("Browser-hardening & performance pass").
 
 Authentication is deferred; all API routes are currently open on the local
 server.
@@ -149,16 +169,19 @@ Response shim: `{"ok":true}` / `{"ok":false,"error":"…"}` with 400/409.
 - `src/web/state.rs` — `AppState` (engine + broadcast bus 512 + busy latch +
   workspace cwd), welcome builders (boot + engine-live;
   model detail, mode chip, env key,
-  `abbreviate_home`, `get_current_branch_raw`, `project_context::load`),
-  bounded engine event pump (`mpsc rx → broadcast`), `build_state` latest-100
-  snapshot, session summaries, and history-page serde. 7 tests.
-- `src/web/routes.rs` — full router above, CORS (permissive for dev), SSE (`stream::unfold`
-  over broadcast receiver + keepalive + lagged resync), turn/plan/permission/
-  question/model/mode/title handlers, health and history-page endpoints,
-  session CRUD. Response shim
+  `abbreviate_home`, `get_current_branch_raw`, `project_context::load`,
+  short-TTL workspace-facts cache), the ordered engine-event pump
+  (`pop_batch` → `coalesce` → `broadcast`), `BusyGuard` RAII latch,
+  `build_state` latest-100 snapshot with the live turn, session summaries,
+  and history-page serde. 10 tests.
+- `src/web/routes.rs` — full router above, loopback-only CORS (`localhost`,
+  `127.0.0.0/8`, `[::1]`, any port, plus `NEXUS_CORS_ORIGINS` exact origins),
+  SSE (`stream::unfold` over broadcast receiver + keepalive + lagged resync),
+  turn/plan/permission/question/model/mode/title handlers, health and
+  history-page endpoints, session CRUD. Response shim
   `ConsoleResult` (`ok`/`error` + codes). `new_session_flow` /
   `load_session_flow` / `broadcast_session_started` are `pub(crate)` so the
-  slash arms reuse the exact REST flows. 1 test.
+  slash arms reuse the exact REST flows. 2 tests.
 - `src/web/slash.rs` — **server-side slash ladder** (port of the CLI
   `App::handle_submit`): `classify(&str) -> Option<Action>` (roots, aliases
   `/h` `/?` `/cls`, `/g` prefix) → `handle(state, Action)`; notice arms
@@ -169,7 +192,9 @@ Response shim: `{"ok":true}` / `{"ok":false,"error":"…"}` with 400/409.
   are text arms (web deviations, §7.5); `/help` `/doctor` `/todo`
   `format_sessions_list` etc. keep familiar command wording.
   `post_message` dispatches `classify` before chat, so a
-  `/`-command can never reach the model as text. 28 tests.
+  `/`-command can never reach the model as text. All spawned turn/plan/goal
+  flows hold a `BusyGuard` so a panic cannot leave the composer disabled.
+  13 tests.
 - `src/lib.rs` — `pub mod web;` registered.
 - `cargo check --bin nexus-server` ✅ clean.
 
@@ -201,7 +226,10 @@ bun run dev
 ```
 
 Dev notes: `NEXT_PUBLIC_NEXUS_API` overrides the API base (default
-`http://127.0.0.1:7421`). CORS is permissive server-side for dev only.
+`http://127.0.0.1:7421`). CORS accepts loopback origins only (any port), plus
+exact origins from `NEXUS_CORS_ORIGINS`; this API runs tools with the user's
+privileges, so a random web page must not be able to call it. The server
+refuses non-loopback binds unless `NEXUS_ALLOW_REMOTE=1`.
 
 The Rust backend runs quietly in the terminal. Fatal startup errors still
 surface; request, model, tool, and offline-session diagnostics stay out of
@@ -241,9 +269,10 @@ the terminal.
    closes it.
 5. Next engine-adjacent surfaces worth wiring: `POST /api/compact` (manual
    `/compact`), `/init` & `/memory` equivalents (project memory),
-   attachments (bundle budget already lives in `chat.rs`), `/goal` + `/undo`
-   turns (currently notice "not wired in web v1"), tool-card height-morph
-   CSS, slash hints while typing `/` after the first word.
+   attachments (bundle budget already lives in `chat.rs`), `/undo` turns
+   (currently notice "not wired in web v1"), tool-card height-morph CSS.
+   Slash-palette arguments are solved (selection inserts the command;
+   arguments follow it, `/review the last commit` works verbatim).
 
 Deviations to remember: Mongo unavailable → `list_sessions` error is
 swallowed (`unwrap_or_default`) in `build_state` only; `/api/sessions`
@@ -405,6 +434,93 @@ Playwright (headless chromium, real key) against `nexus-server` + `next dev`:
 | `components/Rail.tsx` | refresh after every mutation; two-step delete confirm (✓/✕); relative dates (`now/2m/4h/3d/Oct 21`) |
 | `components/Modals.tsx` | QuestionModal multiSelect rewritten: ☑/☐ checkboxes, Enter submits `label1, label2[, other]`, skip always available (button + Esc), free-text Other rides with multi |
 | `app/globals.css` | `.nexus-caret` breathing teal block; `.composer-lift` when busy; measure tightened to `max-w-[46rem]` |
+
+---
+
+## Frontend senior pass — 2026-11-03
+
+Performance, correctness and UX overhaul of `webui/`. Verified with
+`bunx tsc`, `eslint`, `bun test` (30 passed), production build, and
+headless-Chromium (Playwright) runs against the real stack.
+
+### Bundle & rendering
+
+| Change | Effect |
+|---|---|
+| Shiki is fully lazy: `lib/highlighter.ts` — core + **JavaScript regex engine** (`forgiving`, no wasm) + per-language chunks loaded on first code block | initial JS for `/` ≈ **785 KB → 258 KB**; a transcript with no code never pays for highlighting |
+| Highlight output uses shiki's `light-dark()` default color | one pass serves both themes; theme switches never re-highlight |
+| ReactMarkdown component map hoisted to module scope; turn components (`UserTurn`, `AssistantTurn`, `SystemNotice`, `ToolGroup`, `ToolCard`, `Header`, `Markdown`) memoized | streaming deltas no longer re-render the whole history |
+| `mergeHistory` parses timestamps once (was: `Date.parse` inside the comparator) | O(n log n) with n parses total |
+| Stick-to-bottom effect no longer forces layout on every render; live-header timestamp frozen per turn; sessions grouping via `Map` | fewer forced reflows, no jitter |
+| `api.ts`: 15s `AbortSignal.timeout` on every REST call; SSE reconnect backoff now time-bounded | hung `/api/state` can no longer block reconnection forever |
+
+### Next.js hygiene
+
+- Removed experimental `cacheComponents` / `partialPrefetching` (no value on a
+  single-route local tool); turbopack rule kept; `poweredByHeader: false`.
+- Security headers on all routes (`nosniff`, `X-Frame-Options: DENY`,
+  `Referrer-Policy`, `Permissions-Policy`); `themeColor` is media-paired
+  light/dark; `robots: noindex`.
+- Inline theme bootstrap now sets `colorScheme` alongside `dataset.theme`
+  (matches shiki's `light-dark()` switching); FOUC-free first paint kept.
+- Added `app/error.tsx` (in-place retry), `app/global-error.tsx`
+  (self-contained root failure page), `app/not-found.tsx`; removed empty
+  `app/preview/` and the page↔Transcript import cycle (`Spinner` extracted).
+- Circular dependency `app/page.tsx` ↔ `components/Transcript.tsx` eliminated.
+
+### Correctness fixes
+
+1. **Question modal asked the wrong question** — it always rendered the
+   *last* entry in the batch and skipped earlier ones. Now it walks questions
+   in wire order (`questions[answers.length]`), with progress dots and
+   sequential commit semantics; digit shortcuts select options; Esc skips
+   (always available); recorded answers shown as chips.
+2. **Slash palette no longer executes on selection** — selecting a command
+   inserts `/{id} ` into the composer (keyboard discovery = completion), so
+   `/review the last commit` works verbatim. Bare interactive commands
+   submitted as text open their browser surface instead of hitting the
+   server's CLI usage notice: `/sessions` (vault), `/review` (scope picker),
+   `/plan`/`/goal` (objective forms), `/model`/`/mode`/`/clear`/`/compact`
+   (pickers/confirmations). Verified headless end-to-end.
+3. Session reset now clears a stale welcome hero.
+4. Store: delta batching retained (ordering barrier semantics), toast timer,
+   snapshot merging — behavior unchanged, allocation-tightened.
+
+### UI redesign — tool calls / permission / question
+
+- **Tool activity**: collapsible group header (live/done/failed counts,
+  aggregate duration, `useId`-scoped body); two-line cards — name + SVG
+  status pip (breathing teal bar while running / pause glyph while awaiting
+  approval) and full-width mono args row; risk tier as quiet uppercase
+  trailing text; status pill right; teal/amber/ember border by state; an
+  indeterminate 2 px progress hairline on running cards; output/error bodies
+  capped with internal scroll; "completed with no output" ghost row; file
+  edits still open side-by-side by default.
+- **Permission gate**: `role="alertdialog"`, focus captured + restored,
+  risk-tinted kicker (file change = amber, destructive command = ember) with
+  tool glyph, action-first headline (`Run this command?` / `Apply this
+  edit?`), target in a scrollable mono block with a copy button, labeled
+  4-line preview for file tools, single row of actions —
+  **Allow once** (solid teal, `kbd 1`), **Always** (mint, `kbd 2`),
+  **Deny** (ember, `kbd 3`) — and an accurate footnote naming what Always
+  remembers (this exact command / this file) and where
+  (`~/.nexus-cli/permissions.json`).
+- **Question sheet**: sequential flow with progress dots, header chip,
+  two-or-one column options with number/check affordance and descriptions,
+  `role="radiogroup|group"` + `aria-checked`, multi-select submits the
+  checked set with the button showing the count, footer kbd hints, focus
+  management throughout.
+- Chats vault: `role="dialog"` + `aria-modal` + `aria-labelledby`, focus
+  restored to the opener on close.
+
+### Tests
+
+- `bun run test` (bun:test, zero new runtime deps; `@types/bun` added for
+  typing): **30 tests** — compact-pipe-table repair, slash suggestions,
+  history merge/sort, lazy highlighter (incl. `light-dark()` output).
+  Root `bun run check` now runs cargo check + tsc + web tests.
+
+---
 
 ### v1 deviations (web vs CLI), documented on purpose
 

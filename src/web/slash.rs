@@ -27,7 +27,7 @@ use crate::types::{GitReviewData, TaskMode, TodoStatus};
 use tokio_util::sync::CancellationToken;
 
 /// What a `/`-prefixed submit resolves to.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     New,
     Clear,
@@ -147,8 +147,9 @@ pub async fn handle(st: &Arc<AppState>, action: Action) -> ConsoleResult {
                     "🧭 **Planning mode** — researching the codebase for \u{201c}{objective}\u{201d} (read-only; nothing changes)."
                 ));
                 let engine = st.engine.clone();
-                let latch = st.clone();
+                let latch = st.busy_guard();
                 tokio::spawn(async move {
+                    let _latch = latch;
                     engine
                         .send_message(
                             format!("🧭 /plan: {objective}"),
@@ -159,7 +160,7 @@ pub async fn handle(st: &Arc<AppState>, action: Action) -> ConsoleResult {
                             },
                         )
                         .await;
-                    latch.release_busy();
+
                 });
                 ConsoleResult::ok()
             }
@@ -172,10 +173,11 @@ pub async fn handle(st: &Arc<AppState>, action: Action) -> ConsoleResult {
                 );
             }
             let engine = st.engine.clone();
-            let latch = st.clone();
+            let latch = st.busy_guard();
             tokio::spawn(async move {
+                let _latch = latch;
                 engine.execute_plan(focus).await;
-                latch.release_busy();
+
             });
             ConsoleResult::ok()
         }
@@ -212,8 +214,9 @@ pub async fn handle(st: &Arc<AppState>, action: Action) -> ConsoleResult {
                 .add_system_message(format!("Switched model to **{name}** (`{}`)", id.as_str()));
             if let Some(p) = prompt {
                 let engine = st.engine.clone();
-                let latch = st.clone();
+                let latch = st.busy_guard();
                 tokio::spawn(async move {
+                    let _latch = latch;
                     engine
                         .send_message(
                             p,
@@ -226,7 +229,7 @@ pub async fn handle(st: &Arc<AppState>, action: Action) -> ConsoleResult {
                             },
                         )
                         .await;
-                    latch.release_busy();
+
                 });
             }
             ConsoleResult::ok()
@@ -266,8 +269,9 @@ pub async fn handle(st: &Arc<AppState>, action: Action) -> ConsoleResult {
             ));
             if let Some(p) = prompt {
                 let engine = st.engine.clone();
-                let latch = st.clone();
+                let latch = st.busy_guard();
                 tokio::spawn(async move {
+                    let _latch = latch;
                     engine
                         .send_message(
                             p,
@@ -280,7 +284,7 @@ pub async fn handle(st: &Arc<AppState>, action: Action) -> ConsoleResult {
                             },
                         )
                         .await;
-                    latch.release_busy();
+
                 });
             }
             ConsoleResult::ok()
@@ -294,14 +298,15 @@ pub async fn handle(st: &Arc<AppState>, action: Action) -> ConsoleResult {
             }
             let engine = st.engine.clone();
             let cancel = engine.begin_cancelable_task();
-            let latch = st.clone();
+            let latch = st.busy_guard();
             tokio::spawn(async move {
+                let _latch = latch;
                 // compact_history commits its own user-facing notices
                 // (nothing to compact / failure reasons included).
                 if let Err(e) = engine.compact_history_with_cancel(cancel).await {
                     engine.add_system_message(format!("⚠️ **Compaction failed:** {e:#}"));
                 }
-                latch.release_busy();
+
             });
             ConsoleResult::ok()
         }
@@ -385,7 +390,16 @@ pub async fn handle(st: &Arc<AppState>, action: Action) -> ConsoleResult {
                             ));
                         }
                         s.push_str(&format!("\n{}\n", cmd.description));
-                        s.push_str(&readiness_line(st, command_requirement(cmd.id)));
+                        // The readiness probe spawns `git`/reads the fs — keep
+                        // it off the async worker.
+                        let readiness = tokio::task::spawn_blocking({
+                            let st = st.clone();
+                            let requirement = command_requirement(cmd.id);
+                            move || readiness_line(&st, requirement)
+                        })
+                        .await
+                        .unwrap_or_else(|_| "**Ready:** ⚠️ readiness check failed\n".to_string());
+                        s.push_str(&readiness);
                         st.engine.add_system_message(s);
                     }
                     None => st.engine.add_system_message(format!(
@@ -401,11 +415,23 @@ pub async fn handle(st: &Arc<AppState>, action: Action) -> ConsoleResult {
             ConsoleResult::ok()
         }
         Action::Doctor => {
-            st.engine.add_system_message(doctor_text(st));
+            let text = tokio::task::spawn_blocking({
+                let st = st.clone();
+                move || doctor_text(&st)
+            })
+            .await
+            .unwrap_or_else(|_| "🩺 Doctor failed to run.".to_string());
+            st.engine.add_system_message(text);
             ConsoleResult::ok()
         }
         Action::Memory => {
-            let ctx = crate::services::project_context::load(&st.cwd);
+            let ctx = tokio::task::spawn_blocking({
+                let cwd = st.cwd.clone();
+                move || crate::services::project_context::load(&cwd)
+            })
+            .await
+            .ok()
+            .flatten();
             st.engine
                 .add_system_message(crate::services::project_context::memory_report(
                     ctx.as_deref(),
@@ -431,8 +457,9 @@ pub async fn handle(st: &Arc<AppState>, action: Action) -> ConsoleResult {
                 crate::services::project_context::CONTEXT_FILE_NAME
             ));
             let engine = st.engine.clone();
-            let latch = st.clone();
+            let latch = st.busy_guard();
             tokio::spawn(async move {
+                let _latch = latch;
                 engine
                     .send_message(
                         "/init".to_string(),
@@ -442,7 +469,7 @@ pub async fn handle(st: &Arc<AppState>, action: Action) -> ConsoleResult {
                         },
                     )
                     .await;
-                latch.release_busy();
+
             });
             ConsoleResult::ok()
         }
@@ -454,10 +481,11 @@ pub async fn handle(st: &Arc<AppState>, action: Action) -> ConsoleResult {
                 );
             }
             let engine = st.engine.clone();
-            let latch = st.clone();
+            let latch = st.busy_guard();
             tokio::spawn(async move {
+                let _latch = latch;
                 redo_task(engine, focus).await;
-                latch.release_busy();
+
             });
             ConsoleResult::ok()
         }
@@ -477,10 +505,11 @@ pub async fn handle(st: &Arc<AppState>, action: Action) -> ConsoleResult {
             }
             let engine = st.engine.clone();
             let cwd = st.cwd.clone();
-            let latch = st.clone();
+            let latch = st.busy_guard();
             tokio::spawn(async move {
+                let _latch = latch;
                 review_task(engine, cwd, arg).await;
-                latch.release_busy();
+
             });
             ConsoleResult::ok()
         }
@@ -527,8 +556,12 @@ fn start_goal(st: &Arc<AppState>, objective: String) -> ConsoleResult {
     let model_id = *st.engine.model.read();
     let mode = *st.engine.mode.read();
     let goal_sink = st.clone();
-    let latch = st.clone();
+    // Keep a second handle for the terminal goal snapshot: `goal_sink` is
+    // moved into the progress callback.
+    let goal_done = st.clone();
+    let latch = st.busy_guard();
     tokio::spawn(async move {
+        let _latch = latch;
         let callbacks = GoalRunnerCallbacks {
             on_state_change: Some(Box::new(move |goal| goal_sink.publish_goal(goal))),
             on_tool_call_start: None,
@@ -546,9 +579,8 @@ fn start_goal(st: &Arc<AppState>, objective: String) -> ConsoleResult {
             callbacks,
         })
         .await;
-        latch.publish_goal(goal);
-        *latch.goal_cancel.lock() = None;
-        latch.release_busy();
+        goal_done.publish_goal(goal);
+        *goal_done.goal_cancel.lock() = None;
     });
     ConsoleResult::ok()
 }
@@ -574,9 +606,9 @@ pub(crate) fn format_sessions_list(list: &[crate::types::StoredSessionSummary]) 
     for (i, s) in list.iter().enumerate() {
         use std::fmt::Write as _;
         let date = s.updated_at.with_timezone(&Local).format("%b %e, %l:%M %p");
-        let _ = write!(
+        let _ = writeln!(
             body,
-            "- **#{}** `{}` — **{}** ({} msgs · {})\n",
+            "- **#{}** `{}` — **{}** ({} msgs · {})",
             i + 1,
             &s.id[..s.id.len().min(8)],
             s.title,
@@ -637,9 +669,9 @@ pub(crate) fn help_text() -> String {
     for mode in TaskMode::ALL {
         let cfg = get_mode_config(mode);
         use std::fmt::Write as _;
-        let _ = write!(
+        let _ = writeln!(
             help,
-            "- **{} {}** (`{}`) — {}\n",
+            "- **{} {}** (`{}`) — {}",
             cfg.icon,
             cfg.name,
             mode.as_str(),

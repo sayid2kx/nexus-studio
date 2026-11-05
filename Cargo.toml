@@ -9,6 +9,11 @@ license = "MIT"
 name = "nexus-server"
 path = "src/bin/nexus-server.rs"
 
+# Dependency-free micro-benchmarks for the per-turn hot paths.
+[[bench]]
+name = "hot_paths"
+harness = false
+
 [dependencies]
 anyhow = "1"
 thiserror = "2"

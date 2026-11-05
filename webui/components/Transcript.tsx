@@ -2,11 +2,11 @@
 
 // Scroll container + live zone (thought preview, draft, live tools, spinners).
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { loadOlderHistory, pushToast, useNexus } from "@/lib/store";
 import { Markdown } from "./Markdown";
 import { AssistantTurn, Header, SystemNotice, ToolGroup, UserTurn, WelcomeHero } from "./Turns";
-import { Spinner } from "@/app/page";
+import Spinner from "@/components/Spinner";
 
 export default function Transcript() {
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -20,6 +20,16 @@ export default function Transcript() {
   const thought = useNexus((x) => x.thought);
   const thinking = useNexus((x) => x.thinking);
   const liveTools = useNexus((x) => x.liveTools);
+
+  // Freeze the live header's timestamp at the start of each turn rather
+  // than re-creating it (or showing stale app-load time) every render.
+  const [liveStartedAt, setLiveStartedAt] = useState(() => new Date().toISOString());
+  const thinkingRef = useRef(thinking);
+  useEffect(() => {
+    if (thinking && !thinkingRef.current) setLiveStartedAt(new Date().toISOString());
+    thinkingRef.current = thinking;
+  }, [thinking]);
+  const liveMessage = useMemo(() => liveFake(liveStartedAt), [liveStartedAt]);
 
   // stick-to-bottom unless the reader scrolled up
   useEffect(() => {
@@ -72,7 +82,7 @@ export default function Transcript() {
   useEffect(() => {
     const el = scrollRef.current;
     if (el && pinned) el.scrollTo({ top: el.scrollHeight });
-  });
+  }, [pinned, draft, thought, liveTools.length, s?.history.length]);
 
   const reuseKey = s?.sessionId ?? "none";
 
@@ -100,7 +110,7 @@ export default function Transcript() {
           {/* live zone */}
           {(thinking || thought || draft || liveTools.length > 0) && (
             <div className="anim-fade">
-              <Header m={liveFake()} model={liveModel(s)} mode={liveMode(s)} />
+              <Header m={liveMessage} model={liveModel(s)} mode={liveMode(s)} />
               {thought && (
                 <div className="mb-2 rounded-[12px] border border-line bg-panel-soft px-3.5 py-2.5 font-mono text-[12px] italic leading-relaxed text-frost-dim anim-shimmer">
                   <span className="mr-2 text-violet-frost">⏳</span>
@@ -137,12 +147,12 @@ export default function Transcript() {
   );
 }
 
-function liveFake() {
+function liveFake(at: string) {
   return {
     id: "live",
     role: "assistant" as const,
     content: "",
-    timestamp: new Date().toISOString(),
+    timestamp: at,
     isStreaming: true,
     toolCalls: [],
     attachments: [],

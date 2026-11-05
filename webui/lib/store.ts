@@ -11,6 +11,50 @@ import type {
 
 export type ConnState = "connecting" | "live" | "reconnecting";
 
+// ─────────────────────────────────────────────
+// Stream delta batching
+// ─────────────────────────────────────────────
+// One envelope per token re-renders the whole markdown draft (parse + syntax
+// highlighting) dozens of times a second. Coalesce deltas into one commit per
+// short window; every non-delta envelope flushes first, so ordering — and the
+// transcript's append-only contract — is preserved.
+const FLUSH_MS = 50;
+let pendingDraft = "";
+let pendingThought = "";
+let flushTimer: ReturnType<typeof setTimeout> | null = null;
+
+function flushDeltas(): void {
+  if (flushTimer !== null) {
+    clearTimeout(flushTimer);
+    flushTimer = null;
+  }
+  if (!pendingDraft && !pendingThought) return;
+  const draft = pendingDraft;
+  const thought = pendingThought;
+  pendingDraft = "";
+  pendingThought = "";
+  useNexus.setState((st) => ({
+    draft: draft ? st.draft + draft : st.draft,
+    thought: thought ? st.thought + thought : st.thought,
+  }));
+}
+
+function queueDelta(kind: "draft" | "thought", text: string): void {
+  if (kind === "draft") pendingDraft += text;
+  else pendingThought += text;
+  if (flushTimer === null) flushTimer = setTimeout(flushDeltas, FLUSH_MS);
+}
+
+/** A server snapshot supersedes anything still buffered locally. */
+function discardDeltas(): void {
+  pendingDraft = "";
+  pendingThought = "";
+  if (flushTimer !== null) {
+    clearTimeout(flushTimer);
+    flushTimer = null;
+  }
+}
+
 interface NexusState {
   conn: ConnState;
   session: SessionState | null;
@@ -54,6 +98,10 @@ export const useNexus = create<NexusState>((set, get) => ({
     set((st) => ({ session: st.session ? { ...st.session, ...s } : st.session })),
 
   applyEnvelope: (e) => {
+    // Deltas are buffered; anything else is a barrier and must see them
+    // applied first (a commit clears the draft, a reset replaces it, …).
+    const delta = e.type === "streamDelta" || e.type === "thoughtDelta";
+    if (!delta) flushDeltas();
     const st = get();
     const s = st.session;
     switch (e.type) {
@@ -63,7 +111,6 @@ export const useNexus = create<NexusState>((set, get) => ({
       case "state": {
         const state = stripTag(e as unknown as SessionState & { type: string });
         const sameSession = s?.sessionId === state.sessionId;
-        const keepLiveTurn = sameSession && state.busy;
         const history = sameSession ? mergeHistory(s.history, state.history) : state.history;
         const historyBefore = sameSession
           ? Math.min(s.historyBefore, state.historyBefore)
@@ -77,8 +124,15 @@ export const useNexus = create<NexusState>((set, get) => ({
         const welcome = empty
           ? (sameSession ? st.welcome : null) ?? synthesizeWelcome(state)
           : null;
-        const showRecoverySpinner = state.busy && !st.draft && st.liveTools.length === 0 &&
-          !st.permission && !st.question;
+        // The snapshot carries the in-flight turn (`liveDraft`/`liveThought`/
+        // `liveTools`) because SSE has no replay. Prefer it when this tab has
+        // not been watching the turn (fresh tab, reload); otherwise keep the
+        // local copy, which is strictly further along and cannot rewind.
+        const watched = sameSession && (st.draft.length > 0 || st.liveTools.length > 0);
+        const draft = state.busy ? (watched ? st.draft : state.liveDraft ?? "") : "";
+        const thought = state.busy ? (watched ? st.thought : state.liveThought ?? "") : "";
+        const liveTools = state.busy ? (watched ? st.liveTools : state.liveTools ?? []) : [];
+        const awaitingUser = !!(st.permission || st.question);
         set({
           session: {
             ...state,
@@ -88,17 +142,20 @@ export const useNexus = create<NexusState>((set, get) => ({
               (sameSession ? s.historyHasMore && state.historyHasMore : state.historyHasMore),
           },
           welcome,
-          // The snapshot intentionally excludes the idless streaming draft.
-          // Keep what this browser already rendered across reconnect/resync;
-          // the following SSE events continue the turn.
-          draft: keepLiveTurn ? st.draft : "",
-          thought: keepLiveTurn ? st.thought : "",
-          thinking: keepLiveTurn ? st.thinking || showRecoverySpinner : showRecoverySpinner,
-          liveTools: keepLiveTurn ? st.liveTools : [],
+          draft,
+          thought,
+          thinking: state.busy && !draft && !awaitingUser,
+          liveTools,
+          // The snapshot is authoritative for prompts parked server-side:
+          // re-attach them for fresh tabs, clear them once resolved.
+          permission: state.pendingPermission ?? null,
+          question: state.pendingQuestion ?? null,
         });
+        discardDeltas();
         break;
       }
       case "sessionReset":
+        discardDeltas();
         set({
           session: s ? {
             ...s,
@@ -109,6 +166,7 @@ export const useNexus = create<NexusState>((set, get) => ({
             pendingPlan: undefined,
             goal: null,
           } : null,
+          welcome: null,
           draft: "",
           thought: "",
           thinking: false,
@@ -116,6 +174,7 @@ export const useNexus = create<NexusState>((set, get) => ({
         });
         break;
       case "sessionStarted":
+        discardDeltas();
         // Fresh/loaded session: the interactive surface resets here — but
         // the transcript does NOT. The server's load flow publishes
         // reset → historyBatch → started, so clearing at `started` would
@@ -132,6 +191,7 @@ export const useNexus = create<NexusState>((set, get) => ({
         });
         break;
       case "historyBatch":
+        discardDeltas();
         set({
             session: s ? {
               ...s,
@@ -145,6 +205,7 @@ export const useNexus = create<NexusState>((set, get) => ({
         });
         break;
       case "historyCommitted":
+        discardDeltas();
         if (e.item.type === "welcome") { set({ welcome: stripTag(e.item) }); break; }
         if (e.item.role !== "assistant") {
           set({ session: s ? { ...s, history: appendHistory(s.history, e.item) } : s });
@@ -159,16 +220,16 @@ export const useNexus = create<NexusState>((set, get) => ({
         }
         break;
       case "streamDelta":
-        set({ draft: (st.draft ?? "") + e.text });
+        queueDelta("draft", e.text);
         break;
       case "thoughtDelta":
-        set({ thought: (st.thought ?? "") + e.text });
+        queueDelta("thought", e.text);
         break;
       case "thinking":
         set({ thinking: e.active, ...(e.active ? { thought: "" } : {}) });
         break;
       case "toolCalls":
-        set({ liveTools: e.calls, draft: st.draft });
+        set({ liveTools: e.calls });
         break;
       case "tokens":
         if (s) set({ session: { ...s, tokensUsed: e.used } });
@@ -253,12 +314,15 @@ function historyOnly(items: HistoryItem[]): MessageItem[] {
   return items.filter((i): i is ({ type: "message" } & MessageItem) => i.type === "message").map(stripTag);
 }
 
-function mergeHistory(current: MessageItem[], incoming: MessageItem[]): MessageItem[] {
-  const byId = new Map(current.map((item) => [item.id, item]));
-  for (const item of incoming) byId.set(item.id, item);
-  return [...byId.values()].sort(
-    (a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp),
-  );
+export function mergeHistory(current: MessageItem[], incoming: MessageItem[]): MessageItem[] {
+  // Parse timestamps once per item, not once per comparison — Date.parse in
+  // the comparator turns the merge into O(n log n) parsings.
+  const byId = new Map<string, { item: MessageItem; at: number }>();
+  for (const item of current) byId.set(item.id, { item, at: Date.parse(item.timestamp) || 0 });
+  for (const item of incoming) byId.set(item.id, { item, at: Date.parse(item.timestamp) || 0 });
+  return [...byId.values()]
+    .sort((a, b) => a.at - b.at)
+    .map(({ item }) => item);
 }
 
 function appendHistory(current: MessageItem[], item: MessageItem): MessageItem[] {

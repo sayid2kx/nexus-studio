@@ -59,10 +59,10 @@ export const api = {
     }),
 
   cancel: () => request("/api/cancel", { method: "POST" }),
-  decide: (decision: "once" | "always" | "no") =>
-    request("/api/permission", { method: "POST", body: JSON.stringify({ decision }) }),
-  answer: (answers: string[]) =>
-    request("/api/question", { method: "POST", body: JSON.stringify({ answers }) }),
+  decide: (decision: "once" | "always" | "no", id?: string) =>
+    request("/api/permission", { method: "POST", body: JSON.stringify({ decision, ...(id ? { id } : {}) }) }),
+  answer: (answers: string[], id?: string) =>
+    request("/api/question", { method: "POST", body: JSON.stringify({ answers, ...(id ? { id } : {}) }) }),
 
   plan: (action: "execute" | "discard", focus?: string) =>
     request("/api/plan", {

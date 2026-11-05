@@ -6,6 +6,9 @@
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { useNexus } from "@/lib/store";
+import { useModalFocus } from "@/lib/use-modal-focus";
+import { resyncState } from "@/lib/sse";
+import { riskAccent, riskLabel } from "@/lib/risk";
 
 export default function Modals() {
   const permission = useNexus((x) => x.permission);
@@ -24,10 +27,39 @@ export default function Modals() {
 
 // ═══════════════ permission ═══════════════
 
+const PERMISSION_TITLE: Record<string, string> = {
+  "write file": "Write this file?",
+  "edit file": "Apply this edit?",
+  "run command": "Run this command?",
+};
+
+const ACCENTS = {
+  ember: {
+    kicker: "text-ember",
+    icon: "bg-ember/15 text-ember",
+    ring: "ring-ember/25",
+  },
+  amber: {
+    kicker: "text-amber-hint",
+    icon: "bg-amber-hint/15 text-amber-hint",
+    ring: "ring-amber-hint/25",
+  },
+  frost: {
+    kicker: "text-violet-frost",
+    icon: "bg-violet-frost/15 text-violet-frost",
+    ring: "ring-violet-frost/20",
+  },
+} as const;
+
 function PermissionModal({ req }: { req: ReturnType<typeof useNexus.getState>["permission"] }) {
+  const panelRef = useModalFocus<HTMLDivElement>(req?.id ?? null);
+  const [copied, setCopied] = useState(false);
   const decide = (d: "once" | "always" | "no") => {
     useNexus.setState({ permission: null });
-    void api.decide(d).catch(() => undefined);
+    void api
+      .decide(d, req?.id)
+      .catch(() => undefined)
+      .finally(() => resyncState().catch(() => undefined));
   };
 
   useEffect(() => {
@@ -48,57 +80,139 @@ function PermissionModal({ req }: { req: ReturnType<typeof useNexus.getState>["p
 
   if (!req) return null;
 
+  const accent = ACCENTS[riskAccent(req.tool)];
+  const isCommand = req.tool === "run_command";
+  const headline = PERMISSION_TITLE[req.action] ?? `Allow ${req.tool}?`;
+  const previewLabel = req.tool === "write_file"
+    ? "First lines of the new file"
+    : req.tool === "edit_file"
+      ? "The text being replaced"
+      : "Preview";
+  const rememberStatement = isCommand
+    ? "this exact command"
+    : "this file (reads and edits)";
+
+  const copyTarget = async () => {
+    try {
+      await navigator.clipboard.writeText(req.target);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1200);
+    } catch {
+      // The target stays selectable when clipboard access is unavailable.
+    }
+  };
+
   return (
     <Overlay>
-      <div className="glass w-full max-w-md rounded-dialog p-6 anim-sheet" role="dialog">
-        <div className="flex items-center gap-2.5 text-[11px] font-semibold uppercase tracking-[0.1em] text-ember">
-          <span className="grid h-5 w-5 place-items-center rounded-full bg-ember/15">
-            <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
-              <path d="M8 4.5v4.2M8 11.6v.2" />
-            </svg>
+      <div
+        ref={panelRef}
+        // Focused on open; screen readers announce the labelled dialog.
+        tabIndex={-1}
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="permission-title"
+        aria-describedby="permission-detail"
+        className={`glass w-full max-w-md rounded-dialog p-6 anim-sheet outline-none ring-1 ${accent.ring}`}
+      >
+        <div className="flex items-center gap-2.5">
+          <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-[8px] ${accent.icon}`}>
+            <ToolKindGlyph tool={req.tool} />
           </span>
-          permission · {req.tool}
+          <span className={`truncate text-[10px] font-semibold uppercase tracking-[0.13em] ${accent.kicker}`}>
+            permission · {riskLabel(req.tool)}
+          </span>
         </div>
-        <p className="mt-3 text-[16px] leading-snug tracking-[-0.01em] text-frost">
-          Allow <b className="font-mono text-teal-core">{req.tool}</b> — {req.action}?
-        </p>
-        <code className="mt-3 block overflow-x-auto whitespace-pre-wrap rounded-[12px] border border-line bg-surface-inset px-3.5 py-2.5 font-mono text-[12px] text-frost-dim">
-          {req.target}
-        </code>
+
+        <h2 id="permission-title" className="mt-3 text-[18px] font-semibold leading-snug tracking-[-0.015em] text-frost">
+          {headline}
+        </h2>
+
+        <div
+          id="permission-detail"
+          className="group/target mt-3 flex items-start gap-2 rounded-[12px] border border-line bg-surface-inset px-3 py-2.5"
+        >
+          {isCommand && (
+            <span className="select-none pt-px font-mono text-[12px] text-frost-faint" aria-hidden="true">$</span>
+          )}
+          <code className="max-h-32 min-w-0 flex-1 overflow-y-auto whitespace-pre-wrap break-all font-mono text-[12px] leading-relaxed text-frost">
+            {req.target}
+          </code>
+          <button
+            type="button"
+            onClick={() => void copyTarget()}
+            aria-label={copied ? "Target copied" : "Copy target"}
+            className="shrink-0 rounded-full border border-line bg-panel-soft px-2 py-0.5 text-[10px] font-medium text-frost-faint opacity-60 transition hover:text-frost focus-visible:opacity-100 sm:opacity-0 sm:group-hover/target:opacity-100"
+          >
+            {copied ? "copied" : "copy"}
+          </button>
+        </div>
+
         {req.preview && (
-          <pre className="mt-2 max-h-36 overflow-auto whitespace-pre-wrap break-words rounded-[12px] border border-line bg-surface-inset px-3.5 py-2.5 font-mono text-[11px] leading-relaxed text-frost-faint">
-            {req.preview}
-          </pre>
+          <div className="mt-3">
+            <div className="mb-1 text-[10px] font-medium uppercase tracking-[0.1em] text-frost-faint">
+              {previewLabel} <span className="normal-case tracking-normal opacity-70">· first 4 lines</span>
+            </div>
+            <pre className="max-h-36 overflow-auto whitespace-pre-wrap break-words rounded-[10px] border border-line bg-surface-inset px-3 py-2 font-mono text-[10.5px] leading-relaxed text-frost-dim">
+              {req.preview}
+            </pre>
+          </div>
         )}
-        <div className="mt-5 grid grid-cols-3 gap-2.5">
-          <Choice label="Once" hint="1" tone="teal" onClick={() => decide("once")} />
+
+        <div className="mt-5 flex items-stretch gap-2">
+          <Choice label="Allow once" hint="1" tone="teal" primary onClick={() => decide("once")} />
           <Choice label="Always" hint="2" tone="mint" onClick={() => decide("always")} />
-          <Choice label="Deny" hint="3 · Esc" tone="ember" onClick={() => decide("no")} />
+          <Choice label="Deny" hint="3" tone="ember" onClick={() => decide("no")} />
         </div>
+        <p className="mt-3 text-[10.5px] leading-relaxed text-frost-faint">
+          Nothing runs until you choose — Esc denies. “Always” is remembered for{" "}
+          {rememberStatement} in{" "}
+          <code className="font-mono text-[10px]">~/.nexus-cli/permissions.json</code>.
+        </p>
       </div>
     </Overlay>
   );
 }
 
+function ToolKindGlyph({ tool }: { tool: string }) {
+  if (tool === "run_command") {
+    return (
+      <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M4.5 5 7 7.5 4.5 10M8.5 10.5h3" />
+        <rect x="1.8" y="2.4" width="12.4" height="11.2" rx="1.8" />
+      </svg>
+    );
+  }
+  return (
+    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M4.6 2.2h4.4l2.6 2.6v8.3a1.7 1.7 0 0 1-1.7 1.7H4.6a1.7 1.7 0 0 1-1.7-1.7V3.9a1.7 1.7 0 0 1 1.7-1.7Z" />
+      <path d="M8.9 2.3v2.7H11.6" />
+      <path d="M5.2 8h5.6M5.2 11h3.4" />
+    </svg>
+  );
+}
+
 function Choice({
-  label, hint, tone, onClick,
+  label, hint, tone, onClick, primary = false,
 }: {
   label: string; hint: string;
   tone: "teal" | "mint" | "ember";
   onClick: () => void;
+  primary?: boolean;
 }) {
-  const tones = {
-    teal: "bg-teal-core/15 text-teal-core hover:bg-teal-core/25 active:bg-teal-core/30",
-    mint: "bg-mint/15 text-mint hover:bg-mint/25 active:bg-mint/30",
-    ember: "bg-ember/15 text-ember hover:bg-ember/25 active:bg-ember/30",
-  } as const;
+  const tones = primary
+    ? // The one safe default carries solid weight; the rest stay tinted.
+      "bg-teal-core text-white shadow-send hover:brightness-110 active:scale-[0.98] flex-[1.4]"
+    : tone === "mint"
+      ? "bg-mint/12 text-mint hover:bg-mint/20 active:scale-[0.98] flex-1"
+      : "bg-ember/12 text-ember hover:bg-ember/20 active:scale-[0.98] flex-1";
   return (
     <button
+      type="button"
       onClick={onClick}
-      className={`rounded-[12px] px-3 py-2.5 text-[13px] font-semibold transition active:scale-[0.97] ${tones[tone]}`}
+      className={`flex items-center justify-center gap-1.5 rounded-[12px] px-3 py-2.5 text-[12.5px] font-semibold transition ${tones}`}
     >
       {label}
-      <span className="ml-1.5 text-[10px] font-medium opacity-55">{hint}</span>
+      <span className={`kbd ${primary ? "kbd-on-solid" : ""}`}>{hint}</span>
     </button>
   );
 }
@@ -106,10 +220,11 @@ function Choice({
 // ═══════════════ ask_user ═══════════════
 
 function QuestionModal({ request }: { request: ReturnType<typeof useNexus.getState>["question"] }) {
+  const panelRef = useModalFocus<HTMLDivElement>(request?.id ?? null, { restoreFocus: false });
   const [answers, setAnswers] = useState<string[]>([]);
   const [sel, setSel] = useState<number[]>([]);
   const [other, setOther] = useState("");
-  const q = request?.questions[request.questions.length - 1];
+  const q = request?.questions[Math.min(answers.length, request.questions.length - 1)];
   const multi = Boolean(q?.multiSelect);
 
   const commit = (answer: string) => {
@@ -120,7 +235,10 @@ function QuestionModal({ request }: { request: ReturnType<typeof useNexus.getSta
       return;
     }
     useNexus.setState({ question: null });
-    void api.answer(next).catch(() => undefined);
+    void api
+      .answer(next, request?.id)
+      .catch(() => undefined)
+      .finally(() => resyncState().catch(() => undefined));
   };
 
   // Multi-select behavior: Enter submits the
@@ -136,8 +254,22 @@ function QuestionModal({ request }: { request: ReturnType<typeof useNexus.getSta
         commit("");
         return;
       }
+      const target = e.target as HTMLElement | null;
+      const typing = target?.tagName === "INPUT" || target?.tagName === "TEXTAREA";
+      // Option shortcuts: digits pick/toggle the numbered option row.
+      const digit = /^[1-9]$/.test(e.key) ? Number(e.key) : NaN;
+      if (!Number.isNaN(digit) && digit <= q.options.length && !typing) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        const index = digit - 1;
+        if (multi) {
+          setSel((cur) => (cur.includes(index) ? cur.filter((x) => x !== index) : [...cur, index]));
+        } else {
+          commit(q.options[index].label);
+        }
+        return;
+      }
       if (e.key !== "Enter" || e.shiftKey || !multi) return;
-      const typing = (e.target as HTMLElement | null)?.tagName === "INPUT";
       if (!typing) e.preventDefault();
       if (e.defaultPrevented || !typing) {
         const labels = sel.map((i) => q.options[i]?.label).filter(Boolean) as string[];
@@ -151,7 +283,8 @@ function QuestionModal({ request }: { request: ReturnType<typeof useNexus.getSta
 
   if (!request || !q) return null;
 
-  const idx = request.questions.length - 1;
+  // Questions are asked one at a time, in wire order; answers accumulate.
+  const idx = Math.min(answers.length, request.questions.length - 1);
 
   const multiTranslate = () => {
     const labels = sel.map((i) => q.options[i]?.label).filter(Boolean) as string[];
@@ -161,50 +294,82 @@ function QuestionModal({ request }: { request: ReturnType<typeof useNexus.getSta
 
   return (
     <Overlay>
-      <div className="glass w-full max-w-lg rounded-dialog p-6 anim-sheet" role="dialog">
-        <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.1em] text-violet-frost">
-          <span>❓ question {idx + 1} of {request.questions.length}</span>
+      <div
+        ref={panelRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="question-title"
+        className="glass w-full max-w-lg rounded-dialog p-6 anim-sheet outline-none"
+      >
+        <div className="flex items-center gap-2.5">
+          <span className="text-[10px] font-semibold uppercase tracking-[0.13em] text-violet-frost">
+            question {idx + 1} of {request.questions.length}
+          </span>
           {multi && (
-            <span className="text-frost-faint normal-case tracking-normal">· checkboxes · Enter submits</span>
+            <span className="text-[10px] font-medium text-frost-faint">· multiple choice</span>
           )}
+          <span className="ml-auto flex items-center gap-1.5" aria-hidden="true">
+            {request.questions.map((_, i) => (
+              <span
+                key={i}
+                className={`h-1.5 rounded-full transition-all ${
+                  i < answers.length
+                    ? "w-4 bg-violet-frost"
+                    : i === answers.length
+                      ? "w-4 animate-pulse bg-teal-bright"
+                      : "w-1.5 bg-frost-faint/40"
+                }`}
+              />
+            ))}
+          </span>
         </div>
         <span className="mt-3 inline-block rounded-full bg-violet-frost/15 px-2.5 py-0.5 text-[11px] font-semibold text-violet-frost">
           {q.header}
         </span>
-        <p className="mt-2.5 text-[16px] leading-snug tracking-[-0.01em] text-frost">{q.question}</p>
+        <h2 id="question-title" className="mt-2.5 text-[17px] font-semibold leading-snug tracking-[-0.012em] text-frost">
+          {q.question}
+        </h2>
 
-        <div className={`mt-4 grid gap-2 ${multi ? "grid-cols-1" : "grid-cols-2"}`}>
+        <div
+          role={multi ? "group" : "radiogroup"}
+          aria-label={q.question}
+          className={`mt-4 grid gap-2 ${multi ? "grid-cols-1" : "grid-cols-2"}`}
+        >
           {q.options.map((o, i) => {
             const checked = sel.includes(i);
             return (
               <button
                 key={i}
+                type="button"
+                role={multi ? "checkbox" : "radio"}
+                aria-checked={multi ? checked : undefined}
                 onClick={() =>
                   multi
                     ? setSel((cur) => (checked ? cur.filter((x) => x !== i) : [...cur, i]))
                     : commit(o.label)
                 }
-                className={`flex items-start gap-2.5 rounded-[12px] px-3.5 py-2.5 text-left text-[13.5px] transition active:scale-[0.98] ${
+                className={`flex items-start gap-3 rounded-[13px] border px-3.5 py-3 text-left text-[13.5px] transition active:scale-[0.985] ${
                   checked
-                    ? "bg-violet-frost/20 text-frost"
-                    : "bg-panel-soft text-frost-dim hover:bg-panel-hover hover:text-frost"
+                    ? "border-violet-frost/45 bg-violet-frost/15 text-frost"
+                    : "border-transparent bg-panel-soft text-frost-dim hover:border-line hover:bg-panel-hover hover:text-frost"
                 }`}
               >
                 <span
-                  className={`mt-[1px] grid h-[18px] w-[18px] shrink-0 place-items-center rounded-full border text-[10px] leading-none transition ${
+                  className={`mt-[1px] grid h-5 w-5 shrink-0 place-items-center border text-[10px] font-semibold leading-none transition ${
+                    multi ? "rounded-[6px]" : "rounded-full"
+                  } ${
                     checked
                       ? "border-teal-core bg-teal-core text-white"
-                      : multi
-                        ? "border-frost-faint/70 text-transparent"
-                        : "border-frost-faint text-violet-frost"
+                      : "border-frost-faint/60 text-frost-faint"
                   }`}
                 >
                   {multi ? (checked ? "✓" : "") : i + 1}
                 </span>
                 <span className="min-w-0">
-                  {o.label}
+                  <span className="block leading-snug">{o.label}</span>
                   {o.description && (
-                    <span className="mt-0.5 block text-[11.5px] leading-snug text-frost-faint">{o.description}</span>
+                    <span className="mt-1 block text-[11.5px] leading-snug text-frost-faint">{o.description}</span>
                   )}
                 </span>
               </button>
@@ -213,41 +378,66 @@ function QuestionModal({ request }: { request: ReturnType<typeof useNexus.getSta
         </div>
 
         <div className="mt-4 flex items-center gap-2">
-          <input
-            value={other}
-            onChange={(e) => setOther(e.target.value)}
-            placeholder={
-              multi ? "Other — your text rides with the checked answer…" : "Other — type and press Enter…"
-            }
-            className="min-w-0 flex-1 rounded-[10px] border border-line bg-surface-inset px-3 py-2 text-[13px] outline-none transition placeholder:text-frost-faint/70 focus:border-violet-frost/50"
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && e.currentTarget.value.trim() && !multi) {
-                e.stopPropagation();
-                commit(e.currentTarget.value.trim());
+          <label className="flex min-w-0 flex-1 items-center gap-2 rounded-[11px] border border-line bg-surface-inset px-3 py-2 transition focus-within:border-violet-frost/50">
+            <PencilGlyph />
+            <input
+              value={other}
+              onChange={(e) => setOther(e.target.value)}
+              placeholder={
+                multi ? "Other — rides with the checked answers…" : "Other — type and press Enter…"
               }
-            }}
-          />
+              className="min-w-0 flex-1 bg-transparent text-[13px] outline-none placeholder:text-frost-faint/70"
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && e.currentTarget.value.trim() && !multi) {
+                  e.stopPropagation();
+                  commit(e.currentTarget.value.trim());
+                }
+              }}
+            />
+          </label>
           {multi && (
             <button
-              className="rounded-full bg-teal-core px-3.5 py-1.5 text-[11.5px] font-semibold text-white transition hover:brightness-110 active:scale-95 disabled:opacity-40"
+              type="button"
+              className="rounded-full bg-teal-core px-3.5 py-2 text-[11.5px] font-semibold text-white transition hover:brightness-110 active:scale-95 disabled:opacity-40"
               disabled={!sel.length && !other.trim()}
               onClick={() => commit(multiTranslate())}
             >
               {sel.length ? `answer (${sel.length})` : "submit"}
             </button>
           )}
+        </div>
+
+        <div className="mt-4 flex items-center gap-3 border-t border-line/70 pt-3 text-[10px] text-frost-faint">
+          <span className="flex items-center gap-1.5">
+            <span className="kbd">1–{q.options.length}</span> choose
+          </span>
+          {multi && (
+            <span className="flex items-center gap-1.5">
+              <span className="kbd">↵</span> submit checked
+            </span>
+          )}
+          <span className="flex items-center gap-1.5">
+            <span className="kbd">esc</span> skip
+          </span>
           <button
-            className="rounded-full bg-panel-soft px-3 py-1.5 text-[11.5px] font-medium text-frost-dim transition hover:bg-panel-hover hover:text-frost"
+            type="button"
+            className="ml-auto rounded-full border border-line bg-panel-soft px-3 py-1.5 text-[11px] font-medium text-frost-dim transition hover:bg-panel-hover hover:text-frost"
             onClick={() => commit("")}
             title="Skip this question (Esc)"
           >
-            skip (Esc)
+            Skip question
           </button>
         </div>
+
         {answers.length > 0 && (
-          <p className="mt-2.5 text-[11px] text-frost-faint">
-            recorded: {answers.map((a) => (a ? `"${a}"` : "(skip)")).join(" · ")}
-          </p>
+          <div className="mt-3 flex flex-wrap items-center gap-1.5 text-[10.5px]">
+            <span className="uppercase tracking-[0.1em] text-frost-faint">recorded</span>
+            {answers.map((a, i) => (
+              <span key={i} className="max-w-full truncate rounded-full bg-mint/10 px-2 py-0.5 font-medium text-mint">
+                {a || "skipped"}
+              </span>
+            ))}
+          </div>
         )}
       </div>
     </Overlay>
@@ -274,7 +464,7 @@ function PlanCard({
   };
 
   return (
-    <div className="pointer-events-none fixed inset-x-0 bottom-24 z-40 flex justify-center px-4">
+    <div className="pointer-events-none fixed inset-x-0 bottom-24 z-40 flex justify-center px-4" role="region" aria-label="Plan ready for review">
       <div className="glass pointer-events-auto w-full max-w-xl rounded-dialog p-4.5 anim-rise">
         <div className="flex items-center gap-3">
           <span className="grid h-7 w-7 shrink-0 place-items-center rounded-[9px] bg-violet-frost/15 text-violet-frost">
@@ -324,6 +514,14 @@ function GlyphCompass() {
     <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
       <circle cx="8" cy="8" r="6.2" />
       <path d="m10.4 5.6-1.5 3.3-3.3 1.5 1.5-3.3 3.3-1.5Z" />
+    </svg>
+  );
+}
+
+function PencilGlyph() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" className="shrink-0 text-frost-faint" aria-hidden="true">
+      <path d="m11.3 2.9 1.8 1.8-7.8 7.8-2.4.6.6-2.4 7.8-7.8Z" />
     </svg>
   );
 }

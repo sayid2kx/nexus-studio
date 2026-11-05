@@ -47,11 +47,27 @@ fn checkpoints_dir() -> Option<PathBuf> {
     dirs::home_dir().map(|h| h.join(ROOT_DIR))
 }
 
+/// Session ids flow in from MongoDB and are joined into filesystem paths —
+/// reject anything that could escape the checkpoints root (`..`, separators,
+/// embedded whitespace). A rejected id means no checkpoint, never a write
+/// outside ROOT_DIR.
+fn safe_component(session: &str) -> Option<&str> {
+    let ok = !session.is_empty()
+        && session.len() <= 128
+        && !session.contains("..")
+        && session
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+    ok.then_some(session)
+}
+
 fn files_dir(session: &str) -> Option<PathBuf> {
+    let session = safe_component(session)?;
     checkpoints_dir().map(|root| root.join("files").join(session))
 }
 
 fn index_path(session: &str) -> Option<PathBuf> {
+    let session = safe_component(session)?;
     checkpoints_dir().map(|root| root.join(format!("{session}.json")))
 }
 
@@ -85,7 +101,10 @@ fn write_index(session: &str, entries: &[Checkpoint]) {
 /// failed — callers proceed regardless.
 pub fn snapshot_file(original: &Path, tool: &str, session: &str) -> Option<Checkpoint> {
     let _guard = INDEX_LOCK.lock();
-    let meta = std::fs::metadata(original).ok()?;
+    // symlink_metadata: never snapshot through a link — a symlink that
+    // gets re-pointed between snapshot and restore would otherwise be
+    // backed up from (and then clobber) an unrelated file.
+    let meta = std::fs::symlink_metadata(original).ok()?;
     if !meta.is_file() || meta.len() > MAX_SNAPSHOT_BYTES {
         return None;
     }
@@ -147,14 +166,31 @@ pub fn restore(cp: &Checkpoint, session: &str) -> Result<String, String> {
     let original = PathBuf::from(&cp.original);
     if cp.existed {
         let content = std::fs::read(&cp.backup).map_err(|e| format!("snapshot unreadable: {e}"))?;
+        // Refuse to restore through a symlink: a re-pointed link would
+        // otherwise have its live target overwritten with old bytes.
+        if let Ok(m) = std::fs::symlink_metadata(&original)
+            && m.file_type().is_symlink()
+        {
+            return Err(format!(
+                "{} is a symlink — refusing to restore through it",
+                original.display()
+            ));
+        }
         // Snapshot the current state before overwriting (redo-ability).
-        if let Some(_guard) = std::fs::metadata(&original).ok().filter(|m| m.is_file()) {
+        if let Some(_guard) = std::fs::symlink_metadata(&original).ok().filter(|m| m.is_file()) {
             let _ = snapshot_file(&original, "undo", session);
         }
         if let Some(parent) = original.parent() {
             std::fs::create_dir_all(parent).map_err(|e| format!("{e}"))?;
         }
-        std::fs::write(&original, content).map_err(|e| format!("{e}"))?;
+        // Atomic write: temp file in the same directory + rename, so a
+        // crash mid-restore never leaves a torn target.
+        let tmp = original.with_extension(format!("nexus-restore-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::write(&tmp, content).map_err(|e| format!("{e}"))?;
+        std::fs::rename(&tmp, &original).map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            format!("{e}")
+        })?;
     } else {
         // The file was created by the tool — undo removes it (after
         // snapshotting its current content so it can be re-applied).

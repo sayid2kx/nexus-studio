@@ -2,7 +2,9 @@
 
 // Turn renderers — the transcript's atoms.
 
+import { memo, useId, useState } from "react";
 import type { MessageItem, ToolCallEntry, WelcomeInfo } from "@/types/wire";
+import { RISK } from "@/lib/risk";
 import { CodeCard, languageFromPath, Markdown } from "./Markdown";
 import { Chip } from "./Rail";
 
@@ -62,7 +64,7 @@ function BrandGlyph() {
   );
 }
 
-export function UserTurn({ m }: { m: MessageItem }) {
+export const UserTurn = memo(function UserTurn({ m }: { m: MessageItem }) {
   return (
     <div className="flex flex-col items-end anim-rise">
       <div className="max-w-[85%] rounded-[19px] rounded-br-[7px] border border-teal-core/10 bg-user-bubble px-4 py-2.5 shadow-[0_8px_24px_-18px_rgb(35_80_44/0.5)]">
@@ -85,9 +87,9 @@ export function UserTurn({ m }: { m: MessageItem }) {
       </div>
     </div>
   );
-}
+});
 
-export function SystemNotice({ m }: { m: MessageItem }) {
+export const SystemNotice = memo(function SystemNotice({ m }: { m: MessageItem }) {
   const failure = failureDetails(m.content);
   if (failure) return <FailureCard failure={failure} />;
 
@@ -98,7 +100,7 @@ export function SystemNotice({ m }: { m: MessageItem }) {
       </div>
     </div>
   );
-}
+});
 
 type FailureInfo = {
   category: string;
@@ -209,7 +211,7 @@ function EmptyReply() {
   );
 }
 
-export function AssistantTurn({ m }: { m: MessageItem }) {
+export const AssistantTurn = memo(function AssistantTurn({ m }: { m: MessageItem }) {
   const model = m.modelId ?? "";
   return (
     <div className="anim-rise">
@@ -223,9 +225,9 @@ export function AssistantTurn({ m }: { m: MessageItem }) {
       {footer(m)}
     </div>
   );
-}
+});
 
-export function Header({
+export const Header = memo(function Header({
   m,
   model,
   mode,
@@ -253,7 +255,7 @@ export function Header({
       {model && <span className="font-mono text-[10.5px] text-frost-faint/70">{model}</span>}
     </div>
   );
-}
+});
 
 function footer(m: MessageItem) {
   const bits: string[] = [];
@@ -270,52 +272,72 @@ function footer(m: MessageItem) {
   );
 }
 
-export function ToolGroup({
+export const ToolGroup = memo(function ToolGroup({
   calls,
   live,
 }: {
   calls: ToolCallEntry[];
   live: boolean;
 }) {
+  const bodyId = useId();
+  const [open, setOpen] = useState(true);
   if (calls.length === 0) return null;
   const completed = calls.filter((call) => call.status === "done").length;
   const failed = calls.filter((call) => call.status === "error").length;
   const active = calls.filter((call) => call.status === "running" || call.status === "awaiting").length;
+  const totalMs = calls.reduce((sum, call) => sum + (call.durationMs ?? 0), 0);
 
   return (
     <section className="mb-4" aria-label="Tool activity">
-      <div className="mb-2 flex items-center gap-2 px-0.5">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={bodyId}
+        onClick={() => setOpen((v) => !v)}
+        className="group/tg mb-2 flex w-full items-center gap-2 rounded-[10px] px-1.5 py-1.5 text-left transition hover:bg-panel-soft/70"
+      >
         <span className="grid h-5 w-5 place-items-center rounded-[7px] bg-teal-core/12 text-teal-bright">
           <ToolGlyph />
         </span>
-        <span className="text-[11.5px] font-semibold tracking-[-0.005em] text-frost-dim">Tool activity</span>
-        <span className="text-[10.5px] text-frost-faint">{calls.length} {calls.length === 1 ? "step" : "steps"}</span>
-        <span className="ml-auto flex items-center gap-2 text-[10px] tabular-nums text-frost-faint">
-          {active > 0 && <span className="text-teal-bright">{active} active</span>}
-          {completed > 0 && <span>{completed} done</span>}
-          {failed > 0 && <span className="font-medium text-ember">{failed} failed</span>}
+        <span className="text-[11.5px] font-semibold tracking-[-0.005em] text-frost-dim transition group-hover/tg:text-frost">Tool activity</span>
+        <span className="rounded-full bg-panel-soft px-1.5 py-px text-[10px] font-medium tabular-nums text-frost-faint">
+          {calls.length}
         </span>
-      </div>
-      <div className="space-y-2">
-        {calls.map((c) => (
-          <ToolCard key={c.id} call={c} live={live && c.status !== "done" && c.status !== "error"} />
-        ))}
-      </div>
+        <span className="ml-auto flex items-center gap-2.5 text-[10px] tabular-nums text-frost-faint">
+          {active > 0 && (
+            <span className="flex items-center gap-1.5 font-medium text-teal-bright">
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-teal-bright" />
+              {active} running
+            </span>
+          )}
+          {active === 0 && totalMs > 0 && <span>{(totalMs / 1000).toFixed(1)}s total</span>}
+          {completed > 0 && <span>{completed} done</span>}
+          {failed > 0 && <span className="rounded-full bg-ember/12 px-1.5 py-px font-semibold text-ember">{failed} failed</span>}
+          <ChevronGlyph className="group-chevron" open={open} />
+        </span>
+      </button>
+      {open && (
+        <div id={bodyId} className="space-y-2">
+          {calls.map((c) => (
+            <ToolCard key={c.id} call={c} live={live && c.status !== "done" && c.status !== "error"} />
+          ))}
+        </div>
+      )}
     </section>
   );
-}
+});
 
-function ToolCard({ call: c, live }: { call: ToolCallEntry; live: boolean }) {
+const ToolCard = memo(function ToolCard({ call: c, live }: { call: ToolCallEntry; live: boolean }) {
   const risk = RISK[c.name] ?? "neutral";
   const args = asRecord(c.args);
   const path = stringArg(args, "path");
+  const argLine = path ?? argSummary(c);
   const generated = c.name === "write_file" ? stringArg(args, "content") : undefined;
   const before = c.name === "edit_file" ? stringArg(args, "old_text") : undefined;
   const after = c.name === "edit_file" ? stringArg(args, "new_text") : undefined;
   const fileEdit = c.name === "write_file" || c.name === "edit_file";
   const defaultOpen = c.status === "error" || fileEdit;
-  const status = statusLabel(c.status);
-  const riskLabel = risk === "mutating"
+  const riskWord = risk === "mutating"
     ? "File change"
     : risk === "dangerous"
       ? "Runs command"
@@ -326,35 +348,42 @@ function ToolCard({ call: c, live }: { call: ToolCallEntry; live: boolean }) {
           : c.name === "think_again"
             ? "Review step"
             : "Read only";
+  const tone = c.status === "error"
+    ? "border-ember/35"
+    : c.status === "awaiting"
+      ? "border-amber-hint/45"
+      : c.status === "running"
+        ? "border-teal-core/35"
+        : "border-line";
 
   return (
-    <details className="tool-card glass-soft group rounded-[14px]" open={defaultOpen}>
-      <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2.5 px-3 py-2 text-[12px]">
-        <span className={`tool-risk-dot ${risk === "dangerous" ? "bg-ember" : risk === "mutating" ? "bg-amber-hint" : "bg-mint"}`} />
-        <span className={`grid h-5 w-5 shrink-0 place-items-center rounded-full text-[10px] ${c.status === "error" ? "bg-ember/12 text-ember" : c.status === "done" ? "bg-mint/12 text-mint" : "bg-teal-core/12 text-teal-bright"}`}>
-          {statusIcon(c.status, live)}
-        </span>
-        <span className="shrink-0 font-mono text-[11px] font-semibold text-frost">{c.name}</span>
-        <span className="min-w-0 flex-1 truncate font-mono text-[10.5px] text-frost-faint" title={path || argSummary(c)}>
-          {path || argSummary(c)}
-        </span>
-        <span className="hidden shrink-0 rounded-full bg-panel-soft px-2 py-0.5 text-[9px] font-medium text-frost-faint sm:inline-flex">
-          {riskLabel}
-        </span>
-        <span className={`shrink-0 rounded-full px-2 py-0.5 text-[9.5px] font-medium ${c.status === "error" ? "bg-ember/12 text-ember" : c.status === "done" ? "bg-mint/10 text-mint" : c.status === "awaiting" ? "bg-amber-hint/12 text-amber-hint" : "bg-teal-core/10 text-teal-bright"}`}>
-          {status}
-        </span>
-        {c.durationMs !== undefined && c.status !== "running" && (
-          <span className="hidden shrink-0 text-[10px] tabular-nums text-frost-faint md:inline">
-            {c.durationMs}ms
+    <details className={`tool-card glass-soft group overflow-hidden rounded-[14px] border ${tone}`} open={defaultOpen}>
+      {c.status === "running" && <div className="tool-progress h-[2px] w-full" aria-hidden />}
+      <summary className="flex min-h-11 cursor-pointer list-none flex-col justify-center gap-0.5 px-3 py-2 text-[12px] transition hover:bg-panel-hover/40">
+        <span className="flex min-w-0 items-center gap-2.5">
+          <StatusPip status={c.status} live={live} />
+          <span className="shrink-0 font-mono text-[11.5px] font-semibold tracking-[-0.01em] text-frost">{c.name}</span>
+          <span className="ml-auto flex shrink-0 items-center gap-2">
+            {c.durationMs !== undefined && c.status === "done" && (
+              <span className="hidden text-[10px] tabular-nums text-frost-faint md:inline">{c.durationMs}ms</span>
+            )}
+            <StatusPill status={c.status} />
+            <ChevronGlyph />
           </span>
-        )}
-        <ChevronGlyph />
+        </span>
+        <span className="flex min-w-0 items-center gap-2 pl-[30px]">
+          <span className="min-w-0 flex-1 truncate font-mono text-[10.5px] text-frost-faint" title={argLine}>
+            {argLine}
+          </span>
+          <span className="hidden shrink-0 text-[9px] font-medium uppercase tracking-[0.09em] text-frost-faint/75 sm:inline">
+            {riskWord}
+          </span>
+        </span>
       </summary>
 
       <div className="space-y-2.5 border-t border-line px-3 py-3">
         {c.output && !c.error && (
-          <div className="flex items-start gap-2 rounded-[10px] bg-mint/8 px-3 py-2 text-[11.5px] leading-relaxed text-frost-dim">
+          <div className="flex max-h-44 items-start gap-2 overflow-y-auto rounded-[10px] bg-mint/8 px-3 py-2 text-[11.5px] leading-relaxed text-frost-dim">
             <span className="mt-px text-mint">✓</span>
             <span className="min-w-0 break-words">{c.output}</span>
           </div>
@@ -362,8 +391,12 @@ function ToolCard({ call: c, live }: { call: ToolCallEntry; live: boolean }) {
         {c.error && (
           <div className="rounded-[10px] border border-ember/20 bg-ember/8 px-3 py-2.5" role="alert">
             <div className="mb-1 text-[11px] font-semibold text-ember">Tool failed</div>
-            <pre className="whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-frost-dim">{c.error}</pre>
+            <pre className="max-h-52 overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-frost-dim">{c.error}</pre>
           </div>
+        )}
+        {c.status === "done" && !c.output && !c.error && !fileEdit &&
+          c.name !== "todo_write" && c.name !== "ask_user" && c.name !== "think_again" && (
+          <div className="px-1 font-mono text-[10.5px] text-frost-faint">completed with no output</div>
         )}
         {generated !== undefined && (
           <CodeCard
@@ -399,24 +432,74 @@ function ToolCard({ call: c, live }: { call: ToolCallEntry; live: boolean }) {
       </div>
     </details>
   );
+});
+
+function StatusPip({ status, live }: { status: ToolCallEntry["status"]; live: boolean }) {
+  switch (status) {
+    case "running":
+      return (
+        <span className="grid h-[22px] w-[22px] shrink-0 place-items-center rounded-[7px] bg-teal-core/15">
+          <span className="anim-breathe h-2.5 w-[3px] rounded-full bg-teal-bright" />
+        </span>
+      );
+    case "awaiting":
+      return (
+        <span className="grid h-[22px] w-[22px] shrink-0 place-items-center rounded-[7px] bg-amber-hint/15 text-amber-hint">
+          <svg width="9" height="9" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+            <rect x="3.5" y="2.5" width="3.2" height="11" rx="1.4" />
+            <rect x="9.3" y="2.5" width="3.2" height="11" rx="1.4" />
+          </svg>
+        </span>
+      );
+    case "done":
+      return (
+        <span className="grid h-[22px] w-[22px] shrink-0 place-items-center rounded-[7px] bg-mint/14 text-mint">
+          <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="m3 8.6 3.3 3.2L13 4.8" />
+          </svg>
+        </span>
+      );
+    case "error":
+      return (
+        <span className="grid h-[22px] w-[22px] shrink-0 place-items-center rounded-[7px] bg-ember/14 text-ember">
+          <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+            <path d="M4 4l8 8M12 4l-8 8" />
+          </svg>
+        </span>
+      );
+    default:
+      return (
+        <span className="grid h-[22px] w-[22px] shrink-0 place-items-center rounded-[7px] bg-panel-soft">
+          <span className={`h-1.5 w-1.5 rounded-full bg-frost-faint/70 ${live ? "animate-pulse" : ""}`} />
+        </span>
+      );
+  }
+}
+
+function StatusPill({ status }: { status: ToolCallEntry["status"] }) {
+  const tone =
+    status === "error"
+      ? "bg-ember/12 text-ember"
+      : status === "done"
+        ? "bg-mint/10 text-mint"
+        : status === "awaiting"
+          ? "bg-amber-hint/14 text-amber-hint"
+          : "bg-teal-core/10 text-teal-bright";
+  return (
+    <span className={`shrink-0 rounded-full px-2 py-0.5 text-[9.5px] font-medium ${tone}`}>
+      {statusLabel(status)}
+    </span>
+  );
 }
 
 function statusLabel(status: ToolCallEntry["status"]): string {
   switch (status) {
     case "pending": return "Queued";
-    case "awaiting": return "Approval needed";
+    case "awaiting": return "Needs approval";
     case "running": return "Running";
     case "done": return "Completed";
     case "error": return "Failed";
   }
-}
-
-function statusIcon(status: ToolCallEntry["status"], live: boolean) {
-  if (status === "running" || live) return <span className="anim-breathe inline-block h-2.5 w-1 rounded-full bg-teal-bright" />;
-  if (status === "awaiting") return "…";
-  if (status === "error") return "×";
-  if (status === "done") return "✓";
-  return "·";
 }
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -437,22 +520,25 @@ function ToolGlyph() {
   );
 }
 
-function ChevronGlyph() {
+function ChevronGlyph({ className = "tool-chevron", open }: { className?: string; open?: boolean }) {
   return (
-    <svg className="tool-chevron shrink-0 text-frost-faint transition-transform" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg
+      className={`${className} shrink-0 text-frost-faint transition-transform`}
+      data-open={open}
+      width="12"
+      height="12"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
       <path d="m6 3 5 5-5 5" />
     </svg>
   );
 }
-export const RISK: Record<string, "mutating" | "dangerous" | "neutral"> = {
-  write_file: "mutating",
-  edit_file: "mutating",
-  run_command: "dangerous",
-  run_shell: "dangerous",
-  download_file: "mutating",
-  search_replace: "mutating",
-};
-
 function argSummary(c: ToolCallEntry): string {
   const a = (c.args ?? {}) as Record<string, unknown>;
   const first = Object.values(a)[0];

@@ -135,15 +135,23 @@ static CACHE: Lazy<RwLock<HashMap<PathBuf, CacheSlot>>> = Lazy::new(|| RwLock::n
 pub fn load(cwd: &Path) -> Option<Arc<ProjectContext>> {
     {
         let cache = CACHE.read();
-        if let Some(slot) = cache.get(cwd) {
-            if slot.loaded_at.elapsed() < CACHE_TTL {
-                return slot.value.clone();
-            }
+        if let Some(slot) = cache.get(cwd)
+            && slot.loaded_at.elapsed() < CACHE_TTL
+        {
+            return slot.value.clone();
         }
     }
 
     let value = read_discovered(cwd).map(Arc::new);
-    CACHE.write().insert(
+    let mut cache = CACHE.write();
+    // Bound the cache — evict the oldest entry past the cap.
+    const CACHE_MAX: usize = 32;
+    if cache.len() >= CACHE_MAX && !cache.contains_key(cwd)
+        && let Some(oldest) = cache.iter().min_by_key(|(_, v)| v.loaded_at).map(|(k, _)| k.clone())
+    {
+        cache.remove(&oldest);
+    }
+    cache.insert(
         cwd.to_path_buf(),
         CacheSlot {
             loaded_at: Instant::now(),

@@ -14,8 +14,9 @@ use std::path::PathBuf;
 // ─────────────────────────────────────────────
 
 /// The two supported Gemini models (see `config/gemini.ts`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum GeminiModel {
+    #[default]
     FlashLiteLatest,
     FlashLatest,
 }
@@ -23,14 +24,14 @@ pub enum GeminiModel {
 impl GeminiModel {
     pub const ALL: [GeminiModel; 2] = [GeminiModel::FlashLiteLatest, GeminiModel::FlashLatest];
 
-    pub fn as_str(self) -> &'static str {
+    pub const fn as_str(self) -> &'static str {
         match self {
             GeminiModel::FlashLiteLatest => "gemini-flash-lite-latest",
             GeminiModel::FlashLatest => "gemini-flash-latest",
         }
     }
 
-    pub fn display_name(self) -> &'static str {
+    pub const fn display_name(self) -> &'static str {
         match self {
             GeminiModel::FlashLiteLatest => "Gemini Flash Lite Latest",
             GeminiModel::FlashLatest => "Gemini Flash Latest",
@@ -49,12 +50,6 @@ impl GeminiModel {
             "flash" => Some(GeminiModel::FlashLatest),
             _ => None,
         }
-    }
-}
-
-impl Default for GeminiModel {
-    fn default() -> Self {
-        GeminiModel::FlashLiteLatest
     }
 }
 
@@ -78,8 +73,9 @@ impl<'de> Deserialize<'de> for GeminiModel {
 }
 
 /// The five task-harness modes (see `config/system-prompts.ts`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum TaskMode {
+    #[default]
     Code,
     Architect,
     Debug,
@@ -96,7 +92,7 @@ impl TaskMode {
         TaskMode::Creative,
     ];
 
-    pub fn as_str(self) -> &'static str {
+    pub const fn as_str(self) -> &'static str {
         match self {
             TaskMode::Code => "code",
             TaskMode::Architect => "architect",
@@ -109,12 +105,6 @@ impl TaskMode {
     pub fn parse(s: &str) -> Option<TaskMode> {
         let s = s.to_ascii_lowercase();
         Self::ALL.into_iter().find(|m| m.as_str() == s)
-    }
-}
-
-impl Default for TaskMode {
-    fn default() -> Self {
-        TaskMode::Code
     }
 }
 
@@ -412,6 +402,7 @@ pub struct QuestionOption {
 
 /// A single structured question the model asks the user.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct UserQuestion {
     /// Short chip-style label (≤ 12 chars), e.g. `Framework`.
     pub header: String,
@@ -454,7 +445,7 @@ pub enum TodoStatus {
 }
 
 impl TodoStatus {
-    pub fn as_str(self) -> &'static str {
+    pub const fn as_str(self) -> &'static str {
         match self {
             TodoStatus::Pending => "pending",
             TodoStatus::InProgress => "in_progress",
@@ -543,19 +534,14 @@ pub struct ToolContext {
 // Git review (shared struct, service fills it)
 // ─────────────────────────────────────────────
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ReviewTargetType {
+    #[default]
     WorkingTree,
     Staged,
     Commit,
     LastCommits,
     Branch,
-}
-
-impl Default for ReviewTargetType {
-    fn default() -> Self {
-        ReviewTargetType::WorkingTree
-    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -650,7 +636,7 @@ pub enum TableAlign {
 }
 
 /// Structured block from `parseMarkdown` (flat TS object → enum).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ContentBlock {
     Paragraph {
@@ -684,7 +670,7 @@ pub enum ContentBlock {
 }
 
 /// Inline markdown token (bold/italic/code/link …).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum InlineSegment {
     Text {
@@ -761,7 +747,7 @@ pub enum LanguageProfile {
 }
 
 /// One syntax token with its span state carried through a code block.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Token {
     pub token_type: TokenType,
     pub text: String,

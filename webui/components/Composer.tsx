@@ -5,6 +5,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
+import { resyncState } from "@/lib/sse";
 import { useNexus, pushToast } from "@/lib/store";
 import { suggest, type CommandHint } from "@/lib/commands";
 
@@ -49,9 +50,13 @@ export default function Composer() {
   }, [value]);
 
   // slash suggestions
-  const hints: CommandHint[] = value.startsWith("/")
-    ? suggest(value.slice(1).split(" ")[0] ?? "")
-    : [];
+  // Suggestions only appear while the first token is still being typed —
+  // once a space follows the command, the command is chosen and the popup
+  // gets out of the way of the arguments.
+  const commandQuery = value.startsWith("/") && !value.includes(" ")
+    ? value.slice(1)
+    : null;
+  const hints: CommandHint[] = commandQuery === null ? [] : suggest(commandQuery);
   const sel = selection.query === value ? selection.index : 0;
   const slashOpen = hints.length > 0 && dismissedQuery !== value;
 
@@ -70,56 +75,67 @@ export default function Composer() {
       .catch((e) => pushToast(e instanceof Error ? e.message : String(e)));
   };
 
+  /**
+   * Bare interactive commands open the composer-owned surface (picker,
+   * form, vault) instead of round-tripping to the server, whose notices
+   * target the CLI. Commands with arguments fall through untouched.
+   */
+  const openComposerSurface = (content: string): boolean => {
+    if (/^\/sessions?\s*$/i.test(content)) {
+      useNexus.getState().setVault(true);
+      return true;
+    }
+    if (/^\/review\s*$/i.test(content)) {
+      setReviewTarget("");
+      setReviewOpen(true);
+      return true;
+    }
+    if (/^\/plan\s*$/i.test(content)) {
+      setObjective("");
+      setObjectiveKind("plan");
+      return true;
+    }
+    if (/^\/goal\s*$/i.test(content)) {
+      setObjective("");
+      setObjectiveKind("goal");
+      return true;
+    }
+    if (/^\/model\s*$/i.test(content)) { setModelOpen(true); return true; }
+    if (/^\/mode\s*$/i.test(content)) { setModeOpen(true); return true; }
+    if (/^\/clear\s*$/i.test(content)) { setClearOpen(true); return true; }
+    if (/^\/compact\s*$/i.test(content)) { setCompactOpen(true); return true; }
+    return false;
+  };
+
   const send = () => {
     const content = value.trim();
     if (!content || busy) return;
-    // Chats vault: bare /sessions (+ /session alias) opens the sheet here —
-    // the browser rail owns session navigation. With arguments (list / load
-    // <id>) the command still rides the server ladder.
-    if (/^\/sessions?\s*$/i.test(content)) {
+    // Slash commands ride as plain text — the server-side ladder owns
+    // notices and turns. The handful with browser surfaces open here.
+    if (openComposerSurface(content)) {
       setValue("");
-      useNexus.getState().setVault(true);
+      setDismissedQuery(null);
       return;
     }
-    // Slash commands ride as plain text — the server-side ladder owns
-    // them (notices commit via add_system_message, turns claim the busy
-    // latch server-side). Plain prompts drive send_message.
     submitCommand(content);
   };
 
-  const activateCommand = (id: string) => {
+  /**
+   * Palette selection INSERTS the command instead of executing it, so the
+   * keyboard path can carry arguments (`/review the last commit`). When the
+   * draft already has arguments, Enter runs the draft verbatim.
+   */
+  const selectCommand = (id: string) => {
     if (busy) return;
     const content = value.trim();
-    if (content.split(/\s+/).length > 1) {
+    if (content.includes(" ")) {
       send();
       return;
     }
-
-    setValue("");
-    setDismissedQuery(null);
-    setModelOpen(id === "model");
-    setModeOpen(id === "mode");
-    setReviewOpen(id === "review");
-    setClearOpen(id === "clear");
-    setCompactOpen(id === "compact");
-    setObjectiveKind(null);
-
-    if (id === "model" || id === "mode") return;
-    if (id === "sessions") {
-      useNexus.getState().setVault(true);
-      return;
-    }
-    if (id === "review") {
-      setReviewTarget("");
-      return;
-    }
-    if (id === "plan" || id === "goal") {
-      setObjective("");
-      setObjectiveKind(id);
-      return;
-    }
-    if (id === "clear" || id === "compact") return;
-    submitCommand(`/${id}`);
+    const filled = `/${id} `;
+    setValue(filled);
+    setDismissedQuery(filled);
+    taRef.current?.focus();
   };
 
   const closePickers = () => {
@@ -175,15 +191,12 @@ export default function Composer() {
       if (e.key === "ArrowUp") { e.preventDefault(); setSelection({ query: value, index: (sel + hints.length - 1) % hints.length }); return; }
       if (e.key === "Tab") {
         e.preventDefault();
-        const filled = `/${hints[sel].id} `;
-        setValue(filled);
-        setDismissedQuery(filled);
-        taRef.current?.focus();
+        selectCommand(hints[sel].id);
         return;
       }
       if (e.key === "Enter" && !e.shiftKey) {
         e.preventDefault();
-        activateCommand(hints[sel].id);
+        selectCommand(hints[sel].id);
         return;
       }
       if (e.key === "Escape") {
@@ -195,7 +208,8 @@ export default function Composer() {
         setDismissedQuery(value);
         return;
       }
-      // The highlighted command is activated with Enter; Tab only fills it.
+      // Enter or Tab inserts the highlighted command; you add arguments,
+      // then Enter sends. Esc just dismisses the popup.
     }
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
@@ -218,7 +232,7 @@ export default function Composer() {
                   role="option"
                   aria-selected={i === sel}
                   data-command-index={i}
-                  onClick={() => activateCommand(hi.id)}
+                  onClick={() => selectCommand(hi.id)}
                   className={`flex w-full items-center gap-3 px-3.5 py-2 text-left text-[13px] transition ${
                     i === sel ? "bg-teal-core/15 text-frost" : "text-frost-dim"
                   }`}
@@ -231,7 +245,7 @@ export default function Composer() {
             </div>
             {hints.length > 1 && (
               <div className="border-t border-line px-3.5 py-1.5 text-[10.5px] text-frost-faint">
-                ↑↓ browse · Enter open · Tab fill · Esc close
+                ↑↓ browse · ↵ insert · Esc dismiss
               </div>
             )}
           </div>
@@ -296,7 +310,7 @@ export default function Composer() {
                 <button
                   type="button"
                   aria-label="Stop current response"
-                  onClick={() => void api.cancel().catch(() => undefined)}
+                  onClick={() => void api.cancel().catch(() => undefined).finally(() => resyncState().catch(() => undefined))}
                   className="flex h-9 items-center gap-2 rounded-full bg-ember/12 px-3 text-[11px] font-semibold text-ember transition hover:bg-ember/20 active:scale-[0.97]"
                 >
                   <span className="h-2 w-2 rounded-[2px] bg-ember" />

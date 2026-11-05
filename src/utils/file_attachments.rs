@@ -32,6 +32,10 @@ use std::time::{Duration, Instant, SystemTime};
 
 pub const MAX_ATTACHMENT_BYTES: u64 = 250_000; // ~250 KB
 pub const MAX_ATTACHMENT_LINES: u64 = 3_000;
+/// Hard ceiling: nothing bigger is ever opened (refused up front).
+const HARD_CAP_BYTES: u64 = 64 * 1024 * 1024; // 64 MB
+/// How much of a big file is materialized (the preview only needs this).
+const HEAD_CAP_BYTES: u64 = MAX_ATTACHMENT_BYTES + 64 * 1024;
 
 // ─────────────────────────────────────────────
 // File Extension Mappings & Language Detection
@@ -440,6 +444,17 @@ fn build_workspace_index(cwd: &Path) -> std::sync::Arc<Vec<IndexedFile>> {
         entries: std::sync::Arc::new(entries),
     };
     let mut cache = WORKSPACE_INDEX_CACHE.write();
+    // Bound the cache: long sessions that hop across many cwds would
+    // otherwise accumulate 20k-entry indexes forever — evict the stalest.
+    const WORKSPACE_INDEX_CACHE_MAX: usize = 8;
+    if cache.len() >= WORKSPACE_INDEX_CACHE_MAX && !cache.contains_key(cwd)
+        && let Some(oldest) = cache
+            .iter()
+            .min_by_key(|(_, v)| v.built_at)
+            .map(|(k, _)| k.clone())
+    {
+        cache.remove(&oldest);
+    }
     cache.insert(cwd.to_path_buf(), index);
     std::sync::Arc::clone(&cache.get(cwd).expect("just inserted").entries)
 }
@@ -501,10 +516,11 @@ fn normalize_path(cleaned: &str, cwd: &Path) -> PathBuf {
     }
 
     let absolute = seed.starts_with('/');
-    let mut out = PathBuf::new();
-    if absolute {
-        out.push("/");
-    }
+    let mut out = if absolute {
+        PathBuf::from("/")
+    } else {
+        PathBuf::new()
+    };
     for segment in &segments {
         out.push(segment);
     }
@@ -629,6 +645,8 @@ pub enum ReadAttachmentError {
     BinaryExtension(String),
     BinaryContent,
     Io(String),
+    /// File exceeds the hard ceiling — refused without reading anything.
+    TooLarge { bytes: u64 },
 }
 
 impl ReadAttachmentError {
@@ -660,6 +678,14 @@ impl ReadAttachmentError {
             }
             ReadAttachmentError::Io(msg) => {
                 format!("Failed to read \"{}\": {}", raw_ref, msg)
+            }
+            ReadAttachmentError::TooLarge { bytes } => {
+                format!(
+                    "Cannot attach \"{}\": it is {} — too large to read safely (limit {}).",
+                    raw_ref,
+                    format_bytes(*bytes),
+                    format_bytes(HARD_CAP_BYTES)
+                )
             }
         }
     }
@@ -714,7 +740,53 @@ fn read_attached_file_sync(raw_ref: &str, cwd: &Path) -> Result<AttachedFile, Re
         return Err(Err2::BinaryExtension(ext));
     }
 
-    let buffer = std::fs::read(&path).map_err(|e| Err2::Io(e.to_string()))?;
+    let total_bytes = stat.len();
+    if total_bytes > HARD_CAP_BYTES {
+        return Err(Err2::TooLarge {
+            bytes: total_bytes,
+        });
+    }
+    // Never materialize more than the preview needs: files bigger than the
+    // head cap are scanned line-by-line (counted, not kept), so a huge log
+    // cannot OOM the server.
+    let (buffer, scanned_lines): (Vec<u8>, u64) = if total_bytes > HEAD_CAP_BYTES {
+        use std::io::BufRead;
+
+        let file = std::fs::File::open(&path).map_err(|e| Err2::Io(e.to_string()))?;
+        let mut reader = std::io::BufReader::with_capacity(64 * 1024, file);
+        let mut head: Vec<u8> = Vec::with_capacity(HEAD_CAP_BYTES as usize);
+        let mut lines: u64 = 0;
+        let mut last_ends_nl = false;
+        loop {
+            let mut line = Vec::new();
+            match reader.read_until(b'\n', &mut line) {
+                Ok(0) => break,
+                Ok(_) => {
+                    lines += 1;
+                    last_ends_nl = line.ends_with(b"\n");
+                    if (head.len() as u64) < HEAD_CAP_BYTES {
+                        let remaining = (HEAD_CAP_BYTES as usize) - head.len();
+                        head.extend_from_slice(&line[..remaining.min(line.len())]);
+                    }
+                }
+                Err(e) => return Err(Err2::Io(e.to_string())),
+            }
+        }
+        // Match `buffer.split('\n').count()`: a trailing newline means one
+        // more (empty) element; an empty file counts as one line.
+        let split_equivalent = if lines == 0 {
+            1
+        } else if last_ends_nl {
+            lines + 1
+        } else {
+            lines
+        };
+        (head, split_equivalent)
+    } else {
+        let buffer = std::fs::read(&path).map_err(|e| Err2::Io(e.to_string()))?;
+        let lines = buffer.split(|b| *b == b'\n').count() as u64;
+        (buffer, lines)
+    };
     if is_binary_content(&buffer) {
         return Err(Err2::BinaryContent);
     }
@@ -732,7 +804,9 @@ fn read_attached_file_sync(raw_ref: &str, cwd: &Path) -> Result<AttachedFile, Re
         full_text
     };
     let all_lines: Vec<&str> = source_text.split('\n').collect();
-    let total_lines = all_lines.len() as u64;
+    // For files past the head cap, `scanned_lines` is the real count (the
+    // scan saw the whole file); `all_lines` only holds the head.
+    let total_lines = scanned_lines.max(all_lines.len() as u64);
 
     let content: String = if total_bytes > MAX_ATTACHMENT_BYTES
         || total_lines > MAX_ATTACHMENT_LINES
@@ -886,8 +960,8 @@ pub const CHARS_PER_TOKEN_ESTIMATE: usize = 4;
 pub const ATTACHMENT_BUNDLE_TOKEN_MAX: usize = 200_000;
 
 /// `ceil(chars / CHARS_PER_TOKEN_ESTIMATE)`.
-pub fn estimate_tokens(chars: usize) -> usize {
-    (chars + CHARS_PER_TOKEN_ESTIMATE - 1) / CHARS_PER_TOKEN_ESTIMATE
+pub const fn estimate_tokens(chars: usize) -> usize {
+    chars.div_ceil(CHARS_PER_TOKEN_ESTIMATE)
 }
 
 /// Parse & inline all `@path` (quote-aware) references in a prompt.

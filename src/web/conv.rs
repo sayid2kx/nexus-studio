@@ -71,23 +71,7 @@ pub fn event_to_json(ev: &ChatEvent) -> Value {
             })
         }
         ChatEvent::GoalUpdated(g) => json!({ "type": "goal", "state": goal_to_json(g) }),
-        ChatEvent::TodoUpdated(todos) => {
-            // todo statuses ride the human canonical form
-            // (`as_str`: "pending"|"in_progress"|"completed") — the enum's
-            // serde rename is plain lowercase ("inprogress"), which the
-            // panel styling keys off `as_str` instead.
-            let mapped: Vec<Value> = todos
-                .iter()
-                .map(|t| {
-                    json!({
-                        "content": t.content,
-                        "activeForm": t.active_form,
-                        "status": t.status.as_str(),
-                    })
-                })
-                .collect();
-            json!({ "type": "todos", "todos": mapped })
-        }
+        ChatEvent::TodoUpdated(todos) => json!({ "type": "todos", "todos": todos_to_json(todos) }),
         ChatEvent::QuestionAsked(req) => json!({
             "type": "question",
             "request": serde_json::to_value(req.as_ref()).unwrap_or(Value::Null),
@@ -191,6 +175,24 @@ struct HistoryEnvelope<'a> {
     item: &'a HistoryItem,
 }
 
+/// Map todos to the browser wire shape: statuses ride the human canonical
+/// form (`as_str`: "pending"|"in_progress"|"completed") — the enum's serde
+/// rename is plain lowercase ("inprogress"), so anything serialized through
+/// serde directly would desynchronize the panel styling. Used by the SSE
+/// `todos` envelope AND the `/api/state` snapshot — one code path.
+pub(crate) fn todos_to_json(todos: &[crate::types::TodoItem]) -> Vec<Value> {
+    todos
+        .iter()
+        .map(|t| {
+            json!({
+                "content": t.content,
+                "activeForm": t.active_form,
+                "status": t.status.as_str(),
+            })
+        })
+        .collect()
+}
+
 /// Record a `/plan` turn finished with a pending plan.
 fn plan_ready(p: &PlanProposal) -> Value {
     json!({
@@ -206,7 +208,7 @@ fn plan_ready(p: &PlanProposal) -> Value {
 
 /// GoalStatus → lowercase wire id (serde default would emit PascalCase,
 /// which the UI design system doesn't use).
-fn goal_status_str(s: GoalStatus) -> &'static str {
+const fn goal_status_str(s: GoalStatus) -> &'static str {
     match s {
         GoalStatus::Idle => "idle",
         GoalStatus::Planning => "planning",
@@ -218,7 +220,7 @@ fn goal_status_str(s: GoalStatus) -> &'static str {
     }
 }
 
-fn step_status_str(s: StepStatus) -> &'static str {
+const fn step_status_str(s: StepStatus) -> &'static str {
     match s {
         StepStatus::Pending => "pending",
         StepStatus::Running => "running",
@@ -246,7 +248,7 @@ pub fn goal_to_json(g: &GoalState) -> Value {
         "activeToolCalls": serde_json::to_value(&g.active_tool_calls).unwrap_or_default(),
         "logs": g.logs,
         "startTime": chrono::DateTime::to_rfc3339(&g.start_time),
-        "endTime": g.end_time.as_ref().map(|t| chrono::DateTime::to_rfc3339(t)),
+        "endTime": g.end_time.as_ref().map(chrono::DateTime::to_rfc3339),
         "finalSummary": g.final_summary,
     })
 }

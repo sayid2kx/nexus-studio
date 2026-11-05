@@ -1,6 +1,7 @@
 "use client";
 
 import { api } from "@/lib/api";
+import { resyncState } from "@/lib/sse";
 import { pushToast, useNexus } from "@/lib/store";
 import type { GoalStatusWire, GoalStateWire } from "@/types/wire";
 
@@ -53,7 +54,7 @@ export default function GoalPanel() {
             <button
               type="button"
               aria-label="Stop goal with Escape"
-              onClick={() => void api.cancel().catch((e) => pushToast(e instanceof Error ? e.message : String(e)))}
+              onClick={() => void api.cancel().catch((e) => pushToast(e instanceof Error ? e.message : String(e))).finally(() => resyncState().catch(() => undefined))}
               className="flex shrink-0 items-center gap-1.5 rounded-full bg-ember/12 px-2.5 py-1.5 text-[10.5px] font-semibold text-ember transition hover:bg-ember/20"
             >
               Stop <kbd className="rounded-[4px] border border-ember/20 px-1 py-0.5 font-mono text-[9px]">Esc</kbd>

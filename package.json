@@ -9,8 +9,10 @@
     "build": "cargo build --release --bin nexus-server && cd webui && bun run build",
     "build:web": "cd webui && bun run build",
     "build:backend": "cargo build --release --bin nexus-server",
-    "check": "cargo check && cd webui && bunx tsc --noEmit",
+    "check": "cargo check && cd webui && bunx tsc --noEmit && bun test",
     "test": "cargo test",
+    "test:web": "cd webui && bun test",
+    "bench": "cargo bench --bench hot_paths",
     "lint": "cd webui && bun run lint",
     "start:web": "cd webui && bun run start",
     "start:backend": "cargo run --quiet --release --bin nexus-server"
