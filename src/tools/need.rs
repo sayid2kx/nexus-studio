@@ -1,0 +1,401 @@
+//! Tool-need classifier — decides, per turn, whether the model sees the
+//! tool surface at all.
+//!
+//! The system prompt tells the model when tools are appropriate, but a
+//! prompt is only a strong suggestion. This module is the hard guarantee:
+//! a turn whose raw user text carries **zero** workspace signal is sent
+//! WITHOUT any tool declarations, so the model physically cannot emit a
+//! function call. Trivia and knowledge questions ("what is the capital of
+//! Bangladesh?") answer in-band, guaranteed — no wasted tool rounds, no
+//! wasted permission prompts.
+//!
+//! Design bias: **fail OPEN**. Any doubt → [`ToolNeed::Workspace`] (tools
+//! are offered and the model decides, exactly as before). [`ToolNeed::Knowledge`]
+//! (no tools) is claimed only when the message matches nothing on the broad
+//! workspace cue list below.
+//!
+//! The engine additionally forces `Workspace` when:
+//! - the turn carries a harness-composed prompt (`prompt_for_model`) —
+//!   `/redo`, `/review`, `/plan`, `/go` task rounds are real work, and
+//! - the recent conversation shows workspace engagement (tool calls,
+//!   code fences, attachments, or an earlier cue match) — follow-ups like
+//!   "do it" or "now fix it" must be able to call tools.
+
+use once_cell::sync::Lazy;
+use regex::Regex;
+
+/// How much tool surface the model may see this turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolNeed {
+    /// Full tool surface (TS tools + control tools); the model decides when.
+    Workspace,
+    /// No tools at all — the model answers from knowledge / conversation.
+    Knowledge,
+}
+
+/// Classify a raw user prompt into the tool surface it may see.
+///
+/// Fail-open: anything matching a cue → [`ToolNeed::Workspace`]; only a
+/// cue-free message → [`ToolNeed::Knowledge`].
+pub fn classify_tool_need(prompt: &str) -> ToolNeed {
+    let trimmed = prompt.trim();
+    if trimmed.is_empty() {
+        return ToolNeed::Workspace; // fail open
+    }
+    let lower = trimmed.to_lowercase();
+
+    // Creative-writing openers ("write a poem about …") are answered in
+    // band — unless the remainder of the message names workspace context
+    // ("write a poem in src/theme.css"), in which case tools stay on.
+    for &starter in CREATIVE_WRITING_STARTERS {
+        if let Some(rest) = lower.strip_prefix(starter) {
+            return if has_workspace_cues(rest) {
+                ToolNeed::Workspace
+            } else {
+                ToolNeed::Knowledge
+            };
+        }
+    }
+
+    if has_workspace_cues(trimmed) {
+        ToolNeed::Workspace
+    } else {
+        ToolNeed::Knowledge
+    }
+}
+
+/// True when the fragment carries any workspace cue.
+fn has_workspace_cues(fragment: &str) -> bool {
+    let lower = fragment.to_lowercase();
+    WORD_CUES.is_match(fragment)
+        || PATH_WITH_EXT.is_match(fragment)
+        || LEADING_PATH.is_match(fragment)
+        || WIN_PATH.is_match(fragment)
+        || DOTFILE.is_match(fragment)
+        || MENTION_PATH.is_match(fragment)
+        || MULTI_SEG.find_iter(fragment).any(is_path_candidate)
+        || PHRASE_CUES.iter().any(|p| contains_phrase(&lower, p))
+}
+
+/// True when `phrase` appears in `lower` delimited by non-alphanumeric
+/// boundaries — "my app" must not match "my apple pie".
+fn contains_phrase(lower: &str, phrase: &str) -> bool {
+    lower.match_indices(phrase).any(|(i, _)| {
+        let before_ok = i == 0
+            || !lower[..i].chars().next_back().is_some_and(char::is_alphanumeric);
+        let end = i + phrase.len();
+        let after_ok = end >= lower.len()
+            || !lower[end..].chars().next().is_some_and(char::is_alphanumeric);
+        before_ok && after_ok
+    })
+}
+
+// ─── Cue catalogs (compiled once) ───────────────────────────────────
+
+/// In-band creative openers. When one of these prefixes the prompt, the
+/// remainder is scanned for workspace cues instead of treating the leading
+/// `write …` verb as proof of filesystem intent.
+const CREATIVE_WRITING_STARTERS: &[&str] = &[
+    "write a poem",
+    "write me a poem",
+    "write a story",
+    "write me a story",
+    "write a haiku",
+    "write a song",
+    "write a joke",
+    "write an essay",
+    "write a letter",
+    "write me a letter",
+    "write a speech",
+    "write an email",
+    "write a ballad",
+    "write me a story about",
+    "compose a poem",
+    "compose a song",
+    "tell me a story",
+    "tell me a joke",
+];
+
+/// Whole-word (stemmed where useful) workspace signals. Word starts at a
+/// boundary but tails are free, so `creat\w*` matches create/creating,
+/// `install\w*` matches install/installing/installation.
+static WORD_CUES: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(concat!(
+        r"(?i)\b(?:",
+        // workspace nouns (file family, repos, documents)
+        r"file\w*|folder\w*|directory|directories|dir\b|path\w*|repo\w*|codebase|code\w*|",
+        r"script\w*|package\w*|module\w*|workspace|documents|downloads|src\b|lib\b|bug\w*|",
+        r"desktop|disk|query\w*|sql\b|db\b|config\w*|readme|logs?\b|project\b|database\b|",
+        // language/ecosystem plumbing (package managers, build tools, VCS)
+        r"build\w*|compile\w*|rebuild\w*|lint\w*|test\w*|spec\b|git\b|commit\w*|branch\w*|",
+        r"merge\w*|rebase\w*|stash\b|diff\b|push\w*|pull\w*|clone\w*|checkout\w*|",
+        r"cargo\b|npm\b|bun\b|yarn\b|pnpm\b|pip\b|rustc\b|pytest\b|jest\b|vitest\b|cmake\b|",
+        r"docker\b|nginx\b|apache\b|localhost\b|server\b|port\b|install\w*|uninstall\w*|",
+        r"upgrad\w*|downgrad\w*|dependenc\w*|deploy\w*|migrat\w*|",
+        // mutation verbs — a request naming one of these almost always
+        // refers to the machine, not to theory
+        r"creat\w*|edit\w*|modif\w*|delet\w*|renam\w*|rename\w*|move\w*|remove\w*|",
+        r"overwrite\w*|refactor\w*|implement\w*|scaffold\w*|fix\w*|patch\w*|updat\w*|",
+        r"change\w*|make\w*|write\w*|add\b|generat(?:e|es|ed|ing)\b|",
+        // failure signals — a pasted/discussed error wants the tools
+        r"err\w*|crash\w*|fail\w*|broken\b|stack\w*",
+        r")\b"
+    ))
+    .expect("TOOL_WORD_CUES regex is valid")
+});
+
+/// Phrases lowercased and matched with `str::contains` on the lowercased
+/// prompt. Deictic references to this machine/folder/project.
+const PHRASE_CUES: &[&str] = &[
+    "set up",
+    "setup",
+    "to disk",
+    "this folder",
+    "this directory",
+    "this dir",
+    "this repo",
+    "my repo",
+    "this repository",
+    "this project",
+    "my project",
+    "this file",
+    "my file",
+    "my files",
+    "this codebase",
+    "my codebase",
+    "this machine",
+    "my machine",
+    "working directory",
+    "current directory",
+    "in here",
+    "the workspace",
+    "this workspace",
+    "my workspace",
+    "what's in here",
+    "from the documents",
+    "from the downloads",
+    "environment variable",
+    "env var",
+    "my app",
+    "my code",
+    "my website",
+    "my program",
+    "my server",
+    "my database",
+    "the app",
+    "the codebase",
+    "in the project",
+];
+
+/// `notes.txt`, `src/main.rs`, `package.json` — any dotted filename token.
+/// False positives like "etc." or "U.S." cannot match (a letter must follow
+/// the dot, and leading/trailing shapes differ), and fail toward Workspace.
+static PATH_WITH_EXT: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"\b[\w-][\w.-]*\.[A-Za-z][A-Za-z0-9]{0,9}\b").unwrap());
+
+/// Leading-slash paths: `/Documents`, `./x`, `../x`, `~/x`.
+static LEADING_PATH: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r#"(?:^|[\s"'(=])(?:\.{1,2}/|~/|/)[^\s/][^\s]*"#).unwrap());
+
+/// Windows drive paths: `C:\…`, `D:/…`.
+static WIN_PATH: Lazy<Regex> = Lazy::new(|| Regex::new(r"\b[A-Za-z]:[\\/]").unwrap());
+
+/// Dotfiles the user names inline: `.env`, `.gitignore` (≥2 chars after the
+/// dot so "e.g." / "i.e." never match).
+static DOTFILE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r#"(?:^|[\s"'(=])\.[a-z][a-z0-9_-]{1,15}\b"#).unwrap());
+
+/// `@`-mentions that resolve to files: `@src/main.rs`, `@README.md`.
+static MENTION_PATH: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"@[\w./~-]*[./][\w./~-]*").unwrap());
+
+/// Any `a/b` style multi-segment candidate; each candidate is filtered by
+/// [`is_path_candidate`] so English pairs (`and/or`, `he/she`, `y/n`, `km/h`)
+/// are rejected while `src/main` and `documents/reports` are kept.
+static MULTI_SEG: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"\b[\w.-]+(?:/[\w.-]+)+\b").unwrap());
+
+/// Segments that are pure English glue — if EVERY segment of a candidate is
+/// in this set, the candidate is not a path (`and/or` → rejected). An
+/// unlisted all-lowercase pair simply fails toward Workspace (fail-open).
+const PATH_STOPWORDS: &[&str] = &[
+    "a", "b", "i", "o", "w", "y", "n", "s", "it", "km", "h", "vs", "and", "or", "he", "she",
+    "him", "her", "his", "its", "yes", "no", "true", "false", "on", "off", "in", "out",
+    "up", "down", "pros", "cons", "either", "neither", "pass", "fail", "good", "evil",
+    "right", "wrong",
+];
+
+fn is_path_candidate(m: regex::Match<'_>) -> bool {
+    let mut saw_real_segment = false;
+    for seg in m.as_str().split('/') {
+        if seg.is_empty() {
+            return false;
+        }
+        if !PATH_STOPWORDS.contains(&seg.to_ascii_lowercase().as_str()) {
+            saw_real_segment = true;
+        }
+    }
+    saw_real_segment
+}
+
+/// True when the recent conversation shows workspace engagement — tool
+/// calls, attachments, code fences, or an earlier cue match. Used to keep
+/// follow-ups like "do it" on the tool-enabled path inside coding sessions.
+pub fn workspace_context_in(messages: &[crate::types::Message]) -> bool {
+    /// How many recent messages the stickiness scan considers.
+    const SCAN: usize = 40;
+    messages.iter().rev().take(SCAN).any(|m| {
+        !m.tool_calls.is_empty()
+            || !m.attachments.is_empty()
+            || m.content.contains("```")
+            || classify_tool_need(&m.content) == ToolNeed::Workspace
+    })
+}
+
+// ─── Tests ───────────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn knowledge(prompt: &str) {
+        assert_eq!(
+            classify_tool_need(prompt),
+            ToolNeed::Knowledge,
+            "expected Knowledge for: {prompt:?}"
+        );
+    }
+
+    fn workspace(prompt: &str) {
+        assert_eq!(
+            classify_tool_need(prompt),
+            ToolNeed::Workspace,
+            "expected Workspace for: {prompt:?}"
+        );
+    }
+
+    #[test]
+    fn trivia_and_knowledge_questions_get_no_tools() {
+        knowledge("what is the capital of bangladesh");
+        knowledge("What is the capital of Bangladesh?");
+        knowledge("who wrote hamlet");
+        knowledge("why is the sky blue");
+        knowledge("how do i bake sourdough bread");
+        knowledge("translate goedemorgen to english");
+        knowledge("explain recursion to a beginner");
+        knowledge("is pluto a planet");
+        knowledge("meaning of the word ephemeral");
+        knowledge("convert 10 km to miles");
+        knowledge("tell me a joke about programmers");
+        knowledge("what time zone is tokyo in");
+        knowledge("brainstorm names for my podcast");
+        knowledge("what's a good book about history");
+    }
+
+    #[test]
+    fn conversational_and_creative_requests_get_no_tools() {
+        knowledge("write a poem about the sea");
+        knowledge("tell me a story about a lighthouse keeper");
+        knowledge("give me a tagline for a coffee shop");
+        knowledge("how do i cook rice properly");
+        knowledge("summarize the plot of hamlet in two sentences");
+        knowledge("what are some tips for better sleep");
+    }
+
+    #[test]
+    fn file_and_directory_requests_need_tools() {
+        workspace("create a HTML file from the data in /Documents dir");
+        workspace("edit package.json");
+        workspace("delete the file notes.txt");
+        workspace("create a report in /tmp/output.html");
+        workspace("read the readme");
+        workspace("list the files in this folder");
+        workspace("make a new directory for the assets");
+        workspace("update the docs folder");
+    }
+
+    #[test]
+    fn package_and_build_requests_need_tools() {
+        workspace("install a package");
+        workspace("install the new dependency");
+        workspace("run the tests");
+        workspace("the build is broken");
+        workspace("npm run build");
+        workspace("set up a new project with cargo");
+        workspace("upgrade react to the latest version");
+        workspace("deploy the service");
+    }
+
+    #[test]
+    fn code_change_requests_need_tools() {
+        workspace("fix the bug");
+        workspace("refactor the parser");
+        workspace("implement the upload endpoint");
+        workspace("make a snake game in python");
+        workspace("write a function that reverses a string");
+        workspace("change the header color in style.css");
+    }
+
+    #[test]
+    fn deictic_references_need_tools() {
+        workspace("what's in here");
+        workspace("look at this folder");
+        workspace("check my project");
+        workspace("what does this code do");
+    }
+
+    #[test]
+    fn path_and_dotted_tokens_need_tools() {
+        workspace("open /etc/hosts");
+        workspace("summarize Documents/meeting-notes.md");
+        workspace("fix bug in parser.rs");
+        workspace("check src/utils/text.rs");
+        workspace("what's in .gitignore");
+        workspace("diff HEAD~1..HEAD"); // "diff" cue
+    }
+
+    #[test]
+    fn english_slash_pairs_are_not_paths() {
+        knowledge("and/or is a conjunction pair");
+        knowledge("explain he/she and him/her pronouns");
+        knowledge("yes/no questions are the hardest");
+        knowledge("what does y/n mean in a terminal");
+        knowledge("the speed of km/h explained");
+    }
+
+    #[test]
+    fn bare_slash_pairs_that_look_pathlike_need_tools() {
+        workspace("src/main");
+        workspace("show me documents/reports");
+        workspace("read src/lib");
+    }
+
+    #[test]
+    fn empty_prompt_fails_open() {
+        assert_eq!(classify_tool_need("   "), ToolNeed::Workspace);
+    }
+
+    #[test]
+    fn workspace_context_sticks_on_code_fences_and_tool_calls() {
+        // No history → plain classification.
+        assert_eq!(classify_tool_need("do it"), ToolNeed::Knowledge);
+
+        // A code-fence exchange makes the session workspace-engaged.
+        let msg = crate::types::Message::new(
+            crate::types::Role::Assistant,
+            "here:\n```rust\nfn x() {}\n```",
+        );
+        assert!(workspace_context_in(&[msg]));
+
+        // Plain small-talk history does NOT engage the workspace.
+        let chat = crate::types::Message::new(
+            crate::types::Role::User,
+            "what is the capital of bangladesh",
+        );
+        assert!(!workspace_context_in(std::slice::from_ref(&chat)));
+
+        // An earlier workspace-cue message engages the workspace.
+        let task = crate::types::Message::new(crate::types::Role::User, "create a html file");
+        assert!(workspace_context_in(&[chat, task]));
+    }
+}

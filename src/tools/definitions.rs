@@ -73,7 +73,7 @@ static TOOL_DEFINITIONS: Lazy<Vec<ToolDefinition>> = Lazy::new(|| {
         ToolDefinition {
             declaration: FunctionDeclaration {
                 name: "read_file".into(),
-                description: "Read a text file with `cat -n` style line numbers so line positions are stable for later edits. Supports reading a targeted range with offset (1-based line) and limit (number of lines). Rejects binary/non-UTF-8 files and truncates overly large output.".into(),
+                description: "Read a text file with `cat -n` style line numbers so line positions are stable for later edits. Supports reading a targeted range with offset (1-based line) and limit (number of lines). Use ONLY to inspect existing files in the local workspace or project. NEVER call for general knowledge questions, chit-chat, or conceptual queries. Rejects binary/non-UTF-8 files and truncates overly large output.".into(),
                 parameters: Some(schema_object(
                     &[
                         ("path", string_prop("Absolute or relative path to the file to read")),
@@ -90,7 +90,7 @@ static TOOL_DEFINITIONS: Lazy<Vec<ToolDefinition>> = Lazy::new(|| {
         ToolDefinition {
             declaration: FunctionDeclaration {
                 name: "write_file".into(),
-                description: "Write content to a file. Creates the file if it does not exist, or overwrites it if it does. Parent directories will be created automatically if they do not exist.".into(),
+                description: "Write content to a file. Creates the file if it does not exist, or overwrites it if it does. Parent directories will be created automatically if they do not exist. Use when the user requests creating, writing, or overwriting a file (e.g. 'create a HTML file from the data in /Documents dir'). NEVER call for general knowledge questions or when the user simply asks for an answer in chat.".into(),
                 parameters: Some(schema_object(
                     &[
                         ("path", string_prop("Path to the file to write")),
@@ -106,7 +106,7 @@ static TOOL_DEFINITIONS: Lazy<Vec<ToolDefinition>> = Lazy::new(|| {
         ToolDefinition {
             declaration: FunctionDeclaration {
                 name: "list_directory".into(),
-                description: "List files and directories in the specified path. Returns a structured listing showing file names, types (file/directory), and sizes.".into(),
+                description: "List files and directories in the specified path. Returns a structured listing showing file names, types (file/directory), and sizes. Use ONLY when exploring or verifying the local workspace directory structure for a coding or file management task. NEVER call for general knowledge questions, chit-chat, or queries unrelated to local files.".into(),
                 parameters: Some(schema_object(
                     &[
                         ("path", string_prop("Path to the directory to list. Defaults to current working directory.")),
@@ -122,7 +122,7 @@ static TOOL_DEFINITIONS: Lazy<Vec<ToolDefinition>> = Lazy::new(|| {
         ToolDefinition {
             declaration: FunctionDeclaration {
                 name: "run_command".into(),
-                description: "Execute a shell command and return its output. Use for running builds, tests, linters, git commands, package managers, or any CLI tool. Commands run in a bash shell.".into(),
+                description: "Execute a shell command and return its output. Use for running builds, tests, linters, git commands, package managers (e.g. npm install, cargo add, pip install), or project CLI tools. Commands run in a bash shell. NEVER use to answer general knowledge questions, calculations, geography, or lookups that can be answered from model knowledge.".into(),
                 parameters: Some(schema_object(
                     &[
                         ("command", string_prop("The shell command to execute (e.g., \"npm test\", \"git status\", \"ls -la\")")),
@@ -139,7 +139,7 @@ static TOOL_DEFINITIONS: Lazy<Vec<ToolDefinition>> = Lazy::new(|| {
         ToolDefinition {
             declaration: FunctionDeclaration {
                 name: "search_files".into(),
-                description: "Search for files matching a pattern or containing specific text. Uses glob patterns for file matching and grep-style search for content. Great for finding files by name, extension, or content.".into(),
+                description: "Search for files matching a pattern or containing specific text. Uses glob patterns for file matching and grep-style search for content. Great for finding files by name, extension, or content in the local workspace. NEVER call for general knowledge questions, world trivia, or topics not in local files.".into(),
                 parameters: Some(schema_object(
                     &[
                         ("pattern", string_prop("Glob pattern for file names (e.g., \"**/*.ts\", \"src/**/*.tsx\") or text to search for within files")),
@@ -156,7 +156,7 @@ static TOOL_DEFINITIONS: Lazy<Vec<ToolDefinition>> = Lazy::new(|| {
         ToolDefinition {
             declaration: FunctionDeclaration {
                 name: "edit_file".into(),
-                description: "Surgical text replacement in an existing file. `old_text` must match EXACTLY once (or set replace_all); when it appears multiple times the edit is refused with a count so you can widen `old_text` with surrounding context. Read the file first — the tool is tolerant of line-ending and trailing-whitespace differences.".into(),
+                description: "Surgical text replacement in an existing file. Use when modifying existing code or documents in the project. `old_text` must match EXACTLY once (or set replace_all); when it appears multiple times the edit is refused with a count so you can widen `old_text` with surrounding context. Read the file first — the tool is tolerant of line-ending and trailing-whitespace differences.".into(),
                 parameters: Some(schema_object(
                     &[
                         ("path", string_prop("Path to the file to edit")),
@@ -174,7 +174,7 @@ static TOOL_DEFINITIONS: Lazy<Vec<ToolDefinition>> = Lazy::new(|| {
         ToolDefinition {
             declaration: FunctionDeclaration {
                 name: "grep".into(),
-                description: "Search file contents with a regex/high-power pattern across a tree. Choose what you get back with output_mode: matching lines with file:line numbers (\"content\"), the list of matching files (\"files_with_matches\"), or per-file match counts (\"count\"). Supports case-insensitive matching, surrounding context lines, filename glob filtering, and a result cap.".into(),
+                description: "Search file contents with a regex/high-power pattern across a tree. Use to locate code or definitions in the local project. NEVER call for general knowledge queries or topics not in the workspace. Choose what you get back with output_mode: matching lines with file:line numbers (\"content\"), the list of matching files (\"files_with_matches\"), or per-file match counts (\"count\"). Supports case-insensitive matching, surrounding context lines, filename glob filtering, and a result cap.".into(),
                 parameters: Some(schema_object(
                     &[
                         ("pattern", string_prop("Regular expression to search for (grep-compatible). Example: \"useChat|useTerminal\"")),
@@ -197,7 +197,7 @@ static TOOL_DEFINITIONS: Lazy<Vec<ToolDefinition>> = Lazy::new(|| {
         ToolDefinition {
             declaration: FunctionDeclaration {
                 name: "glob".into(),
-                description: "Find FILES whose paths match a glob pattern (e.g. \"**/*.test.ts\", \"src/components/*.tsx\"). Answers \"which files exist\" quickly and structured; pair with grep to locate content, and read_file to open a hit.".into(),
+                description: "Find FILES whose paths match a glob pattern (e.g. \"**/*.test.ts\", \"src/components/*.tsx\"). Answers \"which files exist\" quickly and structured in the local workspace; pair with grep to locate content, and read_file to open a hit. NEVER call for general knowledge questions.".into(),
                 parameters: Some(schema_object(
                     &[
                         ("pattern", string_prop("Glob pattern with **, *, ? wildcards. Example: \"src/**/*.ts\"")),
@@ -241,7 +241,7 @@ pub static CONTROL_TOOLS: Lazy<Vec<ToolDefinition>> = Lazy::new(|| {
         ToolDefinition {
             declaration: FunctionDeclaration {
                 name: "think_again".into(),
-                description: "Grant yourself one more self-review round. Call this ONLY when your previous answer is not yet good enough to deliver: complex or multi-part requirements you may have missed, tricky logic that must compile and run correctly, or a suspected bug / better structure in what you just produced. In the granted round: re-verify every requirement, fix all defects, and output the complete corrected solution (full files/commands, never a summary alone). Do NOT call it for simple questions, quick lookups, or answers you already verified — finishing your answer without calling it means you consider it correct.".into(),
+                description: "Grant yourself one more self-review round. Call this ONLY when your previous answer is not yet good enough to deliver: complex or multi-part requirements you may have missed, tricky logic that must compile and run correctly, or a suspected bug / better structure in what you just produced. In the granted round: re-verify every requirement, fix all defects, and output the complete corrected solution (full files/commands, never a summary alone). NEVER call it for simple questions, general knowledge, quick lookups, or answers you already verified — finishing your answer without calling it means you consider it correct.".into(),
                 parameters: Some(schema_object(
                     &[(
                         "reason",
@@ -257,7 +257,7 @@ pub static CONTROL_TOOLS: Lazy<Vec<ToolDefinition>> = Lazy::new(|| {
         ToolDefinition {
             declaration: FunctionDeclaration {
                 name: "ask_user".into(),
-                description: "Ask the user structured multiple-choice questions to resolve missing context BEFORE you build the wrong thing. Use it when the request under-specifies a decision that changes the solution (target language/stack, file locations, framework choice, behavior on ambiguity, scope or priorities) and the answer cannot be inferred from the workspace, the conversation, or reasonable defaults. Do NOT ask what you can resolve yourself, and never re-ask something already answered. 1-4 questions per call; each question needs a short `header` (max 12 chars, e.g. \"Stack\"), a focused `question`, and 2-4 concrete mutually-exclusive `options`, each with a one-line trade-off `description`. Set `multiSelect` only when several answers can legitimately combine. The user's selections (or skipped questions) return as the tool result — build on them immediately.".into(),
+                description: "Ask the user structured multiple-choice questions to resolve missing context BEFORE you build the wrong thing. Use it when the request under-specifies a decision that changes the solution (target language/stack, file locations, framework choice, behavior on ambiguity, scope or priorities) and the answer cannot be inferred from the workspace, the conversation, or reasonable defaults. Do NOT ask what you can resolve yourself, and never re-ask something already answered. NEVER call for general knowledge questions or conversational requests. 1-4 questions per call; each question needs a short `header` (max 12 chars, e.g. \"Stack\"), a focused `question`, and 2-4 concrete mutually-exclusive `options`, each with a one-line trade-off `description`. Set `multiSelect` only when several answers can legitimately combine. The user's selections (or skipped questions) return as the tool result — build on them immediately.".into(),
                 parameters: Some(schema_object(
                     &[(
                         "questions",
@@ -295,7 +295,7 @@ pub static CONTROL_TOOLS: Lazy<Vec<ToolDefinition>> = Lazy::new(|| {
         ToolDefinition {
             declaration: FunctionDeclaration {
                 name: "todo_write".into(),
-                description: "Record and maintain the structured todo list for the current task (the user watches this checklist live). Call it BEFORE implementation when the request involves 3+ distinct actions, multiple files, or sequential dependencies; skip it for trivial single-step work. Every call REPLACES the whole list, so always send the complete up-to-date set. Keep exactly ONE task `in_progress` while actively working: flip it on when you start, and mark it `completed` immediately after it is done and verified — never batch completions at the end. Tasks are imperative and verifiable (name the files/commands involved); `activeForm` is the present-continuous form shown while it runs (\"Fixing SSE parser null handling\"). Drop tasks that turned out unnecessary by simply omitting them.".into(),
+                description: "Record and maintain the structured todo list for the current task (the user watches this checklist live). Call it BEFORE implementation when the request involves 3+ distinct actions, multiple files, or sequential dependencies; skip it for trivial single-step work. NEVER call for simple questions, explanations, general knowledge, or conversational prompts. Every call REPLACES the whole list, so always send the complete up-to-date set. Keep exactly ONE task `in_progress` while actively working: flip it on when you start, and mark it `completed` immediately after it is done and verified — never batch completions at the end. Tasks are imperative and verifiable (name the files/commands involved); `activeForm` is the present-continuous form shown while it runs (\"Fixing SSE parser null handling\"). Drop tasks that turned out unnecessary by simply omitting them.".into(),
                 parameters: Some(schema_object(
                     &[(
                         "todos",

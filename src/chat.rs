@@ -1977,6 +1977,70 @@ impl ChatEngine {
         *self.session_title.write() = title;
     }
 
+    /// Decide whether tool declarations should be provided for this turn.
+    ///
+    /// The model cannot see — let alone call — tools it was not offered,
+    /// so a turn classified as pure knowledge/conversation goes out WITHOUT
+    /// the tool declarations: zero tool calls on "what is the capital of
+    /// bangladesh"-style questions, and ~2k tokens of schema overhead saved.
+    /// Workspace work ("create a HTML file from the data in /Documents
+    /// dir") keeps the full surface. See `tools::need` for the classifier
+    /// and its fail-open bias.
+    ///
+    /// Tools are preserved when: files/attachments are involved, plan
+    /// mode is active, the prompt is harness-composed (`/redo`, `/review`,
+    /// `/plan`, `/go` task rounds), an unfinished todo checklist exists,
+    /// the session already touched the workspace, or the prompt names any
+    /// workspace cue.
+    pub(crate) fn should_supply_tools(&self, prompt: &str, options: &SendMessageOptions) -> bool {
+        // 1. User attachments: tools are needed to inspect or process files.
+        if !options.attachments.is_empty() {
+            return true;
+        }
+
+        // 2. Planning objective: plan mode needs tools for code exploration.
+        if options.plan_objective.is_some() {
+            return true;
+        }
+
+        // 3. Harness-composed prompts (`/redo`, `/review`, `/plan`, `/go`
+        // task rounds) are real work by construction.
+        if options.prompt_for_model.is_some() {
+            return true;
+        }
+
+        // 4. Slash-style payloads keep tools.
+        if prompt.trim_start().starts_with('/') {
+            return true;
+        }
+
+        // 5. An unfinished checklist keeps the tool surface warm.
+        if self
+            .todos()
+            .iter()
+            .any(|t| t.status != crate::types::TodoStatus::Completed)
+        {
+            return true;
+        }
+
+        // 6. Workspace engagement earlier in this session keeps tools for
+        // short follow-ups ("do it", "now fix it"). Read-locked scan of
+        // only the most recent messages — no clone.
+        {
+            let raw = self.raw_history.read();
+            if crate::tools::need::workspace_context_in(&raw) {
+                return true;
+            }
+        }
+
+        // 7. Otherwise decide from the prompt itself — a cue-free
+        // knowledge question ships without tool declarations.
+        crate::tools::need::classify_tool_need(prompt) != crate::tools::need::ToolNeed::Knowledge
+    }
+}
+
+impl ChatEngine {
+
     // ── Main entry (port of sendMessage) ─────────────
 
     pub async fn send_message(self: &Arc<Self>, content: String, options: SendMessageOptions) {
@@ -2008,6 +2072,16 @@ impl ChatEngine {
             let _ = self.events.send(ChatEvent::TurnFinished);
             return Ok(());
         };
+
+        // ── Tool-need decision ──
+        // Whether the model sees the tool surface this turn. Decided
+        // BEFORE `auto_compact_if_needed` can roll the session so the
+        // workspace-stickiness scan sees the true pre-turn history: a
+        // session that already touched files/tools/code keeps tools, and
+        // short follow-ups ("do it", "now fix it") can act. Cue-free
+        // knowledge turns are sent WITHOUT tool declarations, so the model
+        // cannot call one (see `tools::need`).
+        let supply_tools = self.should_supply_tools(&content, &options);
 
         // ── Esc-to-stop token: refreshed synchronously at busy-claim time
         // (`AppState::try_claim_busy`), so a cancel landing between the claim
@@ -2137,10 +2211,20 @@ impl ChatEngine {
         } else {
             system_instruction
         };
+        // Knowledge turns ship zero tool declarations — the model cannot
+        // call what it was not offered, and we stop paying the schema
+        // tokens on every trivia turn. Workspace turns keep the full
+        // surface exactly as before. (`supply_tools` was decided once at
+        // the top, before auto-compaction could roll the session.)
+        let tools = if supply_tools {
+            crate::tools::definitions::tool_declarations_with_control()
+        } else {
+            Vec::new()
+        };
         let req = GenerateRequest {
             model: target_model,
             system_instruction,
-            tools: crate::tools::definitions::tool_declarations_with_control(),
+            tools,
             temperature: get_mode_config(target_mode)
                 .temperature
                 .or(Some(DEFAULT_TEMPERATURE)),
@@ -3781,6 +3865,124 @@ mod tests {
         assert!(p.contains("[output truncated]"));
         // 12k chars + marker — never the full 12.5k.
         assert!(p.chars().count() < 12_500 + 600);
+    }
+
+    // ── Tool calling optimization & avoidance ────────────────────────
+
+    #[test]
+    fn cue_free_knowledge_queries_get_no_tools() {
+        use crate::tools::need::{ToolNeed, classify_tool_need};
+        for q in [
+            "what is the capital of bangladesh",
+            "what is the capital of bangladesh?",
+            "what is the capital of France",
+            "who was Albert Einstein?",
+            "who is the president of the US?",
+            "why is the sky blue?",
+            "how far is the moon from earth?",
+            "hello nexus",
+            "hi",
+            "thank you very much",
+            "tell me a joke",
+            "write a poem about the sunrise",
+            "what is the difference between TCP and UDP?",
+            "can you explain how quicksort works?",
+            "explain why the earth is round",
+            "what is photosynthesis?",
+        ] {
+            assert_eq!(classify_tool_need(q), ToolNeed::Knowledge, "{q}");
+        }
+    }
+
+    #[test]
+    fn workspace_queries_keep_tools() {
+        use crate::tools::need::{ToolNeed, classify_tool_need};
+        for q in [
+            // Paths & directories (user example)
+            "create a HTML file from the data in /Documents dir",
+            "create an html file from data in Documents folder",
+            "look inside /tmp/data",
+            // File extensions
+            "read package.json",
+            "what is in index.ts",
+            "delete temp.txt",
+            "open main.py",
+            // Package management
+            "install express",
+            "npm install axios",
+            "cargo add tokio",
+            "pip install numpy",
+            // Mutation & execution
+            "edit src/main.rs",
+            "run cargo test",
+            "run the tests",
+            "git status",
+            "what git branch am I on?",
+            "fix the failing test",
+            "search for auth token in the project",
+            "list all files in the directory",
+        ] {
+            assert_eq!(classify_tool_need(q), ToolNeed::Workspace, "{q}");
+        }
+    }
+
+    #[tokio::test]
+    async fn should_supply_tools_gates_on_options_and_todos() {
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let engine = Arc::new(ChatEngine::new(tx));
+
+        // 1. General knowledge query -> false (tools omitted)
+        assert!(!engine.should_supply_tools(
+            "what is the capital of bangladesh",
+            &SendMessageOptions::default()
+        ));
+
+        // 2. Same query with attachment -> true (tools supplied)
+        let with_attach = SendMessageOptions {
+            attachments: vec![crate::types::AttachedFileInfo {
+                file_name: "notes.txt".into(),
+                file_path: "/path/notes.txt".into(),
+                formatted_size: "100 B".into(),
+                line_count: 5,
+                extension: "txt".into(),
+                language: "text".into(),
+                icon: None,
+                is_truncated: None,
+            }],
+            ..Default::default()
+        };
+        assert!(engine.should_supply_tools("what is the capital of bangladesh", &with_attach));
+
+        // 3. Same query with plan objective -> true (tools supplied)
+        let with_plan = SendMessageOptions {
+            plan_objective: Some("Plan something".into()),
+            ..Default::default()
+        };
+        assert!(engine.should_supply_tools("what is the capital of bangladesh", &with_plan));
+
+        // 4. Same query with active todos in engine state -> true (tools supplied)
+        engine.update_todo_state(vec![crate::types::TodoItem {
+            content: "Pending task".into(),
+            active_form: "Working".into(),
+            status: crate::types::TodoStatus::Pending,
+        }]);
+        assert!(engine.should_supply_tools(
+            "what is the capital of bangladesh",
+            &SendMessageOptions::default()
+        ));
+
+        // 5. Clear todos -> false again
+        engine.clear_todo_state();
+        assert!(!engine.should_supply_tools(
+            "what is the capital of bangladesh",
+            &SendMessageOptions::default()
+        ));
+
+        // 6. Workspace file creation ask -> true (tools supplied)
+        assert!(engine.should_supply_tools(
+            "create a HTML file from the data in /Documents dir",
+            &SendMessageOptions::default()
+        ));
     }
 }
 
