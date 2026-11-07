@@ -4,6 +4,7 @@
 
 import { create } from "zustand";
 import { api } from "./api";
+import { sounds } from "./sound";
 import type {
   Envelope, HistoryItem, MessageItem, PermissionRequestWire,
   QuestionRequestWire, SessionState, ToolCallEntry, WelcomeInfo,
@@ -70,9 +71,21 @@ interface NexusState {
   toast: string | null;
   /** chats vault (sessions sheet) — opened via /sessions, the rail, or ⌘L */
   vault: boolean;
+  exportModalOpen: boolean;
+  statsModalOpen: boolean;
+  fileExplorerOpen: boolean;
+  templatesModalOpen: boolean;
+  shortcutsModalOpen: boolean;
+  searchBarOpen: boolean;
   setConn(c: ConnState): void;
   setToast(t: string | null): void;
   setVault(v: boolean): void;
+  setExportModalOpen(open: boolean): void;
+  setStatsModalOpen(open: boolean): void;
+  setFileExplorerOpen(open: boolean): void;
+  setTemplatesModalOpen(open: boolean): void;
+  setShortcutsModalOpen(open: boolean): void;
+  setSearchBarOpen(open: boolean): void;
   applyEnvelope(e: Envelope): void;
   patchSession(s: Partial<SessionState>): void;
 }
@@ -89,10 +102,22 @@ export const useNexus = create<NexusState>((set, get) => ({
   question: null,
   toast: null,
   vault: false,
+  exportModalOpen: false,
+  statsModalOpen: false,
+  fileExplorerOpen: false,
+  templatesModalOpen: false,
+  shortcutsModalOpen: false,
+  searchBarOpen: false,
 
   setConn: (conn) => set({ conn }),
   setToast: (toast) => set({ toast }),
   setVault: (vault) => set({ vault }),
+  setExportModalOpen: (exportModalOpen) => set({ exportModalOpen }),
+  setStatsModalOpen: (statsModalOpen) => set({ statsModalOpen }),
+  setFileExplorerOpen: (fileExplorerOpen) => set({ fileExplorerOpen }),
+  setTemplatesModalOpen: (templatesModalOpen) => set({ templatesModalOpen }),
+  setShortcutsModalOpen: (shortcutsModalOpen) => set({ shortcutsModalOpen }),
+  setSearchBarOpen: (searchBarOpen) => set({ searchBarOpen }),
 
   patchSession: (s) =>
     set((st) => ({ session: st.session ? { ...st.session, ...s } : st.session })),
@@ -252,6 +277,7 @@ export const useNexus = create<NexusState>((set, get) => ({
       case "turnFinished":
       case "passthroughDone":
         set({ thinking: false });
+        sounds.playTurnComplete();
         break;
       case "lagged": {
         // Frames were dropped — resync costs one GET (fire-and-forget).

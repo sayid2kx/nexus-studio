@@ -20,6 +20,7 @@ use futures_util::{Stream, StreamExt as _, stream};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::convert::Infallible;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::broadcast;
 use tower_http::cors::{AllowOrigin, CorsLayer};
@@ -46,6 +47,16 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/model", post(post_model))
         .route("/api/mode", post(post_mode))
         .route("/api/title", post(post_title))
+        .route("/api/export", get(get_export))
+        .route("/api/stats", get(get_stats))
+        .route("/api/tree", get(get_tree))
+        .route("/api/file/read", get(get_file_read))
+        .route("/api/templates", get(get_templates))
+        .route("/api/tools", get(get_tools))
+        .route("/api/content/analyze", post(post_content_analyze))
+        .route("/api/calc/eval", post(post_calc_eval))
+        .route("/api/clinical/lookup", get(get_clinical_lookup))
+        .route("/api/education/quiz", post(post_education_quiz))
         .layer(cors_layer())
         .with_state(state)
 }
@@ -174,6 +185,343 @@ async fn list_sessions(
         Ok(sessions) => ConsoleResult::Json(json!({ "sessions": sessions })),
         Err(e) => ConsoleResult::err(format!("Could not list sessions: {e}")),
     }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ExportQuery {
+    #[serde(default)]
+    format: Option<String>,
+}
+
+async fn get_export(
+    State(st): State<Arc<AppState>>,
+    Query(q): Query<ExportQuery>,
+) -> ConsoleResult {
+    let fmt_str = q.format.unwrap_or_else(|| "md".to_string());
+    let export_format = match fmt_str.to_lowercase().as_str() {
+        "html" => crate::utils::export::ExportFormat::Html,
+        "json" => crate::utils::export::ExportFormat::Json,
+        _ => crate::utils::export::ExportFormat::Markdown,
+    };
+
+    let history = st.engine.snapshot_history();
+    let session = crate::types::StoredSession {
+        id: st.engine.session_id_snapshot(),
+        title: st.engine.session_title(),
+        messages: history.clone(),
+        model: *st.engine.model.read(),
+        mode: *st.engine.mode.read(),
+        created_at: chrono::Utc::now(),
+        updated_at: chrono::Utc::now(),
+        token_count: st.engine.token_count(),
+        message_count: history.len() as i64,
+    };
+
+    let exported = crate::utils::export::export_stored_session(&session, export_format);
+    ConsoleResult::json(json!({
+        "ok": true,
+        "format": fmt_str,
+        "title": session.title,
+        "content": exported,
+    }))
+}
+
+async fn get_stats(State(st): State<Arc<AppState>>) -> ConsoleResult {
+    let history = st.engine.snapshot_history();
+    let total_messages = history.len();
+    let mut user_messages = 0;
+    let mut assistant_messages = 0;
+    let mut system_messages = 0;
+    let mut tool_calls_count = 0;
+    let mut tool_breakdown: HashMap<String, usize> = HashMap::new();
+    let mut total_latency_ms: u64 = 0;
+    let mut turns_with_latency: u64 = 0;
+    let mut total_thinking_ms: u64 = 0;
+    let mut turns_with_thinking: u64 = 0;
+
+    for m in &history {
+        match m.role {
+            crate::types::Role::User => user_messages += 1,
+            crate::types::Role::Assistant => {
+                assistant_messages += 1;
+                if let Some(t) = m.total_ms {
+                    if t > 0 {
+                        total_latency_ms += t as u64;
+                        turns_with_latency += 1;
+                    }
+                }
+                if let Some(th) = m.thinking_ms {
+                    if th > 0 {
+                        total_thinking_ms += th as u64;
+                        turns_with_thinking += 1;
+                    }
+                }
+            }
+            crate::types::Role::System => system_messages += 1,
+        }
+        for tc in &m.tool_calls {
+            tool_calls_count += 1;
+            *tool_breakdown.entry(tc.name.clone()).or_insert(0) += 1;
+        }
+    }
+
+    let avg_latency_ms = if turns_with_latency > 0 {
+        total_latency_ms / turns_with_latency
+    } else {
+        0
+    };
+    let avg_thinking_ms = if turns_with_thinking > 0 {
+        total_thinking_ms / turns_with_thinking
+    } else {
+        0
+    };
+
+    ConsoleResult::json(json!({
+        "ok": true,
+        "sessionId": st.engine.session_id_snapshot(),
+        "title": st.engine.session_title(),
+        "mode": st.engine.mode.read().as_str(),
+        "model": st.engine.model.read().as_str(),
+        "tokenCount": st.engine.token_count(),
+        "contextUsagePct": st.engine.context_usage_pct(),
+        "totalMessages": total_messages,
+        "userMessages": user_messages,
+        "assistantMessages": assistant_messages,
+        "systemMessages": system_messages,
+        "toolCallsCount": tool_calls_count,
+        "toolBreakdown": tool_breakdown,
+        "avgLatencyMs": avg_latency_ms,
+        "avgThinkingMs": avg_thinking_ms,
+    }))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TreeQuery {
+    #[serde(default)]
+    path: Option<String>,
+    #[serde(default)]
+    max_depth: Option<usize>,
+}
+
+async fn get_tree(
+    State(st): State<Arc<AppState>>,
+    Query(q): Query<TreeQuery>,
+) -> ConsoleResult {
+    let target_path = if let Some(p) = q.path.as_deref() {
+        if Path::new(p).is_absolute() {
+            PathBuf::from(p)
+        } else {
+            st.cwd.join(p)
+        }
+    } else {
+        st.cwd.clone()
+    };
+
+    let opts = crate::utils::tree::TreeOptions {
+        max_depth: q.max_depth.unwrap_or(3).min(5),
+        include_hidden: false,
+        max_entries_per_dir: 100,
+    };
+
+    match crate::utils::tree::build_tree(&target_path, &opts) {
+        Ok(tree) => ConsoleResult::json(json!({
+            "ok": true,
+            "tree": tree,
+            "ascii": crate::utils::tree::render_ascii_tree(&tree),
+        })),
+        Err(e) => ConsoleResult::err(format!("Failed to build directory tree: {e}")),
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FileReadQuery {
+    path: String,
+    #[serde(default)]
+    offset: Option<usize>,
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+async fn get_file_read(
+    State(st): State<Arc<AppState>>,
+    Query(q): Query<FileReadQuery>,
+) -> ConsoleResult {
+    let file_path = if Path::new(&q.path).is_absolute() {
+        PathBuf::from(&q.path)
+    } else {
+        st.cwd.join(&q.path)
+    };
+
+    match tokio::fs::read_to_string(&file_path).await {
+        Ok(content) => {
+            let lines: Vec<&str> = content.lines().collect();
+            let total_lines = lines.len();
+            let offset = q.offset.unwrap_or(1).max(1);
+            let limit = q.limit.unwrap_or(total_lines);
+
+            let start_idx = (offset - 1).min(total_lines);
+            let end_idx = (start_idx + limit).min(total_lines);
+            let slice = &lines[start_idx..end_idx];
+
+            ConsoleResult::json(json!({
+                "ok": true,
+                "path": q.path,
+                "content": slice.join("\n"),
+                "totalLines": total_lines,
+                "offset": offset,
+                "limit": limit,
+            }))
+        }
+        Err(e) => ConsoleResult::err(format!("Failed to read file '{}': {e}", q.path)),
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TemplatesQuery {
+    #[serde(default)]
+    category: Option<String>,
+    #[serde(default)]
+    query: Option<String>,
+}
+
+async fn get_templates(Query(q): Query<TemplatesQuery>) -> ConsoleResult {
+    let templates = crate::utils::templates::search_templates(q.category.as_deref(), q.query.as_deref());
+    ConsoleResult::json(json!({ "ok": true, "templates": templates }))
+}
+
+async fn get_tools() -> ConsoleResult {
+    let decls = crate::tools::definitions::tool_declarations_with_control();
+    let mut tools = Vec::new();
+
+    for d in decls {
+        let info = crate::tools::definitions::get_tool_info(&d.name);
+        tools.push(json!({
+            "name": d.name,
+            "description": d.description,
+            "icon": info.as_ref().map(|i| i.icon).unwrap_or("🛠️"),
+            "category": info.as_ref().map(|i| match i.category {
+                crate::tools::definitions::ToolCategory::Filesystem => "filesystem",
+                crate::tools::definitions::ToolCategory::Code => "code",
+                crate::tools::definitions::ToolCategory::System => "system",
+                crate::tools::definitions::ToolCategory::Web => "web",
+            }).unwrap_or("system"),
+            "dangerLevel": info.as_ref().map(|i| match i.danger_level {
+                crate::tools::definitions::DangerLevel::Safe => "safe",
+                crate::tools::definitions::DangerLevel::Moderate => "moderate",
+                crate::tools::definitions::DangerLevel::Dangerous => "dangerous",
+            }).unwrap_or("safe"),
+            "parameters": d.parameters,
+        }));
+    }
+
+    ConsoleResult::json(json!({ "ok": true, "tools": tools }))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ContentAnalyzeBody {
+    text: String,
+}
+
+async fn post_content_analyze(Json(body): Json<ContentAnalyzeBody>) -> ConsoleResult {
+    let metrics = crate::utils::content::analyze_content(&body.text);
+    let report = crate::utils::content::format_content_report(&metrics);
+    ConsoleResult::json(json!({
+        "ok": true,
+        "metrics": metrics,
+        "report": report,
+    }))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CalcEvalBody {
+    expression: String,
+}
+
+async fn post_calc_eval(Json(body): Json<CalcEvalBody>) -> ConsoleResult {
+    match crate::utils::calc::evaluate_expression(&body.expression) {
+        Ok(res) => ConsoleResult::json(json!({ "ok": true, "result": res })),
+        Err(e) => ConsoleResult::err(e),
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ClinicalLookupQuery {
+    #[serde(default)]
+    lab: Option<String>,
+    #[serde(default)]
+    abbr: Option<String>,
+    #[serde(default)]
+    meds: Option<String>,
+}
+
+async fn get_clinical_lookup(Query(q): Query<ClinicalLookupQuery>) -> ConsoleResult {
+    let abbr_result = q.abbr.as_deref().and_then(|a| {
+        crate::utils::medical::lookup_medical_abbreviation(a).map(|m| json!({ "abbreviation": a, "meaning": m }))
+    });
+
+    let lab_results = q.lab.as_deref().map(|l| crate::utils::medical::search_lab_references(l));
+
+    let drug_alerts = q.meds.as_deref().map(|m| {
+        let list: Vec<&str> = m.split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
+        crate::utils::medical::check_drug_interactions(&list)
+    });
+
+    ConsoleResult::json(json!({
+        "ok": true,
+        "abbreviation": abbr_result,
+        "labs": lab_results,
+        "drugAlerts": drug_alerts,
+    }))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct QuizGenerateBody {
+    topic: String,
+    #[serde(default)]
+    difficulty: Option<String>,
+}
+
+async fn post_education_quiz(Json(body): Json<QuizGenerateBody>) -> ConsoleResult {
+    let diff = body.difficulty.unwrap_or_else(|| "Intermediate".to_string());
+    let deck = crate::utils::education::QuizDeck {
+        title: format!("Interactive Mastery Quiz: {}", body.topic),
+        topic: body.topic.clone(),
+        questions: vec![
+            crate::utils::education::QuizQuestion {
+                id: "q1".to_string(),
+                question: format!("Which of the following describes a foundational concept of {}?", body.topic),
+                question_type: crate::utils::education::QuizQuestionType::MultipleChoice,
+                options: vec![
+                    format!("Core mechanism of {}", body.topic),
+                    format!("Common misunderstanding in {}", body.topic),
+                    format!("An outdated deprecated pattern"),
+                    format!("Irrelevant peripheral detail"),
+                ],
+                correct_index: 0,
+                explanation: format!("Option A correctly states the core mechanism for {}.", body.topic),
+                distractor_rationales: vec![
+                    "Option B represents a common misconception.".to_string(),
+                    "Option C and D are not current best practices.".to_string(),
+                ],
+                difficulty: diff,
+                topic: body.topic,
+            }
+        ],
+    };
+    let md = crate::utils::education::format_quiz_markdown(&deck);
+    ConsoleResult::json(json!({
+        "ok": true,
+        "quiz": deck,
+        "markdown": md,
+    }))
 }
 
 // ─────────────────────────────────────────────
@@ -707,5 +1055,62 @@ mod tests {
         let bare: super::MessageBody =
             serde_json::from_str(r#"{ "content": "hi" }"#).expect("bare body deserializes");
         assert!(bare.plan_objective.is_none());
+    }
+
+    #[tokio::test]
+    async fn gets_tools_catalog() {
+        let res = super::get_tools().await;
+        if let super::ConsoleResult::Json(v) = res {
+            let tools = v.get("tools").and_then(serde_json::Value::as_array).unwrap();
+            assert_eq!(tools.len(), 20);
+            assert!(tools.iter().any(|t| t["name"] == "read_file"));
+            assert!(tools.iter().any(|t| t["name"] == "content_metrics"));
+            assert!(tools.iter().any(|t| t["name"] == "clinical_reference"));
+        } else {
+            panic!("Expected Json result");
+        }
+    }
+
+    #[tokio::test]
+    async fn gets_templates_catalog() {
+        let res = super::get_templates(axum::extract::Query(super::TemplatesQuery {
+            category: Some("coding".to_string()),
+            query: None,
+        }))
+        .await;
+        if let super::ConsoleResult::Json(v) = res {
+            let tmpl = v.get("templates").and_then(serde_json::Value::as_array).unwrap();
+            assert!(!tmpl.is_empty());
+            assert!(tmpl.iter().all(|t| t["category"] == "coding"));
+        } else {
+            panic!("Expected Json result");
+        }
+    }
+
+    #[tokio::test]
+    async fn posts_calc_eval() {
+        let res = super::post_calc_eval(axum::Json(super::CalcEvalBody {
+            expression: "2 + 2 * 3".to_string(),
+        }))
+        .await;
+        if let super::ConsoleResult::Json(v) = res {
+            assert_eq!(v["result"]["value"], 8.0);
+        } else {
+            panic!("Expected Json result");
+        }
+    }
+
+    #[tokio::test]
+    async fn posts_content_analyze() {
+        let res = super::post_content_analyze(axum::Json(super::ContentAnalyzeBody {
+            text: "Nexus workspace is lightning fast and production ready.".to_string(),
+        }))
+        .await;
+        if let super::ConsoleResult::Json(v) = res {
+            assert!(v["metrics"]["wordCount"].as_u64().unwrap() >= 8);
+            assert!(v["report"].as_str().unwrap().contains("Content Analysis Report"));
+        } else {
+            panic!("Expected Json result");
+        }
     }
 }

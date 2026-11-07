@@ -54,6 +54,11 @@ pub enum Action {
     Quiz(String),
     Soap(String),
     Script(String),
+    Export(String),
+    Stats,
+    Tree(String),
+    Calc(String),
+    Templates(String),
     Exit,
     Unknown(String),
 }
@@ -94,6 +99,11 @@ pub fn classify(content: &str) -> Option<Action> {
         "quiz" | "study" => Action::Quiz(arg),
         "soap" | "clinical" => Action::Soap(arg),
         "script" | "content" => Action::Script(arg),
+        "export" | "download" => Action::Export(arg),
+        "stats" | "analytics" => Action::Stats,
+        "tree" => Action::Tree(arg),
+        "calc" | "eval" => Action::Calc(arg),
+        "templates" | "template" => Action::Templates(arg),
         "exit" | "quit" | "q" => Action::Exit,
         other => Action::Unknown(other.to_string()),
     };
@@ -660,6 +670,149 @@ pub async fn handle(st: &Arc<AppState>, action: Action) -> ConsoleResult {
                     )
                     .await;
             });
+            ConsoleResult::ok()
+        }
+        Action::Export(fmt) => {
+            let fmt_str = if fmt.is_empty() { "md".to_string() } else { fmt };
+            let export_format = match fmt_str.to_lowercase().as_str() {
+                "html" => crate::utils::export::ExportFormat::Html,
+                "json" => crate::utils::export::ExportFormat::Json,
+                _ => crate::utils::export::ExportFormat::Markdown,
+            };
+
+            let history = st.engine.snapshot_history();
+            let session = crate::types::StoredSession {
+                id: st.engine.session_id_snapshot(),
+                title: st.engine.session_title(),
+                messages: history.clone(),
+                model: *st.engine.model.read(),
+                mode: *st.engine.mode.read(),
+                created_at: chrono::Utc::now(),
+                updated_at: chrono::Utc::now(),
+                token_count: st.engine.token_count(),
+                message_count: history.len() as i64,
+            };
+
+            let exported = crate::utils::export::export_stored_session(&session, export_format);
+            st.engine.add_system_message(format!(
+                "💾 **Session Export Ready ({fmt_str})**\n\n\
+                *Exported {} messages from \u{201c}{}\u{201d}. You can also use the Export modal in the header to download standalone files directly.*\n\n\
+                ```{}\n{}\n```",
+                history.len(),
+                session.title,
+                export_format.file_extension(),
+                if exported.len() > 1500 {
+                    format!("{}...\n[Truncated — open Export dialog or use GET /api/export to download full document]", &exported[..1500])
+                } else {
+                    exported
+                }
+            ));
+            ConsoleResult::ok()
+        }
+        Action::Stats => {
+            let history = st.engine.snapshot_history();
+            let total = history.len();
+            let mut user_n = 0;
+            let mut assistant_n = 0;
+            let mut tool_n = 0;
+            for m in &history {
+                match m.role {
+                    crate::types::Role::User => user_n += 1,
+                    crate::types::Role::Assistant => assistant_n += 1,
+                    _ => {}
+                }
+                tool_n += m.tool_calls.len();
+            }
+
+            let tokens = st.engine.token_count();
+            let pct = st.engine.context_usage_pct();
+            let mode = st.engine.mode.read().as_str().to_string();
+            let model = st.engine.model.read().display_name().to_string();
+
+            st.engine.add_system_message(format!(
+                "📊 **Session Analytics & Telemetry**\n\n\
+                | Metric | Value | Reference |\n\
+                |---|---|---|\n\
+                | **Active Session** | `{title}` | ID: `{id}` |\n\
+                | **Model & Mode** | `{model}` | Mode: `{mode}` |\n\
+                | **Context Usage** | **{tokens}** tokens ({pct}%) | 1,000,000 token window |\n\
+                | **Message Turns** | **{total}** total | {user_n} user / {assistant_n} assistant |\n\
+                | **Tool Executions** | **{tool_n}** calls | Monitored with timing & permissions |\n\n\
+                *Click the 📊 icon in the header for real-time visual charts and tool breakdowns.*",
+                title = st.engine.session_title(),
+                id = st.engine.session_id_snapshot(),
+            ));
+            ConsoleResult::ok()
+        }
+        Action::Tree(path_arg) => {
+            let target_path = if path_arg.is_empty() {
+                st.cwd.clone()
+            } else if std::path::Path::new(&path_arg).is_absolute() {
+                std::path::PathBuf::from(&path_arg)
+            } else {
+                st.cwd.join(&path_arg)
+            };
+
+            let opts = crate::utils::tree::TreeOptions {
+                max_depth: 3,
+                include_hidden: false,
+                max_entries_per_dir: 50,
+            };
+
+            match crate::utils::tree::build_tree(&target_path, &opts) {
+                Ok(tree) => {
+                    let rendered = crate::utils::tree::render_ascii_tree(&tree);
+                    st.engine.add_system_message(format!(
+                        "🌳 **Workspace Directory Tree**: `{}`\n\n```\n{}\n```",
+                        target_path.display(),
+                        rendered
+                    ));
+                }
+                Err(e) => {
+                    st.engine.add_system_message(format!("⚠️ Failed to read directory tree: {e}"));
+                }
+            }
+            ConsoleResult::ok()
+        }
+        Action::Calc(expr) => {
+            if expr.trim().is_empty() {
+                st.engine.add_system_message(
+                    "🔢 **Usage**: `/calc <expression>`\n\n\
+                    **Examples**:\n\
+                    - `/calc 2 + 2 * (10 - 4)`\n\
+                    - `/calc crcl(65, 70, 1.2, false)` (Creatinine Clearance)\n\
+                    - `/calc bmi(75, 180)` (Body Mass Index)\n\
+                    - `/calc map(120, 80)` (Mean Arterial Pressure)\n\
+                    - `/calc c_to_f(37)` (Temperature Conversion)"
+                );
+                return ConsoleResult::ok();
+            }
+
+            match crate::utils::calc::evaluate_expression(&expr) {
+                Ok(res) => {
+                    let mut s = format!("🔢 **Calculation Result**: **{}**\n", res.formatted);
+                    if let Some(exp) = res.explanation {
+                        s.push_str(&format!("\n*Details*: {exp}\n"));
+                    }
+                    st.engine.add_system_message(s);
+                }
+                Err(err) => {
+                    st.engine.add_system_message(format!("⚠️ Calculation error: {err}"));
+                }
+            }
+            ConsoleResult::ok()
+        }
+        Action::Templates(cat) => {
+            let cat_filter = if cat.is_empty() { None } else { Some(cat.as_str()) };
+            let templates = crate::utils::templates::search_templates(cat_filter, None);
+            let mut s = format!("📑 **Domain Prompt Templates Library** ({} available)\n\n", templates.len());
+            s.push_str("| Category | Template Title | Description |\n");
+            s.push_str("|---|---|---|\n");
+            for t in templates {
+                s.push_str(&format!("| `{}` | **{}** | {} |\n", t.category, t.title, t.description));
+            }
+            s.push_str("\n*Click the 📑 Templates button on the composer bar to view full prompts and insert with 1-click.*");
+            st.engine.add_system_message(s);
             ConsoleResult::ok()
         }
         Action::Exit => {

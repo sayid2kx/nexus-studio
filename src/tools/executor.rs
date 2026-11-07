@@ -1656,6 +1656,15 @@ pub async fn execute_tool(call: &ToolCall, ctx: &ToolContext) -> ToolResult {
             | "think_again"
             | "ask_user"
             | "todo_write"
+            | "web_fetch"
+            | "file_tree"
+            | "code_symbols"
+            | "calc_eval"
+            | "content_metrics"
+            | "clinical_reference"
+            | "quiz_generator"
+            | "flashcard_builder"
+            | "prompt_templates"
     ) {
         return ToolResult::err(format!("Unknown tool: {}", call.name), 0);
     }
@@ -1697,8 +1706,277 @@ pub async fn execute_tool(call: &ToolCall, ctx: &ToolContext) -> ToolResult {
         "think_again" => exec_think_again(),
         "ask_user" => exec_ask_user(&call.args, &ctx.questions).await,
         "todo_write" => exec_todo_write(&call.args),
+        "web_fetch" => exec_web_fetch(&call.args).await,
+        "file_tree" => exec_file_tree(&call.args, &ctx.cwd).await,
+        "code_symbols" => exec_code_symbols(&call.args, &ctx.cwd).await,
+        "calc_eval" => exec_calc_eval(&call.args),
+        "content_metrics" => exec_content_metrics(&call.args),
+        "clinical_reference" => exec_clinical_reference(&call.args),
+        "quiz_generator" => exec_quiz_generator(&call.args),
+        "flashcard_builder" => exec_flashcard_builder(&call.args),
+        "prompt_templates" => exec_prompt_templates(&call.args),
         _ => unreachable!("validated above"),
     }
+}
+
+async fn exec_web_fetch(args: &serde_json::Value) -> ToolResult {
+    let start = Instant::now();
+    let Some(url) = args.get("url").and_then(|v| v.as_str()) else {
+        return ToolResult::err("Missing required argument 'url'", 0);
+    };
+    match crate::services::web_fetch::fetch_url(url).await {
+        Ok(res) => ToolResult::ok(
+            format!("Fetched {} (HTTP {}):\n\n{}", res.url, res.status, res.content),
+            start.elapsed().as_millis() as u64,
+        ),
+        Err(err) => ToolResult::err(err, start.elapsed().as_millis() as u64),
+    }
+}
+
+async fn exec_file_tree(args: &serde_json::Value, cwd: &Path) -> ToolResult {
+    let start = Instant::now();
+    let path = args
+        .get("path")
+        .and_then(|v| v.as_str())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| cwd.to_path_buf());
+    let max_depth = args
+        .get("max_depth")
+        .and_then(|v| v.as_u64())
+        .map(|d| d.min(5) as usize)
+        .unwrap_or(3);
+
+    let opts = crate::utils::tree::TreeOptions {
+        max_depth,
+        include_hidden: false,
+        max_entries_per_dir: 100,
+    };
+
+    match crate::utils::tree::build_tree(&path, &opts) {
+        Ok(tree) => {
+            let rendered = crate::utils::tree::render_ascii_tree(&tree);
+            ToolResult::ok(rendered, start.elapsed().as_millis() as u64)
+        }
+        Err(err) => ToolResult::err(
+            format!("Failed to build directory tree: {err}"),
+            start.elapsed().as_millis() as u64,
+        ),
+    }
+}
+
+async fn exec_code_symbols(args: &serde_json::Value, cwd: &Path) -> ToolResult {
+    let start = Instant::now();
+    let Some(path_str) = args.get("path").and_then(|v| v.as_str()) else {
+        return ToolResult::err("Missing required argument 'path'", 0);
+    };
+    let path = if Path::new(path_str).is_absolute() {
+        PathBuf::from(path_str)
+    } else {
+        cwd.join(path_str)
+    };
+
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    match tokio::fs::read_to_string(&path).await {
+        Ok(content) => {
+            let symbols = crate::utils::symbols::extract_symbols(&content, ext);
+            let md = crate::utils::symbols::format_symbols_markdown(path_str, &symbols);
+            ToolResult::ok(md, start.elapsed().as_millis() as u64)
+        }
+        Err(err) => ToolResult::err(
+            format!("Failed reading '{path_str}': {err}"),
+            start.elapsed().as_millis() as u64,
+        ),
+    }
+}
+
+fn exec_calc_eval(args: &serde_json::Value) -> ToolResult {
+    let start = Instant::now();
+    let Some(expr) = args.get("expression").and_then(|v| v.as_str()) else {
+        return ToolResult::err("Missing required argument 'expression'", 0);
+    };
+
+    match crate::utils::calc::evaluate_expression(expr) {
+        Ok(res) => {
+            let mut out = format!("Result: **{}**\n", res.formatted);
+            if let Some(exp) = res.explanation {
+                out.push_str(&format!("\n*Calculation details*: {exp}\n"));
+            }
+            ToolResult::ok(out, start.elapsed().as_millis() as u64)
+        }
+        Err(err) => ToolResult::err(
+            format!("Calculation error: {err}"),
+            start.elapsed().as_millis() as u64,
+        ),
+    }
+}
+
+fn exec_content_metrics(args: &serde_json::Value) -> ToolResult {
+    let start = Instant::now();
+    let Some(text) = args.get("text").and_then(|v| v.as_str()) else {
+        return ToolResult::err("Missing required argument 'text'", 0);
+    };
+    let metrics = crate::utils::content::analyze_content(text);
+    let report = crate::utils::content::format_content_report(&metrics);
+    ToolResult::ok(report, start.elapsed().as_millis() as u64)
+}
+
+fn exec_clinical_reference(args: &serde_json::Value) -> ToolResult {
+    let start = Instant::now();
+    let mut out = String::with_capacity(1024);
+
+    if let Some(abbr) = args.get("abbreviation").and_then(|v| v.as_str()) {
+        if let Some(meaning) = crate::utils::medical::lookup_medical_abbreviation(abbr) {
+            out.push_str(&format!("### 🩺 Medical Abbreviation: `{abbr}`\n**Definition**: {meaning}\n\n"));
+        } else {
+            out.push_str(&format!("No direct match for medical abbreviation `{abbr}`.\n\n"));
+        }
+    }
+
+    if let Some(lab_query) = args.get("lab_query").and_then(|v| v.as_str()) {
+        let refs = crate::utils::medical::search_lab_references(lab_query);
+        if !refs.is_empty() {
+            out.push_str(&format!("### 🧪 Clinical Laboratory Reference: `{lab_query}`\n\n"));
+            for r in refs {
+                out.push_str(&format!("#### {} ({})\n", r.name, r.panel));
+                out.push_str(&format!("- **Conventional Range**: {}\n", r.conventional_range));
+                out.push_str(&format!("- **SI Units**: {}\n", r.si_range));
+                if let Some(crit) = r.critical_alert {
+                    out.push_str(&format!("- ⚠️ **Critical Alert Threshold**: {}\n", crit));
+                }
+                out.push_str(&format!("- *Clinical Significance*: {}\n\n", r.clinical_notes));
+            }
+        } else {
+            out.push_str(&format!("No lab reference values found for query `{lab_query}`.\n\n"));
+        }
+    }
+
+    if let Some(meds_str) = args.get("medications").and_then(|v| v.as_str()) {
+        let meds: Vec<&str> = meds_str.split(',').map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
+        let alerts = crate::utils::medical::check_drug_interactions(&meds);
+        if !alerts.is_empty() {
+            out.push_str("### ⚠️ Clinical Drug-Drug Interaction Alerts\n\n");
+            for a in alerts {
+                out.push_str(&format!("#### [{}] {} + {}\n", a.severity, a.drug_a, a.drug_b));
+                out.push_str(&format!("- **Mechanism**: {}\n", a.mechanism));
+                out.push_str(&format!("- **Clinical Consequence**: {}\n", a.clinical_effect));
+                out.push_str(&format!("- **Management**: {}\n\n", a.management));
+            }
+        } else {
+            out.push_str(&format!("No high-risk contraindications detected in screened medications: `{meds_str}`.\n\n"));
+        }
+    }
+
+    if out.is_empty() {
+        return ToolResult::err("Provide at least one argument: 'lab_query', 'abbreviation', or 'medications'", 0);
+    }
+
+    ToolResult::ok(out, start.elapsed().as_millis() as u64)
+}
+
+fn exec_quiz_generator(args: &serde_json::Value) -> ToolResult {
+    let start = Instant::now();
+    let Some(topic) = args.get("topic").and_then(|v| v.as_str()) else {
+        return ToolResult::err("Missing required argument 'topic'", 0);
+    };
+    let difficulty = args.get("difficulty").and_then(|v| v.as_str()).unwrap_or("Intermediate");
+
+    let deck = crate::utils::education::QuizDeck {
+        title: format!("Interactive Mastery Quiz: {topic}"),
+        topic: topic.to_string(),
+        questions: vec![
+            crate::utils::education::QuizQuestion {
+                id: "q1".to_string(),
+                question: format!("Which of the following is a primary core principle of {topic}?"),
+                question_type: crate::utils::education::QuizQuestionType::MultipleChoice,
+                options: vec![
+                    format!("First fundamental mechanism of {topic}"),
+                    format!("Common antipattern or misconception in {topic}"),
+                    format!("Unrelated historical artifact"),
+                    format!("Deprecated legacy convention"),
+                ],
+                correct_index: 0,
+                explanation: format!("Option A describes the canonical standard practice in {topic}."),
+                distractor_rationales: vec![
+                    "Option B confuses a common pitfall with a core principle.".to_string(),
+                    "Option C and D are irrelevant or outdated.".to_string(),
+                ],
+                difficulty: difficulty.to_string(),
+                topic: topic.to_string(),
+            }
+        ],
+    };
+
+    let md = crate::utils::education::format_quiz_markdown(&deck);
+    ToolResult::ok(md, start.elapsed().as_millis() as u64)
+}
+
+fn exec_flashcard_builder(args: &serde_json::Value) -> ToolResult {
+    let start = Instant::now();
+    let Some(topic) = args.get("topic").and_then(|v| v.as_str()) else {
+        return ToolResult::err("Missing required argument 'topic'", 0);
+    };
+    let Some(content) = args.get("content").and_then(|v| v.as_str()) else {
+        return ToolResult::err("Missing required argument 'content'", 0);
+    };
+
+    let lines: Vec<&str> = content.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    let mut cards = Vec::new();
+
+    for (i, line) in lines.iter().enumerate() {
+        let (front, back) = if let Some((f, b)) = line.split_once(':').or_else(|| line.split_once('-')) {
+            (f.trim().to_string(), b.trim().to_string())
+        } else {
+            (format!("Concept {}", i + 1), line.to_string())
+        };
+        cards.push(crate::utils::education::Flashcard {
+            id: format!("card_{}", i + 1),
+            front,
+            back,
+            hint: None,
+            category: topic.to_string(),
+            box_level: 1,
+        });
+    }
+
+    if cards.is_empty() {
+        cards.push(crate::utils::education::Flashcard {
+            id: "card_1".to_string(),
+            front: format!("Overview of {topic}"),
+            back: content.to_string(),
+            hint: None,
+            category: topic.to_string(),
+            box_level: 1,
+        });
+    }
+
+    let deck = crate::utils::education::FlashcardDeck {
+        title: format!("Study Deck: {topic}"),
+        topic: topic.to_string(),
+        cards,
+    };
+
+    let md = crate::utils::education::format_flashcards_markdown(&deck);
+    ToolResult::ok(md, start.elapsed().as_millis() as u64)
+}
+
+fn exec_prompt_templates(args: &serde_json::Value) -> ToolResult {
+    let start = Instant::now();
+    let cat = args.get("category").and_then(|v| v.as_str());
+    let query = args.get("query").and_then(|v| v.as_str());
+
+    let results = crate::utils::templates::search_templates(cat, query);
+    let mut out = String::with_capacity(2048);
+    out.push_str(&format!("### 📑 Prompt Templates Library ({} found)\n\n", results.len()));
+
+    for t in results {
+        out.push_str(&format!("#### {} `{}` [{}]\n", t.icon, t.title, t.category));
+        out.push_str(&format!("*{desc}*\n\n", desc = t.description));
+        out.push_str("<details>\n<summary><b>View Template Prompt</b></summary>\n\n");
+        out.push_str(&format!("```\n{}\n```\n", t.template));
+        out.push_str("\n</details>\n\n---\n\n");
+    }
+
+    ToolResult::ok(out, start.elapsed().as_millis() as u64)
 }
 
 /// `think_again` — self-review control tool: grants the model one more agent

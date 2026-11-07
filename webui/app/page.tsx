@@ -72,6 +72,32 @@ export default function NexusRoot() {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         useNexus.getState().setVault(!useNexus.getState().vault);
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "e") {
+        e.preventDefault();
+        useNexus.getState().setExportModalOpen(true);
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        useNexus.getState().setStatsModalOpen(true);
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "b") {
+        e.preventDefault();
+        useNexus.getState().setFileExplorerOpen(true);
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        useNexus.getState().setSearchBarOpen(!useNexus.getState().searchBarOpen);
+        return;
+      }
+      if (e.key === "?" && !["input", "textarea"].includes((e.target as HTMLElement)?.tagName?.toLowerCase())) {
+        e.preventDefault();
+        useNexus.getState().setShortcutsModalOpen(true);
+        return;
       }
     };
     window.addEventListener("keydown", onKey);

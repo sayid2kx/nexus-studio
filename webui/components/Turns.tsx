@@ -4,6 +4,7 @@
 
 import { memo, useId, useState } from "react";
 import type { MessageItem, ToolCallEntry, WelcomeInfo } from "@/types/wire";
+import { useNexus } from "@/lib/store";
 import { RISK } from "@/lib/risk";
 import { CodeCard, languageFromPath, Markdown } from "./Markdown";
 import { Chip } from "./Rail";
@@ -56,6 +57,65 @@ export function WelcomeHero({ w }: { w: WelcomeInfo }) {
           icon={w.hasApiKey ? "✓" : "⚠"}
           label={w.hasApiKey ? "API Connected" : "No API Key"}
         />
+      </div>
+
+      {/* SOTA Domain Quick-Start Cards */}
+      <div className="relative mx-auto mt-7 grid grid-cols-1 sm:grid-cols-2 gap-3 text-left max-w-2xl">
+        <button
+          type="button"
+          onClick={() => useNexus.getState().setTemplatesModalOpen(true)}
+          className="p-3.5 rounded-2xl bg-slate-900/40 border border-slate-700/60 hover:bg-slate-800/60 hover:border-teal-500/40 transition-all text-left group"
+        >
+          <div className="flex items-center gap-2">
+            <span className="text-base">💻</span>
+            <span className="text-xs font-semibold text-slate-200 group-hover:text-teal-300">Software Engineering</span>
+          </div>
+          <p className="text-[11px] text-slate-400 mt-1 line-clamp-2">
+            Architect systems, review pull requests, investigate root causes, and run test suites.
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => useNexus.getState().setTemplatesModalOpen(true)}
+          className="p-3.5 rounded-2xl bg-slate-900/40 border border-slate-700/60 hover:bg-slate-800/60 hover:border-pink-500/40 transition-all text-left group"
+        >
+          <div className="flex items-center gap-2">
+            <span className="text-base">🎬</span>
+            <span className="text-xs font-semibold text-slate-200 group-hover:text-pink-300">Content Creation</span>
+          </div>
+          <p className="text-[11px] text-slate-400 mt-1 line-clamp-2">
+            Scaffold high-retention video scripts, analyze Flesch readability, and repurpose for social threads.
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => useNexus.getState().setTemplatesModalOpen(true)}
+          className="p-3.5 rounded-2xl bg-slate-900/40 border border-slate-700/60 hover:bg-slate-800/60 hover:border-amber-500/40 transition-all text-left group"
+        >
+          <div className="flex items-center gap-2">
+            <span className="text-base">🩺</span>
+            <span className="text-xs font-semibold text-slate-200 group-hover:text-amber-300">Clinical Medicine</span>
+          </div>
+          <p className="text-[11px] text-slate-400 mt-1 line-clamp-2">
+            Format standardized SOAP notes, verify lab reference intervals, and evaluate CrCl & BMI calculations.
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => useNexus.getState().setTemplatesModalOpen(true)}
+          className="p-3.5 rounded-2xl bg-slate-900/40 border border-slate-700/60 hover:bg-slate-800/60 hover:border-indigo-500/40 transition-all text-left group"
+        >
+          <div className="flex items-center gap-2">
+            <span className="text-base">🎓</span>
+            <span className="text-xs font-semibold text-slate-200 group-hover:text-indigo-300">Socratic Tutoring</span>
+          </div>
+          <p className="text-[11px] text-slate-400 mt-1 line-clamp-2">
+            Master concepts through guided Socratic questions, the Feynman technique, and practice quizzes.
+          </p>
+        </button>
       </div>
 
       {!w.hasApiKey && (
@@ -257,23 +317,42 @@ export const Header = memo(function Header({
   model: string;
   mode?: string;
 }) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(m.content);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {}
+  };
   const tone = mode ? MODE_TONE[mode]?.color : undefined;
   return (
-    <div className="mb-2 flex items-center gap-2">
-      <span className="text-[12px] leading-none text-apple-intelligence font-bold">✦</span>
-      <span className="text-[12.5px] font-semibold tracking-[-0.01em] text-frost">nexus</span>
-      <span className="text-[11px] font-medium tabular-nums text-frost-faint">
-        {hm(m.timestamp)}
-      </span>
-      {mode && (
-        <span
-          className="rounded-full px-2 py-0.5 text-[10px] font-medium"
-          style={{ color: tone, background: `color-mix(in srgb, ${tone} 12%, transparent)` }}
-        >
-          {mode}
+    <div className="group mb-2 flex items-center justify-between">
+      <div className="flex items-center gap-2">
+        <span className="text-[12px] leading-none text-apple-intelligence font-bold">✦</span>
+        <span className="text-[12.5px] font-semibold tracking-[-0.01em] text-frost">nexus</span>
+        <span className="text-[11px] font-medium tabular-nums text-frost-faint">
+          {hm(m.timestamp)}
         </span>
+        {mode && (
+          <span
+            className="rounded-full px-2 py-0.5 text-[10px] font-medium"
+            style={{ color: tone, background: `color-mix(in srgb, ${tone} 12%, transparent)` }}
+          >
+            {mode}
+          </span>
+        )}
+        {model && <span className="font-mono text-[10px] text-frost-faint/75">{model}</span>}
+      </div>
+      {m.content.trim() && (
+        <button
+          type="button"
+          onClick={copy}
+          className="opacity-0 group-hover:opacity-100 transition-opacity rounded px-2 py-0.5 text-[10px] text-frost-faint hover:text-frost hover:bg-panel-soft flex items-center gap-1"
+        >
+          {copied ? "✓ Copied" : "Copy markdown"}
+        </button>
       )}
-      {model && <span className="font-mono text-[10px] text-frost-faint/75">{model}</span>}
     </div>
   );
 });

@@ -322,33 +322,175 @@ pub static CONTROL_TOOLS: Lazy<Vec<ToolDefinition>> = Lazy::new(|| {
     ]
 });
 
+/// Extended SOTA tools for web research, code symbol navigation, tree exploration, and calculation.
+pub static EXTENDED_TOOLS: Lazy<Vec<ToolDefinition>> = Lazy::new(|| {
+    vec![
+        ToolDefinition {
+            declaration: FunctionDeclaration {
+                name: "web_fetch".into(),
+                description: "Fetch web content or API documentation from a remote URL. Returns cleaned readable text or markdown with HTML scripts/styles removed. Use when documentation, API references, research, or online specifications are needed. Do not use for local files.".into(),
+                parameters: Some(schema_object(
+                    &[("url", string_prop("The full HTTP or HTTPS URL to fetch"))],
+                    &["url"],
+                )),
+            },
+            category: ToolCategory::Web,
+            icon: "🌐",
+            danger_level: DangerLevel::Safe,
+        },
+        ToolDefinition {
+            declaration: FunctionDeclaration {
+                name: "file_tree".into(),
+                description: "Generate a formatted directory hierarchy tree of the workspace or a subdirectory. Useful for understanding project layout, nested modules, and architecture at a glance without reading every file. Automatically ignores build artifacts and dependencies (e.g. node_modules, target, .git).".into(),
+                parameters: Some(schema_object(
+                    &[
+                        ("path", string_prop("Directory path to inspect (defaults to current working directory)")),
+                        ("max_depth", number_prop("Maximum directory nesting depth (default 3, max 5)")),
+                    ],
+                    &[],
+                )),
+            },
+            category: ToolCategory::Filesystem,
+            icon: "🌳",
+            danger_level: DangerLevel::Safe,
+        },
+        ToolDefinition {
+            declaration: FunctionDeclaration {
+                name: "code_symbols".into(),
+                description: "Extract high-level code symbols (functions, structs, classes, interfaces, traits, enums, types) from a source file in Rust, TypeScript, JavaScript, Python, Go, or Java. Returns line numbers and signatures for fast architectural scanning without reading thousands of lines.".into(),
+                parameters: Some(schema_object(
+                    &[("path", string_prop("Path to the source file to inspect"))],
+                    &["path"],
+                )),
+            },
+            category: ToolCategory::Code,
+            icon: "🔣",
+            danger_level: DangerLevel::Safe,
+        },
+        ToolDefinition {
+            declaration: FunctionDeclaration {
+                name: "calc_eval".into(),
+                description: "Evaluate precision mathematical calculations, scientific functions (sqrt, ln, log10, trig), unit conversions, or clinical formulas (crcl, bmi, bsa, map, gfr, chads_vasc). Use for exact arithmetic, dosages, algorithm complexities, or statistical verification rather than estimating mentally.".into(),
+                parameters: Some(schema_object(
+                    &[("expression", string_prop("Arithmetic expression or formula e.g. '(140 - 60) * 70 / (72 * 1.2)', 'crcl(65, 70, 1.1, true)', 'bmi(75, 180)', 'map(120, 80)', or 'c_to_f(37)'"))],
+                    &["expression"],
+                )),
+            },
+            category: ToolCategory::System,
+            icon: "🔢",
+            danger_level: DangerLevel::Safe,
+        },
+        ToolDefinition {
+            declaration: FunctionDeclaration {
+                name: "content_metrics".into(),
+                description: "Analyze written content or copy for readability scores (Flesch Reading Ease, Flesch-Kincaid Grade, Gunning Fog Index), word/syllable counts, silent reading time, speaking/voiceover time, tone classification, and social character limits (X/Twitter, LinkedIn, Meta description).".into(),
+                parameters: Some(schema_object(
+                    &[("text", string_prop("Text content to analyze for metrics, readability, and social fit"))],
+                    &["text"],
+                )),
+            },
+            category: ToolCategory::Code,
+            icon: "✍️",
+            danger_level: DangerLevel::Safe,
+        },
+        ToolDefinition {
+            declaration: FunctionDeclaration {
+                name: "clinical_reference".into(),
+                description: "Look up standard clinical laboratory reference ranges (CBC, BMP, CMP, Cardiac biomarkers, Coagulation, ABG), decode medical abbreviations/acronyms, or screen a list of medications for critical drug-drug interactions and black-box contraindications.".into(),
+                parameters: Some(schema_object(
+                    &[
+                        ("lab_query", string_prop("Optional lab test or panel name to search reference ranges (e.g. 'potassium', 'troponin', 'CBC')")),
+                        ("abbreviation", string_prop("Optional medical abbreviation to decode (e.g. 'NPO', 'PRN', 'STEMI', 'CHF')")),
+                        ("medications", string_prop("Optional comma-separated medication list to check for dangerous drug-drug interactions")),
+                    ],
+                    &[],
+                )),
+            },
+            category: ToolCategory::System,
+            icon: "🩺",
+            danger_level: DangerLevel::Safe,
+        },
+        ToolDefinition {
+            declaration: FunctionDeclaration {
+                name: "quiz_generator".into(),
+                description: "Generate structured, interactive quizzes and conceptual self-check questions on any topic. Includes question, multiple-choice options, correct answer index, pedagogical explanation, and distractor rationales.".into(),
+                parameters: Some(schema_object(
+                    &[
+                        ("topic", string_prop("The subject or concept to generate quiz questions for")),
+                        ("num_questions", number_prop("Number of questions to generate (default 3, max 10)")),
+                        ("difficulty", string_prop("Difficulty level: 'Beginner', 'Intermediate', or 'Advanced'")),
+                    ],
+                    &["topic"],
+                )),
+            },
+            category: ToolCategory::System,
+            icon: "🎓",
+            danger_level: DangerLevel::Safe,
+        },
+        ToolDefinition {
+            declaration: FunctionDeclaration {
+                name: "flashcard_builder".into(),
+                description: "Build a structured flashcard study deck from notes, topics, or concepts using the Leitner spaced repetition system with front prompts, back definitions, and memory hints.".into(),
+                parameters: Some(schema_object(
+                    &[
+                        ("topic", string_prop("The subject or domain of the flashcard deck")),
+                        ("content", string_prop("Raw notes or concept list to distill into flashcards")),
+                    ],
+                    &["topic", "content"],
+                )),
+            },
+            category: ToolCategory::System,
+            icon: "🗂️",
+            danger_level: DangerLevel::Safe,
+        },
+        ToolDefinition {
+            declaration: FunctionDeclaration {
+                name: "prompt_templates".into(),
+                description: "List or search curated domain prompt templates across Software Engineering, Content Creation, Medicine, and Education to scaffold high-quality multi-disciplinary tasks.".into(),
+                parameters: Some(schema_object(
+                    &[
+                        ("category", string_prop("Filter by category: 'coding', 'content', 'medical', 'education', or 'all'")),
+                        ("query", string_prop("Optional search query across titles and descriptions")),
+                    ],
+                    &[],
+                )),
+            },
+            category: ToolCategory::System,
+            icon: "📑",
+            danger_level: DangerLevel::Safe,
+        },
+    ]
+});
+
 /// Control-augmented declaration set used by turn drivers (chat engine, goal
-/// engine): the TS 8-tool surface plus `think_again`. TS-parity callers
-/// (`tool_declarations`) stay byte-identical to the port contract.
+/// engine): the TS 8-tool surface plus `think_again`, `ask_user`, `todo_write`,
+/// and the SOTA extended tools (`web_fetch`, `file_tree`, `code_symbols`, `calc_eval`).
 pub fn tool_declarations_with_control() -> Vec<FunctionDeclaration> {
     let mut decls = tool_declarations();
     decls.extend(CONTROL_TOOLS.iter().map(|t| t.declaration.clone()));
+    decls.extend(EXTENDED_TOOLS.iter().map(|t| t.declaration.clone()));
     decls
 }
 
-/// Get tool info by name (TS map + control tools).
+/// Get tool info by name (TS map + control tools + extended tools).
 pub fn get_tool_info(name: &str) -> Option<ToolDefinition> {
     TOOL_DEFINITIONS
         .iter()
         .chain(CONTROL_TOOLS.iter())
+        .chain(EXTENDED_TOOLS.iter())
         .find(|t| t.declaration.name == name)
         .cloned()
 }
 
 /// Display icon from the TS TOOL_DEFINITIONS map (falls back to 🛠️).
 pub fn tool_icon(name: &str) -> Option<&'static str> {
-    Some(
-        TOOL_DEFINITIONS
-            .iter()
-            .find(|t| t.declaration.name == name)
-            .map(|t| t.icon)
-            .unwrap_or("🛠️"),
-    )
+    TOOL_DEFINITIONS
+        .iter()
+        .chain(CONTROL_TOOLS.iter())
+        .chain(EXTENDED_TOOLS.iter())
+        .find(|t| t.declaration.name == name)
+        .map(|t| t.icon)
+        .or(Some("🛠️"))
 }
 
 // ─── Tests (getToolDeclarations / getToolInfo contract) ──
@@ -452,12 +594,21 @@ mod tests {
         assert!(!decls.iter().any(|d| d.name == "ask_user"));
         assert!(!decls.iter().any(|d| d.name == "todo_write"));
 
-        // Control-augmented surface: 8 + 3, in catalog order.
+        // Control-and-extension augmented surface: 8 + 3 + 9 = 20, in catalog order.
         let with_control = tool_declarations_with_control();
-        assert_eq!(with_control.len(), 11);
+        assert_eq!(with_control.len(), 20);
         assert_eq!(with_control[8].name, "think_again");
         assert_eq!(with_control[9].name, "ask_user");
         assert_eq!(with_control[10].name, "todo_write");
+        assert_eq!(with_control[11].name, "web_fetch");
+        assert_eq!(with_control[12].name, "file_tree");
+        assert_eq!(with_control[13].name, "code_symbols");
+        assert_eq!(with_control[14].name, "calc_eval");
+        assert_eq!(with_control[15].name, "content_metrics");
+        assert_eq!(with_control[16].name, "clinical_reference");
+        assert_eq!(with_control[17].name, "quiz_generator");
+        assert_eq!(with_control[18].name, "flashcard_builder");
+        assert_eq!(with_control[19].name, "prompt_templates");
 
         let rethink = get_tool_info("think_again").expect("think_again resolvable");
         assert_eq!(rethink.icon, "♻");

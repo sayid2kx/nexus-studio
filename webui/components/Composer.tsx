@@ -26,8 +26,46 @@ const MODELS = [
 
 export default function Composer() {
   const s = useNexus((x) => x.session);
+  const setTemplatesModalOpen = useNexus((x) => x.setTemplatesModalOpen);
+  const setFileExplorerOpen = useNexus((x) => x.setFileExplorerOpen);
   const [value, setValue] = useState("");
   const [modeOpen, setModeOpen] = useState(false);
+  const [isListening, setIsListening] = useState(false);
+
+  const toggleSpeech = () => {
+    if (typeof window === "undefined") return;
+    const win = window as unknown as {
+      SpeechRecognition?: new () => any;
+      webkitSpeechRecognition?: new () => any;
+    };
+    const SpeechRec = win.SpeechRecognition || win.webkitSpeechRecognition;
+    if (!SpeechRec) {
+      pushToast("Voice dictation is not supported in this browser.");
+      return;
+    }
+    if (isListening) {
+      setIsListening(false);
+      return;
+    }
+    try {
+      const rec = new SpeechRec();
+      rec.continuous = false;
+      rec.interimResults = false;
+      rec.lang = "en-US";
+      rec.onstart = () => setIsListening(true);
+      rec.onresult = (e: any) => {
+        const text = e.results?.[0]?.[0]?.transcript;
+        if (text) {
+          setValue((prev) => (prev ? `${prev} ${text}` : text));
+        }
+      };
+      rec.onerror = () => setIsListening(false);
+      rec.onend = () => setIsListening(false);
+      rec.start();
+    } catch {
+      setIsListening(false);
+    }
+  };
   const [modelOpen, setModelOpen] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [clearOpen, setClearOpen] = useState(false);
@@ -50,6 +88,19 @@ export default function Composer() {
     ta.style.height = "0px";
     ta.style.height = `${Math.min(ta.scrollHeight, 220)}px`;
   }, [value]);
+
+  // insert text event from templates or file explorer
+  useEffect(() => {
+    const handler = (e: Event) => {
+      const customEvent = e as CustomEvent<string>;
+      if (customEvent.detail) {
+        setValue((prev) => (prev ? `${prev}\n\n${customEvent.detail}` : customEvent.detail));
+        setTimeout(() => taRef.current?.focus(), 50);
+      }
+    };
+    window.addEventListener("nexus-insert-text", handler);
+    return () => window.removeEventListener("nexus-insert-text", handler);
+  }, []);
 
   // slash suggestions
   const commandQuery = value.startsWith("/") && !value.includes(" ")
@@ -306,9 +357,31 @@ export default function Composer() {
                 <span className="h-1.5 w-1.5 rounded-full" style={{ background: mode.color }} />
                 <span>{mode.label}</span>
               </button>
+
+              {/* Templates shortcut */}
+              <button
+                type="button"
+                onClick={() => setTemplatesModalOpen(true)}
+                title="Browse prompt templates"
+                className="spring-press hidden sm:flex shrink-0 items-center gap-1 rounded-full border border-line bg-panel-soft/80 px-2.5 py-1 text-[11px] font-medium text-frost-dim hover:bg-panel-hover hover:text-frost transition"
+              >
+                <span>📑</span>
+                <span className="hidden md:inline">Templates</span>
+              </button>
+
+              {/* Workspace tree shortcut */}
+              <button
+                type="button"
+                onClick={() => setFileExplorerOpen(true)}
+                title="Workspace file explorer (⌘B)"
+                className="spring-press hidden sm:flex shrink-0 items-center gap-1 rounded-full border border-line bg-panel-soft/80 px-2.5 py-1 text-[11px] font-medium text-frost-dim hover:bg-panel-hover hover:text-frost transition"
+              >
+                <span>🌳</span>
+                <span className="hidden md:inline">Files</span>
+              </button>
             </div>
 
-            {/* Right: Keyboard Hints & Apple Send/Stop Button */}
+            {/* Right: Keyboard Hints, Voice Dictation, & Apple Send/Stop Button */}
             <div className="flex shrink-0 items-center gap-2">
               <span className="hidden items-center gap-1 text-[10.5px] text-frost-faint lg:flex">
                 <kbd className="kbd">↵</kbd>
@@ -317,6 +390,20 @@ export default function Composer() {
                 <kbd className="kbd">⇧↵</kbd>
                 <span>newline</span>
               </span>
+
+              {/* Dictation voice input */}
+              <button
+                type="button"
+                onClick={toggleSpeech}
+                title={isListening ? "Listening... click to stop" : "Voice dictation (speech-to-text)"}
+                className={`spring-press flex h-8 w-8 items-center justify-center rounded-full border transition ${
+                  isListening
+                    ? "border-red-500 bg-red-500/20 text-red-400 animate-pulse ring-2 ring-red-500/30"
+                    : "border-line bg-panel-soft text-frost-dim hover:bg-panel-hover hover:text-frost"
+                }`}
+              >
+                <span>🎙️</span>
+              </button>
 
               {busy ? (
                 <button

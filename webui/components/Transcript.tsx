@@ -6,6 +6,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { loadOlderHistory, pushToast, useNexus } from "@/lib/store";
 import { Markdown } from "./Markdown";
 import { AssistantTurn, Header, SystemNotice, ToolGroup, UserTurn, WelcomeHero } from "./Turns";
+import { TranscriptSearch } from "./TranscriptSearch";
 import Spinner from "@/components/Spinner";
 
 export default function Transcript() {
@@ -20,6 +21,44 @@ export default function Transcript() {
   const thought = useNexus((x) => x.thought);
   const thinking = useNexus((x) => x.thinking);
   const liveTools = useNexus((x) => x.liveTools);
+  const searchBarOpen = useNexus((x) => x.searchBarOpen);
+  const setSearchBarOpen = useNexus((x) => x.setSearchBarOpen);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [matchIdx, setMatchIdx] = useState(0);
+
+  const matchingIds = useMemo(() => {
+    if (!searchQuery.trim() || !s?.history) return [];
+    const q = searchQuery.toLowerCase();
+    return s.history.filter((m) => m.content.toLowerCase().includes(q)).map((m) => m.id);
+  }, [s?.history, searchQuery]);
+
+  const scrollToMatch = (idx: number) => {
+    if (matchingIds.length === 0) return;
+    const targetId = matchingIds[idx];
+    if (!targetId) return;
+    const el = document.getElementById(`msg-${targetId}`);
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+      el.classList.add("ring-2", "ring-teal-400", "rounded-2xl", "transition-all");
+      setTimeout(() => {
+        el.classList.remove("ring-2", "ring-teal-400", "rounded-2xl", "transition-all");
+      }, 1800);
+    }
+  };
+
+  const handleNextMatch = () => {
+    if (matchingIds.length === 0) return;
+    const next = (matchIdx + 1) % matchingIds.length;
+    setMatchIdx(next);
+    scrollToMatch(next);
+  };
+
+  const handlePrevMatch = () => {
+    if (matchingIds.length === 0) return;
+    const prev = (matchIdx - 1 + matchingIds.length) % matchingIds.length;
+    setMatchIdx(prev);
+    scrollToMatch(prev);
+  };
 
   const [liveStartedAt, setLiveStartedAt] = useState(() => new Date().toISOString());
   const thinkingRef = useRef(thinking);
@@ -85,6 +124,25 @@ export default function Transcript() {
 
   return (
     <div className="relative min-h-0 flex-1">
+      {searchBarOpen && (
+        <div className="absolute top-4 right-6 z-30">
+          <TranscriptSearch
+            onSearchChange={(q) => {
+              setSearchQuery(q);
+              setMatchIdx(0);
+              if (q) {
+                setTimeout(() => scrollToMatch(0), 100);
+              }
+            }}
+            matchesCount={matchingIds.length}
+            currentMatchIndex={matchIdx}
+            onNextMatch={handleNextMatch}
+            onPrevMatch={handlePrevMatch}
+            onClose={() => setSearchBarOpen(false)}
+          />
+        </div>
+      )}
+
       <div ref={scrollRef} className="h-full overflow-y-auto px-4 [overflow-anchor:none]">
         <div key={reuseKey} className="mx-auto flex w-full max-w-[50rem] flex-col gap-8 px-1 pb-10 pt-6 sm:px-2 sm:pt-8">
           {s?.historyHasMore && (
@@ -95,15 +153,17 @@ export default function Transcript() {
 
           {s?.history.length === 0 && !draft && welcome && <WelcomeHero w={welcome} />}
 
-          {s?.history.map((m) =>
-            m.role === "user" ? (
-              <UserTurn key={m.id} m={m} />
-            ) : m.role === "system" ? (
-              <SystemNotice key={m.id} m={m} />
-            ) : (
-              <AssistantTurn key={m.id} m={m} />
-            ),
-          )}
+          {s?.history.map((m) => (
+            <div key={m.id} id={`msg-${m.id}`} className="transition-all duration-300">
+              {m.role === "user" ? (
+                <UserTurn m={m} />
+              ) : m.role === "system" ? (
+                <SystemNotice m={m} />
+              ) : (
+                <AssistantTurn m={m} />
+              )}
+            </div>
+          ))}
 
           {/* Apple Liquid Live Response Zone */}
           {(thinking || thought || draft || liveTools.length > 0) && (

@@ -1,13 +1,32 @@
 "use client";
 
+import { useState } from "react";
 import { api } from "@/lib/api";
 import { resyncState } from "@/lib/sse";
 import { pushToast, useNexus } from "@/lib/store";
+import { sounds } from "@/lib/sound";
 import ThemeToggle from "./ThemeToggle";
 
 export default function WorkspaceHeader() {
   const session = useNexus((x) => x.session);
   const conn = useNexus((x) => x.conn);
+  const searchBarOpen = useNexus((x) => x.searchBarOpen);
+  const setSearchBarOpen = useNexus((x) => x.setSearchBarOpen);
+  const setExportModalOpen = useNexus((x) => x.setExportModalOpen);
+  const setStatsModalOpen = useNexus((x) => x.setStatsModalOpen);
+  const setFileExplorerOpen = useNexus((x) => x.setFileExplorerOpen);
+  const setTemplatesModalOpen = useNexus((x) => x.setTemplatesModalOpen);
+  const setShortcutsModalOpen = useNexus((x) => x.setShortcutsModalOpen);
+
+  const [soundEnabled, setSoundEnabled] = useState(() => sounds.isEnabled());
+
+  const toggleSound = () => {
+    const next = !soundEnabled;
+    sounds.setEnabled(next);
+    setSoundEnabled(next);
+    if (next) sounds.playTurnComplete();
+  };
+
   const busy = session?.busy ?? false;
   const label =
     conn === "reconnecting"
@@ -63,8 +82,89 @@ export default function WorkspaceHeader() {
         )}
       </div>
 
-      {/* Right: Controls & Status */}
-      <div className="flex shrink-0 items-center gap-2">
+      {/* Middle / Right: SOTA Action Tools Toolbar */}
+      <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+        {/* Search in chat toggle */}
+        <button
+          type="button"
+          onClick={() => setSearchBarOpen(!searchBarOpen)}
+          title="Search in conversation"
+          className={`spring-press flex h-7 items-center gap-1 rounded-lg border px-2 text-xs transition ${
+            searchBarOpen
+              ? "border-teal-core/50 bg-teal-core/20 text-teal-300"
+              : "border-line bg-panel-soft text-frost-dim hover:text-frost"
+          }`}
+        >
+          <span>🔍</span>
+          <span className="hidden xl:inline text-[11px]">Search</span>
+        </button>
+
+        {/* Workspace Files */}
+        <button
+          type="button"
+          onClick={() => setFileExplorerOpen(true)}
+          title="Workspace Files (⌘B)"
+          className="spring-press hidden md:flex h-7 items-center gap-1 rounded-lg border border-line bg-panel-soft px-2 text-xs text-frost-dim hover:bg-panel-hover hover:text-frost transition"
+        >
+          <span>🌳</span>
+          <span className="hidden xl:inline text-[11px]">Files</span>
+        </button>
+
+        {/* Prompt Templates */}
+        <button
+          type="button"
+          onClick={() => setTemplatesModalOpen(true)}
+          title="Domain Prompt Templates"
+          className="spring-press hidden md:flex h-7 items-center gap-1 rounded-lg border border-line bg-panel-soft px-2 text-xs text-frost-dim hover:bg-panel-hover hover:text-frost transition"
+        >
+          <span>📑</span>
+          <span className="hidden xl:inline text-[11px]">Templates</span>
+        </button>
+
+        {/* Session Stats */}
+        <button
+          type="button"
+          onClick={() => setStatsModalOpen(true)}
+          title="Session Analytics & Tokens (⌘S)"
+          className="spring-press flex h-7 items-center gap-1 rounded-lg border border-line bg-panel-soft px-2 text-xs text-frost-dim hover:bg-panel-hover hover:text-frost transition"
+        >
+          <span>📊</span>
+          <span className="hidden xl:inline text-[11px]">Stats</span>
+        </button>
+
+        {/* Export Transcript */}
+        <button
+          type="button"
+          onClick={() => setExportModalOpen(true)}
+          title="Export Session (⌘E)"
+          className="spring-press flex h-7 items-center gap-1 rounded-lg border border-line bg-panel-soft px-2 text-xs text-frost-dim hover:bg-panel-hover hover:text-frost transition"
+        >
+          <span>💾</span>
+          <span className="hidden xl:inline text-[11px]">Export</span>
+        </button>
+
+        {/* Audio chime toggle */}
+        <button
+          type="button"
+          onClick={toggleSound}
+          title={soundEnabled ? "Audio chimes active (click to mute)" : "Audio chimes muted (click to enable)"}
+          className={`spring-press flex h-7 w-7 items-center justify-center rounded-lg border border-line text-xs transition ${
+            soundEnabled ? "bg-panel-soft text-teal-300" : "bg-panel-soft/60 text-frost-faint opacity-60"
+          }`}
+        >
+          <span>{soundEnabled ? "🔔" : "🔕"}</span>
+        </button>
+
+        {/* Shortcuts modal */}
+        <button
+          type="button"
+          onClick={() => setShortcutsModalOpen(true)}
+          title="Keyboard Shortcuts (?)"
+          className="spring-press hidden sm:flex h-7 w-7 items-center justify-center rounded-lg border border-line bg-panel-soft text-xs text-frost-dim hover:text-frost transition"
+        >
+          <span>⌨️</span>
+        </button>
+
         {/* Status indicator capsule */}
         <div className="flex items-center gap-2 rounded-full border border-line bg-panel-soft/70 px-2.5 py-1 backdrop-blur-md transition-colors sm:px-3">
           <span className={`h-1.5 w-1.5 rounded-full transition-all duration-300 ${dotColor}`} />

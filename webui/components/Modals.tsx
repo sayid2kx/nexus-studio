@@ -9,6 +9,11 @@ import { useNexus } from "@/lib/store";
 import { useModalFocus } from "@/lib/use-modal-focus";
 import { resyncState } from "@/lib/sse";
 import { riskAccent, riskLabel } from "@/lib/risk";
+import { ExportModal } from "./ExportModal";
+import { StatsModal } from "./StatsModal";
+import { FileExplorer } from "./FileExplorer";
+import { TemplatesModal } from "./TemplatesModal";
+import { ShortcutsModal } from "./ShortcutsModal";
 
 export default function Modals() {
   const permission = useNexus((x) => x.permission);
@@ -16,11 +21,49 @@ export default function Modals() {
   const pendingPlan = useNexus((f) => f.session?.pendingPlan);
   const busy = useNexus((f) => f.session?.busy);
 
+  const exportModalOpen = useNexus((x) => x.exportModalOpen);
+  const setExportModalOpen = useNexus((x) => x.setExportModalOpen);
+  const statsModalOpen = useNexus((x) => x.statsModalOpen);
+  const setStatsModalOpen = useNexus((x) => x.setStatsModalOpen);
+  const fileExplorerOpen = useNexus((x) => x.fileExplorerOpen);
+  const setFileExplorerOpen = useNexus((x) => x.setFileExplorerOpen);
+  const templatesModalOpen = useNexus((x) => x.templatesModalOpen);
+  const setTemplatesModalOpen = useNexus((x) => x.setTemplatesModalOpen);
+  const shortcutsModalOpen = useNexus((x) => x.shortcutsModalOpen);
+  const setShortcutsModalOpen = useNexus((x) => x.setShortcutsModalOpen);
+
+  const handleInsertText = (text: string) => {
+    window.dispatchEvent(new CustomEvent("nexus-insert-text", { detail: text }));
+  };
+
   return (
     <>
       <PlanCard plan={pendingPlan} busy={busy} />
       <QuestionModal key={question?.id ?? "closed"} request={question} />
       <PermissionModal req={permission} />
+
+      <ExportModal
+        open={exportModalOpen}
+        onClose={() => setExportModalOpen(false)}
+      />
+      <StatsModal
+        open={statsModalOpen}
+        onClose={() => setStatsModalOpen(false)}
+      />
+      <FileExplorer
+        open={fileExplorerOpen}
+        onClose={() => setFileExplorerOpen(false)}
+        onAttachFile={(path) => handleInsertText(`@${path} `)}
+      />
+      <TemplatesModal
+        open={templatesModalOpen}
+        onClose={() => setTemplatesModalOpen(false)}
+        onSelectTemplate={(tmpl) => handleInsertText(tmpl)}
+      />
+      <ShortcutsModal
+        open={shortcutsModalOpen}
+        onClose={() => setShortcutsModalOpen(false)}
+      />
     </>
   );
 }

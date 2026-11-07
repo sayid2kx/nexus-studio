@@ -88,7 +88,7 @@ export const CodeCard = memo(function CodeCard({
       : null;
 
   return (
-    <CodeShell language={safeLanguage} title={title} lineCount={lineCount} onCopy={copy} copied={copied}>
+    <CodeShell language={safeLanguage} title={title} lineCount={lineCount} onCopy={copy} copied={copied} code={code}>
       {html ? (
         <div
           className="[&_pre]:!m-0 [&_pre]:!bg-transparent [&_pre]:!p-0 [&_code]:font-mono [&_code]:text-[12.5px] [&_code]:leading-[1.65]"
@@ -109,6 +109,7 @@ function CodeShell({
   lineCount,
   onCopy,
   copied,
+  code,
   children,
 }: {
   language: string;
@@ -116,8 +117,24 @@ function CodeShell({
   lineCount: number;
   onCopy: () => void;
   copied: boolean;
+  code: string;
   children: ReactNode;
 }) {
+  const [wrap, setWrap] = useState(false);
+
+  const downloadSnippet = () => {
+    const ext = language || "txt";
+    const blob = new Blob([code], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `snippet.${ext}`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <div className="group relative my-3.5 overflow-hidden rounded-[16px] border border-line bg-code-surface shadow-sm">
       {/* macOS Window Header Bar */}
@@ -140,6 +157,28 @@ function CodeShell({
           {lineCount} {lineCount === 1 ? "line" : "lines"}
         </span>
 
+        {/* Wrap toggle */}
+        <button
+          type="button"
+          title={wrap ? "Disable word wrap" : "Enable word wrap"}
+          onClick={() => setWrap(!wrap)}
+          className={`spring-press flex shrink-0 items-center gap-1 rounded-full border border-line px-2 py-0.5 text-[10px] transition ${
+            wrap ? "bg-teal-500/20 text-teal-300 border-teal-500/40" : "bg-panel-soft text-frost-faint hover:text-frost"
+          }`}
+        >
+          <span>wrap</span>
+        </button>
+
+        {/* Save snippet button */}
+        <button
+          type="button"
+          title="Download code file"
+          onClick={downloadSnippet}
+          className="spring-press flex shrink-0 items-center gap-1 rounded-full border border-line bg-panel-soft px-2 py-0.5 text-[10px] text-frost-faint transition hover:bg-panel-hover hover:text-frost"
+        >
+          <span>save</span>
+        </button>
+
         {/* Apple Copy Button */}
         <button
           type="button"
@@ -157,7 +196,9 @@ function CodeShell({
           )}
         </button>
       </div>
-      <div className="max-h-[62vh] overflow-auto px-4 py-3">{children}</div>
+      <div className={`max-h-[62vh] overflow-auto px-4 py-3 ${wrap ? "[&_pre]:!whitespace-pre-wrap [&_code]:!whitespace-pre-wrap" : ""}`}>
+        {children}
+      </div>
     </div>
   );
 }

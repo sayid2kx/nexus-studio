@@ -21,7 +21,7 @@ pub struct SlashCommandDef {
 /// (order = canonical picker & suggestion order) plus the SOTA harness
 /// commands (`/compact`, `/init`, `/memory`, `/undo`, `/redo`, `/plan`,
 /// `/go`, `/todo`, `/doctor`, `/quiz`, `/soap`, `/script`) added post-port.
-pub static SLASH_COMMANDS: [SlashCommandDef; 22] = [
+pub static SLASH_COMMANDS: [SlashCommandDef; 27] = [
     SlashCommandDef {
         id: "/new",
         name: "/new",
@@ -230,6 +230,56 @@ pub static SLASH_COMMANDS: [SlashCommandDef; 22] = [
         description: "Scaffold high-retention multi-platform content scripts (Hook, Value, CTA)",
         detailed_help: Some("/script <topic> (alias /content)"),
         aliases: &["/content"],
+        show_in_picker: true,
+    },
+    SlashCommandDef {
+        id: "/export",
+        name: "/export",
+        syntax: "/export [md|html|json]",
+        icon: "💾",
+        description: "Export session transcript as Markdown, standalone HTML, or JSON",
+        detailed_help: Some("/export [format: md, html, json]"),
+        aliases: &["/download"],
+        show_in_picker: true,
+    },
+    SlashCommandDef {
+        id: "/stats",
+        name: "/stats",
+        syntax: "/stats",
+        icon: "📊",
+        description: "Show session analytics, token usage, tool metrics, and latency",
+        detailed_help: Some("/stats"),
+        aliases: &["/analytics"],
+        show_in_picker: true,
+    },
+    SlashCommandDef {
+        id: "/tree",
+        name: "/tree",
+        syntax: "/tree [path]",
+        icon: "🌳",
+        description: "Render workspace directory tree hierarchy",
+        detailed_help: Some("/tree [path]"),
+        aliases: &[],
+        show_in_picker: true,
+    },
+    SlashCommandDef {
+        id: "/calc",
+        name: "/calc",
+        syntax: "/calc <expression>",
+        icon: "🔢",
+        description: "Precision math, unit conversions, and clinical formulas (CrCl, BMI, BSA, MAP)",
+        detailed_help: Some("/calc <expression or formula>"),
+        aliases: &["/eval"],
+        show_in_picker: true,
+    },
+    SlashCommandDef {
+        id: "/templates",
+        name: "/templates",
+        syntax: "/templates [category]",
+        icon: "📑",
+        description: "Browse and load domain prompt templates for coding, content, medical, or education",
+        detailed_help: Some("/templates [coding|content|medical|education]"),
+        aliases: &["/template"],
         show_in_picker: true,
     },
     SlashCommandDef {

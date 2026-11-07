@@ -5,6 +5,7 @@ pub mod permission;
 pub mod project_context;
 pub mod session_store;
 pub mod todo;
+pub mod web_fetch;
 
 /// Test-only helper shared by services that resolve `~` paths: mutates the
 /// process-global `HOME` while holding a lock so concurrent tests (which
