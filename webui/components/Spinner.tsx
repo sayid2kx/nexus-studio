@@ -1,10 +1,21 @@
 export default function Spinner() {
   return (
-    <div className="relative h-5 w-5" role="status" aria-label="Loading">
-      <div className="absolute inset-0 rounded-full border border-ink-700" />
-      <div className="anim-orbit absolute inset-0">
-        <span className="absolute left-1/2 top-[-1px] h-1 w-1 -translate-x-1/2 rounded-full bg-teal-bright shadow-[0_0_8px_2px_rgb(79_121_87/0.35)]" />
-      </div>
+    <div className="relative inline-flex h-4 w-4 shrink-0 items-center justify-center" role="status" aria-label="Loading">
+      <svg className="anim-orbit h-full w-full text-teal-bright" viewBox="0 0 24 24" fill="none">
+        <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="2.4" className="opacity-15" />
+        <path
+          d="M12 3a9 9 0 0 1 9 9"
+          stroke="url(#apple-spinner-gradient)"
+          strokeWidth="2.4"
+          strokeLinecap="round"
+        />
+        <defs>
+          <linearGradient id="apple-spinner-gradient" x1="12" y1="3" x2="21" y2="12" gradientUnits="userSpaceOnUse">
+            <stop stopColor="var(--color-teal-bright)" />
+            <stop offset="1" stopColor="var(--color-violet-frost)" />
+          </linearGradient>
+        </defs>
+      </svg>
     </div>
   );
 }

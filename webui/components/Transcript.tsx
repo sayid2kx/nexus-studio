@@ -1,6 +1,6 @@
 "use client";
 
-// Scroll container + live zone (thought preview, draft, live tools, spinners).
+// Scroll container + Apple Liquid live zone (thought preview, draft, live tools, aurora state).
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { loadOlderHistory, pushToast, useNexus } from "@/lib/store";
@@ -21,8 +21,6 @@ export default function Transcript() {
   const thinking = useNexus((x) => x.thinking);
   const liveTools = useNexus((x) => x.liveTools);
 
-  // Freeze the live header's timestamp at the start of each turn rather
-  // than re-creating it (or showing stale app-load time) every render.
   const [liveStartedAt, setLiveStartedAt] = useState(() => new Date().toISOString());
   const thinkingRef = useRef(thinking);
   useEffect(() => {
@@ -31,7 +29,6 @@ export default function Transcript() {
   }, [thinking]);
   const liveMessage = useMemo(() => liveFake(liveStartedAt), [liveStartedAt]);
 
-  // stick-to-bottom unless the reader scrolled up
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
@@ -89,12 +86,13 @@ export default function Transcript() {
   return (
     <div className="relative min-h-0 flex-1">
       <div ref={scrollRef} className="h-full overflow-y-auto px-4 [overflow-anchor:none]">
-        <div key={reuseKey} className="mx-auto flex w-full max-w-[50rem] flex-col gap-7 px-1 pb-8 pt-7 sm:px-2 sm:pt-8">
+        <div key={reuseKey} className="mx-auto flex w-full max-w-[50rem] flex-col gap-8 px-1 pb-10 pt-6 sm:px-2 sm:pt-8">
           {s?.historyHasMore && (
-            <div className="py-2 text-center text-[11px] text-frost-dim" aria-live="polite">
-              {loadingOlder ? "Loading earlier messages…" : "Scroll to the top to load earlier messages"}
+            <div className="py-2 text-center text-[11px] font-medium text-frost-faint" aria-live="polite">
+              {loadingOlder ? "Loading earlier messages…" : "Scroll to load earlier messages"}
             </div>
           )}
+
           {s?.history.length === 0 && !draft && welcome && <WelcomeHero w={welcome} />}
 
           {s?.history.map((m) =>
@@ -107,23 +105,30 @@ export default function Transcript() {
             ),
           )}
 
-          {/* live zone */}
+          {/* Apple Liquid Live Response Zone */}
           {(thinking || thought || draft || liveTools.length > 0) && (
-            <div className="anim-fade">
+            <div className="anim-fade space-y-3">
               <Header m={liveMessage} model={liveModel(s)} mode={liveMode(s)} />
+
+              {/* Apple Intelligence Aurora Thinking Capsule */}
               {thought && (
-                <div className="mb-2 rounded-[12px] border border-line bg-panel-soft px-3.5 py-2.5 font-mono text-[12px] italic leading-relaxed text-frost-dim anim-shimmer">
-                  <span className="mr-2 text-violet-frost">⏳</span>
-                  {tail(thought, 340)}
+                <div className="glass-soft relative overflow-hidden rounded-[16px] border border-violet-frost/25 px-4 py-3 text-[12px] italic leading-relaxed text-frost-dim shadow-sm anim-shimmer">
+                  <div className="flex items-center gap-2 font-mono">
+                    <span className="text-[13px] text-violet-frost">✦</span>
+                    <span className="truncate">{tail(thought, 340)}</span>
+                  </div>
                 </div>
               )}
+
               {liveTools.length > 0 && <ToolGroup calls={liveTools} live />}
+
               {draft && <Markdown text={draft} />}
               {draft && <span className="nexus-caret" aria-hidden />}
+
               {thinking && !draft && (
                 <div className="flex items-center gap-2.5 text-[12.5px] text-frost-dim">
                   <Spinner />
-                  <span className="anim-shimmer font-medium">thinking…</span>
+                  <span className="text-apple-intelligence font-medium anim-shimmer">Thinking…</span>
                 </div>
               )}
             </div>
@@ -138,9 +143,10 @@ export default function Transcript() {
             el?.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
             setPinned(true);
           }}
-          className="glass absolute bottom-4 left-1/2 -translate-x-1/2 rounded-full px-3.5 py-1.5 text-[12px] font-medium text-frost-dim transition hover:text-frost anim-rise"
+          className="glass spring-press absolute bottom-4 left-1/2 -translate-x-1/2 flex items-center gap-1.5 rounded-full px-4 py-1.5 text-[12px] font-medium text-frost-dim shadow-lift transition hover:text-frost anim-rise active:scale-95"
         >
-          ↓ jump to latest
+          <span>↓</span>
+          <span>Jump to Latest</span>
         </button>
       )}
     </div>

@@ -1,7 +1,7 @@
 "use client";
 
-// Composer — the floating pill: autogrow textarea, Enter sends,
-// Stop while streaming, slash autocomplete, mode/model quick pickers.
+// Composer — Apple Liquid Dynamic Capsule: autogrow textarea, Enter sends,
+// Stop while streaming, slash autocomplete, mode/model quick segmented pickers.
 
 import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
@@ -46,13 +46,10 @@ export default function Composer() {
     const ta = taRef.current;
     if (!ta) return;
     ta.style.height = "0px";
-    ta.style.height = `${Math.min(ta.scrollHeight, 200)}px`;
+    ta.style.height = `${Math.min(ta.scrollHeight, 220)}px`;
   }, [value]);
 
   // slash suggestions
-  // Suggestions only appear while the first token is still being typed —
-  // once a space follows the command, the command is chosen and the popup
-  // gets out of the way of the arguments.
   const commandQuery = value.startsWith("/") && !value.includes(" ")
     ? value.slice(1)
     : null;
@@ -75,11 +72,6 @@ export default function Composer() {
       .catch((e) => pushToast(e instanceof Error ? e.message : String(e)));
   };
 
-  /**
-   * Bare interactive commands open the composer-owned surface (picker,
-   * form, vault) instead of round-tripping to the server, whose notices
-   * target the CLI. Commands with arguments fall through untouched.
-   */
   const openComposerSurface = (content: string): boolean => {
     if (/^\/sessions?\s*$/i.test(content)) {
       useNexus.getState().setVault(true);
@@ -110,8 +102,6 @@ export default function Composer() {
   const send = () => {
     const content = value.trim();
     if (!content || busy) return;
-    // Slash commands ride as plain text — the server-side ladder owns
-    // notices and turns. The handful with browser surfaces open here.
     if (openComposerSurface(content)) {
       setValue("");
       setDismissedQuery(null);
@@ -120,11 +110,6 @@ export default function Composer() {
     submitCommand(content);
   };
 
-  /**
-   * Palette selection INSERTS the command instead of executing it, so the
-   * keyboard path can carry arguments (`/review the last commit`). When the
-   * draft already has arguments, Enter runs the draft verbatim.
-   */
   const selectCommand = (id: string) => {
     if (busy) return;
     const content = value.trim();
@@ -169,7 +154,6 @@ export default function Composer() {
       pickerRef.current?.querySelectorAll<HTMLElement>("button:not(:disabled), input:not(:disabled), textarea:not(:disabled)") ?? [],
     );
     if (e.key === "Escape") {
-      // While work is running, Escape belongs to the global stop action.
       if (busy) return;
       e.preventDefault();
       e.stopPropagation();
@@ -200,16 +184,12 @@ export default function Composer() {
         return;
       }
       if (e.key === "Escape") {
-        // Keep Escape available to stop the active turn while the command
-        // list is open; otherwise it just dismisses this suggestion popup.
         if (busy) return;
         e.preventDefault();
         e.stopPropagation();
         setDismissedQuery(value);
         return;
       }
-      // Enter or Tab inserts the highlighted command; you add arguments,
-      // then Enter sends. Esc just dismisses the popup.
     }
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
@@ -222,9 +202,16 @@ export default function Composer() {
   return (
     <div className="relative px-4 pb-4 pt-2">
       <div className="relative mx-auto w-full max-w-[50rem]">
+        {/* Slash Command Suggestions Palette */}
         {slashOpen && hints.length > 0 && (
-          <div className="glass absolute bottom-[calc(100%+10px)] left-0 z-30 w-full max-w-md overflow-hidden rounded-card anim-rise">
-            <div ref={suggestionsRef} id="slash-command-options" role="listbox" aria-label="Slash commands" className="max-h-[21rem] overflow-y-auto">
+          <div className="glass absolute bottom-[calc(100%+10px)] left-0 z-30 w-full max-w-md overflow-hidden rounded-[20px] shadow-2xl anim-rise">
+            <div
+              ref={suggestionsRef}
+              id="slash-command-options"
+              role="listbox"
+              aria-label="Slash commands"
+              className="max-h-[20rem] overflow-y-auto p-1.5"
+            >
               {hints.map((hi, i) => (
                 <button
                   key={hi.id}
@@ -233,26 +220,36 @@ export default function Composer() {
                   aria-selected={i === sel}
                   data-command-index={i}
                   onClick={() => selectCommand(hi.id)}
-                  className={`flex w-full items-center gap-3 px-3.5 py-2 text-left text-[13px] transition ${
-                    i === sel ? "bg-teal-core/15 text-frost" : "text-frost-dim"
+                  className={`flex w-full items-center gap-3 rounded-[12px] px-3 py-2 text-left text-[13px] transition ${
+                    i === sel
+                      ? "bg-teal-core/15 text-frost font-medium"
+                      : "text-frost-dim hover:bg-panel-soft hover:text-frost"
                   }`}
                 >
-                  <span className="w-5 text-center leading-none">{hi.icon}</span>
-                  <span className="font-mono text-frost/90">{hi.syntax.replace(/ \(.*/, "")}</span>
+                  <span className="w-5 text-center leading-none text-teal-bright">{hi.icon}</span>
+                  <span className="font-mono text-frost/95">{hi.syntax.replace(/ \(.*/, "")}</span>
                   <span className="min-w-0 flex-1 truncate text-[11.5px] text-frost-faint">{hi.description}</span>
                 </button>
               ))}
             </div>
             {hints.length > 1 && (
-              <div className="border-t border-line px-3.5 py-1.5 text-[10.5px] text-frost-faint">
-                ↑↓ browse · ↵ insert · Esc dismiss
+              <div className="flex items-center justify-between border-t border-line px-3.5 py-1.5 text-[10.5px] text-frost-faint">
+                <span>↑↓ navigate</span>
+                <span>↵ insert</span>
+                <span>⎋ dismiss</span>
               </div>
             )}
           </div>
         )}
 
-        <div className={`glass overflow-hidden rounded-[24px] shadow-composer transition ${busy ? "composer-lift" : ""}`}>
-          <div className="px-4 pb-2 pt-3.5 sm:px-5 sm:pt-4">
+        {/* Dynamic Island Capsule Housing */}
+        <div
+          className={`glass relative overflow-hidden rounded-[26px] shadow-composer transition-all duration-300 ${
+            busy ? "composer-lift ring-1 ring-teal-bright/30" : "hover:shadow-2xl"
+          }`}
+        >
+          {/* Main Textarea */}
+          <div className="px-4 pb-1 pt-3.5 sm:px-5 sm:pt-4">
             <textarea
               ref={taRef}
               value={value}
@@ -265,12 +262,14 @@ export default function Composer() {
               aria-controls="slash-command-options"
               aria-expanded={slashOpen}
               aria-haspopup="listbox"
-              placeholder={busy ? "Nexus is responding…" : "Ask Nexus anything… use / for commands"}
-              className="block max-h-[200px] min-h-[64px] w-full resize-none rounded-[12px] bg-transparent px-2 py-1 text-[15px] leading-[1.7] outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-teal-core/35 focus-visible:outline-offset-1 placeholder:text-frost-faint/70 sm:text-[15.5px]"
+              placeholder={busy ? "Nexus is thinking…" : "Ask Nexus anything… (type / for commands)"}
+              className="block max-h-[220px] min-h-[58px] w-full resize-none rounded-[14px] bg-transparent px-2 py-1 text-[15px] leading-[1.65] outline-none placeholder:text-frost-faint/65 focus-visible:outline-none sm:text-[15.5px]"
             />
           </div>
 
-          <div className="flex min-h-[54px] items-center justify-between gap-2 border-t border-line/70 px-3 py-2 sm:px-4">
+          {/* Bottom Segmented Controls */}
+          <div className="flex min-h-[52px] items-center justify-between gap-2 border-t border-line/60 px-3 py-2 sm:px-4">
+            {/* Left: Model & Mode Segmented Controls */}
             <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
               <button
                 type="button"
@@ -278,66 +277,83 @@ export default function Composer() {
                 aria-label="Choose model"
                 aria-expanded={modelOpen}
                 title="Choose model"
-                className={`shrink-0 rounded-full border px-2.5 py-1.5 font-mono text-[10.5px] transition sm:px-3 sm:text-[11px] ${modelOpen ? "border-teal-core/40 bg-teal-core/10 text-frost" : "border-line bg-panel-soft/75 text-frost-dim hover:bg-panel-hover hover:text-frost"}`}
+                className={`spring-press flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
+                  modelOpen
+                    ? "border-teal-core/50 bg-teal-core/15 text-frost"
+                    : "border-line bg-panel-soft/80 text-frost-dim hover:bg-panel-hover hover:text-frost"
+                }`}
               >
-                ⚙ {s?.model?.includes("lite") ? "Flash Lite" : s ? "Flash" : "Model"}
+                <span className="text-[10px] opacity-75">⚙</span>
+                <span>{s?.model?.includes("lite") ? "Flash Lite" : s ? "Flash" : "Model"}</span>
               </button>
+
               <button
                 type="button"
                 onClick={() => { setModeOpen((v) => !v); setModelOpen(false); }}
                 aria-label={`Choose mode, current mode ${mode.label}`}
                 aria-expanded={modeOpen}
                 title="Choose mode"
-                className={`shrink-0 rounded-full px-2.5 py-1.5 text-[10.5px] font-medium transition hover:brightness-110 sm:px-3 sm:text-[11px] ${modeOpen ? "ring-1 ring-current/25" : ""}`}
+                className={`spring-press flex shrink-0 items-center gap-1.5 rounded-full border border-line px-2.5 py-1 text-[11px] font-medium transition ${
+                  modeOpen ? "ring-1 ring-current/40" : "hover:brightness-105"
+                }`}
                 style={{
                   color: mode.color,
-                  background: `color-mix(in srgb, ${mode.color} 13%, transparent)`,
+                  background: `color-mix(in srgb, ${mode.color} 12%, transparent)`,
                 }}
               >
-                ⚡ {mode.label}
+                <span className="h-1.5 w-1.5 rounded-full" style={{ background: mode.color }} />
+                <span>{mode.label}</span>
               </button>
             </div>
 
+            {/* Right: Keyboard Hints & Apple Send/Stop Button */}
             <div className="flex shrink-0 items-center gap-2">
-              <span className="hidden items-center gap-1 text-[10px] text-frost-faint lg:flex">
-                <kbd className="rounded border border-line px-1 py-0.5 font-mono text-[9px]">Enter</kbd>
+              <span className="hidden items-center gap-1 text-[10.5px] text-frost-faint lg:flex">
+                <kbd className="kbd">↵</kbd>
                 <span>send</span>
-                <span className="px-0.5">·</span>
-                <kbd className="rounded border border-line px-1 py-0.5 font-mono text-[9px]">Shift ↵</kbd>
-                <span>new line</span>
+                <span className="px-0.5 opacity-40">·</span>
+                <kbd className="kbd">⇧↵</kbd>
+                <span>newline</span>
               </span>
+
               {busy ? (
                 <button
                   type="button"
                   aria-label="Stop current response"
-                  onClick={() => void api.cancel().catch(() => undefined).finally(() => resyncState().catch(() => undefined))}
-                  className="flex h-9 items-center gap-2 rounded-full bg-ember/12 px-3 text-[11px] font-semibold text-ember transition hover:bg-ember/20 active:scale-[0.97]"
+                  onClick={() =>
+                    void api
+                      .cancel()
+                      .catch(() => undefined)
+                      .finally(() => resyncState().catch(() => undefined))
+                  }
+                  className="spring-press flex h-8 items-center gap-1.5 rounded-full bg-ember/14 px-3 text-[11px] font-semibold text-ember transition hover:bg-ember/22 active:scale-95"
                 >
-                  <span className="h-2 w-2 rounded-[2px] bg-ember" />
+                  <span className="h-2 w-2 rounded-[2px] bg-ember animate-pulse" />
                   <span>Stop</span>
-                  <kbd className="rounded-[5px] border border-ember/20 px-1 py-0.5 font-mono text-[9px] opacity-75">Esc</kbd>
+                  <kbd className="kbd border-ember/25 text-ember opacity-80">⎋</kbd>
                 </button>
               ) : (
                 <button
                   type="button"
                   onClick={send}
                   disabled={!value.trim()}
-                  className="flex h-9 shrink-0 items-center justify-center gap-2 rounded-full bg-teal-core px-3 text-white shadow-send transition hover:brightness-110 active:scale-[0.97] disabled:cursor-not-allowed disabled:bg-ink-700 disabled:text-frost-faint disabled:shadow-none sm:px-3.5"
+                  className="spring-press flex h-8 items-center justify-center gap-1.5 rounded-full bg-teal-core px-3 text-[12px] font-medium text-white shadow-send transition hover:brightness-110 active:scale-95 disabled:cursor-not-allowed disabled:bg-panel-soft disabled:text-frost-faint disabled:shadow-none sm:px-3.5"
                   aria-label="Send message"
                   title="Send message (Enter)"
                 >
                   <SendGlyph />
-                  <span className="hidden text-[11px] font-semibold sm:inline">Send</span>
+                  <span className="hidden sm:inline">Send</span>
                 </button>
               )}
             </div>
           </div>
         </div>
 
+        {/* Popovers for Model, Mode, Review, Plan/Goal, Clear, Compact */}
         {(modelOpen || modeOpen || reviewOpen || clearOpen || compactOpen || objectiveKind) && (
           <div ref={pickerRef} className="contents" onKeyDown={onPickerKeyDown}>
             {modelOpen && (
-              <Popover title="Choose model">
+              <Popover title="Model Architecture">
                 {MODELS.map((m) => (
                   <Row
                     key={m.id}
@@ -350,13 +366,14 @@ export default function Composer() {
                       closePickers();
                     }}
                   >
-                    <span className="font-mono text-[12px]">{m.label}</span>
+                    <span className="font-medium text-[12.5px]">{m.label}</span>
                   </Row>
                 ))}
               </Popover>
             )}
+
             {modeOpen && (
-              <Popover title="Choose mode">
+              <Popover title="Agent Mode">
                 {MODES.map((m) => (
                   <Row
                     key={m.id}
@@ -369,7 +386,7 @@ export default function Composer() {
                       closePickers();
                     }}
                   >
-                    <span className="flex items-center gap-2 text-[12px]">
+                    <span className="flex items-center gap-2.5 text-[12.5px] font-medium">
                       <span className="h-2 w-2 rounded-full" style={{ background: m.color }} />
                       {m.label}
                     </span>
@@ -377,18 +394,19 @@ export default function Composer() {
                 ))}
               </Popover>
             )}
+
             {reviewOpen && (
-              <Popover title="Choose review scope">
+              <Popover title="Code Review Scope">
                 <Row active={false} onClick={() => { setReviewOpen(false); submitCommand("/review staged"); }}>
-                  <span className="text-[12px]">Staged changes</span>
+                  <span className="text-[12.5px] font-medium">Staged changes</span>
                   <span className="text-[10px] text-frost-faint">staged</span>
                 </Row>
                 <Row active={false} onClick={() => { setReviewOpen(false); submitCommand("/review last 3"); }}>
-                  <span className="text-[12px]">Last 3 commits</span>
+                  <span className="text-[12.5px] font-medium">Last 3 commits</span>
                   <span className="text-[10px] text-frost-faint">last 3</span>
                 </Row>
                 <Row active={false} onClick={() => { setReviewOpen(false); submitCommand("/review last 5"); }}>
-                  <span className="text-[12px]">Last 5 commits</span>
+                  <span className="text-[12.5px] font-medium">Last 5 commits</span>
                   <span className="text-[10px] text-frost-faint">last 5</span>
                 </Row>
                 <div className="border-t border-line p-2">
@@ -402,18 +420,19 @@ export default function Composer() {
                         submitCommand(`/review ${reviewTarget.trim()}`);
                       }
                     }}
-                    placeholder="commit <ref>, branch <name>, or focus…"
-                    className="w-full rounded-[9px] border border-line bg-surface-inset px-2.5 py-2 text-[11.5px] outline-none placeholder:text-frost-faint focus:border-teal-core/50"
+                    placeholder="commit ref, branch name, or file…"
+                    className="w-full rounded-[10px] border border-line bg-surface-inset px-2.5 py-1.5 text-[11.5px] outline-none placeholder:text-frost-faint focus:border-teal-core/50"
                   />
                 </div>
               </Popover>
             )}
+
             {objectiveKind && (
-              <Popover title={objectiveKind === "plan" ? "Plan an objective" : "Start an autonomous goal"}>
+              <Popover title={objectiveKind === "plan" ? "Plan Implementation" : "Autonomous Goal"}>
                 <div className="p-3">
                   <p className="mb-2 text-[11px] leading-relaxed text-frost-faint">
                     {objectiveKind === "plan"
-                      ? "Research the workspace and propose a read-only implementation plan."
+                      ? "Analyze the repository and formulate an implementation plan."
                       : "Nexus will use workspace tools autonomously. Press Escape any time to stop."}
                   </p>
                   <textarea
@@ -426,46 +445,48 @@ export default function Composer() {
                         submitObjective();
                       }
                     }}
-                    placeholder={objectiveKind === "plan" ? "What should Nexus plan?" : "What should Nexus accomplish?"}
-                    className="min-h-20 w-full resize-y rounded-[10px] border border-line bg-surface-inset px-3 py-2 text-[12px] leading-relaxed outline-none placeholder:text-frost-faint focus:border-teal-core/50"
+                    placeholder={objectiveKind === "plan" ? "What should Nexus plan?" : "What goal should Nexus accomplish?"}
+                    className="min-h-20 w-full resize-y rounded-[12px] border border-line bg-surface-inset px-3 py-2 text-[12.5px] leading-relaxed outline-none placeholder:text-frost-faint focus:border-teal-core/50"
                   />
-                  <div className="mt-2 flex items-center justify-between gap-2">
-                    <span className="text-[9.5px] text-frost-faint">⌘/Ctrl + Enter to start</span>
+                  <div className="mt-2.5 flex items-center justify-between gap-2">
+                    <span className="text-[10px] text-frost-faint">⌘/Ctrl + ↵ to begin</span>
                     <button
                       type="button"
                       disabled={!objective.trim() || busy}
                       onClick={submitObjective}
-                      className="rounded-full bg-teal-core px-3 py-1.5 text-[11px] font-semibold text-white transition hover:brightness-110 disabled:opacity-40"
+                      className="spring-press rounded-full bg-teal-core px-3.5 py-1.5 text-[11.5px] font-medium text-white shadow-send transition hover:brightness-110 active:scale-95 disabled:opacity-40"
                     >
-                      {objectiveKind === "plan" ? "Create plan" : "Start goal"}
+                      {objectiveKind === "plan" ? "Generate Plan" : "Start Goal"}
                     </button>
                   </div>
                 </div>
               </Popover>
             )}
+
             {clearOpen && (
-              <Popover title="Clear this conversation?">
-                <p className="px-3.5 py-2 text-[11px] leading-relaxed text-frost-faint">
-                  This starts a clean chat and removes the current transcript from view.
+              <Popover title="Clear Conversation">
+                <p className="px-3.5 py-2 text-[11.5px] leading-relaxed text-frost-faint">
+                  Start a clean session and clear the transcript view.
                 </p>
                 <Row active={false} onClick={() => { closePickers(); submitCommand("/clear"); }}>
-                  <span className="text-[12px] text-ember">Clear conversation</span>
+                  <span className="text-[12.5px] font-medium text-ember">Clear Chat</span>
                 </Row>
                 <Row active={false} onClick={closePickers}>
-                  <span className="text-[12px]">Keep this chat</span>
+                  <span className="text-[12.5px] font-medium">Keep Current</span>
                 </Row>
               </Popover>
             )}
+
             {compactOpen && (
-              <Popover title="Compact context">
-                <p className="px-3.5 py-2 text-[11px] leading-relaxed text-frost-faint">
-                  Replace older conversation history with a summary so there is more room for new work.
+              <Popover title="Compact Context">
+                <p className="px-3.5 py-2 text-[11.5px] leading-relaxed text-frost-faint">
+                  Condense older messages into a summary to reclaim token space.
                 </p>
                 <Row active={false} onClick={() => { closePickers(); submitCommand("/compact"); }}>
-                  <span className="text-[12px]">Compact conversation</span>
+                  <span className="text-[12.5px] font-medium text-teal-bright">Compact Now</span>
                 </Row>
                 <Row active={false} onClick={closePickers}>
-                  <span className="text-[12px]">Cancel</span>
+                  <span className="text-[12.5px] font-medium">Cancel</span>
                 </Row>
               </Popover>
             )}
@@ -478,11 +499,11 @@ export default function Composer() {
 
 function Popover({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <div className="glass absolute bottom-[calc(100%+10px)] left-0 z-30 w-56 overflow-hidden rounded-card anim-rise">
-      <div className="border-b border-line px-3.5 py-2 text-[11px] font-semibold uppercase tracking-[0.1em] text-frost-faint">
+    <div className="glass absolute bottom-[calc(100%+10px)] left-0 z-30 w-60 overflow-hidden rounded-[20px] shadow-2xl anim-rise">
+      <div className="border-b border-line px-3.5 py-2 text-[10.5px] font-semibold uppercase tracking-[0.1em] text-frost-faint">
         {title}
       </div>
-      {children}
+      <div className="p-1 space-y-0.5">{children}</div>
     </div>
   );
 }
@@ -491,19 +512,19 @@ function Row({ active, onClick, children }: { active: boolean; onClick: () => vo
   return (
     <button
       onClick={onClick}
-      className={`flex w-full items-center justify-between px-3.5 py-2.5 text-left transition ${
-        active ? "bg-teal-core/15 text-frost" : "text-frost-dim hover:bg-panel-soft hover:text-frost"
+      className={`flex w-full items-center justify-between rounded-[10px] px-3 py-2 text-left transition ${
+        active ? "bg-teal-core/15 text-frost font-medium" : "text-frost-dim hover:bg-panel-soft hover:text-frost"
       }`}
     >
       {children}
-      {active && <span className="text-teal-core">✓</span>}
+      {active && <span className="text-teal-bright text-[13px] font-bold">✓</span>}
     </button>
   );
 }
 
 function SendGlyph() {
   return (
-    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
       <path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" />
     </svg>
   );

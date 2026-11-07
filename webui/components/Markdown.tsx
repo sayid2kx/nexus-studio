@@ -1,6 +1,6 @@
 "use client";
 
-// Assistant prose and complete, copyable source panels.
+// Assistant prose and complete, copyable macOS-styled source panels.
 
 import { memo, useEffect, useState } from "react";
 import ReactMarkdown from "react-markdown";
@@ -11,8 +11,7 @@ import { highlightCode } from "@/lib/highlighter";
 
 const remarkPlugins = [remarkGfm];
 
-// Stable component mapping — a fresh object every render defeats react-markdown's
-// internal reconciliation of the hast tree.
+// Stable component mapping for ReactMarkdown reconciliation
 const markdownComponents = {
   pre: PreBlock,
   table: ({ children }: { children?: ReactNode }) => (
@@ -39,7 +38,7 @@ function PreBlock({ children }: { children?: ReactNode }) {
   return <CodeCard code={code} language={language} />;
 }
 
-/** Shared highlighted source view for markdown fences and generated files. */
+/** Shared highlighted source view for markdown fences and generated files with Apple window styling. */
 export const CodeCard = memo(function CodeCard({
   code,
   language,
@@ -120,27 +119,45 @@ function CodeShell({
   children: ReactNode;
 }) {
   return (
-    <div className="group relative my-3 overflow-hidden rounded-[14px] border border-line bg-code-surface">
-      <div className="flex min-h-9 items-center gap-3 border-b border-line px-3.5 py-1.5">
-        <span className="min-w-0 flex-1 truncate text-[11px] font-medium text-frost-dim" title={title}>
-          {title || language || "text"}
+    <div className="group relative my-3.5 overflow-hidden rounded-[16px] border border-line bg-code-surface shadow-sm">
+      {/* macOS Window Header Bar */}
+      <div className="flex min-h-9 items-center gap-2.5 border-b border-line bg-panel-soft/60 px-3.5 py-1.5">
+        {/* Window controls */}
+        <div className="flex items-center gap-1.5" aria-hidden="true">
+          <span className="h-2.5 w-2.5 rounded-full bg-[#ff5f56]/75" />
+          <span className="h-2.5 w-2.5 rounded-full bg-[#ffbd2e]/75" />
+          <span className="h-2.5 w-2.5 rounded-full bg-[#27c93f]/75" />
+        </div>
+
+        <span className="min-w-0 flex-1 truncate px-1 text-[11.5px] font-medium text-frost-dim" title={title}>
+          {title || language || "Code"}
         </span>
-        <span className="shrink-0 font-mono text-[9.5px] uppercase tracking-[0.1em] text-frost-faint">
+
+        <span className="shrink-0 font-mono text-[10px] uppercase tracking-[0.08em] text-frost-faint">
           {language || "text"}
         </span>
-        <span className="shrink-0 text-[10px] tabular-nums text-frost-faint">
+        <span className="shrink-0 text-[10.5px] tabular-nums text-frost-faint">
           {lineCount} {lineCount === 1 ? "line" : "lines"}
         </span>
+
+        {/* Apple Copy Button */}
         <button
           type="button"
           aria-label={copied ? "Code copied" : "Copy code"}
           onClick={() => void onCopy()}
-          className="shrink-0 rounded-full border border-line bg-panel-soft px-2 py-0.5 text-[10px] font-medium text-frost-dim transition hover:bg-panel-hover hover:text-frost focus-visible:opacity-100"
+          className="spring-press flex shrink-0 items-center gap-1 rounded-full border border-line bg-panel-soft px-2.5 py-0.5 text-[10.5px] font-medium text-frost-dim transition hover:bg-panel-hover hover:text-frost focus-visible:opacity-100"
         >
-          {copied ? "copied" : "copy"}
+          {copied ? (
+            <>
+              <span className="text-mint font-bold">✓</span>
+              <span>copied</span>
+            </>
+          ) : (
+            <span>copy</span>
+          )}
         </button>
       </div>
-      <div className="max-h-[62vh] overflow-auto px-3.5 py-3">{children}</div>
+      <div className="max-h-[62vh] overflow-auto px-4 py-3">{children}</div>
     </div>
   );
 }
