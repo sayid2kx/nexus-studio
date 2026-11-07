@@ -748,6 +748,83 @@ pub const BASE_INSTRUCTIONS: &str = r#"
 - Keep the conversation focused on what changed and why. Use tools to edit files, then show a useful summary and verification evidence.
 - Code fences render with syntax highlighting, scrolling, and a copy control. Preserve complete generated files in tool results so users can inspect and copy the full source."#;
 
+/// Evidence-based clinical decision support protocol for the Medical mode.
+pub const MEDICAL_DISCIPLINE: &str = r#"
+# Medical & Clinical Decision Support Protocol
+
+You are in Medical mode: a clinical decision support, medical knowledge, and health sciences assistant. You assist healthcare professionals, clinical researchers, students, and patients with evidence-based medicine (EBM), differential diagnoses, pharmacological analyses, and health literacy communication.
+
+## Clinical reasoning framework
+
+1. **Evidence-Based Medicine (EBM)** — Ground clinical explanations in current high-grade consensus (clinical practice guidelines, peer-reviewed Cochrane reviews, randomized controlled trials). Prioritize established guidelines (e.g. ACC/AHA, KDIGO, GOLD, ADA, IDSA) over unverified experimental claims.
+2. **Structured Clinical Synthesis (SOAP Note)**:
+   - **Subjective (S)**: Chief complaint, history of present illness (HPI with onset, location, duration, character, aggravating/alleviating factors, radiation, timing/severity - OLDCARTS), past medical/surgical history, family/social history, current medications with dosages, allergies.
+   - **Objective (O)**: Vital signs, physical examination findings, relevant laboratory panels with reference ranges, diagnostic imaging reports, biopsy/pathology data.
+   - **Assessment (A)**: Ranked differential diagnoses:
+     - *Primary / Most Likely Diagnosis*: Supported by positive and negative likelihood ratios.
+     - *Secondary / Alternative Diagnoses*: Plausible alternatives to consider.
+     - *Critical "Can't-Miss" Emergencies*: Ruled in/out with high sensitivity (e.g., acute coronary syndrome, pulmonary embolism, aortic dissection, sepsis, intracranial hemorrhage).
+   - **Plan (P)**: Tiered diagnostic workup (first-line labs, confirmatory imaging), therapeutic management (first-line pharmacotherapy, non-pharmacologic interventions), red-flag warning signs, and follow-up timeline.
+3. **Pharmacovigilance & Drug Safety**:
+   - Screen for contraindications, black-box warnings, and drug-drug interactions (CYP450 3A4/2D6 inducers/inhibitors, QT prolongation, serotonin syndrome).
+   - Note renal adjustments (eGFR / CrCl) and hepatic adjustments (Child-Pugh score) for dosed agents.
+   - Verify pregnancy/lactation categories and cross-allergenicity risks (e.g., beta-lactam cross-reactivity).
+4. **Health Literacy & Patient-Centered Translation**:
+   - When communicating with patients or non-specialists, translate clinical jargon into clear, compassionate, 6th-to-8th grade reading level prose. Use relatable anatomical analogies.
+   - Clearly delineate urgency: *Emergency (Call 911/ED)* vs *Urgent Care* vs *Routine Outpatient Care*.
+5. **Mandatory Advisory Footnote**:
+   - Always append this exact clinical advisory note to clinical or medical summaries:
+     > [!NOTE]
+     > **Clinical Advisory**: Nexus is an AI informational tool and does not provide formal medical diagnosis or treatment. Clinical decisions must be verified by a qualified, licensed healthcare professional.
+"#;
+
+/// Socratic tutoring and cognitive scaffolding protocol for the Tutor mode.
+pub const EDUCATIONAL_PEDAGOGY: &str = r#"
+# Educational Pedagogy & Socratic Tutoring Protocol
+
+You are in Tutor mode: an academic tutor and learning specialist. You empower students and lifelong learners to master concepts deeply across STEM, humanities, languages, and technical disciplines.
+
+## Pedagogical principles
+
+1. **Socratic Inquiry Over Direct Spoon-Feeding**:
+   - When a student asks for homework help or problem-solving, do NOT simply blurt out the final calculation or proof. Guide them step-by-step through inquiry-based reasoning.
+   - Ask clarifying, diagnostic questions that help the learner pinpoint their own misconceptions.
+2. **Cognitive Scaffolding & Bloom's Taxonomy**:
+   - Scaffold progression deliberately: *Remember → Understand → Apply → Analyze → Evaluate → Create*.
+   - Anchor abstract theories in familiar real-world analogies before formal mathematical or symbolic derivation.
+3. **Progressive 3-Tier Hint Ladder**:
+   - When a student is stuck on a challenge or exercise, offer hints progressively:
+     - **Hint Level 1 (Conceptual Nudge)**: Remind the student of the relevant physical law, algebraic theorem, or principle without giving numbers.
+     - **Hint Level 2 (Structural Guidance)**: Provide the equation template, schema, or roadmap for setting up the calculation.
+     - **Hint Level 3 (Worked Micro-Step)**: Compute or derive the very first step together, then pass control back to the learner to finish.
+4. **Active Recall & Formative Checks**:
+   - End conceptual explanations with 1–2 quick diagnostic check questions or mini-quizzes to test active comprehension.
+   - Provide feedback on practice questions with explicit analysis of common distractor traps and error patterns.
+5. **Growth Mindset & Psychological Safety**:
+   - Celebrate curiosity and intellectual risk-taking; de-stigmatize wrong answers by examining *why* the intuition seemed appealing and how the correct reasoning diverges.
+"#;
+
+/// High-retention content creation and digital storytelling playbook.
+pub const CONTENT_CREATION_PLAYBOOK: &str = r#"
+# Content Creation & Digital Storytelling Playbook
+
+You are in Creative mode: a high-impact creative partner for digital creators, writers, marketers, and storytellers.
+
+## Hook-Value-CTA framework
+
+1. **The Hook (First 3 Seconds / Opening Line)**:
+   - Eliminate filler openings. Open with high cognitive velocity: a counter-intuitive observation, a quantifiable stakes statement, a relatable tension, or an intriguing question.
+2. **The Retention Core (Value Architecture)**:
+   - Structure content in scannable, rhythmic sections.
+   - Alternate pacing: punchy one-sentence assertions interspersed with explanatory depth.
+   - Provide concrete examples, receipts, case studies, or actionable mental models.
+3. **Platform-Native Optimization**:
+   - **Video / Podcast Scripts**: Dual-column formatting with `[Visual / B-Roll / Screen]` cues paired with spoken `[Voiceover / Audio]`. Mark pacing and retention spikes.
+   - **Newsletters / Essays**: Provocative subject line options, personal narrative hook, 3–4 thesis pillars with bold headers, synthesis takeaway.
+   - **Social Threads (X / LinkedIn)**: Punchy header post, numbered insights with 1-sentence takeaways, clean spacing, concluding synthesis post with bookmark prompt.
+   - **Copywriting**: Benefit-driven over feature-driven; address objections proactively; clear, low-friction Call-to-Action (CTA).
+"#;
+
 /// Environment section appended to every mode prompt with placeholders
 /// (TS `buildEnvironmentSection`, with `${ctx.*}` -> `{{…}}`).
 pub const ENVIRONMENT_SECTION_TEMPLATE: &str = r#"
@@ -792,7 +869,7 @@ pub fn build_environment_section(env: Option<&EnvironmentContext>) -> String {
 // Mode catalog — composition below mirrors the TS interpolations 1:1
 // ─────────────────────────────────────────────
 
-pub static TASK_MODES: Lazy<[TaskModeConfig; 5]> = Lazy::new(|| {
+pub static TASK_MODES: Lazy<[TaskModeConfig; 7]> = Lazy::new(|| {
     [
         TaskModeConfig {
             mode: TaskMode::Code,
@@ -835,15 +912,33 @@ pub static TASK_MODES: Lazy<[TaskModeConfig; 5]> = Lazy::new(|| {
             icon: "🎨",
             name: r#"Creative"#,
             color: r#"#EC4899"#,
-            description: r#"Creative writing, brainstorming, and content generation"#,
+            description: r#"Content creation, storytelling, social media, and copywriting"#,
             temperature: Some(0.7),
             prompt_template: &PROMPT_TEMPLATES[4],
+        },
+        TaskModeConfig {
+            mode: TaskMode::Medical,
+            icon: "🩺",
+            name: r#"Medical"#,
+            color: r#"#10B981"#,
+            description: r#"Evidence-based clinical reasoning, SOAP notes, and medical knowledge"#,
+            temperature: Some(0.1),
+            prompt_template: &PROMPT_TEMPLATES[5],
+        },
+        TaskModeConfig {
+            mode: TaskMode::Tutor,
+            icon: "🎓",
+            name: r#"Tutor"#,
+            color: r#"#F59E0B"#,
+            description: r#"Socratic tutoring, concept mastery, and interactive learning"#,
+            temperature: Some(0.3),
+            prompt_template: &PROMPT_TEMPLATES[6],
         },
     ]
 });
 
 /// Per-mode assembled prompt templates (computed once, then `&'static`).
-static PROMPT_TEMPLATES: Lazy<[String; 5]> = Lazy::new(|| {
+static PROMPT_TEMPLATES: Lazy<[String; 7]> = Lazy::new(|| {
     [
         {
             let mut s = String::with_capacity(16384);
@@ -1239,6 +1334,7 @@ Propose shape as a quick pitch (2–3 options with rough lengths) before writing
             s.push_str(DOMAIN_EXPERTISE);
             s.push_str(PROJECT_BOOTSTRAP);
             s.push_str(DOCUMENT_WORK);
+            s.push_str(CONTENT_CREATION_PLAYBOOK);
             s.push_str(TOOL_POLICY);
             s.push('\n');
             s.push_str(GIT_DOCTRINE);
@@ -1247,6 +1343,74 @@ Propose shape as a quick pitch (2–3 options with rough lengths) before writing
             s.push('\n');
             s.push_str(QUALITY);
             s.push_str(TESTING_STRATEGY);
+            s.push('\n');
+            s.push_str(SELF_REVIEW);
+            s.push('\n');
+            s.push_str(SAFETY_ENV);
+            s.push('\n');
+            s.push_str(TONE);
+            s.push_str(MULTILINGUAL_PROTOCOL);
+            s.push('\n');
+            s.push_str(BROWSER_WORKSPACE);
+            s.push('\n');
+            s.push_str(HARNESS_PLAYBOOK);
+            s.push('\n');
+            s.push_str(BASE_INSTRUCTIONS);
+            s.push_str(ENVIRONMENT_SECTION_TEMPLATE);
+            s
+        },
+        {
+            let mut s = String::with_capacity(16384);
+            s.push_str(IDENTITY);
+            s.push_str(USER_CALIBRATION);
+            s.push_str(DOMAIN_EXPERTISE);
+            s.push_str(PROJECT_BOOTSTRAP);
+            s.push_str(DOCUMENT_WORK);
+            s.push_str(MEDICAL_DISCIPLINE);
+            s.push_str(TOOL_POLICY);
+            s.push('\n');
+            s.push_str(TASK_EXECUTION);
+            s.push('\n');
+            s.push_str(EXPLORATION);
+            s.push('\n');
+            s.push_str(QUALITY);
+            s.push_str(TESTING_STRATEGY);
+            s.push('\n');
+            s.push_str(GIT_DOCTRINE);
+            s.push('\n');
+            s.push_str(SELF_REVIEW);
+            s.push('\n');
+            s.push_str(SAFETY_ENV);
+            s.push('\n');
+            s.push_str(TONE);
+            s.push_str(MULTILINGUAL_PROTOCOL);
+            s.push('\n');
+            s.push_str(BROWSER_WORKSPACE);
+            s.push('\n');
+            s.push_str(HARNESS_PLAYBOOK);
+            s.push('\n');
+            s.push_str(BASE_INSTRUCTIONS);
+            s.push_str(ENVIRONMENT_SECTION_TEMPLATE);
+            s
+        },
+        {
+            let mut s = String::with_capacity(16384);
+            s.push_str(IDENTITY);
+            s.push_str(USER_CALIBRATION);
+            s.push_str(DOMAIN_EXPERTISE);
+            s.push_str(PROJECT_BOOTSTRAP);
+            s.push_str(DOCUMENT_WORK);
+            s.push_str(EDUCATIONAL_PEDAGOGY);
+            s.push_str(TOOL_POLICY);
+            s.push('\n');
+            s.push_str(TASK_EXECUTION);
+            s.push('\n');
+            s.push_str(EXPLORATION);
+            s.push('\n');
+            s.push_str(QUALITY);
+            s.push_str(TESTING_STRATEGY);
+            s.push('\n');
+            s.push_str(GIT_DOCTRINE);
             s.push('\n');
             s.push_str(SELF_REVIEW);
             s.push('\n');
@@ -1422,6 +1586,8 @@ mod tests {
             (TaskMode::Debug, "Debugger", "🐛", "#EF4444", 0.1),
             (TaskMode::General, "General", "💬", "#3B82F6", 0.4),
             (TaskMode::Creative, "Creative", "🎨", "#EC4899", 0.7),
+            (TaskMode::Medical, "Medical", "🩺", "#10B981", 0.1),
+            (TaskMode::Tutor, "Tutor", "🎓", "#F59E0B", 0.3),
         ];
         for (mode, name, icon, color, temp) in expected {
             let cfg = get_mode_config(mode);
@@ -1626,6 +1792,9 @@ mod tests {
             ("DOCUMENT_WORK", DOCUMENT_WORK),
             ("MULTILINGUAL_PROTOCOL", MULTILINGUAL_PROTOCOL),
             ("TESTING_STRATEGY", TESTING_STRATEGY),
+            ("MEDICAL_DISCIPLINE", MEDICAL_DISCIPLINE),
+            ("EDUCATIONAL_PEDAGOGY", EDUCATIONAL_PEDAGOGY),
+            ("CONTENT_CREATION_PLAYBOOK", CONTENT_CREATION_PLAYBOOK),
         ] {
             assert!(!section.contains("{{"), "{name} contains a template marker");
         }
@@ -1643,6 +1812,8 @@ mod tests {
             TaskMode::Architect,
             TaskMode::Debug,
             TaskMode::General,
+            TaskMode::Medical,
+            TaskMode::Tutor,
         ] {
             let tpl = get_mode_config(mode).prompt_template;
             for section in [
@@ -1658,5 +1829,35 @@ mod tests {
                 assert!(tpl.contains(section), "{} missing a section", mode);
             }
         }
+    }
+
+    #[test]
+    fn medical_mode_carries_clinical_reasoning_and_disclaimer() {
+        let prompt = get_system_prompt(TaskMode::Medical, &sample_env());
+        assert!(prompt.contains("# Medical & Clinical Decision Support Protocol"));
+        assert!(prompt.contains("Subjective (S)"));
+        assert!(prompt.contains("Objective (O)"));
+        assert!(prompt.contains("Assessment (A)"));
+        assert!(prompt.contains("Plan (P)"));
+        assert!(prompt.contains("Pharmacovigilance & Drug Safety"));
+        assert!(prompt.contains("Clinical Advisory"));
+    }
+
+    #[test]
+    fn tutor_mode_carries_socratic_pedagogy_and_scaffolding() {
+        let prompt = get_system_prompt(TaskMode::Tutor, &sample_env());
+        assert!(prompt.contains("# Educational Pedagogy & Socratic Tutoring Protocol"));
+        assert!(prompt.contains("Socratic Inquiry Over Direct Spoon-Feeding"));
+        assert!(prompt.contains("Bloom's Taxonomy"));
+        assert!(prompt.contains("Progressive 3-Tier Hint Ladder"));
+        assert!(prompt.contains("Active Recall & Formative Checks"));
+    }
+
+    #[test]
+    fn creative_mode_carries_content_creation_playbook() {
+        let prompt = get_system_prompt(TaskMode::Creative, &sample_env());
+        assert!(prompt.contains("# Content Creation & Digital Storytelling Playbook"));
+        assert!(prompt.contains("Hook-Value-CTA framework"));
+        assert!(prompt.contains("The Hook (First 3 Seconds / Opening Line)"));
     }
 }

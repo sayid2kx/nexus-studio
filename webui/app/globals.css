@@ -33,6 +33,8 @@
   --color-mode-debug: #ff3b30;
   --color-mode-general: #30b0c7;
   --color-mode-creative: #af52de;
+  --color-mode-medical: #10b981;
+  --color-mode-tutor: #f59e0b;
 
   --color-panel-soft: rgba(0, 0, 0, 0.035);
   --color-panel-hover: rgba(0, 0, 0, 0.065);
@@ -106,6 +108,8 @@
   --color-mode-debug: #ff453a;
   --color-mode-general: #63e6e2;
   --color-mode-creative: #ff375f;
+  --color-mode-medical: #34d399;
+  --color-mode-tutor: #fbbf24;
 
   --color-panel-soft: rgba(255, 255, 255, 0.055);
   --color-panel-hover: rgba(255, 255, 255, 0.095);

@@ -51,6 +51,9 @@ pub enum Action {
     Goal(String),
     Review(String),
     Undo(String),
+    Quiz(String),
+    Soap(String),
+    Script(String),
     Exit,
     Unknown(String),
 }
@@ -88,6 +91,9 @@ pub fn classify(content: &str) -> Option<Action> {
         "goal" => Action::Goal(arg),
         "review" => Action::Review(arg),
         "undo" => Action::Undo(arg),
+        "quiz" | "study" => Action::Quiz(arg),
+        "soap" | "clinical" => Action::Soap(arg),
+        "script" | "content" => Action::Script(arg),
         "exit" | "quit" | "q" => Action::Exit,
         other => Action::Unknown(other.to_string()),
     };
@@ -519,6 +525,143 @@ pub async fn handle(st: &Arc<AppState>, action: Action) -> ConsoleResult {
             );
             ConsoleResult::ok()
         }
+        Action::Quiz(topic) => {
+            if topic.trim().is_empty() {
+                st.engine.add_system_message(
+                    "🎓 **Usage**: `/quiz <topic>` (alias `/study <topic>`)\n\n\
+                    Generates an interactive active-recall diagnostic quiz, flashcard set, and progressive-hint challenge on any STEM, humanities, or technical concept.",
+                );
+                return ConsoleResult::ok();
+            }
+            if !st.try_claim_busy() {
+                return ConsoleResult::err_code(
+                    StatusCode::CONFLICT,
+                    "A turn is already running".into(),
+                );
+            }
+            st.engine.switch_mode(TaskMode::Tutor);
+            let prompt = format!(
+                "Generate a high-yield, interactive active-recall diagnostic quiz and flashcard review on the following topic:\n\n\
+                **Topic**: {topic}\n\n\
+                ### Structure Requirements:\n\
+                1. **Conceptual Brief** (2–3 sentences defining core mechanism/principle).\n\
+                2. **3 Diagnostic Questions** with multiple-choice options (A, B, C, D) ranging from fundamental recall to analytical application.\n\
+                3. **Progressive Hint Ladder** for the trickiest question (Hint 1 Conceptual, Hint 2 Structural, Hint 3 Worked step).\n\
+                4. **Detailed Explanations & Distractor Analysis** (why the correct option holds and why common trap answers fail).\n\
+                5. **Summary Flashcard Cheat-Sheet** (key formula, law, or takeaway table)."
+            );
+            st.engine.add_system_message(format!(
+                "🎓 **Quiz & Learn**: Preparing diagnostic active-recall module for \u{201c}{topic}\u{201d} (switched to Tutor mode)..."
+            ));
+            let engine = st.engine.clone();
+            let latch = st.busy_guard();
+            tokio::spawn(async move {
+                let _latch = latch;
+                engine
+                    .send_message(
+                        format!("🎓 /quiz: {topic}"),
+                        SendMessageOptions {
+                            prompt_for_model: Some(prompt),
+                            mode: Some(TaskMode::Tutor),
+                            ..Default::default()
+                        },
+                    )
+                    .await;
+            });
+            ConsoleResult::ok()
+        }
+        Action::Soap(case_notes) => {
+            if case_notes.trim().is_empty() {
+                st.engine.add_system_message(
+                    "🩺 **Usage**: `/soap <case notes>` (alias `/clinical <case>`)\n\n\
+                    Transforms clinical case facts into a standardized, evidence-based SOAP note with ranked differential diagnoses and pharmacovigilance checks.",
+                );
+                return ConsoleResult::ok();
+            }
+            if !st.try_claim_busy() {
+                return ConsoleResult::err_code(
+                    StatusCode::CONFLICT,
+                    "A turn is already running".into(),
+                );
+            }
+            st.engine.switch_mode(TaskMode::Medical);
+            let prompt = format!(
+                "Format and synthesize the following clinical case notes into a rigorous, evidence-based clinical summary following the SOAP standard:\n\n\
+                **Clinical Case Data**:\n{case_notes}\n\n\
+                ### Required Clinical Sections:\n\
+                - **Subjective (S)**: Chief Complaint (CC), History of Present Illness (HPI in OLDCARTS format), pertinent Review of Systems, relevant PMHx/SurgHx, current medications & allergies.\n\
+                - **Objective (O)**: Vital signs, physical exam findings, labs with reference ranges, diagnostic imaging.\n\
+                - **Assessment (A)**: Ranked differential diagnoses: Primary Diagnosis, Plausible Secondary Differentials, Critical \"Can't-Miss\" Life Threats (ruled in/out with clinical justification).\n\
+                - **Plan (P)**: Confirmatory diagnostics, tiered therapeutics (first-line agents with dosing cautions and contraindications), patient education, red-flag return precautions.\n\
+                - **Pharmacovigilance Alert**: CYP450 interactions, renal/hepatic clearance cautions, and allergy safety.\n\
+                - Conclude with the mandatory Clinical Advisory footnote."
+            );
+            st.engine.add_system_message(
+                "🩺 **Clinical Synthesis**: Structuring clinical observations into standardized SOAP note (switched to Medical mode)...",
+            );
+            let engine = st.engine.clone();
+            let latch = st.busy_guard();
+            tokio::spawn(async move {
+                let _latch = latch;
+                engine
+                    .send_message(
+                        format!("🩺 /soap: {case_notes}"),
+                        SendMessageOptions {
+                            prompt_for_model: Some(prompt),
+                            mode: Some(TaskMode::Medical),
+                            ..Default::default()
+                        },
+                    )
+                    .await;
+            });
+            ConsoleResult::ok()
+        }
+        Action::Script(topic) => {
+            if topic.trim().is_empty() {
+                st.engine.add_system_message(
+                    "🎬 **Usage**: `/script <topic>` (alias `/content <topic>`)\n\n\
+                    Scaffolds a high-retention multi-platform script (Hook, Retention Spikes, Payoff, Call-To-Action) formatted for video, podcasts, or social threads.",
+                );
+                return ConsoleResult::ok();
+            }
+            if !st.try_claim_busy() {
+                return ConsoleResult::err_code(
+                    StatusCode::CONFLICT,
+                    "A turn is already running".into(),
+                );
+            }
+            st.engine.switch_mode(TaskMode::Creative);
+            let prompt = format!(
+                "Create a high-impact, high-retention content script and multi-channel asset package for the following topic:\n\n\
+                **Concept / Topic**: {topic}\n\n\
+                ### Deliverable Architecture:\n\
+                1. **3 Hook Variations** (First 3 seconds: Curated Curiosity Gap, Contrarian Hot Take, Quantifiable Stakes Statement).\n\
+                2. **Production Script**: Two-column format `[Visuals / B-Roll / Graphics]` alongside spoken `[Voiceover / Audio Dialogue]`. Clearly indicate pacing and retention spike moments.\n\
+                3. **Multi-Channel Adaptation**:\n\
+                   - A viral 5-part social thread (X / LinkedIn) with bold header and bulleted insights.\n\
+                   - A Substack/newsletter introductory section with personal narrative opening.\n\
+                4. **Actionable Call-To-Action (CTA)** (natural, high-conversion conclusion)."
+            );
+            st.engine.add_system_message(format!(
+                "🎬 **Content Scripting**: Developing high-retention script for \u{201c}{topic}\u{201d} (switched to Creative mode)..."
+            ));
+            let engine = st.engine.clone();
+            let latch = st.busy_guard();
+            tokio::spawn(async move {
+                let _latch = latch;
+                engine
+                    .send_message(
+                        format!("🎬 /script: {topic}"),
+                        SendMessageOptions {
+                            prompt_for_model: Some(prompt),
+                            mode: Some(TaskMode::Creative),
+                            ..Default::default()
+                        },
+                    )
+                    .await;
+            });
+            ConsoleResult::ok()
+        }
         Action::Exit => {
             st.engine.add_system_message(
                 "👋 Close this browser tab to leave Nexus. The backend server keeps running.",
@@ -644,7 +787,10 @@ pub(crate) fn help_text() -> String {
          - `/model` — Interactive model selector (choose **gemini-flash-lite-latest** or **gemini-flash-latest**)\n\
          - `/model [lite|flash] [prompt]` — Switch model directly and optionally run prompt with session context preserved\n\
          - `/mode` — Interactive task harness selector\n\
-         - `/mode [code|debug|creative|architect|general]` — Switch mode directly and optionally run prompt with session context preserved\n\
+         - `/mode [code|debug|creative|architect|general|medical|tutor]` — Switch mode directly and optionally run prompt with session context preserved\n\
+         - `/quiz <topic>` — Interactive active-recall diagnostic quiz, flashcard deck, and progressive hints\n\
+         - `/soap <case>` — Clinical case synthesis following SOAP standards with differential diagnoses\n\
+         - `/script <topic>` — High-retention content script scaffolding (Hook, Value, CTA) for video & social\n\
          - `/clear` — Start a clean conversation\n\
          - `/help` — Show this help message · `/help <command>` — focused card for one command (syntax, aliases, readiness)\n\
          - `/exit` — Close this browser tab; the backend server keeps running\n\n\
@@ -1226,5 +1372,21 @@ mod tests {
             ));
         }
         st.release_busy();
+    }
+
+    #[tokio::test]
+    async fn domain_commands_report_usage_when_empty() {
+        let st = test_state();
+        handle(&st, Action::Quiz(String::new())).await;
+        let last = system_texts(&st).last().unwrap().clone();
+        assert!(last.contains("`/quiz <topic>`"), "got: {last}");
+
+        handle(&st, Action::Soap(String::new())).await;
+        let last = system_texts(&st).last().unwrap().clone();
+        assert!(last.contains("`/soap <case notes>`"), "got: {last}");
+
+        handle(&st, Action::Script(String::new())).await;
+        let last = system_texts(&st).last().unwrap().clone();
+        assert!(last.contains("`/script <topic>`"), "got: {last}");
     }
 }

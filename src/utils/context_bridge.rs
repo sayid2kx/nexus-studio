@@ -57,6 +57,8 @@ const fn mode_display_name(mode: TaskMode) -> &'static str {
         TaskMode::Debug => "Debugger",
         TaskMode::General => "General",
         TaskMode::Creative => "Creative",
+        TaskMode::Medical => "Medical",
+        TaskMode::Tutor => "Tutor",
     }
 }
 

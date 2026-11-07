@@ -15,6 +15,8 @@ const MODES = [
   { id: "debug", label: "Debug", color: "var(--color-mode-debug)" },
   { id: "general", label: "General", color: "var(--color-mode-general)" },
   { id: "creative", label: "Creative", color: "var(--color-mode-creative)" },
+  { id: "medical", label: "Medical", color: "var(--color-mode-medical)" },
+  { id: "tutor", label: "Tutor", color: "var(--color-mode-tutor)" },
 ];
 
 const MODELS = [

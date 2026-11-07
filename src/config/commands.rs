@@ -20,8 +20,8 @@ pub struct SlashCommandDef {
 /// Full command catalog, verbatim from TS `SLASH_COMMANDS`
 /// (order = canonical picker & suggestion order) plus the SOTA harness
 /// commands (`/compact`, `/init`, `/memory`, `/undo`, `/redo`, `/plan`,
-/// `/go`, `/todo`, `/doctor`) added post-port.
-pub static SLASH_COMMANDS: [SlashCommandDef; 19] = [
+/// `/go`, `/todo`, `/doctor`, `/quiz`, `/soap`, `/script`) added post-port.
+pub static SLASH_COMMANDS: [SlashCommandDef; 22] = [
     SlashCommandDef {
         id: "/new",
         name: "/new",
@@ -203,6 +203,36 @@ pub static SLASH_COMMANDS: [SlashCommandDef; 19] = [
         show_in_picker: true,
     },
     SlashCommandDef {
+        id: "/quiz",
+        name: "/quiz",
+        syntax: "/quiz <topic>",
+        icon: "🎓",
+        description: "Interactive diagnostic quiz & flashcards with active recall",
+        detailed_help: Some("/quiz <topic> (alias /study)"),
+        aliases: &["/study"],
+        show_in_picker: true,
+    },
+    SlashCommandDef {
+        id: "/soap",
+        name: "/soap",
+        syntax: "/soap <case>",
+        icon: "🩺",
+        description: "Format clinical case facts into structured SOAP notes & differentials",
+        detailed_help: Some("/soap <case> (alias /clinical)"),
+        aliases: &["/clinical"],
+        show_in_picker: true,
+    },
+    SlashCommandDef {
+        id: "/script",
+        name: "/script",
+        syntax: "/script <topic>",
+        icon: "🎬",
+        description: "Scaffold high-retention multi-platform content scripts (Hook, Value, CTA)",
+        detailed_help: Some("/script <topic> (alias /content)"),
+        aliases: &["/content"],
+        show_in_picker: true,
+    },
+    SlashCommandDef {
         id: "/exit",
         name: "/exit",
         syntax: "/exit",
@@ -306,7 +336,7 @@ pub fn get_picker_commands_detailed() -> Vec<PickerOption> {
 /// `/help <command>` readiness line). Empty = always available.
 pub fn command_requirement(id: &str) -> &'static str {
     match id {
-        "/plan" | "/go" | "/goal" | "/init" | "/redo" | "/review" => "GEMINI_API_KEY",
+        "/plan" | "/go" | "/goal" | "/init" | "/redo" | "/review" | "/quiz" | "/soap" | "/script" => "GEMINI_API_KEY",
         "/sessions" => "MONGODB_URI",
         "/undo" => "git repository",
         _ => "",

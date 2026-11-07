@@ -14,6 +14,8 @@ export const MODE_TONE: Record<string, { color: string }> = {
   debug: { color: "var(--color-mode-debug)" },
   general: { color: "var(--color-mode-general)" },
   creative: { color: "var(--color-mode-creative)" },
+  medical: { color: "var(--color-mode-medical)" },
+  tutor: { color: "var(--color-mode-tutor)" },
 };
 
 export function WelcomeHero({ w }: { w: WelcomeInfo }) {

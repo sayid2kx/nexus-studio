@@ -72,7 +72,7 @@ impl<'de> Deserialize<'de> for GeminiModel {
     }
 }
 
-/// The five task-harness modes (see `config/system-prompts.ts`).
+/// The seven task-harness modes (see `config/system-prompts.ts`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum TaskMode {
     #[default]
@@ -81,15 +81,19 @@ pub enum TaskMode {
     Debug,
     General,
     Creative,
+    Medical,
+    Tutor,
 }
 
 impl TaskMode {
-    pub const ALL: [TaskMode; 5] = [
+    pub const ALL: [TaskMode; 7] = [
         TaskMode::Code,
         TaskMode::Architect,
         TaskMode::Debug,
         TaskMode::General,
         TaskMode::Creative,
+        TaskMode::Medical,
+        TaskMode::Tutor,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -99,12 +103,23 @@ impl TaskMode {
             TaskMode::Debug => "debug",
             TaskMode::General => "general",
             TaskMode::Creative => "creative",
+            TaskMode::Medical => "medical",
+            TaskMode::Tutor => "tutor",
         }
     }
 
     pub fn parse(s: &str) -> Option<TaskMode> {
         let s = s.to_ascii_lowercase();
-        Self::ALL.into_iter().find(|m| m.as_str() == s)
+        if let Some(m) = Self::ALL.into_iter().find(|m| m.as_str() == s) {
+            return Some(m);
+        }
+        match s.as_str() {
+            "coding" => Some(TaskMode::Code),
+            "debugger" => Some(TaskMode::Debug),
+            "med" | "doctor" | "health" | "clinical" => Some(TaskMode::Medical),
+            "learn" | "study" | "teach" | "education" | "academic" => Some(TaskMode::Tutor),
+            _ => None,
+        }
     }
 }
 

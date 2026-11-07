@@ -100,6 +100,8 @@ const MODE_DOT: Record<string, string> = {
   debug: "var(--color-mode-debug)",
   general: "var(--color-mode-general)",
   creative: "var(--color-mode-creative)",
+  medical: "var(--color-mode-medical)",
+  tutor: "var(--color-mode-tutor)",
 };
 
 function shortModel(name: string): string {
