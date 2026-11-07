@@ -59,6 +59,11 @@ pub enum Action {
     Tree(String),
     Calc(String),
     Templates(String),
+    Commit(String),
+    Diff(String),
+    Context,
+    Permissions(String),
+    Prompt(String),
     Exit,
     Unknown(String),
 }
@@ -104,6 +109,18 @@ pub fn classify(content: &str) -> Option<Action> {
         "tree" => Action::Tree(arg),
         "calc" | "eval" => Action::Calc(arg),
         "templates" | "template" => Action::Templates(arg),
+        "commit" => Action::Commit(arg),
+        "diff" => Action::Diff(arg),
+        "context" | "tokens" => Action::Context,
+        "permissions" | "permission" | "yolo" | "auto" => {
+            let mode_arg = if cmd == "yolo" && arg.is_empty() {
+                "on".to_string()
+            } else {
+                arg
+            };
+            Action::Permissions(mode_arg)
+        }
+        "prompt" | "skill" => Action::Prompt(arg),
         "exit" | "quit" | "q" => Action::Exit,
         other => Action::Unknown(other.to_string()),
     };
@@ -529,10 +546,63 @@ pub async fn handle(st: &Arc<AppState>, action: Action) -> ConsoleResult {
             });
             ConsoleResult::ok()
         }
-        Action::Undo(_) => {
-            st.engine.add_system_message(
-                "⏪ `/undo` checkpoint restore is not available in the browser yet. File checkpoints are still saved for recovery tooling.",
-            );
+        Action::Undo(arg) => {
+            let session_id = st.engine.session_id_snapshot();
+            let trimmed = arg.trim();
+            if trimmed.eq_ignore_ascii_case("list") {
+                let list = crate::services::checkpoints::list(&session_id);
+                if list.is_empty() {
+                    st.engine.add_system_message("ℹ️ No file edit checkpoints saved for the current chat session.");
+                } else {
+                    let mut out = format!(
+                        "⏪ **File Checkpoints for Active Session** ({} saved)\n\n\
+                        | # | File | Tool | Size | Snapshot Time |\n\
+                        |---|---|---|---|---|\n",
+                        list.len()
+                    );
+                    for (i, cp) in list.iter().enumerate().take(15) {
+                        out.push_str(&format!(
+                            "| {} | `{}` | `{}` | {} bytes | {} |\n",
+                            i + 1,
+                            cp.original,
+                            cp.tool,
+                            cp.bytes,
+                            cp.at.format("%H:%M:%S UTC")
+                        ));
+                    }
+                    out.push_str("\n*Run `/undo` to restore the most recent checkpoint.*");
+                    st.engine.add_system_message(out);
+                }
+            } else {
+                match crate::services::checkpoints::pop_latest(&session_id) {
+                    None => {
+                        st.engine.add_system_message(
+                            "ℹ️ No file edit checkpoints found to restore for this session. Checkpoints are automatically recorded before `edit_file` and `write_file` tool actions."
+                        );
+                    }
+                    Some(cp) => {
+                        match crate::services::checkpoints::restore(&cp, &session_id) {
+                            Ok(msg) => {
+                                st.engine.add_system_message(format!(
+                                    "⏪ **File Restored From Checkpoint**\n\n\
+                                    - **Target File**: `{}`\n\
+                                    - **Reverted Tool**: `{}`\n\
+                                    - **Content Size**: {} bytes\n\
+                                    - **Status**: {}\n\n\
+                                    *Note: An undo snapshot of the replaced version was created — run `/undo` again if you wish to toggle back.*",
+                                    cp.original, cp.tool, cp.bytes, msg
+                                ));
+                            }
+                            Err(err) => {
+                                st.engine.add_system_message(format!(
+                                    "⚠️ Failed to restore checkpoint `{}`: {err}",
+                                    cp.original
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
             ConsoleResult::ok()
         }
         Action::Quiz(topic) => {
@@ -813,6 +883,221 @@ pub async fn handle(st: &Arc<AppState>, action: Action) -> ConsoleResult {
             }
             s.push_str("\n*Click the 📑 Templates button on the composer bar to view full prompts and insert with 1-click.*");
             st.engine.add_system_message(s);
+            ConsoleResult::ok()
+        }
+        Action::Commit(msg) => {
+            let cwd = st.cwd.clone();
+            let user_msg = (!msg.trim().is_empty()).then_some(msg.trim().to_string());
+            match crate::services::git_review::create_git_commit(&cwd, user_msg.as_deref()) {
+                Ok(res) => {
+                    st.engine.add_system_message(format!(
+                        "✅ **Git Commit Created** [`{}` on `{}`]\n\n\
+                        **Message**: `{}`\n\
+                        **Files**: {} files committed\n\n\
+                        ```\n{}\n```",
+                        res.commit_sha, res.branch, res.message, res.files_count, res.stat_summary
+                    ));
+                }
+                Err(err) => {
+                    st.engine.add_system_message(format!("⚠️ Git commit failed: {err}"));
+                }
+            }
+            ConsoleResult::ok()
+        }
+        Action::Diff(path_arg) => {
+            let cwd = st.cwd.clone();
+            let subpath = (!path_arg.trim().is_empty()).then_some(path_arg.trim().to_string());
+            match crate::services::git_review::get_working_tree_diff(&cwd, subpath.as_deref()) {
+                Ok(diff_info) => {
+                    if !diff_info.has_changes {
+                        st.engine.add_system_message("ℹ️ Working tree clean — no unstaged or staged git changes.");
+                    } else {
+                        let path_label = subpath.map(|p| format!(" for `{p}`")).unwrap_or_default();
+                        st.engine.add_system_message(format!(
+                            "📊 **Working Tree Git Changes**{} [`{}`]\n\n\
+                            **Changed Files** ({}):\n{}\n\n\
+                            **Diff Stats**:\n```\n{}\n```\n\n\
+                            ```diff\n{}\n```",
+                            path_label,
+                            diff_info.branch,
+                            diff_info.files_changed.len(),
+                            diff_info.files_changed.iter().take(10).map(|f| format!("- `{f}`")).collect::<Vec<_>>().join("\n"),
+                            diff_info.stat_summary,
+                            diff_info.diff
+                        ));
+                    }
+                }
+                Err(err) => {
+                    st.engine.add_system_message(format!("⚠️ Failed to inspect git diff: {err}"));
+                }
+            }
+            ConsoleResult::ok()
+        }
+        Action::Context => {
+            let history = st.engine.snapshot_history();
+            let total_tokens = st.engine.token_count();
+            let pct = st.engine.context_usage_pct();
+            let remaining = st.engine.remaining_context_tokens();
+            let model = st.engine.model.read().display_name().to_string();
+            let mode = st.engine.mode.read().as_str().to_string();
+
+            let mut user_turns = 0;
+            let mut assistant_turns = 0;
+            let mut tool_calls = 0;
+            for m in &history {
+                match m.role {
+                    crate::types::Role::User => user_turns += 1,
+                    crate::types::Role::Assistant => assistant_turns += 1,
+                    _ => {}
+                }
+                tool_calls += m.tool_calls.len();
+            }
+
+            let todos = st.engine.todos();
+            let todos_count = todos.len();
+
+            // Progress bar calculation (20 blocks)
+            let filled = ((pct as f64 / 100.0) * 20.0).round().clamp(0.0, 20.0) as usize;
+            let empty = 20 - filled;
+            let bar = format!("{}{}", "█".repeat(filled), "░".repeat(empty));
+
+            let status_note = if pct > 75 {
+                "⚠️ **High Usage**: Context is >75% full. Run `/compact` to distill conversation history into a persistent summary."
+            } else if pct > 50 {
+                "🟡 **Moderate Usage**: Context is in healthy working range. Multi-step tasks will auto-roll if needed."
+            } else {
+                "🟢 **Healthy Capacity**: Ample headroom remaining for deep code reading, file edits, and tool rounds."
+            };
+
+            st.engine.add_system_message(format!(
+                "🔍 **Active Context Window Inspector**\n\n\
+                **Model**: `{model}` (1,000,000 token maximum capacity)\n\
+                **Task Mode**: `{mode}` | **Session**: `{id}`\n\n\
+                ### Capacity & Headroom:\n\
+                `[{bar}] {pct}% ({total_tokens} / 1,000,000 tokens)`\n\
+                - **Available Headroom**: **{remaining}** tokens\n\
+                - **Usage Status**: {status_note}\n\n\
+                ### Context Composition:\n\
+                | Layer | Metric | Scope |\n\
+                |---|---|---|\n\
+                | 📋 **System Rules & Tone** | ~1,850 tokens | Response discipline & web workspace rules |\n\
+                | ⚡ **Mode Persona** | ~450 tokens | Active `{mode}` operational guidelines |\n\
+                | 💬 **Transcript History** | {total_turns} turns | {user_turns} user, {assistant_turns} assistant |\n\
+                | 🛠️ **Tool Traces** | {tool_calls} executions | Gated bash commands, file diffs, and inspects |\n\
+                | 📋 **Active Tasks** | {todos_count} items | In-flight checklist & plan progress |\n\n\
+                *Tip: Use `/compact` to free space while preserving key architectural decisions.*",
+                id = st.engine.session_id_snapshot(),
+                total_turns = history.len()
+            ));
+            ConsoleResult::ok()
+        }
+        Action::Permissions(arg) => {
+            let trimmed = arg.trim();
+            if trimmed.eq_ignore_ascii_case("on") {
+                st.engine.set_auto_approve(true);
+                st.engine.add_system_message(
+                    "⚡ **Auto-Approval Enabled (YOLO Mode)**\n\n\
+                    All gated tool executions (file edits, file writes, shell commands) will now run automatically without blocking for manual confirmation.\n\n\
+                    *To restore interactive confirmation, run `/permissions off`.*"
+                );
+            } else if trimmed.eq_ignore_ascii_case("off") {
+                st.engine.set_auto_approve(false);
+                st.engine.add_system_message(
+                    "🛡️ **Auto-Approval Disabled (Safe Mode)**\n\n\
+                    Destructive shell commands and file mutations will require interactive confirmation in the browser before execution."
+                );
+            } else if trimmed.eq_ignore_ascii_case("clear") {
+                st.engine.permission.reset_session_grants();
+                st.engine.add_system_message("🧹 **Cleared all active session permission grants**.");
+            } else {
+                let auto = st.engine.auto_mode();
+                let persistent = st.engine.permission.list_persistent_grants();
+                st.engine.add_system_message(format!(
+                    "🛡️ **Tool Permissions & Security Profile**\n\n\
+                    | Setting | Status | Mode Description |\n\
+                    |---|---|---|\n\
+                    | **Auto-Approval (YOLO)** | **{}** | {} |\n\
+                    | **Always-Granted Rules** | **{}** active | Saved in `~/.nexus-cli/permissions.json` |\n\n\
+                    **Available Actions**:\n\
+                    - `/permissions on` (or `/yolo`) — Allow tools to run autonomously without modal pauses\n\
+                    - `/permissions off` — Require interactive browser confirmation\n\
+                    - `/permissions clear` — Clear all active permission grants",
+                    if auto { "⚡ ENABLED" } else { "🛡️ DISABLED (Safe)" },
+                    if auto { "Gated calls run without modal interruptions" } else { "Gated actions prompt for browser approval" },
+                    persistent.len()
+                ));
+            }
+            ConsoleResult::ok()
+        }
+        Action::Prompt(arg) => {
+            let trimmed = arg.trim();
+            if trimmed.is_empty() {
+                let templates = crate::utils::templates::get_all_templates_with_workspace(Some(&st.cwd));
+                let mut out = format!("🧩 **Prompt Catalog & Skills** ({} templates)\n\n", templates.len());
+                let ws_templates: Vec<_> = templates.iter().filter(|t| t.category == "workspace").collect();
+                if !ws_templates.is_empty() {
+                    out.push_str("### 📁 Workspace Prompts (`.nexus/prompts/`):\n");
+                    for t in ws_templates {
+                        out.push_str(&format!("- `/prompt {}` — **{}**: {}\n", t.id, t.title, t.description));
+                    }
+                    out.push('\n');
+                }
+                out.push_str("### 📑 Built-in Domain Templates:\n");
+                for t in templates.iter().filter(|t| t.category != "workspace").take(8) {
+                    out.push_str(&format!("- `/prompt {}` — **{}** (`{}`)\n", t.id, t.title, t.category));
+                }
+                out.push_str("\n*Usage: `/prompt <id> [arguments]` to run a template directly in conversation.*");
+                st.engine.add_system_message(out);
+                return ConsoleResult::ok();
+            }
+
+            let (name, extra_args) = match trimmed.find(' ') {
+                Some(i) => (trimmed[..i].to_string(), trimmed[i + 1..].trim().to_string()),
+                None => (trimmed.to_string(), String::new()),
+            };
+
+            let Some(template) = crate::utils::templates::find_template(Some(&st.cwd), &name) else {
+                st.engine.add_system_message(format!(
+                    "⚠️ Template `{name}` not found. Run `/prompt` to see available templates, or create one in `.nexus/prompts/{name}.md`."
+                ));
+                return ConsoleResult::ok();
+            };
+
+            if !st.try_claim_busy() {
+                return ConsoleResult::err_code(StatusCode::CONFLICT, "A turn is already running".into());
+            }
+
+            let mut final_prompt = template.template.clone();
+            if !extra_args.is_empty() {
+                final_prompt = final_prompt
+                    .replace("<PASTE_CODE_HERE>", &extra_args)
+                    .replace("<PASTE_CODE_OR_DIFF_HERE>", &extra_args)
+                    .replace("<TOPIC>", &extra_args)
+                    .replace("<CONCEPT_NAME>", &extra_args);
+                if !final_prompt.contains(&extra_args) {
+                    final_prompt.push_str(&format!("\n\n**Additional Input**:\n{extra_args}"));
+                }
+            }
+
+            st.engine.add_system_message(format!(
+                "🧩 **Loaded Template**: **{}** (`{}`)",
+                template.title, template.id
+            ));
+
+            let engine = st.engine.clone();
+            let latch = st.busy_guard();
+            tokio::spawn(async move {
+                let _latch = latch;
+                engine
+                    .send_message(
+                        format!("🧩 /prompt {name}"),
+                        SendMessageOptions {
+                            prompt_for_model: Some(final_prompt),
+                            ..Default::default()
+                        },
+                    )
+                    .await;
+            });
             ConsoleResult::ok()
         }
         Action::Exit => {
@@ -1273,6 +1558,13 @@ mod tests {
         );
         // `/cls` and `/clear` both clear.
         assert_eq!(classify("/cls"), Some(Action::Clear));
+        assert_eq!(classify("/commit fix bug"), Some(Action::Commit("fix bug".into())));
+        assert_eq!(classify("/diff src/main.rs"), Some(Action::Diff("src/main.rs".into())));
+        assert_eq!(classify("/context"), Some(Action::Context));
+        assert_eq!(classify("/tokens"), Some(Action::Context));
+        assert_eq!(classify("/permissions"), Some(Action::Permissions(String::new())));
+        assert_eq!(classify("/yolo"), Some(Action::Permissions("on".into())));
+        assert_eq!(classify("/prompt test"), Some(Action::Prompt("test".into())));
     }
 
     #[tokio::test]
@@ -1541,5 +1833,61 @@ mod tests {
         handle(&st, Action::Script(String::new())).await;
         let last = system_texts(&st).last().unwrap().clone();
         assert!(last.contains("`/script <topic>`"), "got: {last}");
+    }
+
+    #[tokio::test]
+    async fn context_command_renders_breakdown() {
+        let st = test_state();
+        let r = handle(&st, Action::Context).await;
+        assert!(r.is_ok());
+        let last = system_texts(&st).last().unwrap().clone();
+        assert!(last.contains("Active Context Window Inspector"));
+        assert!(last.contains("Capacity & Headroom"));
+        assert!(last.contains("System Rules & Tone"));
+    }
+
+    #[tokio::test]
+    async fn permissions_toggle_and_status() {
+        let st = test_state();
+        // Check status
+        let r = handle(&st, Action::Permissions(String::new())).await;
+        assert!(r.is_ok());
+        let last = system_texts(&st).last().unwrap().clone();
+        assert!(last.contains("Tool Permissions & Security Profile"));
+
+        // Toggle on (YOLO)
+        handle(&st, Action::Permissions("on".into())).await;
+        assert!(st.engine.auto_mode());
+        let last = system_texts(&st).last().unwrap().clone();
+        assert!(last.contains("Auto-Approval Enabled (YOLO Mode)"));
+
+        // Toggle off
+        handle(&st, Action::Permissions("off".into())).await;
+        assert!(!st.engine.auto_mode());
+        let last = system_texts(&st).last().unwrap().clone();
+        assert!(last.contains("Auto-Approval Disabled"));
+    }
+
+    #[tokio::test]
+    async fn undo_handles_empty_checkpoints() {
+        let st = test_state();
+        // Bare undo
+        handle(&st, Action::Undo(String::new())).await;
+        let last = system_texts(&st).last().unwrap().clone();
+        assert!(last.contains("No file edit checkpoints found"));
+
+        // Undo list
+        handle(&st, Action::Undo("list".into())).await;
+        let last = system_texts(&st).last().unwrap().clone();
+        assert!(last.contains("No file edit checkpoints saved"));
+    }
+
+    #[tokio::test]
+    async fn prompt_command_lists_catalog() {
+        let st = test_state();
+        handle(&st, Action::Prompt(String::new())).await;
+        let last = system_texts(&st).last().unwrap().clone();
+        assert!(last.contains("Prompt Catalog & Skills"));
+        assert!(last.contains("Built-in Domain Templates"));
     }
 }

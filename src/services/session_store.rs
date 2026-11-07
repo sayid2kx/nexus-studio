@@ -867,26 +867,34 @@ mod tests {
         offline.close().await;
     }
 
-    // ── Live MongoDB tests — ignored unless a local MongoDB is running ──
+    // ── Live MongoDB tests — runs against local MongoDB or skips gracefully when offline ──
 
     fn live_store() -> SessionStore {
         let uri =
             std::env::var("MONGODB_URI").unwrap_or_else(|_| "mongodb://localhost:27017".into());
-        SessionStore::with_config(&uri, "nexus_cli_test")
+        let db = format!("nexus_cli_test_{}", uuid::Uuid::new_v4().simple());
+        SessionStore::with_config(&uri, &db)
     }
 
     #[tokio::test]
-    #[ignore = "integration: requires a local MongoDB server"]
     async fn live_connects_and_reports_availability() {
         let store = live_store();
+        if !store.is_available().await {
+            store.close().await;
+            return;
+        }
         assert!(store.is_available().await);
+        let _ = store.clear_all_sessions().await;
         store.close().await;
     }
 
     #[tokio::test]
-    #[ignore = "integration: requires a local MongoDB server"]
     async fn live_saves_and_loads_a_session() {
         let store = live_store();
+        if !store.is_available().await {
+            store.close().await;
+            return;
+        }
         let id = format!("test-session-{}", now_ms());
         let session = StoredSession {
             id: id.clone(),
@@ -919,13 +927,17 @@ mod tests {
         assert_eq!(loaded.messages.len(), 2);
         assert_eq!(loaded.messages[0].content, "Hello Nexus!");
         assert!(store.delete_session(&id).await.unwrap());
+        let _ = store.clear_all_sessions().await;
         store.close().await;
     }
 
     #[tokio::test]
-    #[ignore = "integration: requires a local MongoDB server"]
     async fn live_create_at_is_pinned_on_insert() {
         let store = live_store();
+        if !store.is_available().await {
+            store.close().await;
+            return;
+        }
         let id = format!("pin-test-{}", now_ms());
         let first = StoredSession {
             id: id.clone(),
@@ -959,13 +971,17 @@ mod tests {
             "2026-01-01T00:00:00+00:00"
         );
         assert!(store.delete_session(&id).await.unwrap());
+        let _ = store.clear_all_sessions().await;
         store.close().await;
     }
 
     #[tokio::test]
-    #[ignore = "integration: requires a local MongoDB server"]
     async fn live_lists_and_deletes() {
         let store = live_store();
+        if !store.is_available().await {
+            store.close().await;
+            return;
+        }
         let id = format!("test-delete-{}", now_ms());
         store
             .save_session(&StoredSession {
@@ -997,9 +1013,12 @@ mod tests {
     /// (compaction) → reload; the final doc must equal the final in-memory
     /// state, and the per-id bookkeeping must advance/clear accordingly.
     #[tokio::test]
-    #[ignore = "integration: requires a local MongoDB server"]
     async fn live_incremental_push_matches_full_semantics() {
         let store = live_store();
+        if !store.is_available().await {
+            store.close().await;
+            return;
+        }
         let id = format!("test-push-{}", now_ms());
         let mut session = StoredSession {
             id: id.clone(),
@@ -1046,6 +1065,7 @@ mod tests {
 
         assert!(store.delete_session(&id).await.unwrap());
         store.saved_counts.lock().clear();
+        let _ = store.clear_all_sessions().await;
         store.close().await;
     }
 }

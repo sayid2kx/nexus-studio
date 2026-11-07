@@ -736,6 +736,181 @@ fn js_parse_int(s: &str) -> Option<i64> {
     Some(if neg { -v } else { v })
 }
 
+/// Result of an automated or message-guided git commit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GitCommitResult {
+    pub commit_sha: String,
+    pub branch: String,
+    pub message: String,
+    pub files_count: usize,
+    pub stat_summary: String,
+}
+
+/// Working-tree diff details for the quick `/diff` command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GitWorkingDiff {
+    pub is_repo: bool,
+    pub branch: String,
+    pub has_changes: bool,
+    pub stat_summary: String,
+    pub diff: String,
+    pub files_changed: Vec<String>,
+}
+
+/// Working-tree diff inspector for `/diff [path]`.
+pub fn get_working_tree_diff(cwd: &Path, subpath: Option<&str>) -> anyhow::Result<GitWorkingDiff> {
+    if !is_git_repository(cwd) {
+        anyhow::bail!("Not a git repository");
+    }
+    let branch = get_current_branch(cwd);
+    let mut status_args = vec!["status", "--porcelain"];
+    if let Some(p) = subpath {
+        let p_trimmed = p.trim();
+        if !p_trimmed.is_empty() {
+            status_args.push("--");
+            status_args.push(p_trimmed);
+        }
+    }
+    let status_out = run_git(&status_args, cwd).unwrap_or_default();
+    if status_out.trim().is_empty() {
+        return Ok(GitWorkingDiff {
+            is_repo: true,
+            branch,
+            has_changes: false,
+            stat_summary: "Working tree clean".into(),
+            diff: String::new(),
+            files_changed: Vec::new(),
+        });
+    }
+
+    let files_changed: Vec<String> = status_out
+        .lines()
+        .filter_map(|l| {
+            let trimmed = l.trim();
+            if trimmed.len() > 3 {
+                Some(trimmed[3..].trim().to_string())
+            } else {
+                None
+            }
+        })
+        .collect();
+
+    let mut stat_args = vec!["diff", "HEAD", "--stat"];
+    if let Some(p) = subpath {
+        let p_trimmed = p.trim();
+        if !p_trimmed.is_empty() {
+            stat_args.push("--");
+            stat_args.push(p_trimmed);
+        }
+    }
+    let stat_summary = run_git(&stat_args, cwd).unwrap_or_else(|_| status_out.clone());
+
+    let mut diff_args = vec!["diff", "HEAD"];
+    if let Some(p) = subpath {
+        let p_trimmed = p.trim();
+        if !p_trimmed.is_empty() {
+            diff_args.push("--");
+            diff_args.push(p_trimmed);
+        }
+    }
+    let mut diff = run_git(&diff_args, cwd).unwrap_or_default();
+    if diff.is_empty() {
+        diff = status_out.clone();
+    }
+    const MAX_DISPLAY_DIFF: usize = 20_000;
+    if diff.len() > MAX_DISPLAY_DIFF {
+        diff = format!(
+            "{}\n\n... [Diff truncated — showing first {MAX_DISPLAY_DIFF} characters]",
+            &diff[..MAX_DISPLAY_DIFF]
+        );
+    }
+
+    Ok(GitWorkingDiff {
+        is_repo: true,
+        branch,
+        has_changes: true,
+        stat_summary,
+        diff,
+        files_changed,
+    })
+}
+
+/// Heuristic conventional commit message generator based on changed files.
+pub fn suggest_commit_message(files: &[String]) -> String {
+    if files.is_empty() {
+        return "chore: update repository files".into();
+    }
+    let all_docs = files.iter().all(|f| f.ends_with(".md") || f.starts_with("docs/"));
+    if all_docs {
+        return "docs: update documentation and project guides".into();
+    }
+    let all_tests = files.iter().all(|f| f.contains("test") || f.starts_with("tests/"));
+    if all_tests {
+        return "test: update test suites and assertions".into();
+    }
+    let all_web = files.iter().all(|f| f.starts_with("webui/") || f.ends_with(".tsx") || f.ends_with(".css"));
+    if all_web {
+        return "feat(web): update web interface components and styling".into();
+    }
+    let all_config = files.iter().all(|f| f == "Cargo.toml" || f == "Cargo.lock" || f == "package.json" || f == "bun.lock");
+    if all_config {
+        return "chore: update build dependencies and configuration".into();
+    }
+    if files.len() == 1 {
+        let f = &files[0];
+        let stem = Path::new(f).file_name().and_then(|n| n.to_str()).unwrap_or(f.as_str());
+        return format!("feat: update {stem}");
+    }
+    let first = &files[0];
+    let stem = Path::new(first).file_name().and_then(|n| n.to_str()).unwrap_or(first.as_str());
+    format!("feat: update {stem} (+{} more files)", files.len() - 1)
+}
+
+/// Safe automated or user-specified commit creation (`/commit`).
+pub fn create_git_commit(cwd: &Path, user_message: Option<&str>) -> anyhow::Result<GitCommitResult> {
+    if !is_git_repository(cwd) {
+        anyhow::bail!("Not a git repository");
+    }
+    let status = run_git(&["status", "--porcelain"], cwd)?;
+    if status.trim().is_empty() {
+        anyhow::bail!("Working tree clean, nothing to commit");
+    }
+    let files: Vec<String> = status
+        .lines()
+        .filter_map(|l| {
+            let t = l.trim();
+            if t.len() > 3 {
+                Some(t[3..].trim().to_string())
+            } else {
+                None
+            }
+        })
+        .collect();
+
+    let commit_message = match user_message.map(str::trim).filter(|m| !m.is_empty()) {
+        Some(m) => m.to_string(),
+        None => suggest_commit_message(&files),
+    };
+
+    // Stage all changes: tracked modifications, additions, and deletions
+    run_git(&["add", "-A"], cwd)?;
+
+    // Commit with explicit message
+    run_git(&["commit", "-m", &commit_message], cwd)?;
+
+    let sha = run_git(&["rev-parse", "--short", "HEAD"], cwd).unwrap_or_else(|_| "HEAD".into());
+    let branch = get_current_branch(cwd);
+    let stat_summary = run_git(&["show", "--stat", "--oneline", "HEAD"], cwd).unwrap_or_default();
+
+    Ok(GitCommitResult {
+        commit_sha: sha,
+        branch,
+        message: commit_message,
+        files_count: files.len(),
+        stat_summary,
+    })
+}
+
 // ─────────────────────────────────────────────
 // Tests (port of git-review.test.ts). Repo-dependent tests build disposable
 // fixture repos under /tmp/opencode via the same git CLI the service uses.
@@ -1159,5 +1334,50 @@ mod tests {
         let dir = setup_fixture("pickbranches");
         let branches = list_branches(&dir);
         assert!(branches.contains(&"master".to_string()) || branches.contains(&"main".to_string()));
+    }
+
+    #[test]
+    fn working_tree_diff_and_commit_flow() {
+        let dir = setup_fixture("commitflow");
+        // Fresh fixture has no uncommitted changes
+        let diff_clean = get_working_tree_diff(&dir, None).unwrap();
+        assert!(!diff_clean.has_changes);
+        assert_eq!(diff_clean.stat_summary, "Working tree clean");
+
+        // Write a new file
+        std::fs::write(dir.join("feature.rs"), "pub fn test_feature() {}\n").unwrap();
+        let diff_dirty = get_working_tree_diff(&dir, None).unwrap();
+        assert!(diff_dirty.has_changes);
+        assert!(diff_dirty.files_changed.iter().any(|f| f.contains("feature.rs")));
+
+        // Commit with explicit message
+        let commit_res = create_git_commit(&dir, Some("feat(test): add test feature")).unwrap();
+        assert_eq!(commit_res.message, "feat(test): add test feature");
+        assert_eq!(commit_res.files_count, 1);
+        assert!(!commit_res.commit_sha.is_empty());
+
+        // Working tree clean after commit
+        let diff_after = get_working_tree_diff(&dir, None).unwrap();
+        assert!(!diff_after.has_changes);
+    }
+
+    #[test]
+    fn suggest_commit_message_heuristics() {
+        assert_eq!(
+            suggest_commit_message(&["README.md".into(), "docs/ARCH.md".into()]),
+            "docs: update documentation and project guides"
+        );
+        assert_eq!(
+            suggest_commit_message(&["src/test.rs".into()]),
+            "test: update test suites and assertions"
+        );
+        assert_eq!(
+            suggest_commit_message(&["Cargo.toml".into()]),
+            "chore: update build dependencies and configuration"
+        );
+        assert_eq!(
+            suggest_commit_message(&["src/main.rs".into()]),
+            "feat: update main.rs"
+        );
     }
 }

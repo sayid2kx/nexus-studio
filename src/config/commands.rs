@@ -20,8 +20,9 @@ pub struct SlashCommandDef {
 /// Full command catalog, verbatim from TS `SLASH_COMMANDS`
 /// (order = canonical picker & suggestion order) plus the SOTA harness
 /// commands (`/compact`, `/init`, `/memory`, `/undo`, `/redo`, `/plan`,
-/// `/go`, `/todo`, `/doctor`, `/quiz`, `/soap`, `/script`) added post-port.
-pub static SLASH_COMMANDS: [SlashCommandDef; 27] = [
+/// `/go`, `/todo`, `/doctor`, `/quiz`, `/soap`, `/script`, `/commit`,
+/// `/diff`, `/context`, `/permissions`, `/prompt`) added post-port.
+pub static SLASH_COMMANDS: [SlashCommandDef; 32] = [
     SlashCommandDef {
         id: "/new",
         name: "/new",
@@ -137,7 +138,7 @@ pub static SLASH_COMMANDS: [SlashCommandDef; 27] = [
         name: "/undo",
         syntax: "/undo",
         icon: "↩️",
-        description: "Checkpoint restore is not available in the browser yet",
+        description: "Restore the most recent file edit checkpoint (undo file modification)",
         detailed_help: Some("/undo [list]"),
         aliases: &[],
         show_in_picker: true,
@@ -283,6 +284,56 @@ pub static SLASH_COMMANDS: [SlashCommandDef; 27] = [
         show_in_picker: true,
     },
     SlashCommandDef {
+        id: "/commit",
+        name: "/commit",
+        syntax: "/commit [message]",
+        icon: "📦",
+        description: "Stage working changes and create a git commit with smart message",
+        detailed_help: Some("/commit [optional commit message]"),
+        aliases: &[],
+        show_in_picker: true,
+    },
+    SlashCommandDef {
+        id: "/diff",
+        name: "/diff",
+        syntax: "/diff [path]",
+        icon: "📊",
+        description: "Show uncommitted git changes (staged and unstaged) in workspace",
+        detailed_help: Some("/diff [optional file or subdirectory path]"),
+        aliases: &[],
+        show_in_picker: true,
+    },
+    SlashCommandDef {
+        id: "/context",
+        name: "/context",
+        syntax: "/context",
+        icon: "🔍",
+        description: "Inspect active context window consumption, memory, and token headroom",
+        detailed_help: Some("/context (alias /tokens)"),
+        aliases: &["/tokens"],
+        show_in_picker: true,
+    },
+    SlashCommandDef {
+        id: "/permissions",
+        name: "/permissions",
+        syntax: "/permissions [on|off|status|clear]",
+        icon: "🛡️",
+        description: "Manage tool permissions and toggle auto-approval (YOLO mode)",
+        detailed_help: Some("/permissions [on|off|status|clear] (alias /yolo, /auto)"),
+        aliases: &["/yolo", "/auto"],
+        show_in_picker: true,
+    },
+    SlashCommandDef {
+        id: "/prompt",
+        name: "/prompt",
+        syntax: "/prompt [name]",
+        icon: "🧩",
+        description: "Run custom prompt template from .nexus/prompts/ or curated catalog",
+        detailed_help: Some("/prompt [name] [arguments] (alias /skill)"),
+        aliases: &["/skill"],
+        show_in_picker: true,
+    },
+    SlashCommandDef {
         id: "/exit",
         name: "/exit",
         syntax: "/exit",
@@ -388,7 +439,7 @@ pub fn command_requirement(id: &str) -> &'static str {
     match id {
         "/plan" | "/go" | "/goal" | "/init" | "/redo" | "/review" | "/quiz" | "/soap" | "/script" => "GEMINI_API_KEY",
         "/sessions" => "MONGODB_URI",
-        "/undo" => "git repository",
+        "/undo" | "/commit" | "/diff" => "git repository",
         _ => "",
     }
 }

@@ -155,6 +155,83 @@ pub fn search_templates(category: Option<&str>, query: Option<&str>) -> Vec<Prom
         .collect()
 }
 
+/// Load custom workspace prompt templates from `.nexus/prompts/*.md`, `.nexus/skills/*.md`, or `.codex/prompts/*.md`.
+pub fn load_workspace_templates(cwd: &std::path::Path) -> Vec<PromptTemplate> {
+    let mut templates = Vec::new();
+    let prompt_dirs = [
+        cwd.join(".nexus").join("prompts"),
+        cwd.join(".nexus").join("skills"),
+        cwd.join(".codex").join("prompts"),
+    ];
+
+    for dir in &prompt_dirs {
+        if !dir.is_dir() {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() || path.extension().and_then(|e| e.to_str()) != Some("md") {
+                continue;
+            }
+            let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            let Ok(content) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            if content.trim().is_empty() {
+                continue;
+            }
+
+            // Extract title and description from markdown if available
+            let mut title = stem.replace(['-', '_'], " ");
+            let mut description = format!("Workspace custom prompt ({stem})");
+            for line in content.lines() {
+                let trimmed = line.trim();
+                if let Some(h) = trimmed.strip_prefix("# ") {
+                    title = h.trim().to_string();
+                } else if !trimmed.is_empty() && !trimmed.starts_with('#') && description.starts_with("Workspace custom") {
+                    description = trimmed.chars().take(80).collect();
+                    break;
+                }
+            }
+
+            templates.push(PromptTemplate {
+                id: stem.to_string(),
+                title,
+                category: "workspace".to_string(),
+                description,
+                icon: "Sparkles".to_string(),
+                template: content,
+            });
+        }
+    }
+    templates
+}
+
+/// Combine built-in curated templates with any workspace custom templates.
+pub fn get_all_templates_with_workspace(cwd: Option<&std::path::Path>) -> Vec<PromptTemplate> {
+    let mut all = get_all_templates();
+    if let Some(dir) = cwd {
+        all.extend(load_workspace_templates(dir));
+    }
+    all
+}
+
+/// Find a specific template by id or title (checking built-in + workspace).
+pub fn find_template(cwd: Option<&std::path::Path>, id_or_query: &str) -> Option<PromptTemplate> {
+    let q = id_or_query.trim().to_lowercase();
+    let all = get_all_templates_with_workspace(cwd);
+    all.into_iter().find(|t| {
+        t.id.eq_ignore_ascii_case(&q)
+            || t.title.eq_ignore_ascii_case(&q)
+            || t.id.replace(['-', '_'], " ").eq_ignore_ascii_case(&q)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -178,5 +255,29 @@ mod tests {
         let search = search_templates(None, Some("feynman"));
         assert_eq!(search.len(), 1);
         assert_eq!(search[0].id, "feynman-technique");
+    }
+
+    #[test]
+    fn loads_workspace_templates_from_disk() {
+        let tmp = std::env::temp_dir().join(format!("nexus_test_tmpl_{}", uuid::Uuid::new_v4().simple()));
+        let prompts_dir = tmp.join(".nexus").join("prompts");
+        std::fs::create_dir_all(&prompts_dir).unwrap();
+        std::fs::write(
+            prompts_dir.join("deploy-staging.md"),
+            "# Deploy to Staging\nRun staging deployment script with checks.\n\nExecute ./scripts/deploy.sh\n",
+        )
+        .unwrap();
+
+        let ws = load_workspace_templates(&tmp);
+        assert_eq!(ws.len(), 1);
+        assert_eq!(ws[0].id, "deploy-staging");
+        assert_eq!(ws[0].title, "Deploy to Staging");
+        assert_eq!(ws[0].category, "workspace");
+
+        let found = find_template(Some(&tmp), "deploy-staging");
+        assert!(found.is_some());
+        assert_eq!(found.unwrap().id, "deploy-staging");
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }
