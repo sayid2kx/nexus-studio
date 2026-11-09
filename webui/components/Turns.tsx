@@ -5,6 +5,7 @@
 import { memo, useId, useState } from "react";
 import type { MessageItem, ToolCallEntry, WelcomeInfo } from "@/types/wire";
 import { useNexus } from "@/lib/store";
+import { api } from "@/lib/api";
 import { RISK } from "@/lib/risk";
 import { CodeCard, languageFromPath, Markdown } from "./Markdown";
 import { Chip } from "./Rail";
@@ -318,6 +319,13 @@ export const Header = memo(function Header({
   mode?: string;
 }) {
   const [copied, setCopied] = useState(false);
+  const isPinned = m.isPinned ?? false;
+
+  const togglePin = () => {
+    useNexus.getState().toggleMessagePin(m.id);
+    void api.pinMessage(m.id, !isPinned).catch(() => undefined);
+  };
+
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(m.content);
@@ -343,16 +351,39 @@ export const Header = memo(function Header({
           </span>
         )}
         {model && <span className="font-mono text-[10px] text-frost-faint/75">{model}</span>}
+        {isPinned && (
+          <span
+            className="inline-flex items-center gap-1 rounded-full border border-amber-hint/40 bg-amber-hint/15 px-2 py-0.5 text-[10px] font-medium text-amber-hint shadow-sm"
+            title="Pinned Ground Truth — protected from context pruning and compaction"
+          >
+            <span>📌</span>
+            <span>Pinned</span>
+          </span>
+        )}
       </div>
-      {m.content.trim() && (
+      <div className="flex items-center gap-2">
         <button
           type="button"
-          onClick={copy}
-          className="opacity-0 group-hover:opacity-100 transition-opacity rounded px-2 py-0.5 text-[10px] text-frost-faint hover:text-frost hover:bg-panel-soft flex items-center gap-1"
+          onClick={togglePin}
+          title={isPinned ? "Unpin turn (enable context pruning)" : "Pin turn as Ground Truth (prevent pruning & compaction)"}
+          className={`spring-press rounded px-2 py-0.5 text-[10px] transition flex items-center gap-1 ${
+            isPinned
+              ? "text-amber-hint font-medium hover:brightness-110"
+              : "opacity-0 group-hover:opacity-100 text-frost-faint hover:text-frost hover:bg-panel-soft"
+          }`}
         >
-          {copied ? "✓ Copied" : "Copy markdown"}
+          <span>{isPinned ? "📌 Pinned" : "📌 Pin"}</span>
         </button>
-      )}
+        {m.content.trim() && (
+          <button
+            type="button"
+            onClick={copy}
+            className="opacity-0 group-hover:opacity-100 transition-opacity rounded px-2 py-0.5 text-[10px] text-frost-faint hover:text-frost hover:bg-panel-soft flex items-center gap-1"
+          >
+            {copied ? "✓ Copied" : "Copy markdown"}
+          </button>
+        )}
+      </div>
     </div>
   );
 });

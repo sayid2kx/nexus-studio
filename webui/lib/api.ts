@@ -76,6 +76,15 @@ export const api = {
     request("/api/mode", { method: "POST", body: JSON.stringify({ mode }) }),
   setTitle: (title: string) =>
     request("/api/title", { method: "POST", body: JSON.stringify({ title }) }),
+
+  symbols: (q?: string) =>
+    request<{ symbols: import("@/types/wire").SymbolItem[] }>(`/api/symbols?q=${encodeURIComponent(q || "")}`),
+  blast: (file: string, symbol?: string) =>
+    request<{ ok: boolean; summary: string; markdown: string }>(`/api/blast?file=${encodeURIComponent(file)}${symbol ? `&symbol=${encodeURIComponent(symbol)}` : ""}`),
+  undo: () =>
+    request<{ ok: boolean; message: string; file?: string }>("/api/undo", { method: "POST" }),
+  pinMessage: (id: string, pinned: boolean) =>
+    request<{ ok: boolean; id: string; pinned: boolean }>("/api/message/pin", { method: "POST", body: JSON.stringify({ id, pinned }) }),
 };
 
 export function eventSourceUrl(): string {

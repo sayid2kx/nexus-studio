@@ -3,11 +3,12 @@
 // Composer — Apple Liquid Dynamic Capsule: autogrow textarea, Enter sends,
 // Stop while streaming, slash autocomplete, mode/model quick segmented pickers.
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { resyncState } from "@/lib/sse";
 import { useNexus, pushToast } from "@/lib/store";
 import { suggest, type CommandHint } from "@/lib/commands";
+import type { SymbolItem } from "@/types/wire";
 
 const MODES = [
   { id: "code", label: "Coding", color: "var(--color-mode-code)" },
@@ -26,59 +27,9 @@ const MODELS = [
 
 export default function Composer() {
   const s = useNexus((x) => x.session);
-  const setTemplatesModalOpen = useNexus((x) => x.setTemplatesModalOpen);
-  const setFileExplorerOpen = useNexus((x) => x.setFileExplorerOpen);
   const [value, setValue] = useState("");
   const [modeOpen, setModeOpen] = useState(false);
-  const [isListening, setIsListening] = useState(false);
-
-  const toggleSpeech = () => {
-    if (typeof window === "undefined") return;
-    interface SpeechResultEvent {
-      results?: Array<Array<{ transcript?: string }>>;
-    }
-    interface SpeechRecognitionInstance {
-      continuous: boolean;
-      interimResults: boolean;
-      lang: string;
-      onstart: (() => void) | null;
-      onresult: ((e: SpeechResultEvent) => void) | null;
-      onerror: (() => void) | null;
-      onend: (() => void) | null;
-      start: () => void;
-    }
-    const win = window as unknown as {
-      SpeechRecognition?: new () => SpeechRecognitionInstance;
-      webkitSpeechRecognition?: new () => SpeechRecognitionInstance;
-    };
-    const SpeechRec = win.SpeechRecognition || win.webkitSpeechRecognition;
-    if (!SpeechRec) {
-      pushToast("Voice dictation is not supported in this browser.");
-      return;
-    }
-    if (isListening) {
-      setIsListening(false);
-      return;
-    }
-    try {
-      const rec = new SpeechRec();
-      rec.continuous = false;
-      rec.interimResults = false;
-      rec.lang = "en-US";
-      rec.onstart = () => setIsListening(true);
-      rec.onresult = (e: SpeechResultEvent) => {
-        const text = e.results?.[0]?.[0]?.transcript;
-        if (text) {
-          setValue((prev) => (prev ? `${prev} ${text}` : text));
-        }
-      };
-      rec.onerror = () => setIsListening(false);
-      rec.onend = () => setIsListening(false);
-      rec.start();
-    } catch {
-      setIsListening(false);
-    }
-  };
+  const [isDragging, setIsDragging] = useState(false);
   const [modelOpen, setModelOpen] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [clearOpen, setClearOpen] = useState(false);
@@ -88,9 +39,13 @@ export default function Composer() {
   const [reviewTarget, setReviewTarget] = useState("");
   const [selection, setSelection] = useState({ query: "", index: 0 });
   const [dismissedQuery, setDismissedQuery] = useState<string | null>(null);
+  const [symbolResults, setSymbolResults] = useState<SymbolItem[]>([]);
+  const [symbolIndex, setSymbolIndex] = useState(0);
+  const [dismissedSymbolQuery, setDismissedSymbolQuery] = useState<string | null>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
   const pickerRef = useRef<HTMLDivElement>(null);
   const suggestionsRef = useRef<HTMLDivElement>(null);
+  const symbolListRef = useRef<HTMLDivElement>(null);
 
   const busy = s?.busy ?? false;
 
@@ -129,6 +84,54 @@ export default function Composer() {
       ?.querySelector<HTMLElement>(`[data-command-index="${sel}"]`)
       ?.scrollIntoView({ block: "nearest" });
   }, [slashOpen, sel, value]);
+
+  // # symbol quick-inject suggestions
+  const symbolMatch = value.match(/(?:^|\s)#([a-zA-Z0-9_]*)$/);
+  const symbolQuery = symbolMatch !== null && !value.startsWith("/") ? symbolMatch[1] : null;
+  const isSymbolOpen = symbolQuery !== null && dismissedSymbolQuery !== value;
+
+  useEffect(() => {
+    if (symbolQuery === null) {
+      setSymbolResults([]);
+      return;
+    }
+    let active = true;
+    const timer = setTimeout(() => {
+      api.symbols(symbolQuery)
+        .then((res) => {
+          if (active) {
+            setSymbolResults(res.symbols || []);
+            setSymbolIndex(0);
+          }
+        })
+        .catch(() => {
+          if (active) setSymbolResults([]);
+        });
+    }, 60);
+
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [symbolQuery]);
+
+  useEffect(() => {
+    if (!isSymbolOpen || symbolResults.length === 0) return;
+    symbolListRef.current
+      ?.querySelector<HTMLElement>(`[data-symbol-index="${symbolIndex}"]`)
+      ?.scrollIntoView({ block: "nearest" });
+  }, [isSymbolOpen, symbolIndex, symbolResults.length]);
+
+  const selectSymbol = (item: SymbolItem) => {
+    const replacement = `#${item.file}:${item.line} (${item.name}) `;
+    setValue((prev) =>
+      prev.replace(/(?:^|\s)#[a-zA-Z0-9_]*$/, (match) => {
+        return match.startsWith(" ") ? ` ${replacement}` : replacement;
+      }),
+    );
+    setDismissedSymbolQuery(null);
+    taRef.current?.focus();
+  };
 
   const submitCommand = (content: string) => {
     setValue("");
@@ -216,9 +219,6 @@ export default function Composer() {
   }, [modelOpen, modeOpen, reviewOpen, clearOpen, compactOpen, objectiveKind]);
 
   const onPickerKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    const items = Array.from(
-      pickerRef.current?.querySelectorAll<HTMLElement>("button:not(:disabled), input:not(:disabled), textarea:not(:disabled)") ?? [],
-    );
     if (e.key === "Escape") {
       if (busy) return;
       e.preventDefault();
@@ -226,6 +226,25 @@ export default function Composer() {
       closePickers();
       return;
     }
+
+    // Number hotkeys 1-7 when agent mode popover is open
+    if (modeOpen && e.key >= "1" && e.key <= "7") {
+      const idx = parseInt(e.key, 10) - 1;
+      if (idx >= 0 && idx < MODES.length) {
+        e.preventDefault();
+        const targetMode = MODES[idx];
+        void api
+          .setMode(targetMode.id)
+          .then(() => useNexus.getState().patchSession({ mode: targetMode.id, modeName: targetMode.label }))
+          .catch((err) => pushToast(err instanceof Error ? err.message : String(err)));
+        closePickers();
+        return;
+      }
+    }
+
+    const items = Array.from(
+      pickerRef.current?.querySelectorAll<HTMLElement>("button:not(:disabled), input:not(:disabled), textarea:not(:disabled)") ?? [],
+    );
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
     if (e.target instanceof HTMLElement && ["INPUT", "TEXTAREA"].includes(e.target.tagName)) return;
     e.preventDefault();
@@ -235,7 +254,32 @@ export default function Composer() {
     items[next]?.focus();
   };
 
+  const toggleModel = () => {
+    const current = s?.model ?? "gemini-flash-lite-latest";
+    const nextId = current.includes("lite") ? "gemini-flash-latest" : "gemini-flash-lite-latest";
+    const nextLabel = nextId.includes("lite") ? "Gemini Flash Lite Latest" : "Gemini Flash Latest";
+    void api
+      .setModel(nextId)
+      .then(() => useNexus.getState().patchSession({ model: nextId, modelName: nextLabel }))
+      .catch((e) => pushToast(e instanceof Error ? e.message : String(e)));
+  };
+
   const onKeyDown = (e: React.KeyboardEvent) => {
+    // Alt+M / Cmd+M opens mode picker
+    if ((e.altKey && e.key.toLowerCase() === "m") || ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "m")) {
+      e.preventDefault();
+      setModeOpen((v) => !v);
+      setModelOpen(false);
+      return;
+    }
+
+    // Alt+L toggles model directly
+    if (e.altKey && e.key.toLowerCase() === "l") {
+      e.preventDefault();
+      toggleModel();
+      return;
+    }
+
     if (slashOpen && hints.length) {
       if (e.key === "ArrowDown") { e.preventDefault(); setSelection({ query: value, index: (sel + 1) % hints.length }); return; }
       if (e.key === "ArrowUp") { e.preventDefault(); setSelection({ query: value, index: (sel + hints.length - 1) % hints.length }); return; }
@@ -257,6 +301,35 @@ export default function Composer() {
         return;
       }
     }
+
+    if (isSymbolOpen && symbolResults.length > 0) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setSymbolIndex((prev) => (prev + 1) % symbolResults.length);
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setSymbolIndex((prev) => (prev + symbolResults.length - 1) % symbolResults.length);
+        return;
+      }
+      if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
+        e.preventDefault();
+        selectSymbol(symbolResults[symbolIndex]);
+        return;
+      }
+      if (e.key === "Escape") {
+        if (busy) return;
+        e.preventDefault();
+        e.stopPropagation();
+        setDismissedSymbolQuery(value);
+        return;
+      }
+    }
+    if (e.key === "Escape" && !value.trim()) {
+      taRef.current?.blur();
+      return;
+    }
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       send();
@@ -268,6 +341,63 @@ export default function Composer() {
   return (
     <div className="relative px-4 pb-4 pt-2">
       <div className="relative mx-auto w-full max-w-[50rem]">
+        {/* Symbol Quick-Inject Suggestions Palette */}
+        {isSymbolOpen && symbolResults.length > 0 && (
+          <div className="glass absolute bottom-[calc(100%+10px)] left-0 z-30 w-full max-w-lg overflow-hidden rounded-[20px] shadow-2xl anim-rise border border-line">
+            <div className="flex items-center justify-between border-b border-line px-3.5 py-2 text-[11px] font-semibold text-frost-dim">
+              <span className="flex items-center gap-1.5 text-teal-bright">
+                <span className="font-mono text-sm">#</span>
+                <span>Workspace Symbols</span>
+              </span>
+              <span className="text-[10px] text-frost-faint">{symbolResults.length} found</span>
+            </div>
+            <div
+              ref={symbolListRef}
+              role="listbox"
+              aria-label="Workspace symbols"
+              className="max-h-[18rem] overflow-y-auto p-1.5"
+            >
+              {symbolResults.map((item, i) => (
+                <button
+                  key={`${item.file}:${item.line}:${item.name}`}
+                  type="button"
+                  role="option"
+                  aria-selected={i === symbolIndex}
+                  data-symbol-index={i}
+                  onClick={() => selectSymbol(item)}
+                  className={`flex w-full items-center justify-between gap-3 rounded-[12px] px-3 py-2 text-left text-[12.5px] transition ${
+                    i === symbolIndex
+                      ? "bg-teal-core/15 text-frost font-medium"
+                      : "text-frost-dim hover:bg-panel-soft hover:text-frost"
+                  }`}
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className="rounded bg-teal-core/20 px-1.5 py-0.5 font-mono text-[10px] text-teal-bright uppercase">
+                        {item.kind}
+                      </span>
+                      <span className="font-mono font-medium text-frost truncate">{item.name}</span>
+                    </div>
+                    <div className="mt-0.5 truncate font-mono text-[11px] text-frost-faint">
+                      {item.file}:{item.line}
+                    </div>
+                  </div>
+                  {item.signature && (
+                    <span className="hidden sm:inline-block max-w-[160px] truncate font-mono text-[10.5px] text-frost-faint/70">
+                      {item.signature}
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+            <div className="flex items-center justify-between border-t border-line px-3.5 py-1.5 text-[10.5px] text-frost-faint">
+              <span>↑↓ navigate</span>
+              <span>↵ or ⇥ inject</span>
+              <span>⎋ dismiss</span>
+            </div>
+          </div>
+        )}
+
         {/* Slash Command Suggestions Palette */}
         {slashOpen && hints.length > 0 && (
           <div className="glass absolute bottom-[calc(100%+10px)] left-0 z-30 w-full max-w-md overflow-hidden rounded-[20px] shadow-2xl anim-rise">
@@ -310,8 +440,24 @@ export default function Composer() {
 
         {/* Dynamic Island Capsule Housing */}
         <div
-          className={`glass relative overflow-hidden rounded-[26px] shadow-composer transition-all duration-300 ${
-            busy ? "composer-lift ring-1 ring-teal-bright/30" : "hover:shadow-2xl"
+          onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); setIsDragging(true); }}
+          onDragLeave={(e) => { e.preventDefault(); e.stopPropagation(); setIsDragging(false); }}
+          onDrop={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            setIsDragging(false);
+            if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+              const names = Array.from(e.dataTransfer.files).map((f) => `@${f.name}`).join(" ");
+              setValue((prev) => (prev ? `${prev} ${names} ` : `${names} `));
+              taRef.current?.focus();
+            }
+          }}
+          className={`glass relative overflow-hidden rounded-[24px] border shadow-composer transition-all duration-200 ${
+            isDragging
+              ? "border-teal-core bg-teal-core/10 ring-2 ring-teal-core/30"
+              : busy
+                ? "border-line/70 composer-lift ring-1 ring-teal-bright/30"
+                : "border-line/80 focus-within:border-teal-core/60 focus-within:ring-2 focus-within:ring-teal-core/15 hover:border-line"
           }`}
         >
           {/* Main Textarea */}
@@ -328,13 +474,13 @@ export default function Composer() {
               aria-controls="slash-command-options"
               aria-expanded={slashOpen}
               aria-haspopup="listbox"
-              placeholder={busy ? "Nexus is thinking…" : "Ask Nexus anything… (type / for commands)"}
-              className="block max-h-[220px] min-h-[58px] w-full resize-none rounded-[14px] bg-transparent px-2 py-1 text-[15px] leading-[1.65] outline-none placeholder:text-frost-faint/65 focus-visible:outline-none sm:text-[15.5px]"
+              placeholder={busy ? "Nexus is thinking… (Esc to stop)" : "Ask Nexus anything… (type / for commands, drag files to attach)"}
+              className="block max-h-[220px] min-h-[56px] w-full resize-none rounded-[14px] bg-transparent px-2 py-1 text-[15px] leading-[1.65] outline-none placeholder:text-frost-faint/65 focus-visible:outline-none sm:text-[15.5px]"
             />
           </div>
 
           {/* Bottom Segmented Controls */}
-          <div className="flex min-h-[52px] items-center justify-between gap-2 border-t border-line/60 px-3 py-2 sm:px-4">
+          <div className="flex min-h-[48px] items-center justify-between gap-2 border-t border-line/60 px-3 py-1.5 sm:px-4">
             {/* Left: Model & Mode Segmented Controls */}
             <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
               <button
@@ -342,7 +488,7 @@ export default function Composer() {
                 onClick={() => { setModelOpen((v) => !v); setModeOpen(false); }}
                 aria-label="Choose model"
                 aria-expanded={modelOpen}
-                title="Choose model"
+                title="Choose model (Alt+L to toggle)"
                 className={`spring-press flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
                   modelOpen
                     ? "border-teal-core/50 bg-teal-core/15 text-frost"
@@ -358,7 +504,7 @@ export default function Composer() {
                 onClick={() => { setModeOpen((v) => !v); setModelOpen(false); }}
                 aria-label={`Choose mode, current mode ${mode.label}`}
                 aria-expanded={modeOpen}
-                title="Choose mode"
+                title="Choose mode (Alt+M)"
                 className={`spring-press flex shrink-0 items-center gap-1.5 rounded-full border border-line px-2.5 py-1 text-[11px] font-medium transition ${
                   modeOpen ? "ring-1 ring-current/40" : "hover:brightness-105"
                 }`}
@@ -370,53 +516,20 @@ export default function Composer() {
                 <span className="h-1.5 w-1.5 rounded-full" style={{ background: mode.color }} />
                 <span>{mode.label}</span>
               </button>
-
-              {/* Templates shortcut */}
-              <button
-                type="button"
-                onClick={() => setTemplatesModalOpen(true)}
-                title="Browse prompt templates"
-                className="spring-press hidden sm:flex shrink-0 items-center gap-1 rounded-full border border-line bg-panel-soft/80 px-2.5 py-1 text-[11px] font-medium text-frost-dim hover:bg-panel-hover hover:text-frost transition"
-              >
-                <span>📑</span>
-                <span className="hidden md:inline">Templates</span>
-              </button>
-
-              {/* Workspace tree shortcut */}
-              <button
-                type="button"
-                onClick={() => setFileExplorerOpen(true)}
-                title="Workspace file explorer (⌘B)"
-                className="spring-press hidden sm:flex shrink-0 items-center gap-1 rounded-full border border-line bg-panel-soft/80 px-2.5 py-1 text-[11px] font-medium text-frost-dim hover:bg-panel-hover hover:text-frost transition"
-              >
-                <span>🌳</span>
-                <span className="hidden md:inline">Files</span>
-              </button>
             </div>
 
-            {/* Right: Keyboard Hints, Voice Dictation, & Apple Send/Stop Button */}
+            {/* Right: Keyboard Hints & Apple Send/Stop Button */}
             <div className="flex shrink-0 items-center gap-2">
-              <span className="hidden items-center gap-1 text-[10.5px] text-frost-faint lg:flex">
+              <span className="hidden items-center gap-1 text-[10.5px] text-frost-faint md:flex">
                 <kbd className="kbd">↵</kbd>
                 <span>send</span>
                 <span className="px-0.5 opacity-40">·</span>
                 <kbd className="kbd">⇧↵</kbd>
                 <span>newline</span>
+                <span className="px-0.5 opacity-40">·</span>
+                <kbd className="kbd">⎋</kbd>
+                <span>blur</span>
               </span>
-
-              {/* Dictation voice input */}
-              <button
-                type="button"
-                onClick={toggleSpeech}
-                title={isListening ? "Listening... click to stop" : "Voice dictation (speech-to-text)"}
-                className={`spring-press flex h-8 w-8 items-center justify-center rounded-full border transition ${
-                  isListening
-                    ? "border-red-500 bg-red-500/20 text-red-400 animate-pulse ring-2 ring-red-500/30"
-                    : "border-line bg-panel-soft text-frost-dim hover:bg-panel-hover hover:text-frost"
-                }`}
-              >
-                <span>🎙️</span>
-              </button>
 
               {busy ? (
                 <button
@@ -475,8 +588,8 @@ export default function Composer() {
             )}
 
             {modeOpen && (
-              <Popover title="Agent Mode">
-                {MODES.map((m) => (
+              <Popover title="Agent Mode (press 1-7)">
+                {MODES.map((m, idx) => (
                   <Row
                     key={m.id}
                     active={m.id === s?.mode}
@@ -492,6 +605,9 @@ export default function Composer() {
                       <span className="h-2 w-2 rounded-full" style={{ background: m.color }} />
                       {m.label}
                     </span>
+                    <kbd className="rounded bg-panel-soft px-1.5 py-0.5 font-mono text-[10px] text-frost-faint border border-line">
+                      {idx + 1}
+                    </kbd>
                   </Row>
                 ))}
               </Popover>

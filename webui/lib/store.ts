@@ -77,6 +77,7 @@ interface NexusState {
   templatesModalOpen: boolean;
   shortcutsModalOpen: boolean;
   searchBarOpen: boolean;
+  scratchpadOpen: boolean;
   setConn(c: ConnState): void;
   setToast(t: string | null): void;
   setVault(v: boolean): void;
@@ -86,6 +87,8 @@ interface NexusState {
   setTemplatesModalOpen(open: boolean): void;
   setShortcutsModalOpen(open: boolean): void;
   setSearchBarOpen(open: boolean): void;
+  setScratchpadOpen(open: boolean): void;
+  toggleMessagePin(id: string): void;
   applyEnvelope(e: Envelope): void;
   patchSession(s: Partial<SessionState>): void;
 }
@@ -108,6 +111,7 @@ export const useNexus = create<NexusState>((set, get) => ({
   templatesModalOpen: false,
   shortcutsModalOpen: false,
   searchBarOpen: false,
+  scratchpadOpen: false,
 
   setConn: (conn) => set({ conn }),
   setToast: (toast) => set({ toast }),
@@ -118,6 +122,15 @@ export const useNexus = create<NexusState>((set, get) => ({
   setTemplatesModalOpen: (templatesModalOpen) => set({ templatesModalOpen }),
   setShortcutsModalOpen: (shortcutsModalOpen) => set({ shortcutsModalOpen }),
   setSearchBarOpen: (searchBarOpen) => set({ searchBarOpen }),
+  setScratchpadOpen: (scratchpadOpen) => set({ scratchpadOpen }),
+  toggleMessagePin: (id) =>
+    set((st) => {
+      if (!st.session) return st;
+      const history = st.session.history.map((m) =>
+        m.id === id ? { ...m, isPinned: !m.isPinned } : m
+      );
+      return { session: { ...st.session, history } };
+    }),
 
   patchSession: (s) =>
     set((st) => ({ session: st.session ? { ...st.session, ...s } : st.session })),

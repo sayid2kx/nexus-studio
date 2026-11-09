@@ -32,7 +32,7 @@ pub fn build_gemini_history_opts(messages: &[Message], keep_trailing_user: bool)
     // ("user" | "model"), or "" before the first one.
     let mut last_role: &'static str = "";
 
-    for m in messages {
+    for (idx, m) in messages.iter().enumerate() {
         // 1. Gemini history only supports user/model turns.
         if m.role == Role::System {
             continue;
@@ -42,6 +42,10 @@ pub fn build_gemini_history_opts(messages: &[Message], keep_trailing_user: bool)
         } else {
             "model"
         };
+
+        // Surgical context pruning: fold verbose outputs from older turns (unless pinned)
+        let is_older = idx + 4 < messages.len();
+        let fold_older = !m.is_pinned && is_older;
 
         // TS `(m.modelPrompt || m.content || '')` — a falsy empty-string
         // modelPrompt falls through to the message content.
@@ -61,7 +65,7 @@ pub fn build_gemini_history_opts(messages: &[Message], keep_trailing_user: bool)
                 trimmed_raw.to_string()
             }
         } else {
-            let mut summaries = serialize_tool_summaries(&m.tool_calls);
+            let mut summaries = serialize_tool_summaries(&m.tool_calls, fold_older);
             if !trimmed_raw.is_empty() {
                 summaries.push_str("\n\n");
                 summaries.push_str(trimmed_raw);
@@ -111,9 +115,9 @@ pub fn build_gemini_history_opts(messages: &[Message], keep_trailing_user: bool)
 }
 
 /// `toolCalls.map(tc => "[Executed {name}: {out}]").join("\n")` with the TS
-/// output precedence `tc.output || (tc.error ? "Error: {error}" : "success")`
-/// (falsy empty strings fall through to the next branch, exactly like TS).
-fn serialize_tool_summaries(tool_calls: &[ToolCallEntry]) -> String {
+/// output precedence `tc.output || (tc.error ? "Error: {error}" : "success")`.
+/// Folds long output on older unpinned turns to prune token overhead surgically.
+fn serialize_tool_summaries(tool_calls: &[ToolCallEntry], fold_older: bool) -> String {
     let mut summaries = String::with_capacity(256);
     for (i, tc) in tool_calls.iter().enumerate() {
         if i > 0 {
@@ -123,7 +127,14 @@ fn serialize_tool_summaries(tool_calls: &[ToolCallEntry]) -> String {
         summaries.push_str(&tc.name);
         summaries.push_str(": ");
         let out = tool_output_of(tc);
-        push_truncated(&mut summaries, &out);
+        if fold_older && (out.len() > 250 || out.lines().count() > 6) {
+            summaries.push_str(&format!(
+                "(output folded — {} chars, ground truth preserved)",
+                out.len()
+            ));
+        } else {
+            push_truncated(&mut summaries, &out);
+        }
         summaries.push(']');
     }
     summaries
@@ -451,5 +462,37 @@ mod tests {
             parts[0].function_response.as_ref().unwrap().response,
             json!({ "output": "Error: unknown error" })
         );
+    }
+
+    #[test]
+    fn surgical_pruning_folds_older_unpinned_tool_outputs_and_keeps_pinned() {
+        let long_output = "a".repeat(400);
+        let mut old_m = Message::new(Role::Assistant, "older reply");
+        old_m.tool_calls.push(done_call("read_file", &long_output));
+
+        let mut pinned_m = Message::new(Role::Assistant, "pinned reply");
+        pinned_m.is_pinned = true;
+        pinned_m.tool_calls.push(done_call("read_file", &long_output));
+
+        let messages = vec![
+            Message::new(Role::User, "q1"),
+            old_m,
+            Message::new(Role::User, "q2"),
+            pinned_m,
+            Message::new(Role::User, "q3"),
+            Message::new(Role::Assistant, "recent reply 1"),
+            Message::new(Role::User, "q4"),
+            Message::new(Role::Assistant, "recent reply 2"),
+        ];
+
+        let history = build_gemini_history(&messages);
+        // Turn 1 (old_m at model index 0) should be folded
+        let old_text = part_text(&history[1], 0);
+        assert!(old_text.contains("output folded"));
+
+        // Turn 3 (pinned_m at model index 1) should retain full output
+        let pinned_text = part_text(&history[3], 0);
+        assert!(!pinned_text.contains("output folded"));
+        assert!(pinned_text.contains(&long_output));
     }
 }

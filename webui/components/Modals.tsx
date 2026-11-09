@@ -14,6 +14,7 @@ import { StatsModal } from "./StatsModal";
 import { FileExplorer } from "./FileExplorer";
 import { TemplatesModal } from "./TemplatesModal";
 import { ShortcutsModal } from "./ShortcutsModal";
+import { Scratchpad } from "./Scratchpad";
 
 export default function Modals() {
   const permission = useNexus((x) => x.permission);
@@ -31,6 +32,8 @@ export default function Modals() {
   const setTemplatesModalOpen = useNexus((x) => x.setTemplatesModalOpen);
   const shortcutsModalOpen = useNexus((x) => x.shortcutsModalOpen);
   const setShortcutsModalOpen = useNexus((x) => x.setShortcutsModalOpen);
+  const scratchpadOpen = useNexus((x) => x.scratchpadOpen);
+  const setScratchpadOpen = useNexus((x) => x.setScratchpadOpen);
 
   const handleInsertText = (text: string) => {
     window.dispatchEvent(new CustomEvent("nexus-insert-text", { detail: text }));
@@ -63,6 +66,10 @@ export default function Modals() {
       <ShortcutsModal
         open={shortcutsModalOpen}
         onClose={() => setShortcutsModalOpen(false)}
+      />
+      <Scratchpad
+        open={scratchpadOpen}
+        onClose={() => setScratchpadOpen(false)}
       />
     </>
   );

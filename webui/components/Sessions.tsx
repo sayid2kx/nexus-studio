@@ -21,6 +21,7 @@ export default function Sessions() {
   const cached = session?.sessions ?? [];
   const [fresh, setFresh] = useState<StoredSessionSummary[] | null>(null);
   const [query, setQuery] = useState("");
+  const [selectedIndex, setSelectedIndex] = useState(0);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [draftTitle, setDraftTitle] = useState("");
   const [confirming, setConfirming] = useState<string | null>(null);
@@ -48,6 +49,19 @@ export default function Sessions() {
   const list = fresh ?? cached;
   const refresh = () => void resyncState().catch(() => undefined);
   const grouped = useMemo(() => group(filter(list, query)), [list, query]);
+  const flatItems = useMemo(() => grouped.flatMap(([, items]) => items), [grouped]);
+
+  useEffect(() => {
+    setSelectedIndex(0);
+  }, [query]);
+
+  // Scroll active item into view
+  useEffect(() => {
+    if (flatItems.length > 0 && open) {
+      const el = document.querySelector(`[data-session-index="${selectedIndex}"]`);
+      el?.scrollIntoView({ block: "nearest" });
+    }
+  }, [selectedIndex, flatItems.length, open]);
 
   if (!open) return null;
 
@@ -69,6 +83,25 @@ export default function Sessions() {
         refresh();
       })
       .catch((e) => pushToast(e instanceof Error ? e.message : String(e)));
+  };
+
+  const onSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      if (flatItems.length > 0) {
+        setSelectedIndex((prev) => (prev + 1) % flatItems.length);
+      }
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      if (flatItems.length > 0) {
+        setSelectedIndex((prev) => (prev - 1 + flatItems.length) % flatItems.length);
+      }
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      if (flatItems.length > 0 && flatItems[selectedIndex]) {
+        load(flatItems[selectedIndex].id);
+      }
+    }
   };
 
   return (
@@ -94,7 +127,8 @@ export default function Sessions() {
             autoFocus
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search all conversations…"
+            onKeyDown={onSearchKeyDown}
+            placeholder="Search all conversations… (↑↓ navigate, ↵ open)"
             className="min-w-0 flex-1 bg-transparent text-[15px] outline-none placeholder:text-frost-faint"
           />
           {query && (
@@ -116,30 +150,37 @@ export default function Sessions() {
 
         {/* Subtitle / Shortcut tip */}
         <div className="flex items-center justify-between border-b border-line/60 bg-panel-soft/40 px-5 py-2 text-[11px] text-frost-faint">
-          <span>Click to switch · Double-click to rename</span>
-          <span><kbd className="kbd">⌘K</kbd> toggles vault</span>
+          <span>↑↓ navigate · ↵ load · Double-click rename</span>
+          <span><kbd className="kbd">⌘K</kbd> toggles</span>
         </div>
 
         {/* Sessions list */}
         <div className="min-h-0 flex-1 overflow-y-auto p-3">
-          {grouped.map(([label, items]) => (
-            <section key={label} className="mb-3">
-              <div className="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-frost-faint">
-                {label}
-              </div>
-              <div className="space-y-1">
-                {items.map((it) => {
-                  const active = it.id === current;
-                  return (
-                    <div
-                      key={it.id}
-                      className={`group flex items-center gap-3 rounded-[14px] px-3 py-2.5 transition ${
-                        active
-                          ? "bg-teal-core/15 ring-1 ring-teal-bright/35 text-frost font-medium"
-                          : "hover:bg-panel-soft"
-                      }`}
-                    >
-                      {renaming === it.id ? (
+          {(() => {
+            let globalIdx = 0;
+            return grouped.map(([label, items]) => (
+              <section key={label} className="mb-3">
+                <div className="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-frost-faint">
+                  {label}
+                </div>
+                <div className="space-y-1">
+                  {items.map((it) => {
+                    const itemIdx = globalIdx++;
+                    const active = it.id === current;
+                    const isSelected = itemIdx === selectedIndex;
+                    return (
+                      <div
+                        key={it.id}
+                        data-session-index={itemIdx}
+                        className={`group flex items-center gap-3 rounded-[14px] px-3 py-2.5 transition ${
+                          isSelected
+                            ? "bg-teal-core/20 ring-1 ring-teal-bright/40 text-frost font-medium"
+                            : active
+                              ? "bg-teal-core/10 ring-1 ring-teal-bright/25 text-frost font-medium"
+                              : "hover:bg-panel-soft text-frost-dim"
+                        }`}
+                      >
+                        {renaming === it.id ? (
                         <input
                           autoFocus
                           value={draftTitle}
@@ -227,7 +268,8 @@ export default function Sessions() {
                 })}
               </div>
             </section>
-          ))}
+          ));
+        })()}
           {grouped.length === 0 && (
             <div className="py-12 text-center text-[13px] text-frost-faint">
               {query ? `No chats match “${query}”.` : "No saved chats yet."}

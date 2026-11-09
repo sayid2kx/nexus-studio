@@ -51,14 +51,28 @@ export default function NexusRoot() {
   // Real unmount is the only place that tears down the stream.
   useEffect(() => () => closeNexusStream(), []);
 
-  // Chats vault shortcut: ⌘K / Ctrl+K — spotlights every stored chat.
+  // Global Keyboard Navigation & Shortcuts Controller
   useEffect(() => {
     if (phase !== "ready") return;
     const onKey = (e: KeyboardEvent) => {
+      const activeEl = document.activeElement as HTMLElement | null;
+      const isInputActive = activeEl && ["input", "textarea"].includes(activeEl.tagName.toLowerCase());
+      const isCmd = e.metaKey || e.ctrlKey;
+      const state = useNexus.getState();
+
+      // Escape key hierarchy
       if (e.key === "Escape") {
-        const state = useNexus.getState();
-        // Open dialogs own Escape (deny, skip, or close) before it can stop a turn.
-        if (state.permission || state.question || state.vault) return;
+        if (state.vault) { state.setVault(false); return; }
+        if (state.shortcutsModalOpen) { state.setShortcutsModalOpen(false); return; }
+        if (state.scratchpadOpen) { state.setScratchpadOpen(false); return; }
+        if (state.exportModalOpen) { state.setExportModalOpen(false); return; }
+        if (state.statsModalOpen) { state.setStatsModalOpen(false); return; }
+        if (state.fileExplorerOpen) { state.setFileExplorerOpen(false); return; }
+        if (state.templatesModalOpen) { state.setTemplatesModalOpen(false); return; }
+        if (state.searchBarOpen) { state.setSearchBarOpen(false); return; }
+        if (state.permission || state.question) return;
+
+        // Cancel running turn if busy
         if (state.session?.busy || state.session?.planRunning) {
           e.preventDefault();
           void api.cancel()
@@ -66,38 +80,127 @@ export default function NexusRoot() {
               pushToast(err instanceof Error ? err.message : String(err)),
             )
             .finally(() => resyncState().catch(() => undefined));
+          return;
+        }
+
+        // Blur input if focused
+        if (isInputActive) {
+          activeEl?.blur();
+          return;
         }
         return;
       }
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+
+      // Modifiers: Cmd / Ctrl shortcuts
+      if (isCmd && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        useNexus.getState().setVault(!useNexus.getState().vault);
+        state.setVault(!state.vault);
         return;
       }
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "e") {
+      if (isCmd && e.key.toLowerCase() === "b") {
         e.preventDefault();
-        useNexus.getState().setExportModalOpen(true);
+        state.setFileExplorerOpen(!state.fileExplorerOpen);
         return;
       }
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+      if (isCmd && e.key.toLowerCase() === "f") {
         e.preventDefault();
-        useNexus.getState().setStatsModalOpen(true);
+        state.setSearchBarOpen(!state.searchBarOpen);
         return;
       }
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "b") {
+      if (isCmd && e.key.toLowerCase() === "e") {
         e.preventDefault();
-        useNexus.getState().setFileExplorerOpen(true);
+        state.setExportModalOpen(true);
         return;
       }
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
+      if (isCmd && e.key.toLowerCase() === "s") {
         e.preventDefault();
-        useNexus.getState().setSearchBarOpen(!useNexus.getState().searchBarOpen);
+        state.setStatsModalOpen(true);
         return;
       }
-      if (e.key === "?" && !["input", "textarea"].includes((e.target as HTMLElement)?.tagName?.toLowerCase())) {
+      if (isCmd && e.key.toLowerCase() === "t") {
         e.preventDefault();
-        useNexus.getState().setShortcutsModalOpen(true);
+        state.setTemplatesModalOpen(true);
         return;
+      }
+      if (isCmd && e.key.toLowerCase() === "n") {
+        e.preventDefault();
+        void api.newSession().then(() => resyncState()).catch((err) => pushToast(String(err)));
+        return;
+      }
+      if (isCmd && (e.key === "\\" || e.key === "|")) {
+        e.preventDefault();
+        state.setScratchpadOpen(!state.scratchpadOpen);
+        return;
+      }
+      if ((isCmd && e.shiftKey && e.key.toLowerCase() === "z") || (e.altKey && e.key.toLowerCase() === "u")) {
+        e.preventDefault();
+        void api.undo()
+          .then((r) => {
+            pushToast(r.message || (r.ok ? "Restored file checkpoint" : "No checkpoints found"));
+            void resyncState().catch(() => undefined);
+          })
+          .catch((err: unknown) => pushToast(err instanceof Error ? err.message : String(err)));
+        return;
+      }
+      if (isCmd && e.shiftKey && e.key.toLowerCase() === "r") {
+        e.preventDefault();
+        void api.message("/redo").catch((err) => pushToast(String(err)));
+        return;
+      }
+      if (isCmd && e.shiftKey && e.key.toLowerCase() === "d") {
+        e.preventDefault();
+        const root = document.documentElement;
+        const next = root.dataset.theme === "dark" ? "light" : "dark";
+        root.dataset.theme = next;
+        root.style.colorScheme = next;
+        try { localStorage.setItem("nexus-theme", next); } catch {}
+        return;
+      }
+      if (isCmd && e.shiftKey && e.key.toLowerCase() === "c") {
+        e.preventDefault();
+        const codeCards = document.querySelectorAll("pre code");
+        if (codeCards.length > 0) {
+          const lastCode = codeCards[codeCards.length - 1].textContent || "";
+          if (lastCode) {
+            void navigator.clipboard.writeText(lastCode).then(() => {
+              pushToast("✓ Latest code copied to clipboard");
+            });
+          }
+        }
+        return;
+      }
+
+      // Single-key navigation (when outside inputs & dialogs)
+      if (!isInputActive) {
+        if (e.key === "?" || (isCmd && e.key === "/")) {
+          e.preventDefault();
+          state.setShortcutsModalOpen(true);
+          return;
+        }
+        if (e.key === "i" || e.key === "/") {
+          e.preventDefault();
+          const ta = document.querySelector('textarea[aria-label="Message Nexus"]') as HTMLTextAreaElement | null;
+          ta?.focus();
+          return;
+        }
+        if (e.key === "j" || (e.altKey && e.key === "ArrowDown")) {
+          e.preventDefault();
+          const transcript = document.getElementById("transcript-scroll");
+          transcript?.scrollBy({ top: 220, behavior: "smooth" });
+          return;
+        }
+        if (e.key === "k" || (e.altKey && e.key === "ArrowUp")) {
+          e.preventDefault();
+          const transcript = document.getElementById("transcript-scroll");
+          transcript?.scrollBy({ top: -220, behavior: "smooth" });
+          return;
+        }
+        if (e.key === "G" && e.shiftKey) {
+          e.preventDefault();
+          const transcript = document.getElementById("transcript-scroll");
+          transcript?.scrollTo({ top: transcript.scrollHeight, behavior: "smooth" });
+          return;
+        }
       }
     };
     window.addEventListener("keydown", onKey);

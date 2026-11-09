@@ -1395,6 +1395,17 @@ impl ChatEngine {
         self.commit_items(vec![HistoryItem::Message(message)]);
     }
 
+    /// Pin or unpin a turn in the raw history as ground truth (exempt from pruning).
+    pub fn set_message_pinned(&self, id: &str, pinned: bool) -> bool {
+        let mut history = self.raw_history.write();
+        if let Some(msg) = history.iter_mut().find(|m| m.id == id) {
+            msg.is_pinned = pinned;
+            true
+        } else {
+            false
+        }
+    }
+
     /// System notice: lands in raw history AND the visible transcript.
     pub fn add_system_message(&self, content: impl Into<String>) {
         self.commit(Message::new(Role::System, content.into()));

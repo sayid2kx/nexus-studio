@@ -1,10 +1,8 @@
 "use client";
 
-import { useState } from "react";
 import { api } from "@/lib/api";
 import { resyncState } from "@/lib/sse";
 import { pushToast, useNexus } from "@/lib/store";
-import { sounds } from "@/lib/sound";
 import ThemeToggle from "./ThemeToggle";
 
 export default function WorkspaceHeader() {
@@ -12,20 +10,10 @@ export default function WorkspaceHeader() {
   const conn = useNexus((x) => x.conn);
   const searchBarOpen = useNexus((x) => x.searchBarOpen);
   const setSearchBarOpen = useNexus((x) => x.setSearchBarOpen);
-  const setExportModalOpen = useNexus((x) => x.setExportModalOpen);
-  const setStatsModalOpen = useNexus((x) => x.setStatsModalOpen);
-  const setFileExplorerOpen = useNexus((x) => x.setFileExplorerOpen);
-  const setTemplatesModalOpen = useNexus((x) => x.setTemplatesModalOpen);
   const setShortcutsModalOpen = useNexus((x) => x.setShortcutsModalOpen);
-
-  const [soundEnabled, setSoundEnabled] = useState(() => sounds.isEnabled());
-
-  const toggleSound = () => {
-    const next = !soundEnabled;
-    sounds.setEnabled(next);
-    setSoundEnabled(next);
-    if (next) sounds.playTurnComplete();
-  };
+  const setVault = useNexus((x) => x.setVault);
+  const scratchpadOpen = useNexus((x) => x.scratchpadOpen);
+  const setScratchpadOpen = useNexus((x) => x.setScratchpadOpen);
 
   const busy = session?.busy ?? false;
   const label =
@@ -53,27 +41,16 @@ export default function WorkspaceHeader() {
   };
 
   return (
-    <header className="relative z-20 flex h-[54px] shrink-0 items-center justify-between gap-4 border-b border-line bg-ink-950/70 px-4 backdrop-blur-2xl transition-colors sm:px-6">
-      {/* Left: Window info */}
+    <header className="relative z-20 flex h-[52px] shrink-0 items-center justify-between gap-3 border-b border-line bg-ink-950/70 px-4 backdrop-blur-2xl transition-colors sm:px-6">
+      {/* Left: Window & Branch Info */}
       <div className="flex min-w-0 items-center gap-3">
-        {/* Subtle macOS traffic light accents for desktop vibe */}
-        <div className="hidden items-center gap-1.5 pr-1 md:flex" aria-hidden="true">
-          <span className="h-2.5 w-2.5 rounded-full bg-[#ff5f56]/80 transition-opacity hover:opacity-100" />
-          <span className="h-2.5 w-2.5 rounded-full bg-[#ffbd2e]/80 transition-opacity hover:opacity-100" />
-          <span className="h-2.5 w-2.5 rounded-full bg-[#27c93f]/80 transition-opacity hover:opacity-100" />
-        </div>
-
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
-            <h1 className="truncate text-[13px] font-semibold tracking-[-0.015em] text-frost">
-              {session?.sessionTitle || "New Conversation"}
-            </h1>
-          </div>
-        </div>
+        <h1 className="truncate text-[13.5px] font-semibold tracking-[-0.015em] text-frost">
+          {session?.sessionTitle || "New Conversation"}
+        </h1>
 
         {session?.gitBranch && (
           <span
-            className="hidden max-w-44 items-center gap-1.5 truncate rounded-full border border-line bg-panel-soft/80 px-2.5 py-0.5 font-mono text-[11px] text-frost-dim transition-colors hover:bg-panel-hover lg:inline-flex"
+            className="hidden max-w-44 items-center gap-1.5 truncate rounded-full border border-line bg-panel-soft/80 px-2.5 py-0.5 font-mono text-[11px] text-frost-dim transition-colors hover:bg-panel-hover sm:inline-flex"
             title={`Branch: ${session.gitBranch}`}
           >
             <BranchGlyph />
@@ -82,87 +59,58 @@ export default function WorkspaceHeader() {
         )}
       </div>
 
-      {/* Middle / Right: SOTA Action Tools Toolbar */}
-      <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+      {/* Right: Clean, Purposeful Controls */}
+      <div className="flex shrink-0 items-center gap-2">
         {/* Search in chat toggle */}
         <button
           type="button"
           onClick={() => setSearchBarOpen(!searchBarOpen)}
-          title="Search in conversation"
-          className={`spring-press flex h-7 items-center gap-1 rounded-lg border px-2 text-xs transition ${
+          title="Search conversation (⌘F)"
+          className={`spring-press flex h-7 items-center gap-1.5 rounded-lg border px-2 text-xs transition ${
             searchBarOpen
               ? "border-teal-core/50 bg-teal-core/20 text-teal-300"
-              : "border-line bg-panel-soft text-frost-dim hover:text-frost"
+              : "border-line bg-panel-soft text-frost-dim hover:text-frost hover:bg-panel-hover"
           }`}
         >
-          <span>🔍</span>
-          <span className="hidden xl:inline text-[11px]">Search</span>
+          <SearchGlyph />
+          <span className="hidden md:inline font-mono text-[10px] text-frost-faint">⌘F</span>
         </button>
 
-        {/* Workspace Files */}
+        {/* Command Palette Trigger */}
         <button
           type="button"
-          onClick={() => setFileExplorerOpen(true)}
-          title="Workspace Files (⌘B)"
-          className="spring-press hidden md:flex h-7 items-center gap-1 rounded-lg border border-line bg-panel-soft px-2 text-xs text-frost-dim hover:bg-panel-hover hover:text-frost transition"
+          onClick={() => setVault(true)}
+          title="Command Palette & Chats (⌘K)"
+          className="spring-press hidden sm:flex h-7 items-center gap-1.5 rounded-lg border border-line bg-panel-soft px-2.5 text-xs text-frost-dim hover:bg-panel-hover hover:text-frost transition"
         >
-          <span>🌳</span>
-          <span className="hidden xl:inline text-[11px]">Files</span>
+          <CommandGlyph />
+          <span className="text-[11px] font-medium">Palette</span>
+          <kbd className="font-mono text-[10px] text-frost-faint">⌘K</kbd>
         </button>
 
-        {/* Prompt Templates */}
+        {/* Scratchpad Trigger */}
         <button
           type="button"
-          onClick={() => setTemplatesModalOpen(true)}
-          title="Domain Prompt Templates"
-          className="spring-press hidden md:flex h-7 items-center gap-1 rounded-lg border border-line bg-panel-soft px-2 text-xs text-frost-dim hover:bg-panel-hover hover:text-frost transition"
-        >
-          <span>📑</span>
-          <span className="hidden xl:inline text-[11px]">Templates</span>
-        </button>
-
-        {/* Session Stats */}
-        <button
-          type="button"
-          onClick={() => setStatsModalOpen(true)}
-          title="Session Analytics & Tokens (⌘S)"
-          className="spring-press flex h-7 items-center gap-1 rounded-lg border border-line bg-panel-soft px-2 text-xs text-frost-dim hover:bg-panel-hover hover:text-frost transition"
-        >
-          <span>📊</span>
-          <span className="hidden xl:inline text-[11px]">Stats</span>
-        </button>
-
-        {/* Export Transcript */}
-        <button
-          type="button"
-          onClick={() => setExportModalOpen(true)}
-          title="Export Session (⌘E)"
-          className="spring-press flex h-7 items-center gap-1 rounded-lg border border-line bg-panel-soft px-2 text-xs text-frost-dim hover:bg-panel-hover hover:text-frost transition"
-        >
-          <span>💾</span>
-          <span className="hidden xl:inline text-[11px]">Export</span>
-        </button>
-
-        {/* Audio chime toggle */}
-        <button
-          type="button"
-          onClick={toggleSound}
-          title={soundEnabled ? "Audio chimes active (click to mute)" : "Audio chimes muted (click to enable)"}
-          className={`spring-press flex h-7 w-7 items-center justify-center rounded-lg border border-line text-xs transition ${
-            soundEnabled ? "bg-panel-soft text-teal-300" : "bg-panel-soft/60 text-frost-faint opacity-60"
+          onClick={() => setScratchpadOpen(!scratchpadOpen)}
+          title="Toggle Scratchpad (⌘\)"
+          className={`spring-press hidden md:flex h-7 items-center gap-1 rounded-lg border px-2 text-xs transition ${
+            scratchpadOpen
+              ? "border-teal-core/50 bg-teal-core/20 text-teal-300"
+              : "border-line bg-panel-soft text-frost-dim hover:text-frost hover:bg-panel-hover"
           }`}
         >
-          <span>{soundEnabled ? "🔔" : "🔕"}</span>
+          <span className="text-[11px]">📝</span>
+          <span className="font-mono text-[10px] text-frost-faint">⌘\</span>
         </button>
 
-        {/* Shortcuts modal */}
+        {/* Keyboard Shortcuts Trigger */}
         <button
           type="button"
           onClick={() => setShortcutsModalOpen(true)}
           title="Keyboard Shortcuts (?)"
-          className="spring-press hidden sm:flex h-7 w-7 items-center justify-center rounded-lg border border-line bg-panel-soft text-xs text-frost-dim hover:text-frost transition"
+          className="spring-press flex h-7 w-7 items-center justify-center rounded-lg border border-line bg-panel-soft text-xs text-frost-dim hover:bg-panel-hover hover:text-frost transition"
         >
-          <span>⌨️</span>
+          <KeyboardGlyph />
         </button>
 
         {/* Status indicator capsule */}
@@ -176,7 +124,7 @@ export default function WorkspaceHeader() {
           type="button"
           onClick={newChat}
           disabled={busy}
-          className="grid h-8 w-8 place-items-center rounded-full border border-line bg-panel-soft text-frost-dim transition hover:bg-panel-hover hover:text-frost active:scale-95 disabled:cursor-not-allowed disabled:opacity-40 md:hidden"
+          className="grid h-7 w-7 place-items-center rounded-lg border border-line bg-panel-soft text-frost-dim transition hover:bg-panel-hover hover:text-frost active:scale-95 disabled:cursor-not-allowed disabled:opacity-40 md:hidden"
           aria-label="Start a new chat"
           title="New chat"
         >
@@ -186,6 +134,32 @@ export default function WorkspaceHeader() {
         <ThemeToggle />
       </div>
     </header>
+  );
+}
+
+function SearchGlyph() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
+      <circle cx="7" cy="7" r="4.5" />
+      <path d="m10.5 10.5 3 3" />
+    </svg>
+  );
+}
+
+function CommandGlyph() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
+      <path d="M5.5 3.5A2 2 0 0 1 7.5 5.5v5A2 2 0 0 1 5.5 12.5 2 2 0 0 1 3.5 10.5v-5A2 2 0 0 1 5.5 3.5zm5 0A2 2 0 0 1 12.5 5.5v5A2 2 0 0 1 10.5 12.5 2 2 0 0 1 8.5 10.5v-5A2 2 0 0 1 10.5 3.5z" />
+    </svg>
+  );
+}
+
+function KeyboardGlyph() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+      <rect x="2" y="3.5" width="12" height="9" rx="2" />
+      <path d="M4.5 6.5h.01M7 6.5h.01M9.5 6.5h.01M12 6.5h.01M5 9.5h6" />
+    </svg>
   );
 }
 

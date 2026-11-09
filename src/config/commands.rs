@@ -22,7 +22,7 @@ pub struct SlashCommandDef {
 /// commands (`/compact`, `/init`, `/memory`, `/undo`, `/redo`, `/plan`,
 /// `/go`, `/todo`, `/doctor`, `/quiz`, `/soap`, `/script`, `/commit`,
 /// `/diff`, `/context`, `/permissions`, `/prompt`) added post-port.
-pub static SLASH_COMMANDS: [SlashCommandDef; 32] = [
+pub static SLASH_COMMANDS: [SlashCommandDef; 33] = [
     SlashCommandDef {
         id: "/new",
         name: "/new",
@@ -331,6 +331,16 @@ pub static SLASH_COMMANDS: [SlashCommandDef; 32] = [
         description: "Run custom prompt template from .nexus/prompts/ or curated catalog",
         detailed_help: Some("/prompt [name] [arguments] (alias /skill)"),
         aliases: &["/skill"],
+        show_in_picker: true,
+    },
+    SlashCommandDef {
+        id: "/blast",
+        name: "/blast",
+        syntax: "/blast <file>",
+        icon: "⚡",
+        description: "Analyze AST blast radius and caller impact before editing a file",
+        detailed_help: Some("/blast <file_path> (alias /impact)"),
+        aliases: &["/impact"],
         show_in_picker: true,
     },
     SlashCommandDef {

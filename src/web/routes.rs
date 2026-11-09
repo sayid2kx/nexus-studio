@@ -57,6 +57,10 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/calc/eval", post(post_calc_eval))
         .route("/api/clinical/lookup", get(get_clinical_lookup))
         .route("/api/education/quiz", post(post_education_quiz))
+        .route("/api/blast", get(get_blast_radius))
+        .route("/api/symbols", get(get_symbols))
+        .route("/api/undo", post(post_undo))
+        .route("/api/message/pin", post(post_message_pin))
         .layer(cors_layer())
         .with_state(state)
 }
@@ -538,6 +542,203 @@ async fn post_education_quiz(Json(body): Json<QuizGenerateBody>) -> ConsoleResul
         "ok": true,
         "quiz": deck,
         "markdown": md,
+    }))
+}
+
+#[derive(serde::Deserialize)]
+struct BlastQuery {
+    file: String,
+    #[serde(default)]
+    symbol: Option<String>,
+}
+
+async fn get_blast_radius(
+    State(st): State<Arc<AppState>>,
+    Query(q): Query<BlastQuery>,
+) -> ConsoleResult {
+    let cwd = st.cwd.clone();
+    let target = if Path::new(&q.file).is_absolute() {
+        PathBuf::from(&q.file)
+    } else {
+        st.cwd.join(&q.file)
+    };
+
+    let sym_filter = q.symbol.clone();
+    let res = tokio::task::spawn_blocking(move || {
+        let sym_slice: Option<Vec<&str>> = sym_filter.as_deref().map(|s| vec![s]);
+        crate::utils::symbols::calculate_blast_radius(
+            &cwd,
+            &target,
+            sym_slice.as_deref(),
+        )
+    })
+    .await;
+
+    match res {
+        Ok(report) => ConsoleResult::json(json!({
+            "ok": true,
+            "report": report,
+            "summary": report.summary_line(),
+            "markdown": report.markdown_report(),
+        })),
+        Err(e) => ConsoleResult::err(format!("Blast radius failed: {e}")),
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct SymbolsQuery {
+    #[serde(default)]
+    q: Option<String>,
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+#[derive(serde::Serialize)]
+struct WorkspaceSymbolItem {
+    name: String,
+    kind: String,
+    file: String,
+    line: usize,
+    signature: String,
+}
+
+async fn get_symbols(
+    State(st): State<Arc<AppState>>,
+    Query(q): Query<SymbolsQuery>,
+) -> ConsoleResult {
+    let cwd = st.cwd.clone();
+    let query_filter = q.q.map(|s| s.to_lowercase());
+    let max_limit = q.limit.unwrap_or(50).min(100);
+
+    let res = tokio::task::spawn_blocking(move || {
+        let mut symbols = Vec::new();
+        for entry in walkdir::WalkDir::new(&cwd)
+            .max_depth(6)
+            .into_iter()
+            .filter_entry(|e| {
+                let name = e.file_name().to_string_lossy();
+                if e.file_type().is_dir() {
+                    !matches!(
+                        name.as_ref(),
+                        ".git"
+                            | "target"
+                            | "node_modules"
+                            | "dist"
+                            | ".next"
+                            | "build"
+                            | "venv"
+                            | ".venv"
+                    )
+                } else {
+                    true
+                }
+            })
+            .flatten()
+        {
+            if !entry.file_type().is_file() {
+                continue;
+            }
+            let p = entry.path();
+            let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("");
+            if !matches!(
+                ext.to_lowercase().as_str(),
+                "rs" | "ts" | "tsx" | "js" | "jsx" | "py" | "go"
+            ) {
+                continue;
+            }
+            if let Ok(meta) = entry.metadata() {
+                if meta.len() > 256 * 1024 {
+                    continue;
+                }
+            }
+            let Ok(content) = std::fs::read_to_string(p) else {
+                continue;
+            };
+            let rel_path = p.strip_prefix(&cwd).unwrap_or(p).to_string_lossy().to_string();
+            let file_symbols = crate::utils::symbols::extract_symbols(&content, ext);
+            for s in file_symbols {
+                if let Some(ref qf) = query_filter {
+                    if !s.name.to_lowercase().contains(qf) {
+                        continue;
+                    }
+                }
+                let kind_str = match s.kind {
+                    crate::utils::symbols::SymbolKind::Function
+                    | crate::utils::symbols::SymbolKind::Method => "function",
+                    crate::utils::symbols::SymbolKind::Struct => "struct",
+                    crate::utils::symbols::SymbolKind::Class => "class",
+                    crate::utils::symbols::SymbolKind::Interface => "interface",
+                    crate::utils::symbols::SymbolKind::Trait => "trait",
+                    crate::utils::symbols::SymbolKind::Enum => "enum",
+                    crate::utils::symbols::SymbolKind::Type => "type",
+                    crate::utils::symbols::SymbolKind::Constant => "constant",
+                };
+                symbols.push(WorkspaceSymbolItem {
+                    name: s.name,
+                    kind: kind_str.to_string(),
+                    file: rel_path.clone(),
+                    line: s.line,
+                    signature: s.signature,
+                });
+                if symbols.len() >= max_limit {
+                    break;
+                }
+            }
+            if symbols.len() >= max_limit {
+                break;
+            }
+        }
+        symbols
+    })
+    .await;
+
+    match res {
+        Ok(syms) => ConsoleResult::json(json!({ "symbols": syms })),
+        Err(e) => ConsoleResult::err(format!("Symbol scan failed: {e}")),
+    }
+}
+
+async fn post_undo(State(st): State<Arc<AppState>>) -> ConsoleResult {
+    let session_id = st.engine.session_id_snapshot();
+    match crate::services::checkpoints::pop_latest(&session_id) {
+        None => ConsoleResult::json(json!({
+            "ok": false,
+            "message": "No file edit checkpoints found to restore for this session."
+        })),
+        Some(cp) => match crate::services::checkpoints::restore(&cp, &session_id) {
+            Ok(msg) => {
+                st.engine.add_system_message(format!(
+                    "⏪ **File Restored From Checkpoint**\n\n- File: `{}`\n- Tool: `{}`\n- Timestamp: {}\n- {msg}",
+                    cp.original,
+                    cp.tool,
+                    cp.at.format("%H:%M:%S UTC")
+                ));
+                ConsoleResult::json(json!({
+                    "ok": true,
+                    "message": format!("Restored {}", cp.original),
+                    "file": cp.original
+                }))
+            }
+            Err(err) => ConsoleResult::err(format!("Failed to restore checkpoint: {err}")),
+        },
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct PinMessageBody {
+    id: String,
+    pinned: bool,
+}
+
+async fn post_message_pin(
+    State(st): State<Arc<AppState>>,
+    Json(body): Json<PinMessageBody>,
+) -> ConsoleResult {
+    let updated = st.engine.set_message_pinned(&body.id, body.pinned);
+    ConsoleResult::json(json!({
+        "ok": updated,
+        "id": body.id,
+        "pinned": body.pinned
     }))
 }
 

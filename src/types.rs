@@ -262,6 +262,9 @@ pub struct Message {
     /// Task mode id used for this turn (rendered in the message footer).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode_id: Option<String>,
+    /// Whether this turn is pinned as ground truth (exempt from context pruning/compaction).
+    #[serde(default)]
+    pub is_pinned: bool,
 }
 
 impl Message {
@@ -280,6 +283,7 @@ impl Message {
             total_ms: None,
             model_id: None,
             mode_id: None,
+            is_pinned: false,
         }
     }
 }

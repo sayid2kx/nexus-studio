@@ -45,6 +45,15 @@ export interface MessageItem {
   totalMs?: number;
   modelId?: string;
   modeId?: string;
+  isPinned?: boolean;
+}
+
+export interface SymbolItem {
+  name: string;
+  kind: string;
+  file: string;
+  line: number;
+  signature: string;
 }
 
 export interface WelcomeInfo {

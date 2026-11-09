@@ -1158,6 +1158,18 @@ async fn exec_edit_file(args: &Value) -> ToolResult {
     };
     let raw_content = String::from_utf8_lossy(&bytes).into_owned();
     let is_crlf = raw_content.contains("\r\n");
+    let format_blast = || -> String {
+        if let Ok(cwd) = std::env::current_dir() {
+            let rep = crate::utils::symbols::calculate_blast_radius(&cwd, &file_path, None);
+            if rep.total_callers > 0 {
+                format!("\n{}", rep.summary_line())
+            } else {
+                String::new()
+            }
+        } else {
+            String::new()
+        }
+    };
 
     // 1. Exact match (single-line or multi-line)
     let exact_matches = count_occurrences(&raw_content, &old_text);
@@ -1173,9 +1185,10 @@ async fn exec_edit_file(args: &Value) -> ToolResult {
         };
         return ToolResult::ok(
             format!(
-                "Edited {path_str}: replaced {exact_matches} occurrence(s){note} ({} line(s) → {} line(s))",
+                "Edited {path_str}: replaced {exact_matches} occurrence(s){note} ({} line(s) → {} line(s)){}",
                 line_count_text(&old_text),
-                line_count_text(&new_text)
+                line_count_text(&new_text),
+                format_blast()
             ),
             dur(),
         );
@@ -1209,9 +1222,10 @@ async fn exec_edit_file(args: &Value) -> ToolResult {
         };
         return ToolResult::ok(
             format!(
-                "Edited {path_str}: replaced {norm_matches} occurrence(s){note} (line endings normalized, {} line(s) → {} line(s))",
+                "Edited {path_str}: replaced {norm_matches} occurrence(s){note} (line endings normalized, {} line(s) → {} line(s)){}",
                 line_count_text(&old_text),
-                line_count_text(&new_text)
+                line_count_text(&new_text),
+                format_blast()
             ),
             dur(),
         );
@@ -1283,8 +1297,9 @@ async fn exec_edit_file(args: &Value) -> ToolResult {
         };
         return ToolResult::ok(
             format!(
-                "Edited {path_str}: replaced {replaced_count} occurrence(s){note} ({old_line_count} line(s) → {} line(s)) with trailing whitespace tolerance",
-                new_lines.len()
+                "Edited {path_str}: replaced {replaced_count} occurrence(s){note} ({old_line_count} line(s) → {} line(s)) with trailing whitespace tolerance{}",
+                new_lines.len(),
+                format_blast()
             ),
             dur(),
         );

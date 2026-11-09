@@ -66,6 +66,7 @@ pub enum Action {
     Prompt(String),
     Chart(String),
     Diagram(String),
+    Blast(String),
     Exit,
     Unknown(String),
 }
@@ -125,6 +126,7 @@ pub fn classify(content: &str) -> Option<Action> {
         "prompt" | "skill" => Action::Prompt(arg),
         "chart" | "visualize" | "viz" => Action::Chart(arg),
         "diagram" | "mermaid" | "flowchart" => Action::Diagram(arg),
+        "blast" | "impact" => Action::Blast(arg),
         "exit" | "quit" | "q" => Action::Exit,
         other => Action::Unknown(other.to_string()),
     };
@@ -607,6 +609,24 @@ pub async fn handle(st: &Arc<AppState>, action: Action) -> ConsoleResult {
                     }
                 }
             }
+            ConsoleResult::ok()
+        }
+        Action::Blast(target) => {
+            let target_str = target.trim();
+            if target_str.is_empty() {
+                st.engine.add_system_message(
+                    "⚡ **Usage**: `/blast <file_path>` (alias `/impact <file_path>`)\n\n\
+                    Performs an instant AST caller and reference scan across the workspace to determine the semantic blast radius before editing a file.",
+                );
+                return ConsoleResult::ok();
+            }
+            let target_path = if std::path::Path::new(target_str).is_absolute() {
+                std::path::PathBuf::from(target_str)
+            } else {
+                st.cwd.join(target_str)
+            };
+            let report = crate::utils::symbols::calculate_blast_radius(&st.cwd, &target_path, None);
+            st.engine.add_system_message(report.markdown_report());
             ConsoleResult::ok()
         }
         Action::Quiz(topic) => {
