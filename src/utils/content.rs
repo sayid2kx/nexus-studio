@@ -3,8 +3,10 @@
 //! Provides text statistics, readability indices (Flesch-Kincaid, Flesch Reading Ease, Gunning Fog),
 //! reading/speaking time calculations, social platform limit validation, and tone estimation.
 
+use once_cell::sync::Lazy;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
+use std::fmt::Write as _;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -190,7 +192,7 @@ pub fn analyze_content(text: &str) -> ContentMetrics {
     };
 
     // Top keywords (excluding common stop words)
-    let stop_words = get_stop_words();
+    let stop_words = &*STOP_WORDS;
     let mut keyword_vec: Vec<KeywordFrequency> = word_counts
         .into_iter()
         .filter(|(word, _)| word.len() > 3 && !stop_words.contains(word.as_str()))
@@ -231,58 +233,69 @@ pub fn format_content_report(metrics: &ContentMetrics) -> String {
 
     out.push_str("| Metric | Value | Reference / Notes |\n");
     out.push_str("|---|---|---|\n");
-    out.push_str(&format!(
-        "| **Word Count** | {} words | {} characters ({} without spaces) |\n",
+    let _ = writeln!(
+        out,
+        "| **Word Count** | {} words | {} characters ({} without spaces) |",
         metrics.word_count, metrics.character_count, metrics.character_count_no_spaces
-    ));
-    out.push_str(&format!(
-        "| **Structure** | {} sentences, {} paragraphs | {:.1} words/sentence avg |\n",
+    );
+    let avg_sentence = if metrics.sentence_count > 0 {
+        metrics.word_count as f64 / metrics.sentence_count as f64
+    } else {
+        0.0
+    };
+    let _ = writeln!(
+        out,
+        "| **Structure** | {} sentences, {} paragraphs | {:.1} words/sentence avg |",
         metrics.sentence_count,
         metrics.paragraph_count,
-        if metrics.sentence_count > 0 {
-            metrics.word_count as f64 / metrics.sentence_count as f64
-        } else {
-            0.0
-        }
-    ));
-    out.push_str(&format!(
-        "| **Reading Time** | {} | Silent reading (~225 wpm) |\n",
+        avg_sentence
+    );
+    let _ = writeln!(
+        out,
+        "| **Reading Time** | {} | Silent reading (~225 wpm) |",
         metrics.reading_time_formatted
-    ));
-    out.push_str(&format!(
-        "| **Speaking Time** | {} | Voiceover / Podcast (~130 wpm) |\n",
+    );
+    let _ = writeln!(
+        out,
+        "| **Speaking Time** | {} | Voiceover / Podcast (~130 wpm) |",
         metrics.speaking_time_formatted
-    ));
-    out.push_str(&format!(
-        "| **Reading Ease** | {:.1} / 100 | **{}** |\n",
+    );
+    let _ = writeln!(
+        out,
+        "| **Reading Ease** | {:.1} / 100 | **{}** |",
         metrics.flesch_reading_ease, metrics.flesch_ease_label
-    ));
-    out.push_str(&format!(
-        "| **Grade Level** | Grade {:.1} | Flesch-Kincaid (Gunning Fog: {:.1}) |\n",
+    );
+    let _ = writeln!(
+        out,
+        "| **Grade Level** | Grade {:.1} | Flesch-Kincaid (Gunning Fog: {:.1}) |",
         metrics.flesch_kincaid_grade, metrics.gunning_fog_index
-    ));
-    out.push_str(&format!(
-        "| **Tone & Style** | **{}** | Vocab diversity: {:.0}% unique |\n",
+    );
+    let _ = writeln!(
+        out,
+        "| **Tone & Style** | **{}** | Vocab diversity: {:.0}% unique |",
         metrics.tone_label,
         metrics.vocabulary_richness * 100.0
-    ));
+    );
 
     out.push_str("\n#### 📱 Social Media Compatibility\n");
-    out.push_str(&format!(
-        "- **X / Twitter**: {} ({} chars remaining)\n",
+    let _ = writeln!(
+        out,
+        "- **X / Twitter**: {} ({} chars remaining)",
         if metrics.social_limits.x_twitter_fit { "✅ Fits" } else { "❌ Exceeds 280 chars" },
         metrics.social_limits.x_twitter_chars_remaining
-    ));
-    out.push_str(&format!(
-        "- **LinkedIn**: {} ({} chars remaining of 3,000)\n",
+    );
+    let _ = writeln!(
+        out,
+        "- **LinkedIn**: {} ({} chars remaining of 3,000)",
         if metrics.social_limits.linkedin_fit { "✅ Fits" } else { "❌ Exceeds" },
         metrics.social_limits.linkedin_chars_remaining
-    ));
-    out.push_str(&format!(
-        "- **Meta Description**: {} ({} chars remaining of 160)\n",
+    );
+    let _ = writeln!(
+        out,
+        "- **Meta Description**: {} ({} chars remaining of 160)",
         if metrics.social_limits.meta_description_fit { "✅ Fits" } else { "❌ Exceeds" },
         metrics.social_limits.meta_description_chars_remaining
-    ));
+    );
 
     if !metrics.top_keywords.is_empty() {
         out.push_str("\n#### 🔑 Top Keywords\n");
@@ -307,13 +320,13 @@ pub fn format_content_report(metrics: &ContentMetrics) -> String {
 
 fn count_sentences(text: &str) -> usize {
     let mut count = 0;
-    let chars: Vec<char> = text.chars().collect();
-    for (i, &c) in chars.iter().enumerate() {
-        if c == '.' || c == '!' || c == '?' {
+    let bytes = text.as_bytes();
+    for (i, &b) in bytes.iter().enumerate() {
+        if b == b'.' || b == b'!' || b == b'?' {
             // Check if not an ellipsis or abbreviation like e.g. or numbers
-            if i + 1 < chars.len() {
-                let next = chars[i + 1];
-                if next == '.' || next.is_ascii_digit() {
+            if i + 1 < bytes.len() {
+                let next = bytes[i + 1];
+                if next == b'.' || next.is_ascii_digit() {
                     continue;
                 }
             }
@@ -324,18 +337,18 @@ fn count_sentences(text: &str) -> usize {
 }
 
 fn count_syllables(word: &str) -> usize {
-    let lower = word.to_lowercase();
-    if lower.len() <= 3 {
+    if word.len() <= 3 {
         return 1;
     }
 
-    let vowels = ['a', 'e', 'i', 'o', 'u', 'y'];
-    let chars: Vec<char> = lower.chars().collect();
     let mut syllables = 0;
     let mut prev_is_vowel = false;
 
-    for &c in &chars {
-        let is_vowel = vowels.contains(&c);
+    for b in word.bytes() {
+        let is_vowel = matches!(
+            b,
+            b'a' | b'e' | b'i' | b'o' | b'u' | b'y' | b'A' | b'E' | b'I' | b'O' | b'U' | b'Y'
+        );
         if is_vowel && !prev_is_vowel {
             syllables += 1;
         }
@@ -343,8 +356,13 @@ fn count_syllables(word: &str) -> usize {
     }
 
     // Adjust for trailing 'e' (silent 'e')
-    if lower.ends_with('e') && !lower.ends_with("le") && syllables > 1 {
-        syllables -= 1;
+    let bytes = word.as_bytes();
+    let len = bytes.len();
+    if len > 0 && (bytes[len - 1] == b'e' || bytes[len - 1] == b'E') {
+        let ends_with_le = len >= 2 && (bytes[len - 2] == b'l' || bytes[len - 2] == b'L');
+        if !ends_with_le && syllables > 1 {
+            syllables -= 1;
+        }
     }
 
     syllables.max(1)
@@ -418,7 +436,7 @@ fn empty_metrics() -> ContentMetrics {
     }
 }
 
-fn get_stop_words() -> HashSet<&'static str> {
+static STOP_WORDS: Lazy<HashSet<&'static str>> = Lazy::new(|| {
     [
         "the", "be", "to", "of", "and", "a", "in", "that", "have", "i", "it", "for", "not",
         "on", "with", "he", "as", "you", "do", "at", "this", "but", "his", "by", "from",
@@ -430,7 +448,7 @@ fn get_stop_words() -> HashSet<&'static str> {
     ]
     .into_iter()
     .collect()
-}
+});
 
 #[cfg(test)]
 mod tests {

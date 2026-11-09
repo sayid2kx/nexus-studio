@@ -36,7 +36,7 @@ export function WelcomeHero({ w }: { w: WelcomeInfo }) {
           Intelligent Workspace
         </div>
         <div className="mt-1 font-display text-[56px] font-semibold italic leading-none tracking-[-0.04em] text-apple-intelligence sm:text-[66px]">
-          nexus
+          nexus studio
         </div>
         <h1 className="mt-4 text-[21px] font-semibold tracking-[-0.02em] text-frost sm:text-[25px]">
           Clear space for your next idea.
@@ -330,7 +330,7 @@ export const Header = memo(function Header({
     <div className="group mb-2 flex items-center justify-between">
       <div className="flex items-center gap-2">
         <span className="text-[12px] leading-none text-apple-intelligence font-bold">✦</span>
-        <span className="text-[12.5px] font-semibold tracking-[-0.01em] text-frost">nexus</span>
+        <span className="text-[12.5px] font-semibold tracking-[-0.01em] text-frost">nexus studio</span>
         <span className="text-[11px] font-medium tabular-nums text-frost-faint">
           {hm(m.timestamp)}
         </span>

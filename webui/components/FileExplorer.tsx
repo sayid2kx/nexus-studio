@@ -25,16 +25,25 @@ export function FileExplorer({ open, onClose, onAttachFile }: FileExplorerProps)
 
   useEffect(() => {
     if (!open) return;
-    setLoading(true);
+    let alive = true;
+    queueMicrotask(() => {
+      if (alive) setLoading(true);
+    });
     fetch("/api/tree?maxDepth=4")
       .then((res) => res.json())
       .then((data) => {
+        if (!alive) return;
         if (data.ok && data.tree) {
           setTree(data.tree);
         }
       })
       .catch(() => {})
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
   }, [open]);
 
   const handleSelectFile = (path: string) => {

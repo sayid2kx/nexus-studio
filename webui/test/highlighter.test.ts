@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { highlightCode } from "../lib/highlighter";
+import { getCachedHighlight, highlightCode } from "../lib/highlighter";
 
 describe("highlightCode", () => {
   test("highlights rust code to a shiki block", async () => {
@@ -27,4 +27,12 @@ describe("highlightCode", () => {
     expect(first).toContain("shiki");
     expect(second).toContain("shiki");
   }, 30_000);
+
+  test("caches highlighted html for synchronous instant lookup", async () => {
+    const code = "let x = 100;";
+    expect(getCachedHighlight(code, "rust")).toBeNull();
+    const html = await highlightCode(code, "rust");
+    expect(html).not.toBeNull();
+    expect(getCachedHighlight(code, "rust")).toBe(html);
+  });
 });

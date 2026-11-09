@@ -26,11 +26,15 @@ export function TemplatesModal({ open, onClose, onSelectTemplate }: TemplatesMod
 
   useEffect(() => {
     if (!open) return;
-    setLoading(true);
+    let alive = true;
+    queueMicrotask(() => {
+      if (alive) setLoading(true);
+    });
     const url = `/api/templates?category=${category !== "all" ? category : ""}&query=${encodeURIComponent(search)}`;
     fetch(url)
       .then((res) => res.json())
       .then((data) => {
+        if (!alive) return;
         if (data.ok && data.templates) {
           setTemplates(data.templates);
           if (data.templates.length > 0 && !selectedPreview) {
@@ -39,7 +43,12 @@ export function TemplatesModal({ open, onClose, onSelectTemplate }: TemplatesMod
         }
       })
       .catch(() => {})
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
   }, [open, category, search, selectedPreview]);
 
   if (!open) return null;
@@ -76,7 +85,7 @@ export function TemplatesModal({ open, onClose, onSelectTemplate }: TemplatesMod
         {/* Filter bar */}
         <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-3 border-b border-slate-800/80 bg-slate-900/30">
           <div className="flex items-center gap-1.5 p-1 bg-slate-800/80 rounded-lg border border-slate-700/50 text-xs">
-            {["all", "coding", "content", "medical", "education"].map((cat) => (
+            {["all", "coding", "finance", "content", "medical", "education"].map((cat) => (
               <button
                 key={cat}
                 type="button"
@@ -183,7 +192,7 @@ export function TemplatesModal({ open, onClose, onSelectTemplate }: TemplatesMod
 
         {/* Footer */}
         <div className="flex items-center justify-between px-6 py-2.5 border-t border-slate-800 bg-slate-900/50 text-xs text-slate-500">
-          <span>Clicking "Use Template" populates the composer ready to fill parameters.</span>
+          <span>Clicking &ldquo;Use Template&rdquo; populates the composer ready to fill parameters.</span>
           <button
             type="button"
             onClick={onClose}

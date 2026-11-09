@@ -325,13 +325,19 @@ async fn get_tree(
         max_entries_per_dir: 100,
     };
 
-    match crate::utils::tree::build_tree(&target_path, &opts) {
-        Ok(tree) => ConsoleResult::json(json!({
+    let build_res = tokio::task::spawn_blocking(move || {
+        crate::utils::tree::build_tree(&target_path, &opts)
+    })
+    .await;
+
+    match build_res {
+        Ok(Ok(tree)) => ConsoleResult::json(json!({
             "ok": true,
             "tree": tree,
             "ascii": crate::utils::tree::render_ascii_tree(&tree),
         })),
-        Err(e) => ConsoleResult::err(format!("Failed to build directory tree: {e}")),
+        Ok(Err(e)) => ConsoleResult::err(format!("Failed to build directory tree: {e}")),
+        Err(e) => ConsoleResult::err(format!("Tree task failed: {e}")),
     }
 }
 
@@ -354,6 +360,17 @@ async fn get_file_read(
     } else {
         st.cwd.join(&q.path)
     };
+
+    // Cap preview file size at 1MB to prevent memory exhaustion
+    const MAX_PREVIEW_BYTES: u64 = 1_048_576;
+    if let Ok(meta) = tokio::fs::metadata(&file_path).await {
+        if meta.len() > MAX_PREVIEW_BYTES {
+            return ConsoleResult::err(format!(
+                "File too large for preview ({:.1}MB). Maximum allowed is 1MB.",
+                meta.len() as f64 / (1024.0 * 1024.0)
+            ));
+        }
+    }
 
     match tokio::fs::read_to_string(&file_path).await {
         Ok(content) => {
@@ -1062,10 +1079,11 @@ mod tests {
         let res = super::get_tools().await;
         if let super::ConsoleResult::Json(v) = res {
             let tools = v.get("tools").and_then(serde_json::Value::as_array).unwrap();
-            assert_eq!(tools.len(), 20);
+            assert_eq!(tools.len(), 21);
             assert!(tools.iter().any(|t| t["name"] == "read_file"));
             assert!(tools.iter().any(|t| t["name"] == "content_metrics"));
             assert!(tools.iter().any(|t| t["name"] == "clinical_reference"));
+            assert!(tools.iter().any(|t| t["name"] == "data_visualize"));
         } else {
             panic!("Expected Json result");
         }

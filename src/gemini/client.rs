@@ -471,7 +471,7 @@ pub fn apply_payload(
                 .cloned()
                 .unwrap_or_else(|| Value::Object(serde_json::Map::new()));
             let duplicate = round.function_calls.last().is_some_and(|last| {
-                last.name == name && json_args_key(&last.args) == json_args_key(&args)
+                last.name == name && args_equal(&last.args, &args)
             });
             if !duplicate {
                 round.function_calls.push(FunctionCall {
@@ -517,12 +517,13 @@ pub fn apply_payload(
 }
 
 /// TS `JSON.stringify(args ?? {})` — used for the consecutive-duplicate check.
-fn json_args_key(v: &Value) -> String {
-    if v.is_null() {
-        "{}".to_string()
-    } else {
-        serde_json::to_string(v).unwrap_or_else(|_| "{}".to_string())
+fn args_equal(a: &Value, b: &Value) -> bool {
+    if a == b {
+        return true;
     }
+    let a_empty = a.is_null() || a.as_object().map_or(false, |o| o.is_empty());
+    let b_empty = b.is_null() || b.as_object().map_or(false, |o| o.is_empty());
+    a_empty && b_empty
 }
 
 #[cfg(test)]

@@ -64,6 +64,8 @@ pub enum Action {
     Context,
     Permissions(String),
     Prompt(String),
+    Chart(String),
+    Diagram(String),
     Exit,
     Unknown(String),
 }
@@ -121,6 +123,8 @@ pub fn classify(content: &str) -> Option<Action> {
             Action::Permissions(mode_arg)
         }
         "prompt" | "skill" => Action::Prompt(arg),
+        "chart" | "visualize" | "viz" => Action::Chart(arg),
+        "diagram" | "mermaid" | "flowchart" => Action::Diagram(arg),
         "exit" | "quit" | "q" => Action::Exit,
         other => Action::Unknown(other.to_string()),
     };
@@ -1093,6 +1097,89 @@ pub async fn handle(st: &Arc<AppState>, action: Action) -> ConsoleResult {
                         format!("🧩 /prompt {name}"),
                         SendMessageOptions {
                             prompt_for_model: Some(final_prompt),
+                            ..Default::default()
+                        },
+                    )
+                    .await;
+            });
+            ConsoleResult::ok()
+        }
+        Action::Chart(spec) => {
+            if spec.trim().is_empty() {
+                st.engine.add_system_message(
+                    "📊 **Usage**: `/chart <topic, data or business query>` (alias `/visualize`)\n\n\
+                    Generates an interactive visual chart (Bar, Line, Area, Donut, KPI grid, or Financial sensitivity model) rendered dynamically in the Nexus Studio UI.",
+                );
+                return ConsoleResult::ok();
+            }
+            if !st.try_claim_busy() {
+                return ConsoleResult::err_code(
+                    StatusCode::CONFLICT,
+                    "A turn is already running".into(),
+                );
+            }
+            let prompt = format!(
+                "Generate a high-value, interactive visual analytical response on the following topic or data:\n\n\
+                **Query**: {spec}\n\n\
+                ### Visualization Requirements:\n\
+                1. **Executive Insight & Context**: 2–3 concise sentences explaining the key trend, takeaway, or financial finding.\n\
+                2. **Interactive Chart Specification**: Output an interactive chart block using ```chart code fence containing a valid JSON specification with `type` ('bar', 'line', 'area', 'pie', or 'donut'), `title`, `subtitle`, `xAxis`, `yAxis`, and a `data` array with items having `label` and numeric fields.\n\
+                3. **Structured Data Table**: A complete GFM markdown table containing the underlying data with formatted numbers/currencies so the user can inspect or toggle between Table and Chart views.\n\
+                4. **Key Takeaways & Strategic Next Steps**: Bulleted business/financial implications."
+            );
+            st.engine.add_system_message(format!(
+                "📊 Generating interactive chart for **{spec}**…"
+            ));
+            let engine = st.engine.clone();
+            let latch = st.busy_guard();
+            tokio::spawn(async move {
+                let _latch = latch;
+                engine
+                    .send_message(
+                        format!("📊 /chart: {spec}"),
+                        SendMessageOptions {
+                            prompt_for_model: Some(prompt),
+                            ..Default::default()
+                        },
+                    )
+                    .await;
+            });
+            ConsoleResult::ok()
+        }
+        Action::Diagram(topic) => {
+            if topic.trim().is_empty() {
+                st.engine.add_system_message(
+                    "📐 **Usage**: `/diagram <architecture, system flow, or process>` (alias `/mermaid`)\n\n\
+                    Generates an interactive Mermaid diagram (Flowchart, Sequence, Architecture, or State diagram) rendered directly in the Nexus Studio UI.",
+                );
+                return ConsoleResult::ok();
+            }
+            if !st.try_claim_busy() {
+                return ConsoleResult::err_code(
+                    StatusCode::CONFLICT,
+                    "A turn is already running".into(),
+                );
+            }
+            let prompt = format!(
+                "Design a clear, comprehensive Mermaid architecture or flow diagram for the following system or process:\n\n\
+                **Topic**: {topic}\n\n\
+                ### Diagram Requirements:\n\
+                1. **System Overview**: 2–3 concise sentences explaining the architecture and key component roles.\n\
+                2. **Mermaid Diagram Code**: Output a well-structured diagram inside a ```mermaid code fence (e.g. `flowchart TD`, `sequenceDiagram`, `classDiagram`, or `stateDiagram-v2`). Use clear descriptive node labels.\n\
+                3. **Component & Flow Breakdown**: Bulleted details describing each phase, data exchange, and security/state boundary."
+            );
+            st.engine.add_system_message(format!(
+                "📐 Generating Mermaid diagram for **{topic}**…"
+            ));
+            let engine = st.engine.clone();
+            let latch = st.busy_guard();
+            tokio::spawn(async move {
+                let _latch = latch;
+                engine
+                    .send_message(
+                        format!("📐 /diagram: {topic}"),
+                        SendMessageOptions {
+                            prompt_for_model: Some(prompt),
                             ..Default::default()
                         },
                     )

@@ -113,12 +113,8 @@ fn populate_children(
         items.push((path, file_name, is_dir, size));
     }
 
-    // Sort directories first, then alphabetical by name
-    items.sort_by(|a, b| match (a.2, b.2) {
-        (true, false) => std::cmp::Ordering::Less,
-        (false, true) => std::cmp::Ordering::Greater,
-        _ => a.1.to_lowercase().cmp(&b.1.to_lowercase()),
-    });
+    // Sort directories first, then alphabetical by name (cached key evaluates each entry once)
+    items.sort_by_cached_key(|item| (!item.2, item.1.to_ascii_lowercase(), item.1.clone()));
 
     let items_len = items.len();
     for (path, name, is_dir, size) in items.into_iter().take(opts.max_entries_per_dir) {

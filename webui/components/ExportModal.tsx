@@ -10,23 +10,34 @@ interface ExportModalProps {
 export function ExportModal({ open, onClose }: ExportModalProps) {
   const [format, setFormat] = useState<"md" | "html" | "json">("md");
   const [content, setContent] = useState<string>("");
-  const [title, setTitle] = useState<string>("Nexus Session");
+  const [title, setTitle] = useState<string>("Nexus Studio Session");
   const [loading, setLoading] = useState<boolean>(false);
   const [copied, setCopied] = useState<boolean>(false);
 
   useEffect(() => {
     if (!open) return;
-    setLoading(true);
+    let alive = true;
+    queueMicrotask(() => {
+      if (alive) setLoading(true);
+    });
     fetch(`/api/export?format=${format}`)
       .then((res) => res.json())
       .then((data) => {
+        if (!alive) return;
         if (data.ok) {
           setContent(data.content || "");
-          setTitle(data.title || "Nexus Session");
+          setTitle(data.title || "Nexus Studio Session");
         }
       })
-      .catch(() => setContent("Failed to load export data."))
-      .finally(() => setLoading(false));
+      .catch(() => {
+        if (alive) setContent("Failed to load export data.");
+      })
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
   }, [open, format]);
 
   if (!open) return null;
@@ -55,7 +66,7 @@ export function ExportModal({ open, onClose }: ExportModalProps) {
     const a = document.createElement("a");
     const safeTitle = title.toLowerCase().replace(/[^a-z0-9_-]+/g, "-");
     a.href = url;
-    a.download = `${safeTitle || "nexus-session"}.${ext}`;
+    a.download = `${safeTitle || "nexus-studio-session"}.${ext}`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);

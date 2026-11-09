@@ -34,9 +34,22 @@ export default function Composer() {
 
   const toggleSpeech = () => {
     if (typeof window === "undefined") return;
+    interface SpeechResultEvent {
+      results?: Array<Array<{ transcript?: string }>>;
+    }
+    interface SpeechRecognitionInstance {
+      continuous: boolean;
+      interimResults: boolean;
+      lang: string;
+      onstart: (() => void) | null;
+      onresult: ((e: SpeechResultEvent) => void) | null;
+      onerror: (() => void) | null;
+      onend: (() => void) | null;
+      start: () => void;
+    }
     const win = window as unknown as {
-      SpeechRecognition?: new () => any;
-      webkitSpeechRecognition?: new () => any;
+      SpeechRecognition?: new () => SpeechRecognitionInstance;
+      webkitSpeechRecognition?: new () => SpeechRecognitionInstance;
     };
     const SpeechRec = win.SpeechRecognition || win.webkitSpeechRecognition;
     if (!SpeechRec) {
@@ -53,7 +66,7 @@ export default function Composer() {
       rec.interimResults = false;
       rec.lang = "en-US";
       rec.onstart = () => setIsListening(true);
-      rec.onresult = (e: any) => {
+      rec.onresult = (e: SpeechResultEvent) => {
         const text = e.results?.[0]?.[0]?.transcript;
         if (text) {
           setValue((prev) => (prev ? `${prev} ${text}` : text));

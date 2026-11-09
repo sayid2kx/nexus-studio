@@ -49,29 +49,29 @@ pub fn build_gemini_history_opts(messages: &[Message], keep_trailing_user: bool)
             Some(p) if !p.is_empty() => p,
             _ => m.content.as_str(),
         };
-        let mut text = String::with_capacity(raw.len() + 128);
-        text.push_str(raw.trim());
+        let trimmed_raw = raw.trim();
 
         // 7. Preserve tool execution results alongside assistant messages so
         // context is retained: serialize each call as "[Executed {name}: {out}]"
         // (out truncated at 2000 chars) and prepend them before the own text.
-        if !m.tool_calls.is_empty() {
-            let summaries = serialize_tool_summaries(&m.tool_calls);
-            if !text.is_empty() {
-                // Own the allocations only when actually needed; the common
-                // no-tool-call path never pays for them.
-                let prev = std::mem::replace(&mut text, summaries);
-                text.push_str("\n\n");
-                text.push_str(&prev);
+        let text = if m.tool_calls.is_empty() {
+            if trimmed_raw.is_empty() {
+                "(empty)".to_string()
             } else {
-                text = summaries;
+                trimmed_raw.to_string()
             }
-        }
-
-        // 6. Empty parts cause API validation rejection — fall back to "(empty)".
-        if text.is_empty() {
-            text.push_str("(empty)");
-        }
+        } else {
+            let mut summaries = serialize_tool_summaries(&m.tool_calls);
+            if !trimmed_raw.is_empty() {
+                summaries.push_str("\n\n");
+                summaries.push_str(trimmed_raw);
+            }
+            if summaries.is_empty() {
+                "(empty)".to_string()
+            } else {
+                summaries
+            }
+        };
 
         if contents.is_empty() {
             // 2. History must start with a 'user' turn.
@@ -144,12 +144,16 @@ fn tool_output_of(tc: &ToolCallEntry) -> Cow<'_, str> {
 /// `out.slice(0, 2000) + "... [output truncated]"` — slices at 2000 *chars*
 /// (TS slice semantics), never mid-codepoint.
 fn push_truncated(out: &mut String, src: &str) {
-    if src.chars().count() <= TOOL_OUTPUT_CAP_CHARS {
+    if src.len() <= TOOL_OUTPUT_CAP_CHARS {
         out.push_str(src);
         return;
     }
-    out.extend(src.chars().take(TOOL_OUTPUT_CAP_CHARS));
-    out.push_str(TRUNCATION_SUFFIX);
+    if let Some((idx, _)) = src.char_indices().nth(TOOL_OUTPUT_CAP_CHARS) {
+        out.push_str(&src[..idx]);
+        out.push_str(TRUNCATION_SUFFIX);
+    } else {
+        out.push_str(src);
+    }
 }
 
 /// One `functionResponse` part per tool call, in the original call order —

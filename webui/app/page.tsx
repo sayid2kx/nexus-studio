@@ -185,7 +185,7 @@ function ConnectionError({ message, onRetry }: { message: string; onRetry: () =>
           <span aria-hidden="true">!</span>
         </div>
         <p className="mt-5 text-[10.5px] font-semibold uppercase tracking-[0.14em] text-ember">Workspace Offline</p>
-        <h1 className="mt-1 text-[24px] font-semibold tracking-tight text-frost">Couldn&apos;t connect to Nexus</h1>
+        <h1 className="mt-1 text-[24px] font-semibold tracking-tight text-frost">Couldn&apos;t connect to Nexus Studio</h1>
         <p className="mt-2 text-[13px] leading-relaxed text-frost-dim">
           Start the Rust server with <code className="font-mono text-teal-bright bg-teal-core/10 px-1.5 py-0.5 rounded">bun run dev</code>, then retry.
         </p>

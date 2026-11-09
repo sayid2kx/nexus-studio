@@ -1,6 +1,6 @@
-# Nexus v1.0.0 — SOTA Autonomous Intelligence Workspace
+# Nexus Studio v1.1.0 — SOTA Autonomous Intelligence Workspace
 
-Nexus is a state-of-the-art (SOTA), browser-based autonomous AI intelligence platform. Backed by a high-performance asynchronous Rust engine (`nexus-rs`) and a modern Next.js 16 / React 19 interface, Nexus empowers:
+Nexus Studio is a state-of-the-art (SOTA), browser-based autonomous AI intelligence platform. Backed by a high-performance asynchronous Rust engine (`nexus-rs`) and a modern Next.js 16 / React 19 interface, Nexus Studio empowers:
 - 💻 **Software Developers & Systems Architects**: Full-stack coding, architecture reviews (ADRs), systematic debugging, and expectation-ladder testing.
 - ✍️ **Content Creators & Digital Strategists**: High-retention scriptwriting (Hook-Value-CTA), multi-channel adaptation, and publishing playbooks.
 - 🩺 **Medicine & Healthcare Practitioners**: Evidence-based clinical reasoning, standardized SOAP synthesis, differential diagnosis ranking, and pharmacovigilance checks.
@@ -52,7 +52,7 @@ Nexus is a state-of-the-art (SOTA), browser-based autonomous AI intelligence pla
 
 ## 🧰 Autonomous Tool Architecture (20 Tools)
 
-Nexus equips Gemini with a suite of 20 secure, schema-validated tools:
+Nexus Studio equips Gemini with a suite of 20 secure, schema-validated tools:
 
 ### Workspace & Core Engineering
 - `read_file`: Line-offset sliced reads with automatic binary/large file protections.
@@ -84,7 +84,7 @@ Nexus equips Gemini with a suite of 20 secure, schema-validated tools:
 
 ## 🌐 Extended REST API Endpoints
 
-Nexus provides a rich REST API alongside SSE event streaming:
+Nexus Studio provides a rich REST API alongside SSE event streaming:
 
 | Endpoint | Method | Description |
 |---|---|---|

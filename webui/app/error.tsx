@@ -13,7 +13,7 @@ export default function Error({
   retry: () => void;
 }) {
   useEffect(() => {
-    console.error("[nexus] render error", error);
+    console.error("[nexus studio] render error", error);
   }, [error]);
 
   return (

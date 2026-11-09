@@ -39,6 +39,8 @@ export const COMMANDS: CommandHint[] = [
   { id: "context", icon: "🔍", syntax: "/context", description: "Inspect active context window consumption, memory, and token headroom" },
   { id: "permissions", icon: "🛡️", syntax: "/permissions [on|off|status|clear]", description: "Manage tool permissions and toggle auto-approval (YOLO mode)" },
   { id: "prompt", icon: "🧩", syntax: "/prompt [name]", description: "Run custom prompt template from .nexus/prompts/ or curated catalog" },
+  { id: "chart", icon: "📊", syntax: "/chart <topic or data>", description: "Generate interactive visual chart (Bar, Line, Area, Donut, KPI, or Financial)" },
+  { id: "diagram", icon: "📐", syntax: "/diagram <architecture or flow>", description: "Generate interactive Mermaid flowchart, sequence, or architecture diagram" },
   { id: "goal", icon: "🎯", syntax: "/goal <objective>", description: "Autonomous goal loop (G engine)" },
   { id: "clear", icon: "✕", syntax: "/clear", description: "Wipe the visible transcript" },
   { id: "exit", icon: "↗", syntax: "/exit", description: "Close this browser tab" },

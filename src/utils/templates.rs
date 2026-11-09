@@ -129,6 +129,32 @@ pub fn get_all_templates() -> Vec<PromptTemplate> {
             icon: "HelpCircle".to_string(),
             template: "Create a high-yield 5-question practice quiz on: \"<TOPIC>\".\n\nRequirements:\n- Q1 & Q2: Conceptual fundamentals (Beginner)\n- Q3 & Q4: Application and scenario problem (Intermediate)\n- Q5: Edge-case or synthesis problem (Advanced)\n\nFor every question:\n- 4 clear options (A, B, C, D)\n- Explicitly state the correct answer\n- Detailed rationale for why the correct answer is right and why each distractor is wrong.".to_string(),
         },
+
+        // ─── BUSINESS & FINANCE ─────────────────────────────────────────────
+        PromptTemplate {
+            id: "financial-dcf".to_string(),
+            title: "5-Year DCF & Valuation Model".to_string(),
+            category: "finance".to_string(),
+            description: "Dynamic discounted cash flow model with sensitivity sliders, cash flow projections, and valuation.".to_string(),
+            icon: "TrendingUp".to_string(),
+            template: "Build a comprehensive 5-year financial model and Discounted Cash Flow (DCF) valuation for:\n**Company / Business Idea**: <DESCRIBE_BUSINESS>\n\nPlease provide:\n1. Executive Summary & Unit Economics (CAC, LTV, Gross Margin)\n2. Interactive Financial Scenario Simulator using ```finance\n{\"revenue\": 10, \"growth\": 25, \"margin\": 20, \"discount\": 10, \"terminal\": 3}\n```\n3. Structured 5-year Revenue & Free Cash Flow Table\n4. Key valuation sensitivity factors and investment risks.".to_string(),
+        },
+        PromptTemplate {
+            id: "saas-metrics".to_string(),
+            title: "SaaS KPI Dashboard & Rule of 40".to_string(),
+            category: "finance".to_string(),
+            description: "Interactive KPI metric cards for ARR, NRR, CAC payback, Churn, and Magic Number.".to_string(),
+            icon: "BarChart3".to_string(),
+            template: "Perform a SaaS metric health check and unit economics analysis for:\n**Company / Metrics**: <PASTE_METRICS_OR_STAGE>\n\nPlease provide:\n1. Executive Health Scorecard with KPI cards using ```kpi\n[\n  {\"label\": \"ARR\", \"value\": \"$12.5M\", \"change\": \"+42% YoY\", \"positive\": true},\n  {\"label\": \"Net Revenue Retention\", \"value\": \"118%\", \"change\": \"+3% YoY\", \"positive\": true},\n  {\"label\": \"CAC Payback Period\", \"value\": \"9.2 mos\", \"change\": \"-1.5 mos\", \"positive\": true},\n  {\"label\": \"Rule of 40 Score\", \"value\": \"48%\", \"change\": \"Top Quartile\", \"positive\": true}\n]\n```\n2. Interactive Quarterly Growth Chart using ```chart\n3. Strategic recommendations to accelerate net expansion and lower payback.".to_string(),
+        },
+        PromptTemplate {
+            id: "mermaid-architecture".to_string(),
+            title: "System Architecture Flow (Mermaid)".to_string(),
+            category: "coding".to_string(),
+            description: "Generate a production-grade interactive Mermaid architecture, sequence, or state diagram.".to_string(),
+            icon: "Layers".to_string(),
+            template: "Design an interactive system architecture diagram for:\n**System / Workflow**: <DESCRIBE_SYSTEM_OR_FLOW>\n\nPlease provide:\n1. Architecture Overview (core services, databases, protocols)\n2. Interactive Mermaid Diagram in ```mermaid (e.g. flowchart TD or sequenceDiagram) with clear node IDs, labels, and subgraphs\n3. Failure modes, resiliency measures, and boundary security.".to_string(),
+        },
     ]
 }
 

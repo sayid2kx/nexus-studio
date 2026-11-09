@@ -26,8 +26,8 @@ const jbmono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  applicationName: "nexus",
-  title: "nexus · workspace",
+  applicationName: "Nexus Studio",
+  title: "nexus studio · workspace",
   description: "Your workspace co-driver — plan, build, review.",
   // Local sidecar UI, never meant to be indexed.
   robots: { index: false, follow: false },

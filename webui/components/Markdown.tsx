@@ -7,7 +7,12 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { AnchorHTMLAttributes, ReactNode } from "react";
 import { repairCompactPipeTables } from "@/lib/markdown";
-import { highlightCode } from "@/lib/highlighter";
+import { getCachedHighlight, highlightCode } from "@/lib/highlighter";
+import { MermaidDiagram } from "./MermaidDiagram";
+import { InteractiveChart } from "./InteractiveChart";
+import { InteractiveTable } from "./InteractiveTable";
+import { FinancialModel } from "./FinancialModel";
+import { MetricCards } from "./MetricCards";
 
 const remarkPlugins = [remarkGfm];
 
@@ -15,9 +20,7 @@ const remarkPlugins = [remarkGfm];
 const markdownComponents = {
   pre: PreBlock,
   table: ({ children }: { children?: ReactNode }) => (
-    <div className="nexus-table-scroll" role="region" aria-label="Scrollable table" tabIndex={0}>
-      <table>{children}</table>
-    </div>
+    <InteractiveTable>{children}</InteractiveTable>
   ),
   a: (p: AnchorHTMLAttributes<HTMLAnchorElement>) => <a {...p} target="_blank" rel="noreferrer" />,
 };
@@ -34,8 +37,54 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
 
 function PreBlock({ children }: { children?: ReactNode }) {
   const code = extractRawCode(children);
-  const language = extractLang(children) ?? "text";
+  const language = (extractLang(children) ?? "text").toLowerCase();
+
+  if (language === "mermaid") {
+    return <MermaidDiagram code={code} />;
+  }
+
+  if (
+    language === "chart" ||
+    language === "chart:bar" ||
+    language === "chart:line" ||
+    language === "chart:area" ||
+    language === "chart:pie" ||
+    language === "chart:donut" ||
+    language === "dataviz" ||
+    (language === "json" && isChartJson(code))
+  ) {
+    return <InteractiveChart code={code} language={language} />;
+  }
+
+  if (
+    language === "finance" ||
+    language === "financial" ||
+    language === "dcf" ||
+    language === "scenario" ||
+    language === "calculator"
+  ) {
+    return <FinancialModel code={code} />;
+  }
+
+  if (language === "kpi" || language === "metric" || language === "metrics") {
+    return <MetricCards code={code} />;
+  }
+
   return <CodeCard code={code} language={language} />;
+}
+
+function isChartJson(code: string): boolean {
+  const trimmed = code.trim();
+  if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return false;
+  try {
+    const obj = JSON.parse(trimmed);
+    if (obj && typeof obj === "object") {
+      if (obj.type && ["bar", "line", "area", "pie", "donut"].includes(obj.type)) return true;
+      if (Array.isArray(obj.labels) && Array.isArray(obj.series)) return true;
+      if (Array.isArray(obj.data) && obj.data.length > 0 && typeof obj.data[0] === "object") return true;
+    }
+  } catch {}
+  return false;
 }
 
 /** Shared highlighted source view for markdown fences and generated files with Apple window styling. */
@@ -48,17 +97,31 @@ export const CodeCard = memo(function CodeCard({
   language: string;
   title?: string;
 }) {
+  const safeLanguage = language.toLowerCase();
   const [highlighted, setHighlighted] = useState<{
     code: string;
     language: string;
     html: string;
-  } | null>(null);
+  } | null>(() => {
+    const cached = getCachedHighlight(code, safeLanguage);
+    return cached ? { code, language: safeLanguage, html: cached } : null;
+  });
   const [copied, setCopied] = useState(false);
-  const safeLanguage = language.toLowerCase();
   const lineCount = countLines(code);
 
   useEffect(() => {
     let alive = true;
+    const cached = getCachedHighlight(code, safeLanguage);
+    if (cached) {
+      queueMicrotask(() => {
+        if (alive) {
+          setHighlighted({ code, language: safeLanguage, html: cached });
+        }
+      });
+      return () => {
+        alive = false;
+      };
+    }
     const timer = window.setTimeout(() => {
       void highlightCode(code, safeLanguage).then((out) => {
         if (alive && out !== null) {

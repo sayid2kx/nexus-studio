@@ -49,6 +49,24 @@ const LANG_LOADERS: Record<string, { name: string; load: () => Promise<LoadedMod
 let highlighterPromise: Promise<HighlighterCore> | null = null;
 const registeredLangs = new Set<string>();
 const loadingLangs = new Map<string, Promise<void>>();
+const HTML_CACHE_LIMIT = 200;
+const htmlCache = new Map<string, string>();
+
+function cacheKey(lang: string, code: string): string {
+  return `${lang}:${code}`;
+}
+
+/** Check if the code is already highlighted in cache (synchronous hit). */
+export function getCachedHighlight(code: string, lang: string): string | null {
+  const key = cacheKey(lang.toLowerCase(), code);
+  const cached = htmlCache.get(key);
+  if (cached) {
+    htmlCache.delete(key);
+    htmlCache.set(key, cached);
+    return cached;
+  }
+  return null;
+}
 
 function getHighlighter(): Promise<HighlighterCore> {
   highlighterPromise ??= Promise.all([
@@ -88,14 +106,31 @@ export async function highlightCode(code: string, lang: string): Promise<string 
   const key = lang.toLowerCase();
   const loader = LANG_LOADERS[key];
   if (!loader) return null;
+
+  const cKey = cacheKey(key, code);
+  const cached = htmlCache.get(cKey);
+  if (cached) {
+    htmlCache.delete(cKey);
+    htmlCache.set(cKey, cached);
+    return cached;
+  }
+
   try {
     const highlighter = await getHighlighter();
     await ensureLanguage(highlighter, key);
-    return highlighter.codeToHtml(code, {
+    const html = highlighter.codeToHtml(code, {
       lang: loader.name,
       themes: { light: "github-light", dark: "vesper" },
       defaultColor: "light-dark()",
     });
+
+    if (htmlCache.size >= HTML_CACHE_LIMIT) {
+      const oldest = htmlCache.keys().next().value;
+      if (oldest !== undefined) htmlCache.delete(oldest);
+    }
+    htmlCache.set(cKey, html);
+
+    return html;
   } catch {
     // A grammar that fails to load or compile degrades to the plain <pre>
     // rendering rather than breaking the transcript.

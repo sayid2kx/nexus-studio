@@ -1,6 +1,6 @@
 /** Repair compact pipe tables whose newlines were flattened by a model. */
 export function repairCompactPipeTables(markdown: string): string {
-  if (!markdown.includes("|")) return markdown;
+  if (!markdown.includes("|") || !markdown.includes("---")) return markdown;
 
   const lines = markdown.split("\n");
   let fence: { marker: string; size: number } | null = null;

@@ -504,14 +504,14 @@ fn normalize_path(cleaned: &str, cwd: &Path) -> PathBuf {
         format!("{cwd_str}{sep}{cleaned}")
     };
 
-    let mut segments: Vec<String> = Vec::new();
+    let mut segments: Vec<&str> = Vec::new();
     for component in seed.split('/') {
         match component {
             "" | "." => {}
             ".." => {
                 segments.pop();
             }
-            other => segments.push(other.to_string()),
+            other => segments.push(other),
         }
     }
 

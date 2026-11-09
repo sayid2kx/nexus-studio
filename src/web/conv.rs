@@ -132,6 +132,9 @@ pub fn event_to_json_string(ev: &ChatEvent) -> String {
             },
             ev,
         ),
+        ChatEvent::TurnFinished => r#"{"type":"turnFinished"}"#.to_string(),
+        ChatEvent::PassthroughDone => r#"{"type":"passthroughDone"}"#.to_string(),
+        ChatEvent::SessionReset => r#"{"type":"sessionReset"}"#.to_string(),
         _ => event_to_json(ev).to_string(),
     }
 }

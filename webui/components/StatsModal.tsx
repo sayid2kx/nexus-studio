@@ -31,14 +31,22 @@ export function StatsModal({ open, onClose }: StatsModalProps) {
 
   useEffect(() => {
     if (!open) return;
-    setLoading(true);
+    let alive = true;
+    queueMicrotask(() => {
+      if (alive) setLoading(true);
+    });
     fetch("/api/stats")
       .then((res) => res.json())
       .then((data) => {
-        if (data.ok) setStats(data);
+        if (alive && data.ok) setStats(data);
       })
       .catch(() => {})
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
   }, [open]);
 
   if (!open) return null;

@@ -120,12 +120,15 @@ fn extract_with_pattern(
     }
 }
 
+use std::fmt::Write as _;
+
 /// Format a list of [`SymbolInfo`] into a compact readable markdown table.
 pub fn format_symbols_markdown(file_name: &str, symbols: &[SymbolInfo]) -> String {
     if symbols.is_empty() {
         return format!("No top-level symbols detected in `{file_name}`.");
     }
-    let mut out = format!("### 🔣 Symbols in `{file_name}` ({})\n\n", symbols.len());
+    let mut out = String::with_capacity(symbols.len() * 80 + 128);
+    let _ = writeln!(out, "### 🔣 Symbols in `{file_name}` ({})\n", symbols.len());
     out.push_str("| Line | Kind | Symbol Name | Signature |\n");
     out.push_str("| :--- | :--- | :--- | :--- |\n");
     for s in symbols {
@@ -139,12 +142,15 @@ pub fn format_symbols_markdown(file_name: &str, symbols: &[SymbolInfo]) -> Strin
             SymbolKind::Type => "type",
             SymbolKind::Constant => "const",
         };
-        out.push_str(&format!(
-            "| L{} | `{kind_str}` | **{}** | `{}` |\n",
-            s.line,
-            s.name,
-            s.signature.replace('|', "\\|")
-        ));
+        let _ = write!(out, "| L{} | `{kind_str}` | **{}** | `", s.line, s.name);
+        for c in s.signature.chars() {
+            if c == '|' {
+                out.push_str("\\|");
+            } else {
+                out.push(c);
+            }
+        }
+        out.push_str("` |\n");
     }
     out
 }

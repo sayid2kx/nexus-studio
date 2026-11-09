@@ -15,7 +15,6 @@
 use crate::services::permission::PermissionService;
 use crate::types::{PermissionDecision, ToolCall, ToolContext, ToolResult};
 use once_cell::sync::Lazy;
-use regex::Regex;
 use serde_json::Value;
 use std::fmt::Write as _;
 use std::future::pending;
@@ -567,21 +566,11 @@ fn uniqueness_error(file_path: &str, matches: usize, replace_all: bool) -> Strin
 }
 
 // ─────────────────────────────────────────────
-// Output sanitization — byte-for-byte port of `utils/tool-output.ts`
-// `sanitizeToolBytes` (kept local so the executor never depends on a sibling
-// module still showing `unimplemented!()`; identical regexes).
+// Output sanitization — delegates to `crate::utils::tool_output::sanitize_tool_bytes`.
 // ─────────────────────────────────────────────
 
-static OSC_RE: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"\x1B\][^\x07\x1B]*(?:\x07|\x1B\\)").unwrap());
-static CSI_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"\x1B\[[0-9;]*[A-Za-z]").unwrap());
-static CONTROL_RE: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"[\r\x00-\x08\x0B\x0C\x0E-\x1F]").unwrap());
-
 fn sanitize_tool_bytes(text: &str) -> String {
-    let no_osc = OSC_RE.replace_all(text, "");
-    let no_csi = CSI_RE.replace_all(&no_osc, "");
-    CONTROL_RE.replace_all(&no_csi, "").into_owned()
+    crate::utils::tool_output::sanitize_tool_bytes(text)
 }
 
 // ─────────────────────────────────────────────
@@ -1715,6 +1704,7 @@ pub async fn execute_tool(call: &ToolCall, ctx: &ToolContext) -> ToolResult {
         "quiz_generator" => exec_quiz_generator(&call.args),
         "flashcard_builder" => exec_flashcard_builder(&call.args),
         "prompt_templates" => exec_prompt_templates(&call.args),
+        "data_visualize" => exec_data_visualize(&call.args),
         _ => unreachable!("validated above"),
     }
 }
@@ -1752,13 +1742,22 @@ async fn exec_file_tree(args: &serde_json::Value, cwd: &Path) -> ToolResult {
         max_entries_per_dir: 100,
     };
 
-    match crate::utils::tree::build_tree(&path, &opts) {
-        Ok(tree) => {
+    let build_res = tokio::task::spawn_blocking(move || {
+        crate::utils::tree::build_tree(&path, &opts)
+    })
+    .await;
+
+    match build_res {
+        Ok(Ok(tree)) => {
             let rendered = crate::utils::tree::render_ascii_tree(&tree);
             ToolResult::ok(rendered, start.elapsed().as_millis() as u64)
         }
-        Err(err) => ToolResult::err(
+        Ok(Err(err)) => ToolResult::err(
             format!("Failed to build directory tree: {err}"),
+            start.elapsed().as_millis() as u64,
+        ),
+        Err(err) => ToolResult::err(
+            format!("Tree task failed: {err}"),
             start.elapsed().as_millis() as u64,
         ),
     }
@@ -1974,6 +1973,70 @@ fn exec_prompt_templates(args: &serde_json::Value) -> ToolResult {
         out.push_str("<details>\n<summary><b>View Template Prompt</b></summary>\n\n");
         out.push_str(&format!("```\n{}\n```\n", t.template));
         out.push_str("\n</details>\n\n---\n\n");
+    }
+
+    ToolResult::ok(out, start.elapsed().as_millis() as u64)
+}
+
+fn exec_data_visualize(args: &serde_json::Value) -> ToolResult {
+    let start = Instant::now();
+    let chart_type = args
+        .get("chart_type")
+        .and_then(|v| v.as_str())
+        .unwrap_or("bar")
+        .to_lowercase();
+    let title = args
+        .get("title")
+        .and_then(|v| v.as_str())
+        .unwrap_or("Data Visualization");
+    let subtitle = args
+        .get("subtitle")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let Some(data) = args.get("data").and_then(|v| v.as_str()) else {
+        return ToolResult::err(
+            "Missing required argument 'data'",
+            start.elapsed().as_millis() as u64,
+        );
+    };
+
+    let mut out = String::with_capacity(data.len() + 256);
+    out.push_str("### 📊 ");
+    out.push_str(title);
+    out.push('\n');
+    if !subtitle.is_empty() {
+        out.push_str(subtitle);
+        out.push_str("\n\n");
+    } else {
+        out.push('\n');
+    }
+
+    if chart_type == "mermaid" {
+        out.push_str("```mermaid\n");
+        out.push_str(data.trim());
+        out.push_str("\n```\n");
+    } else if chart_type == "kpi" || chart_type == "metric" {
+        out.push_str("```kpi\n");
+        out.push_str(data.trim());
+        out.push_str("\n```\n");
+    } else if chart_type == "financial" || chart_type == "scenario" {
+        out.push_str("```finance\n");
+        out.push_str(data.trim());
+        out.push_str("\n```\n");
+    } else {
+        out.push_str("```chart\n");
+        if serde_json::from_str::<serde_json::Value>(data).is_ok() {
+            out.push_str(data.trim());
+        } else {
+            let wrapped = serde_json::json!({
+                "type": chart_type,
+                "title": title,
+                "subtitle": subtitle,
+                "raw": data.trim(),
+            });
+            out.push_str(&wrapped.to_string());
+        }
+        out.push_str("\n```\n");
     }
 
     ToolResult::ok(out, start.elapsed().as_millis() as u64)

@@ -23,7 +23,7 @@ export default function Rail() {
         <BrandMark />
         <div className="min-w-0 leading-tight">
           <div className="font-display text-[19px] font-semibold tracking-[-0.025em] text-apple-intelligence">
-            nexus
+            nexus studio
           </div>
           <div className="mt-0.5 truncate text-[11px] font-medium text-frost-faint">
             {s?.cwd ? s.cwd.split("/").pop() || s.cwd : "workspace"}

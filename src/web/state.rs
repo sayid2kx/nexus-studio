@@ -103,7 +103,7 @@ impl AppState {
         self.engine.refresh_turn_cancel();
         *slot = goal_cancel;
         drop(slot);
-        self.publish(json!({ "type": "busy", "busy": true }).to_string());
+        self.publish(r#"{"type":"busy","busy":true}"#);
         true
     }
 
@@ -112,7 +112,7 @@ impl AppState {
             .busy
             .swap(false, std::sync::atomic::Ordering::AcqRel)
         {
-            self.publish(json!({ "type": "busy", "busy": false }).to_string());
+            self.publish(r#"{"type":"busy","busy":false}"#);
         }
     }
 
@@ -131,7 +131,7 @@ impl AppState {
 
     pub fn clear_goal(&self) {
         *self.goal.write() = None;
-        self.publish(json!({ "type": "goal", "state": null }).to_string());
+        self.publish(r#"{"type":"goal","state":null}"#);
     }
 
     pub fn cancel_goal(&self) -> bool {

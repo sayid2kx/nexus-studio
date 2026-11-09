@@ -15,10 +15,6 @@ static OSC_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)").unwrap());
 /// Strip CSI escapes (colors, cursor…): `\u001B\[[0-9;]*[A-Za-z]`.
 static CSI_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"\x1b\[[0-9;]*[A-Za-z]").unwrap());
-/// Stray C0 control characters (everything except \n and \t):
-/// `[\r\u0000-\u0008\u000B\u000C\u000E-\u001F]`.
-static CONTROL_RE: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"[\r\x00-\x08\x0B\x0C\x0E-\x1F]").unwrap());
 
 /// Strip ANSI escapes, OSC sequences, and stray C0 control characters
 /// (everything except \n). Tools do not always honor `FORCE_COLOR=0`, and
@@ -28,16 +24,49 @@ static CONTROL_RE: Lazy<Regex> =
 /// through a borrowed scan, so the common case costs one byte pass and no
 /// allocation.
 pub fn sanitize_tool_bytes(text: &str) -> String {
-    if !text
-        .as_bytes()
+    let bytes = text.as_bytes();
+    let has_esc = bytes.contains(&0x1b);
+    let has_controls = bytes
         .iter()
-        .any(|b| *b == 0x1b || *b == b'\r' || (*b < 0x20 && *b != b'\n' && *b != b'\t'))
-    {
+        .any(|b| *b == b'\r' || (*b < 0x20 && *b != b'\n' && *b != b'\t'));
+
+    if !has_esc && !has_controls {
         return text.to_string();
     }
-    let s = OSC_RE.replace_all(text, "");
-    let s = CSI_RE.replace_all(&s, "");
-    CONTROL_RE.replace_all(&s, "").into_owned()
+
+    let intermediate: String;
+    let mut current: &str = text;
+    if has_esc {
+        if bytes.windows(2).any(|w| w == b"\x1b]") {
+            let mut s = OSC_RE.replace_all(current, "").into_owned();
+            if s.as_bytes().windows(2).any(|w| w == b"\x1b[") {
+                s = CSI_RE.replace_all(&s, "").into_owned();
+            }
+            intermediate = s;
+            current = &intermediate;
+        } else if bytes.windows(2).any(|w| w == b"\x1b[") {
+            intermediate = CSI_RE.replace_all(current, "").into_owned();
+            current = &intermediate;
+        }
+    }
+
+    if current
+        .as_bytes()
+        .iter()
+        .any(|b| *b == b'\r' || (*b < 0x20 && *b != b'\n' && *b != b'\t'))
+    {
+        let mut out = String::with_capacity(current.len());
+        for c in current.chars() {
+            let b = c as u32;
+            if b == 0x0D || (b < 0x20 && b != 0x0A && b != 0x09) {
+                continue;
+            }
+            out.push(c);
+        }
+        out
+    } else {
+        current.to_string()
+    }
 }
 
 #[cfg(test)]

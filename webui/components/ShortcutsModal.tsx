@@ -55,7 +55,7 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
             <span className="text-xl">⌨️</span>
             <div>
               <h2 className="text-base font-semibold text-slate-100">Keyboard Shortcuts</h2>
-              <p className="text-xs text-slate-400">Master high-velocity keyboard navigation in Nexus</p>
+              <p className="text-xs text-slate-400">Master high-velocity keyboard navigation in Nexus Studio</p>
             </div>
           </div>
           <button

@@ -459,6 +459,24 @@ pub static EXTENDED_TOOLS: Lazy<Vec<ToolDefinition>> = Lazy::new(|| {
             icon: "📑",
             danger_level: DangerLevel::Safe,
         },
+        ToolDefinition {
+            declaration: FunctionDeclaration {
+                name: "data_visualize".into(),
+                description: "Generate interactive visual diagrams, charts, or financial scenario models for business, analytics, architecture, or finance queries. Returns clean formatted visualization blocks (markdown chart specifications, KPI metric grids, or mermaid diagrams) rendered interactively in the web UI. Supports: 'bar', 'line', 'area', 'pie', 'donut', 'kpi', 'mermaid', 'financial'.".into(),
+                parameters: Some(schema_object(
+                    &[
+                        ("chart_type", string_prop("Type of visualization: 'bar', 'line', 'area', 'pie', 'donut', 'kpi', 'mermaid', or 'financial'")),
+                        ("title", string_prop("Display title for the chart or diagram")),
+                        ("data", string_prop("JSON data string or Mermaid syntax. For charts: JSON with labels and series/values. For mermaid: valid diagram syntax. For financial: scenario assumptions.")),
+                        ("subtitle", string_prop("Optional subtitle, unit, or currency description (e.g. 'In Millions USD', 'Q1-Q4 2025')")),
+                    ],
+                    &["chart_type", "title", "data"],
+                )),
+            },
+            category: ToolCategory::Code,
+            icon: "📊",
+            danger_level: DangerLevel::Safe,
+        },
     ]
 });
 
@@ -594,9 +612,9 @@ mod tests {
         assert!(!decls.iter().any(|d| d.name == "ask_user"));
         assert!(!decls.iter().any(|d| d.name == "todo_write"));
 
-        // Control-and-extension augmented surface: 8 + 3 + 9 = 20, in catalog order.
+        // Control-and-extension augmented surface: 8 + 3 + 10 = 21, in catalog order.
         let with_control = tool_declarations_with_control();
-        assert_eq!(with_control.len(), 20);
+        assert_eq!(with_control.len(), 21);
         assert_eq!(with_control[8].name, "think_again");
         assert_eq!(with_control[9].name, "ask_user");
         assert_eq!(with_control[10].name, "todo_write");
@@ -609,6 +627,11 @@ mod tests {
         assert_eq!(with_control[17].name, "quiz_generator");
         assert_eq!(with_control[18].name, "flashcard_builder");
         assert_eq!(with_control[19].name, "prompt_templates");
+        assert_eq!(with_control[20].name, "data_visualize");
+
+        let viz = get_tool_info("data_visualize").expect("data_visualize resolvable");
+        assert_eq!(viz.icon, "📊");
+        assert!(matches!(viz.danger_level, DangerLevel::Safe));
 
         let rethink = get_tool_info("think_again").expect("think_again resolvable");
         assert_eq!(rethink.icon, "♻");

@@ -26,11 +26,12 @@ export default function Transcript() {
   const [searchQuery, setSearchQuery] = useState("");
   const [matchIdx, setMatchIdx] = useState(0);
 
+  const history = s?.history;
   const matchingIds = useMemo(() => {
-    if (!searchQuery.trim() || !s?.history) return [];
+    if (!searchQuery.trim() || !history) return [];
     const q = searchQuery.toLowerCase();
-    return s.history.filter((m) => m.content.toLowerCase().includes(q)).map((m) => m.id);
-  }, [s?.history, searchQuery]);
+    return history.filter((m) => m.content.toLowerCase().includes(q)).map((m) => m.id);
+  }, [history, searchQuery]);
 
   const scrollToMatch = (idx: number) => {
     if (matchingIds.length === 0) return;

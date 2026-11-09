@@ -17,7 +17,7 @@ export default function GlobalError({
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="theme-color" content="#111713" media="(prefers-color-scheme: dark)" />
         <meta name="theme-color" content="#f3f7f2" media="(prefers-color-scheme: light)" />
-        <title>nexus · something went wrong</title>
+        <title>nexus studio · something went wrong</title>
         <style>{`
           :root { color-scheme: light dark; }
           body {
@@ -59,7 +59,7 @@ export default function GlobalError({
       <body>
         <main className="card" role="alert">
           <h1 style={{ fontSize: "1.25rem", margin: "0 0 0.5rem" }}>
-            nexus hit a fatal error
+            nexus studio hit a fatal error
           </h1>
           <p style={{ margin: 0, lineHeight: 1.6, opacity: 0.85 }}>
             Reload the workspace. Your chats live on the server, not in this tab.

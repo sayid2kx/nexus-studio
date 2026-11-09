@@ -39,6 +39,28 @@ static EDGE_BLANKS: Lazy<Regex> = Lazy::new(|| Regex::new(r"^\n+|\n{2,}$").unwra
 ///
 /// Safe to call repeatedly; passes genuine model content through untouched.
 pub fn sanitize_model_text(text: &str) -> String {
+    if text.is_empty() {
+        return String::new();
+    }
+
+    // Hot-path fast exit: if the text lacks leak keywords, avoid the regex engines.
+    // BLANK_RUN only triggers on \n{3,}, and EDGE_BLANKS only trims leading \n or \n{2,}$ at the end.
+    let bytes = text.as_bytes();
+    let has_leak_markers = bytes.windows(8).any(|w| {
+        w.eq_ignore_ascii_case(b"non-text") || w.eq_ignore_ascii_case(b"non text")
+    });
+    if !has_leak_markers {
+        let no_lead = text.trim_start_matches('\n');
+        let trimmed = if no_lead.ends_with("\n\n") {
+            no_lead.trim_end_matches('\n')
+        } else {
+            no_lead
+        };
+        if !trimmed.contains("\n\n\n") {
+            return trimmed.to_string();
+        }
+    }
+
     let s = LEAK_LINE.replace_all(text, "");
     let s = LEAK_TAIL.replace_all(&s, "");
     let s = BLANK_RUN.replace_all(&s, "\n\n");
