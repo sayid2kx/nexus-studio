@@ -14,6 +14,10 @@ export default function WorkspaceHeader() {
   const setVault = useNexus((x) => x.setVault);
   const scratchpadOpen = useNexus((x) => x.scratchpadOpen);
   const setScratchpadOpen = useNexus((x) => x.setScratchpadOpen);
+  const codexOpen = useNexus((x) => x.codexOpen);
+  const setCodexOpen = useNexus((x) => x.setCodexOpen);
+  const codexCode = useNexus((x) => x.codexCode);
+  const codexVersions = useNexus((x) => x.codexVersions);
 
   const busy = session?.busy ?? false;
   const label =
@@ -61,6 +65,28 @@ export default function WorkspaceHeader() {
 
       {/* Right: Clean, Purposeful Controls */}
       <div className="flex shrink-0 items-center gap-2">
+        {/* Codex Canvas Toggle Button */}
+        {codexCode && (
+          <button
+            type="button"
+            onClick={() => setCodexOpen(!codexOpen)}
+            title={codexOpen ? "Hide Codex Canvas" : "Open Codex Canvas"}
+            className={`spring-press flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-xs transition ${
+              codexOpen
+                ? "border-teal-core/50 bg-teal-core/20 text-teal-300 font-medium shadow-sm"
+                : "border-line bg-panel-soft text-frost-dim hover:text-frost hover:bg-panel-hover"
+            }`}
+          >
+            <span className="text-[11px]">🎨</span>
+            <span className="hidden sm:inline font-medium">Canvas</span>
+            {codexVersions.length > 1 && (
+              <span className="rounded-full bg-teal-core/30 px-1.5 py-0.2 font-mono text-[10px] text-teal-bright">
+                v{codexVersions.length}
+              </span>
+            )}
+          </button>
+        )}
+
         {/* Search in chat toggle */}
         <button
           type="button"

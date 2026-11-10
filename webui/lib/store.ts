@@ -5,6 +5,7 @@
 import { create } from "zustand";
 import { api } from "./api";
 import { sounds } from "./sound";
+import { extractHtmlArtifact, type CodexVersion } from "./codex";
 import type {
   Envelope, HistoryItem, MessageItem, PermissionRequestWire,
   QuestionRequestWire, SessionState, ToolCallEntry, WelcomeInfo,
@@ -34,10 +35,25 @@ function flushDeltas(): void {
   const thought = pendingThought;
   pendingDraft = "";
   pendingThought = "";
-  useNexus.setState((st) => ({
-    draft: draft ? st.draft + draft : st.draft,
-    thought: thought ? st.thought + thought : st.thought,
-  }));
+  useNexus.setState((st) => {
+    const nextDraft = draft ? st.draft + draft : st.draft;
+    let codexUpdate = {};
+    if (st.pendingCodexAutoOpen || st.codexOpen) {
+      const artifact = extractHtmlArtifact(nextDraft);
+      if (artifact && artifact.code) {
+        codexUpdate = {
+          codexOpen: true,
+          codexCode: artifact.code,
+          codexTitle: artifact.title,
+        };
+      }
+    }
+    return {
+      draft: nextDraft,
+      thought: thought ? st.thought + thought : st.thought,
+      ...codexUpdate,
+    };
+  });
 }
 
 function queueDelta(kind: "draft" | "thought", text: string): void {
@@ -78,6 +94,17 @@ interface NexusState {
   shortcutsModalOpen: boolean;
   searchBarOpen: boolean;
   scratchpadOpen: boolean;
+  /** Codex Canvas dual-pane workspace state */
+  codexOpen: boolean;
+  codexCode: string;
+  codexTitle: string;
+  codexLanguage: string;
+  codexView: "preview" | "code";
+  codexViewport: "desktop" | "tablet" | "mobile";
+  codexVersions: CodexVersion[];
+  codexVersionIndex: number;
+  codexFullscreen: boolean;
+  pendingCodexAutoOpen: boolean;
   setConn(c: ConnState): void;
   setToast(t: string | null): void;
   setVault(v: boolean): void;
@@ -88,6 +115,14 @@ interface NexusState {
   setShortcutsModalOpen(open: boolean): void;
   setSearchBarOpen(open: boolean): void;
   setScratchpadOpen(open: boolean): void;
+  setCodexOpen(open: boolean): void;
+  setCodexCode(code: string, title?: string, language?: string): void;
+  setCodexView(view: "preview" | "code"): void;
+  setCodexViewport(vp: "desktop" | "tablet" | "mobile"): void;
+  setCodexVersionIndex(index: number): void;
+  setCodexFullscreen(fs: boolean): void;
+  setPendingCodexAutoOpen(pending: boolean): void;
+  closeCodex(): void;
   toggleMessagePin(id: string): void;
   applyEnvelope(e: Envelope): void;
   patchSession(s: Partial<SessionState>): void;
@@ -112,6 +147,16 @@ export const useNexus = create<NexusState>((set, get) => ({
   shortcutsModalOpen: false,
   searchBarOpen: false,
   scratchpadOpen: false,
+  codexOpen: false,
+  codexCode: "",
+  codexTitle: "Interactive Web Canvas",
+  codexLanguage: "html",
+  codexView: "preview",
+  codexViewport: "desktop",
+  codexVersions: [],
+  codexVersionIndex: 0,
+  codexFullscreen: false,
+  pendingCodexAutoOpen: false,
 
   setConn: (conn) => set({ conn }),
   setToast: (toast) => set({ toast }),
@@ -123,6 +168,47 @@ export const useNexus = create<NexusState>((set, get) => ({
   setShortcutsModalOpen: (shortcutsModalOpen) => set({ shortcutsModalOpen }),
   setSearchBarOpen: (searchBarOpen) => set({ searchBarOpen }),
   setScratchpadOpen: (scratchpadOpen) => set({ scratchpadOpen }),
+  setCodexOpen: (codexOpen) => set({ codexOpen }),
+  setCodexCode: (code, title, language = "html") =>
+    set((st) => {
+      const cleanTitle = title || st.codexTitle || "Interactive Web Canvas";
+      const versions = [...st.codexVersions];
+      const isNew = versions.length === 0 || versions[versions.length - 1].code !== code;
+      let nextVersions = versions;
+      let nextIndex = st.codexVersionIndex;
+      if (isNew && code.trim()) {
+        const newVer: CodexVersion = {
+          id: `v${versions.length + 1}-${Date.now()}`,
+          version: versions.length + 1,
+          title: cleanTitle,
+          code,
+          timestamp: Date.now(),
+        };
+        nextVersions = [...versions, newVer];
+        nextIndex = nextVersions.length - 1;
+      }
+      return {
+        codexCode: code,
+        codexTitle: cleanTitle,
+        codexLanguage: language,
+        codexVersions: nextVersions,
+        codexVersionIndex: nextIndex,
+      };
+    }),
+  setCodexView: (codexView) => set({ codexView }),
+  setCodexViewport: (codexViewport) => set({ codexViewport }),
+  setCodexVersionIndex: (index) =>
+    set((st) => {
+      const v = st.codexVersions[index];
+      return {
+        codexVersionIndex: index,
+        codexCode: v ? v.code : st.codexCode,
+        codexTitle: v ? v.title : st.codexTitle,
+      };
+    }),
+  setCodexFullscreen: (codexFullscreen) => set({ codexFullscreen }),
+  setPendingCodexAutoOpen: (pendingCodexAutoOpen) => set({ pendingCodexAutoOpen }),
+  closeCodex: () => set({ codexOpen: false, codexFullscreen: false }),
   toggleMessagePin: (id) =>
     set((st) => {
       if (!st.session) return st;
@@ -171,6 +257,19 @@ export const useNexus = create<NexusState>((set, get) => ({
         const thought = state.busy ? (watched ? st.thought : state.liveThought ?? "") : "";
         const liveTools = state.busy ? (watched ? st.liveTools : state.liveTools ?? []) : [];
         const awaitingUser = !!(st.permission || st.question);
+        const restoredArt = !st.codexCode ? findLatestCodexInHistory(history) : null;
+        const codexRestore = restoredArt ? {
+          codexCode: restoredArt.code,
+          codexTitle: restoredArt.title,
+          codexVersions: [{
+            id: `v1-${Date.now()}`,
+            version: 1,
+            title: restoredArt.title,
+            code: restoredArt.code,
+            timestamp: Date.now(),
+          }],
+          codexVersionIndex: 0,
+        } : {};
         set({
           session: {
             ...state,
@@ -188,6 +287,7 @@ export const useNexus = create<NexusState>((set, get) => ({
           // re-attach them for fresh tabs, clear them once resolved.
           permission: state.pendingPermission ?? null,
           question: state.pendingQuestion ?? null,
+          ...codexRestore,
         });
         discardDeltas();
         break;
@@ -209,6 +309,13 @@ export const useNexus = create<NexusState>((set, get) => ({
           thought: "",
           thinking: false,
           liveTools: [],
+          codexOpen: false,
+          codexCode: "",
+          codexTitle: "Interactive Web Canvas",
+          codexVersions: [],
+          codexVersionIndex: 0,
+          codexFullscreen: false,
+          pendingCodexAutoOpen: false,
         });
         break;
       case "sessionStarted":
@@ -228,21 +335,37 @@ export const useNexus = create<NexusState>((set, get) => ({
           liveTools: [],
         });
         break;
-      case "historyBatch":
+      case "historyBatch": {
         discardDeltas();
+        const batchHistory = historyOnly(e.items);
+        const restoredArt = !st.codexCode ? findLatestCodexInHistory(batchHistory) : null;
+        const codexRestore = restoredArt ? {
+          codexCode: restoredArt.code,
+          codexTitle: restoredArt.title,
+          codexVersions: [{
+            id: `v1-${Date.now()}`,
+            version: 1,
+            title: restoredArt.title,
+            code: restoredArt.code,
+            timestamp: Date.now(),
+          }],
+          codexVersionIndex: 0,
+        } : {};
         set({
             session: s ? {
               ...s,
               sessionId: e.sessionId,
-              history: historyOnly(e.items),
+              history: batchHistory,
               historyBefore: e.before,
               historyHasMore: e.hasMore,
             } : s,
             welcome: welcomeOf(e.items) ?? st.welcome,
             draft: "", thought: "", thinking: false, liveTools: [],
+            ...codexRestore,
         });
         break;
-      case "historyCommitted":
+      }
+      case "historyCommitted": {
         discardDeltas();
         if (e.item.type === "welcome") { set({ welcome: stripTag(e.item) }); break; }
         if (e.item.role !== "assistant") {
@@ -251,12 +374,44 @@ export const useNexus = create<NexusState>((set, get) => ({
           // Assistant turn finalizes: replace draft, clear live zone.
           const final: MessageItem = { ...stripTag(e.item), isStreaming: false };
           if (st.draft) final.isStreaming = false;
+
+          // Check for Codex Canvas HTML artifact
+          const artifact = extractHtmlArtifact(final.content);
+          let codexUpdates = {};
+          if (artifact && artifact.code) {
+            const versions = [...st.codexVersions];
+            const isNew = versions.length === 0 || versions[versions.length - 1].code !== artifact.code;
+            let nextVersions = versions;
+            let nextIndex = st.codexVersionIndex;
+            if (isNew) {
+              const newVer: CodexVersion = {
+                id: `v${versions.length + 1}-${Date.now()}`,
+                version: versions.length + 1,
+                title: artifact.title,
+                code: artifact.code,
+                timestamp: Date.now(),
+              };
+              nextVersions = [...versions, newVer];
+              nextIndex = nextVersions.length - 1;
+            }
+            codexUpdates = {
+              codexOpen: st.pendingCodexAutoOpen || st.codexOpen ? true : st.codexOpen,
+              codexCode: artifact.code,
+              codexTitle: artifact.title,
+              codexVersions: nextVersions,
+              codexVersionIndex: nextIndex,
+              pendingCodexAutoOpen: false,
+            };
+          }
+
           set({
             session: s ? { ...s, history: appendHistory(s.history, final) } : s,
             draft: "", thought: "", thinking: false, liveTools: [],
+            ...codexUpdates,
           });
         }
         break;
+      }
       case "streamDelta":
         queueDelta("draft", e.text);
         break;
@@ -389,6 +544,16 @@ function welcomeOf(items: HistoryItem[]): WelcomeInfo | null {
   const w = items.find((i) => i.type === "welcome");
   return w ? stripTag(w as { type: "welcome" } & WelcomeInfo) : null;
 }
+function findLatestCodexInHistory(history: MessageItem[]): { code: string; title: string } | null {
+  for (let i = history.length - 1; i >= 0; i -= 1) {
+    if (history[i].role === "assistant") {
+      const art = extractHtmlArtifact(history[i].content);
+      if (art && art.code) return art;
+    }
+  }
+  return null;
+}
+
 // Strip the `type` tag the serde enum added.
 function stripTag<T extends object>(x: T & { type: string }): T {
   const { type, ...rest } = x;

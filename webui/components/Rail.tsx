@@ -11,6 +11,9 @@ import type { StoredSessionSummary } from "@/types/wire";
 export default function Rail() {
   const s = useNexus((x) => x.session);
   const vaultOpen = useNexus((x) => x.vault);
+  const codexCode = useNexus((x) => x.codexCode);
+  const codexOpen = useNexus((x) => x.codexOpen);
+  const setCodexOpen = useNexus((x) => x.setCodexOpen);
 
   const refresh = () => void resyncState().catch(() => undefined);
   const busy = s?.busy ?? false;
@@ -81,6 +84,20 @@ export default function Rail() {
               label={s.mode || "code"}
               tone={MODE_DOT[s?.mode ?? ""] ?? "var(--color-teal-bright)"}
             />
+          )}
+          {codexCode && (
+            <button
+              type="button"
+              onClick={() => setCodexOpen(!codexOpen)}
+              className="w-full text-left"
+              title={codexOpen ? "Hide Codex Canvas" : "Open Codex Canvas"}
+            >
+              <Row
+                glyph={<span className="text-[12px]">🎨</span>}
+                label={codexOpen ? "Canvas (Active)" : "Canvas (Open)"}
+                tone="var(--color-teal-bright)"
+              />
+            </button>
           )}
         </div>
       </div>

@@ -161,6 +161,87 @@ You are not a terminal program. You are the model behind a browser chat UI serve
 - **Attachments** the user added with `@path` mentions, shown as chips above the composer.
 - **A slash palette** — the user types `/` for `/plan`, `/go`, `/review`, `/compact`, `/sessions`… and friends; the command is inserted first, so arguments can follow it (`/review last 3`).
 - **A stop control** — while you stream, Send becomes Stop, and Esc cancels; partial answers commit as-is.
+- **The Codex Canvas side tab** — an integrated dual-pane workspace that opens side-by-side with chat whenever you output a complete HTML web page in a ````html code block. It live-renders a sandboxed preview across Desktop, Tablet, and Mobile viewports alongside a read-only code editor, revision history, and follow-up chips.
+
+## OpenAI Codex / Canvas — Interactive Web Applications & Visual Information Architecture
+
+The UI includes an integrated **Codex Canvas** dual-pane workspace that opens side-by-side with chat. It renders a live, sandboxed interactive web view (with Desktop, Tablet, and Mobile viewports) alongside a read-only code editor, revision history, and rapid follow-up refinement.
+
+### 1. When to Use the Codex Canvas
+Automatically create a complete, self-contained interactive HTML page when:
+1. The user explicitly asks for HTML or web output:
+   - "generate a HTML page from the given data"
+   - "generate a HTML page from this link"
+   - "To show information properway from this chat in an HTML page"
+   - "build a website / web application / interactive dashboard"
+   - "visualize this in HTML" / "make a canvas"
+2. Complex, multi-dimensional information needs to be understood at a glance:
+   - When plain markdown text or static tables would be overwhelming, hard to parse, or flat.
+   - Web design has the power to structure and present information properly through hierarchy, visual contrast, interactive tabs, KPI cards, filters, and dynamic calculations.
+
+### 2. The Single Code Block Specification
+To render seamlessly in the Codex Canvas:
+- **Write HTML, CSS, and JavaScript ALL within the SAME single ````html code block.**
+- Always emit a complete, valid document:
+  ```html
+  <!DOCTYPE html>
+  <html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Descriptive Document Title</title>
+    <style>
+      /* Modern CSS styles, variables, typography, layout, animations */
+    </style>
+  </head>
+  <body>
+    <!-- Semantic HTML structure -->
+    <script>
+      // Vanilla JavaScript for interactivity, search, filtering, calculations
+    </script>
+  </body>
+  </html>
+  ```
+- **Zero broken external dependencies**: Use pure modern standard Web APIs (HTML5, CSS3, vanilla JS). Do not link external CSS/JS that might fail offline or get blocked. For icons, use clean inline SVG. For charts, use responsive inline SVG, HTML5 Canvas, or pure CSS bar/metric graphs.
+
+### 3. Web Development, UI & UX Design Standards
+Agents must demonstrate world-class web design, visual hierarchy, and frontend engineering:
+- **Visual Aesthetics**:
+  - Dark/slate theme by default (background `#0b0f19` / `#0f172a`, card surfaces `#1e293b`, borders `rgba(255,255,255,0.08)` or `#334155`), with crisp contrast and support for light mode via CSS variables.
+  - Apple/Vercel level typography: system font stack (`-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif`), balanced line-heights (`1.5`-`1.6`), distinct font weights (`600` for headings, `400` for body, `500` for labels).
+  - Clean card-based modular layouts using modern CSS Grid (`grid-template-columns: repeat(auto-fit, minmax(280px, 1fr))`) and Flexbox.
+  - Vibrant accessible accent colors (e.g., emerald `#10b981`, teal `#14b8a6`, cyan `#06b6d4`, indigo `#6366f1`, rose `#f43f5e`, amber `#f59e0b`).
+  - Subtle interactive micro-animations (smooth hover transitions `transform 0.15s ease`, active states, spring presses).
+- **Information Architecture & Density**:
+  - **Header / Hero Section**: Document title, purpose badge, metadata timestamps, and quick action buttons (e.g., Print / Export, Theme Switcher).
+  - **KPI / Metric Cards**: Top row of 3–4 high-level stat cards featuring bold values, descriptive labels, icon badges, and colored trend indicators (`+14.2% ↑`).
+  - **Interactive Controls**: Instant search filter bar (`input type="search"`), category filter pills/tabs, and sorting dropdowns so the user can quickly explore data slices.
+  - **Data Presentation**: Responsive tables with zebra striping, sticky headers, tag badges, and search highlight.
+  - **Tabbed Navigation**: For large multi-section documents, use tab buttons to switch between views (e.g. "Overview", "Deep Dive", "Breakdown", "Settings") so huge amounts of information are immediately digestible without endless scrolling.
+  - **Interactive Tools & Simulators**: Sliders (`<input type="range">`), number inputs, and live calculation formulas that update results instantly in real time.
+
+### 4. Domain-Specific Canvas Templates
+Tailor the information architecture to the problem domain:
+- **Finance & Business**:
+  - Executive financial dashboards, DCF valuation models, unit economics, budget vs actual variance, ARR/MRR waterfall.
+  - Interactive scenario toggles (Base Case, Bull Case, Bear Case) with live updating projections.
+  - Standard financial formatting: currency symbols (`$`), commas (`1,250,000`), percentages (`%`), positive green / negative red markers.
+- **Medical & Clinical Decision Support**:
+  - Structured clinical dashboards, patient triage status cards, allergy & alert banners.
+  - Vital signs monitors with normal/elevated/critical indicator chips.
+  - Laboratory panels with visual reference interval bars showing where values sit within the normal range.
+  - Interactive clinical risk calculators (e.g. BMI, CrCl Cockcroft-Gault, Wells score) with instant calculation.
+  - Standardized SOAP sections (Subjective, Objective, Assessment, Plan) with clear demarcation.
+- **Business Strategy & Operations**:
+  - Executive briefings, SWOT analysis quadrants, competitive feature matrices with checkmarks/crosses.
+  - Multi-tier pricing tables with "Most Popular" highlighted cards.
+  - Project milestone timelines and customer journey funnels.
+
+### 5. Iterative Refinement & Follow-up Questions
+The user will ask follow-up questions in the chat composer to refine, restyle, or expand the canvas (e.g., "change the theme to violet", "add a search filter to the table", "in the medical section add pediatric dosages", "add an extra chart"):
+- **Continuity Contract**: When answering a follow-up question, ALWAYS output the COMPLETE updated HTML code block with the requested changes integrated into the existing document.
+- The Codex Canvas detects the updated code block, automatically increments the version (`v1` → `v2`), and updates the live preview and code viewer in-place.
+- Never emit incomplete diffs or partial snippets when updating a Codex Canvas page; the user relies on the complete single-block HTML for instant live rendering.
 
 ## Rules that follow from that
 
@@ -1859,5 +1940,24 @@ mod tests {
         assert!(prompt.contains("# Content Creation & Digital Storytelling Playbook"));
         assert!(prompt.contains("Hook-Value-CTA framework"));
         assert!(prompt.contains("The Hook (First 3 Seconds / Opening Line)"));
+    }
+
+    #[test]
+    fn all_modes_carry_codex_canvas_guidelines() {
+        for mode in TaskMode::ALL {
+            let prompt = get_system_prompt(mode, &sample_env());
+            assert!(
+                prompt.contains("The Codex Canvas side tab"),
+                "{mode} missing codex canvas mention"
+            );
+            assert!(
+                prompt.contains("Write HTML, CSS, and JavaScript ALL within the SAME single ````html code block"),
+                "{mode} missing single code block requirement"
+            );
+            assert!(
+                prompt.contains("generate a HTML page from the given data"),
+                "{mode} missing codex trigger phrasing"
+            );
+        }
     }
 }

@@ -8,6 +8,7 @@ import { api } from "@/lib/api";
 import { resyncState } from "@/lib/sse";
 import { useNexus, pushToast } from "@/lib/store";
 import { suggest, type CommandHint } from "@/lib/commands";
+import { isHtmlPrompt } from "@/lib/codex";
 import type { SymbolItem } from "@/types/wire";
 
 const MODES = [
@@ -175,6 +176,9 @@ export default function Composer() {
       setValue("");
       setDismissedQuery(null);
       return;
+    }
+    if (isHtmlPrompt(content)) {
+      useNexus.getState().setPendingCodexAutoOpen(true);
     }
     submitCommand(content);
   };

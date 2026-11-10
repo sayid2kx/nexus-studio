@@ -13,6 +13,7 @@ import { InteractiveChart } from "./InteractiveChart";
 import { InteractiveTable } from "./InteractiveTable";
 import { FinancialModel } from "./FinancialModel";
 import { MetricCards } from "./MetricCards";
+import { CodexCard } from "./CodexCard";
 
 const remarkPlugins = [remarkGfm];
 
@@ -70,7 +71,21 @@ function PreBlock({ children }: { children?: ReactNode }) {
     return <MetricCards code={code} />;
   }
 
+  if (isHtmlCanvasCode(code, language)) {
+    return <CodexCard code={code} language={language} />;
+  }
+
   return <CodeCard code={code} language={language} />;
+}
+
+function isHtmlCanvasCode(code: string, language: string): boolean {
+  const lang = language.toLowerCase();
+  const isHtmlLang = lang === "html" || lang === "htm" || lang === "canvas" || lang === "codex";
+  if (!code || code.length < 50) return false;
+  if (/<!DOCTYPE\s+html/i.test(code)) return true;
+  if (/<html[\s>]/i.test(code)) return true;
+  if (isHtmlLang && (/<(?:head|body|style|script)[\s>]/i.test(code) || /<(?:div|header|section|table|main)[\s>]/i.test(code))) return true;
+  return false;
 }
 
 function isChartJson(code: string): boolean {
