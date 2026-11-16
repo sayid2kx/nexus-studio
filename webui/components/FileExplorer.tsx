@@ -22,6 +22,7 @@ export function FileExplorer({ open, onClose, onAttachFile }: FileExplorerProps)
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [fileContent, setFileContent] = useState<string>("");
   const [contentLoading, setContentLoading] = useState<boolean>(false);
+  const [mobileTab, setMobileTab] = useState<"tree" | "preview">("tree");
 
   useEffect(() => {
     if (!open) return;
@@ -48,6 +49,7 @@ export function FileExplorer({ open, onClose, onAttachFile }: FileExplorerProps)
 
   const handleSelectFile = (path: string) => {
     setSelectedFile(path);
+    setMobileTab("preview");
     setContentLoading(true);
     fetch(`/api/file/read?path=${encodeURIComponent(path)}&limit=300`)
       .then((res) => res.json())
@@ -68,37 +70,65 @@ export function FileExplorer({ open, onClose, onAttachFile }: FileExplorerProps)
     <div
       role="dialog"
       aria-modal="true"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in"
+      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-overlay backdrop-blur-md anim-fade"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-4xl h-[80vh] flex flex-col rounded-2xl bg-slate-900/95 border border-slate-700/80 shadow-2xl overflow-hidden"
+        className="glass w-full max-w-4xl h-[90vh] sm:h-[80vh] flex flex-col rounded-2xl border border-line shadow-2xl overflow-hidden anim-sheet"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800 bg-slate-900/50">
-          <div className="flex items-center gap-3">
+        <div className="flex items-center justify-between px-4 sm:px-6 py-3.5 border-b border-line bg-panel-soft/60">
+          <div className="flex items-center gap-2.5">
             <span className="text-xl">🌳</span>
             <div>
-              <h2 className="text-base font-semibold text-slate-100">Workspace File Explorer</h2>
-              <p className="text-xs text-slate-400">Explore directory structure, preview files, or attach to chat</p>
+              <h2 className="text-[14px] sm:text-base font-semibold text-frost">Workspace File Explorer</h2>
+              <p className="text-[11px] sm:text-xs text-frost-dim">Explore directory structure, preview files, or attach to chat</p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-100 hover:bg-slate-800 transition-colors"
+            className="w-8 h-8 rounded-lg flex items-center justify-center text-frost-dim hover:text-frost hover:bg-panel-soft transition-colors"
           >
             ✕
           </button>
         </div>
 
+        {/* Mobile Tab Indicator (only shown on small screens when a file is selected) */}
+        {selectedFile && (
+          <div className="flex md:hidden items-center border-b border-line bg-panel-soft/80 p-1 text-xs">
+            <button
+              type="button"
+              onClick={() => setMobileTab("tree")}
+              className={`flex-1 py-1.5 rounded-lg text-center font-medium transition ${
+                mobileTab === "tree" ? "bg-teal-core text-white shadow-sm" : "text-frost-dim hover:text-frost"
+              }`}
+            >
+              📁 Tree View
+            </button>
+            <button
+              type="button"
+              onClick={() => setMobileTab("preview")}
+              className={`flex-1 py-1.5 rounded-lg text-center font-medium transition ${
+                mobileTab === "preview" ? "bg-teal-core text-white shadow-sm" : "text-frost-dim hover:text-frost"
+              }`}
+            >
+              📄 Preview ({selectedFile.split("/").pop()})
+            </button>
+          </div>
+        )}
+
         {/* Dual pane: Tree on left, preview on right */}
-        <div className="flex-1 flex overflow-hidden">
+        <div className="flex-1 flex flex-col md:flex-row overflow-hidden min-h-0">
           {/* Tree column */}
-          <div className="w-1/2 border-r border-slate-800 overflow-y-auto p-3 font-mono text-xs text-slate-300">
+          <div
+            className={`w-full md:w-1/2 border-r border-line overflow-y-auto p-3 font-mono text-xs text-frost-dim ${
+              mobileTab === "tree" || !selectedFile ? "flex flex-col flex-1" : "hidden md:flex md:flex-col"
+            }`}
+          >
             {loading ? (
-              <div className="py-20 text-center text-slate-500">Scanning workspace directory...</div>
+              <div className="py-20 text-center text-frost-faint">Scanning workspace directory...</div>
             ) : tree ? (
               <TreeNodeItem
                 node={tree}
@@ -107,35 +137,48 @@ export function FileExplorer({ open, onClose, onAttachFile }: FileExplorerProps)
                 onAttachFile={onAttachFile}
               />
             ) : (
-              <div className="py-20 text-center text-slate-500">No tree data available.</div>
+              <div className="py-20 text-center text-frost-faint">No tree data available.</div>
             )}
           </div>
 
           {/* Preview column */}
-          <div className="w-1/2 flex flex-col bg-slate-950 overflow-hidden">
+          <div
+            className={`w-full md:w-1/2 flex flex-col bg-surface-inset overflow-hidden ${
+              mobileTab === "preview" && selectedFile ? "flex flex-1" : "hidden md:flex"
+            }`}
+          >
             {selectedFile ? (
               <>
-                <div className="flex items-center justify-between px-4 py-2.5 border-b border-slate-800 bg-slate-900/40">
-                  <span className="font-mono text-xs text-teal-300 truncate max-w-[240px]" title={selectedFile}>
+                <div className="flex items-center justify-between px-4 py-2.5 border-b border-line bg-panel-soft/50">
+                  <span className="font-mono text-xs text-teal-bright truncate max-w-[200px] sm:max-w-[260px]" title={selectedFile}>
                     {selectedFile}
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onAttachFile(selectedFile);
-                      onClose();
-                    }}
-                    className="px-2.5 py-1 text-xs font-semibold rounded bg-teal-500 hover:bg-teal-400 text-slate-950 transition-colors flex items-center gap-1"
-                  >
-                    📎 Attach to Prompt
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setMobileTab("tree")}
+                      className="md:hidden px-2 py-1 text-xs rounded border border-line bg-panel-soft text-frost-dim hover:text-frost"
+                    >
+                      ← Back
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onAttachFile(selectedFile);
+                        onClose();
+                      }}
+                      className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-teal-core hover:brightness-110 text-white transition shadow-sm flex items-center gap-1"
+                    >
+                      📎 Attach
+                    </button>
+                  </div>
                 </div>
-                <div className="flex-1 overflow-auto p-4 font-mono text-xs text-slate-300 whitespace-pre leading-relaxed">
+                <div className="flex-1 overflow-auto p-4 font-mono text-xs text-frost leading-relaxed whitespace-pre select-text">
                   {contentLoading ? "Loading file content..." : fileContent}
                 </div>
               </>
             ) : (
-              <div className="flex-1 flex items-center justify-center text-slate-500 text-xs">
+              <div className="flex-1 flex items-center justify-center text-frost-faint text-xs">
                 Select a file from the workspace tree to preview
               </div>
             )}
@@ -143,12 +186,12 @@ export function FileExplorer({ open, onClose, onAttachFile }: FileExplorerProps)
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-between px-6 py-2.5 border-t border-slate-800 bg-slate-900/50 text-xs text-slate-500">
-          <span>Ignored directories (.git, node_modules, target) are filtered automatically.</span>
+        <div className="flex items-center justify-between px-4 sm:px-6 py-2.5 border-t border-line bg-panel-soft/60 text-[11px] sm:text-xs text-frost-faint">
+          <span className="truncate">Ignored directories (.git, node_modules, target) are filtered.</span>
           <button
             type="button"
             onClick={onClose}
-            className="px-3 py-1 text-xs font-medium rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 transition-colors"
+            className="spring-press px-3 py-1 text-xs font-medium rounded-lg border border-line bg-panel-soft hover:bg-panel-hover text-frost-dim transition"
           >
             Close
           </button>
@@ -177,14 +220,14 @@ function TreeNodeItem({
       <div className="select-none">
         <div
           onClick={() => setCollapsed(!collapsed)}
-          className="flex items-center gap-1.5 py-1 px-1.5 rounded hover:bg-slate-800/60 cursor-pointer text-slate-300 font-medium"
+          className="flex items-center gap-1.5 py-1 px-1.5 rounded hover:bg-panel-hover cursor-pointer text-frost font-medium"
         >
-          <span className="text-[10px] text-slate-500 w-3 text-center">{collapsed ? "▶" : "▼"}</span>
+          <span className="text-[10px] text-frost-faint w-3 text-center">{collapsed ? "▶" : "▼"}</span>
           <span>📁</span>
           <span className="truncate">{node.name}</span>
         </div>
         {!collapsed && node.children && (
-          <div className="pl-4 border-l border-slate-800 ml-2">
+          <div className="pl-4 border-l border-line ml-2">
             {node.children.map((child) => (
               <TreeNodeItem
                 key={child.path}
@@ -204,11 +247,11 @@ function TreeNodeItem({
     <div
       onClick={() => onSelectFile(node.path)}
       className={`group flex items-center justify-between py-1 px-1.5 rounded cursor-pointer transition-colors ${
-        isSelected ? "bg-teal-500/20 text-teal-300" : "hover:bg-slate-800/40 text-slate-400 hover:text-slate-200"
+        isSelected ? "bg-teal-core/20 text-teal-bright" : "hover:bg-panel-hover text-frost-dim hover:text-frost"
       }`}
     >
       <div className="flex items-center gap-1.5 truncate">
-        <span className="text-slate-500">📄</span>
+        <span className="text-frost-faint">📄</span>
         <span className="truncate">{node.name}</span>
       </div>
       <button
@@ -218,7 +261,7 @@ function TreeNodeItem({
           e.stopPropagation();
           onAttachFile(node.path);
         }}
-        className="opacity-0 group-hover:opacity-100 text-[10px] px-1.5 py-0.5 rounded bg-slate-700 hover:bg-teal-600 text-slate-200 transition-opacity"
+        className="opacity-80 sm:opacity-0 sm:group-hover:opacity-100 pointer-coarse:opacity-100 text-[10px] px-1.5 py-1 pointer-fine:py-0.5 min-h-8 pointer-fine:min-h-0 rounded bg-panel-soft border border-line hover:bg-teal-core hover:text-white text-frost-dim transition-opacity"
       >
         +Attach
       </button>

@@ -53,7 +53,7 @@ pub fn get_model_detail(model: GeminiModel) -> &'static ModelDetail {
 /// (TS `createChat` fallbacks).
 pub const DEFAULT_TEMPERATURE: f32 = 0.2;
 pub const DEFAULT_TOP_P: f32 = 0.95;
-pub const DEFAULT_MAX_OUTPUT_TOKENS: u32 = 8192;
+pub const DEFAULT_MAX_OUTPUT_TOKENS: u32 = 65536;
 
 /// Legacy system prompt kept for reference (TS `SYSTEM_PROMPT`, verbatim).
 pub const LEGACY_SYSTEM_PROMPT: &str = r#"You are Nexus, an expert AI coding assistant in a browser app backed by a Rust service.

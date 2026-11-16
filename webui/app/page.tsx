@@ -14,7 +14,6 @@ import Modals from "@/components/Modals";
 import Sessions from "@/components/Sessions";
 import WorkspaceHeader from "@/components/WorkspaceHeader";
 import GoalPanel from "@/components/GoalPanel";
-import { CodexPanel } from "@/components/CodexPanel";
 
 type Phase = "boot" | "ready" | "error";
 
@@ -66,6 +65,7 @@ export default function NexusRoot() {
       // Escape key hierarchy
       if (e.key === "Escape") {
         if (state.codexFullscreen) { state.setCodexFullscreen(false); return; }
+        if (state.codexOpen) { state.setCodexOpen(false); return; }
         if (state.vault) { state.setVault(false); return; }
         if (state.shortcutsModalOpen) { state.setShortcutsModalOpen(false); return; }
         if (state.scratchpadOpen) { state.setScratchpadOpen(false); return; }
@@ -222,43 +222,13 @@ export default function NexusRoot() {
       <section className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         <WorkspaceHeader />
         <GoalPanel />
-        <div className="relative flex min-h-0 flex-1 flex-row overflow-hidden">
-          {/* Left Pane: Chat Transcript + Todo + Composer */}
-          <div
-            className={`relative flex min-h-0 flex-col transition-all duration-300 ${
-              codexOpen && !codexFullscreen
-                ? "w-full lg:w-[48%] xl:w-[45%] border-r border-line"
-                : codexFullscreen
-                  ? "hidden"
-                  : "w-full"
-            }`}
-          >
-            <Transcript />
-            <TodoPanel />
-            <Composer />
-          </div>
 
-          {/* Right Pane: Codex Canvas Editor & Preview Side Panel */}
-          {codexOpen && (
-            <div
-              className={`relative transition-all duration-300 ${
-                codexFullscreen
-                  ? "w-full h-full"
-                  : "hidden lg:flex lg:w-[52%] xl:w-[55%] min-h-0 min-w-0 flex-col"
-              }`}
-            >
-              <CodexPanel />
-            </div>
-          )}
+        <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden w-full">
+          <Transcript />
+          <TodoPanel />
+          <Composer />
         </div>
       </section>
-
-      {/* Mobile/Tablet Overlay Drawer when Codex is open on small viewports */}
-      {codexOpen && !codexFullscreen && (
-        <div className="lg:hidden fixed inset-0 z-40 flex flex-col bg-ink-950 pt-[52px]">
-          <CodexPanel />
-        </div>
-      )}
 
       <Modals />
       <Sessions />

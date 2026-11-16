@@ -20,6 +20,47 @@ export const MODE_TONE: Record<string, { color: string }> = {
   tutor: { color: "var(--color-mode-tutor)" },
 };
 
+/**
+ * Shown while the backend has not yet delivered its welcome payload (or the
+ * connection dropped). Without it the transcript area is a blank void, which
+ * reads as "broken" rather than "loading".
+ */
+export function ConnectingHero() {
+  return (
+    <div className="glass relative mx-auto mb-10 mt-6 w-full max-w-[44rem] overflow-hidden rounded-[30px] px-6 py-12 text-center shadow-lift anim-rise sm:px-12">
+      <div className="pointer-events-none absolute -right-16 -top-20 h-64 w-64 rounded-full bg-teal-bright/15 blur-3xl" />
+      <div className="pointer-events-none absolute -bottom-24 -left-16 h-60 w-60 rounded-full bg-violet-frost/15 blur-3xl" />
+
+      <div className="relative">
+        <div className="mx-auto grid h-12 w-12 place-items-center rounded-[16px] bg-gradient-to-br from-[#007aff] via-[#5856d6] to-[#af52de] text-white shadow-[0_8px_24px_rgba(0,122,255,0.4)]">
+          <BrandGlyph />
+        </div>
+
+        <div className="mt-4 text-[10px] font-semibold uppercase tracking-[0.2em] text-frost-faint">
+          Intelligent Workspace
+        </div>
+        <h1 className="mt-2 text-[19px] font-semibold tracking-[-0.02em] text-frost sm:text-[22px]">
+          Connecting to Nexus…
+        </h1>
+        <p className="mx-auto mt-2 max-w-md text-[13.5px] leading-relaxed text-frost-dim">
+          Starting the local workspace service. Your transcript appears here as soon as it is
+          ready.
+        </p>
+
+        <div className="mx-auto mt-6 flex max-w-md items-center justify-center gap-2 text-[12px] text-frost-faint">
+          <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-teal-bright" />
+          <span>Waiting for the workspace…</span>
+        </div>
+
+        <p className="mx-auto mt-6 max-w-md text-[12px] leading-relaxed text-frost-faint">
+          Tip: type <code className="rounded bg-panel-soft px-1 font-mono text-frost-dim">/</code>{" "}
+          in the composer for slash commands once the workspace is live.
+        </p>
+      </div>
+    </div>
+  );
+}
+
 export function WelcomeHero({ w }: { w: WelcomeInfo }) {
   return (
     <div className="glass relative mx-auto mb-10 mt-6 w-full max-w-[44rem] overflow-hidden rounded-[30px] px-6 py-10 text-center shadow-lift anim-rise sm:px-12 sm:py-12">
@@ -65,13 +106,13 @@ export function WelcomeHero({ w }: { w: WelcomeInfo }) {
         <button
           type="button"
           onClick={() => useNexus.getState().setTemplatesModalOpen(true)}
-          className="p-3.5 rounded-2xl bg-slate-900/40 border border-slate-700/60 hover:bg-slate-800/60 hover:border-teal-500/40 transition-all text-left group"
+          className="p-3.5 rounded-2xl bg-panel-soft border border-line hover:bg-panel-hover hover:border-teal-core/40 transition-all text-left group"
         >
           <div className="flex items-center gap-2">
             <span className="text-base">💻</span>
-            <span className="text-xs font-semibold text-slate-200 group-hover:text-teal-300">Software Engineering</span>
+            <span className="text-xs font-semibold text-frost group-hover:text-teal-bright">Software Engineering</span>
           </div>
-          <p className="text-[11px] text-slate-400 mt-1 line-clamp-2">
+          <p className="text-[11px] text-frost-dim mt-1 line-clamp-2">
             Architect systems, review pull requests, investigate root causes, and run test suites.
           </p>
         </button>
@@ -79,13 +120,13 @@ export function WelcomeHero({ w }: { w: WelcomeInfo }) {
         <button
           type="button"
           onClick={() => useNexus.getState().setTemplatesModalOpen(true)}
-          className="p-3.5 rounded-2xl bg-slate-900/40 border border-slate-700/60 hover:bg-slate-800/60 hover:border-pink-500/40 transition-all text-left group"
+          className="p-3.5 rounded-2xl bg-panel-soft border border-line hover:bg-panel-hover hover:border-pink-500/40 transition-all text-left group"
         >
           <div className="flex items-center gap-2">
             <span className="text-base">🎬</span>
-            <span className="text-xs font-semibold text-slate-200 group-hover:text-pink-300">Content Creation</span>
+            <span className="text-xs font-semibold text-frost group-hover:text-pink-frost">Content Creation</span>
           </div>
-          <p className="text-[11px] text-slate-400 mt-1 line-clamp-2">
+          <p className="text-[11px] text-frost-dim mt-1 line-clamp-2">
             Scaffold high-retention video scripts, analyze Flesch readability, and repurpose for social threads.
           </p>
         </button>
@@ -93,13 +134,13 @@ export function WelcomeHero({ w }: { w: WelcomeInfo }) {
         <button
           type="button"
           onClick={() => useNexus.getState().setTemplatesModalOpen(true)}
-          className="p-3.5 rounded-2xl bg-slate-900/40 border border-slate-700/60 hover:bg-slate-800/60 hover:border-amber-500/40 transition-all text-left group"
+          className="p-3.5 rounded-2xl bg-panel-soft border border-line hover:bg-panel-hover hover:border-amber-500/40 transition-all text-left group"
         >
           <div className="flex items-center gap-2">
             <span className="text-base">🩺</span>
-            <span className="text-xs font-semibold text-slate-200 group-hover:text-amber-300">Clinical Medicine</span>
+            <span className="text-xs font-semibold text-frost group-hover:text-amber-hint">Clinical Medicine</span>
           </div>
-          <p className="text-[11px] text-slate-400 mt-1 line-clamp-2">
+          <p className="text-[11px] text-frost-dim mt-1 line-clamp-2">
             Format standardized SOAP notes, verify lab reference intervals, and evaluate CrCl & BMI calculations.
           </p>
         </button>
@@ -107,13 +148,13 @@ export function WelcomeHero({ w }: { w: WelcomeInfo }) {
         <button
           type="button"
           onClick={() => useNexus.getState().setTemplatesModalOpen(true)}
-          className="p-3.5 rounded-2xl bg-slate-900/40 border border-slate-700/60 hover:bg-slate-800/60 hover:border-indigo-500/40 transition-all text-left group"
+          className="p-3.5 rounded-2xl bg-panel-soft border border-line hover:bg-panel-hover hover:border-violet-frost/40 transition-all text-left group"
         >
           <div className="flex items-center gap-2">
             <span className="text-base">🎓</span>
-            <span className="text-xs font-semibold text-slate-200 group-hover:text-indigo-300">Socratic Tutoring</span>
+            <span className="text-xs font-semibold text-frost group-hover:text-violet-frost">Socratic Tutoring</span>
           </div>
-          <p className="text-[11px] text-slate-400 mt-1 line-clamp-2">
+          <p className="text-[11px] text-frost-dim mt-1 line-clamp-2">
             Master concepts through guided Socratic questions, the Feynman technique, and practice quizzes.
           </p>
         </button>
@@ -366,10 +407,10 @@ export const Header = memo(function Header({
           type="button"
           onClick={togglePin}
           title={isPinned ? "Unpin turn (enable context pruning)" : "Pin turn as Ground Truth (prevent pruning & compaction)"}
-          className={`spring-press rounded px-2 py-0.5 text-[10px] transition flex items-center gap-1 ${
+          className={`spring-press rounded px-2 py-1 pointer-fine:py-0.5 min-h-8 pointer-fine:min-h-0 text-[10px] transition flex items-center gap-1 pointer-coarse:opacity-100 ${
             isPinned
               ? "text-amber-hint font-medium hover:brightness-110"
-              : "opacity-0 group-hover:opacity-100 text-frost-faint hover:text-frost hover:bg-panel-soft"
+              : "opacity-75 sm:opacity-0 sm:group-hover:opacity-100 text-frost-dim hover:text-frost hover:bg-panel-soft"
           }`}
         >
           <span>{isPinned ? "📌 Pinned" : "📌 Pin"}</span>
@@ -378,7 +419,7 @@ export const Header = memo(function Header({
           <button
             type="button"
             onClick={copy}
-            className="opacity-0 group-hover:opacity-100 transition-opacity rounded px-2 py-0.5 text-[10px] text-frost-faint hover:text-frost hover:bg-panel-soft flex items-center gap-1"
+            className="opacity-75 sm:opacity-0 sm:group-hover:opacity-100 pointer-coarse:opacity-100 transition-opacity rounded px-2 py-1 pointer-fine:py-0.5 min-h-8 pointer-fine:min-h-0 text-[10px] text-frost-dim hover:text-frost hover:bg-panel-soft flex items-center gap-1"
           >
             {copied ? "✓ Copied" : "Copy markdown"}
           </button>

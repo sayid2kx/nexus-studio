@@ -314,6 +314,56 @@ in different words in each one; it is now assembled from data.
 - Prompt size held flat: ~87 KB per mode (was ~84 KB) — the ~1.6 KB map is
   paid for by the deduplication.
 
+### UI/UX + accessibility pass — Playwright/Chrome harness (2026-11-16)
+
+Three Playwright harnesses drive the real app in **Google Chrome**
+(`/usr/bin/google-chrome`) and now gate regressions:
+
+| Script | Purpose |
+|---|---|
+| `bun run audit:ux` | 8-viewport matrix (1920→360): overflow, contrast, touch targets, overlap, ARIA names, landmarks, headings, keyboard reachability, focus ring, CLS/long tasks, console errors, interaction flows |
+| `bun run audit:visual` | Per-surface contrast probe (welcome / connecting / codex card / file explorer / transcript search) in **both** themes |
+| `bun run audit:connecting` | Asserts the transcript is never a blank void when the backend delivers no session |
+
+They live in `webui/test/` and are excluded from ESLint (browser-evaluate
+bridges use `any` deliberately); `*.test.ts` stays linted. Screenshots land in
+`webui/screenshots/audit/`, the report in `ux-report.json`.
+
+**Bugs found and fixed (17 findings → 0):**
+
+- **Light-mode rendering was broken in three surfaces.** The welcome
+  quick-start cards, the Codex card and the file-explorer tree used
+  hardcoded dark-mode Tailwind colours (`bg-slate-900/40`,
+  `text-slate-400`, `text-slate-300`) while the rest of the app uses
+  semantic tokens — so the welcome cards rendered as **grey boxes with
+  invisible text** and the file tree was unreadable. All now use
+  `bg-panel-soft` / `border-line` / `text-frost` / `text-frost-dim`.
+- **WCAG AA contrast.** `--color-frost-faint` reached only 3.51:1 in light
+  and 3.90:1 in dark; the accent blue reached 3.89:1; six of the seven
+  mode identity colours were 2.1–4.1:1 as text. All are retuned against
+  the *lightest* surface they sit on (the composer panel), not the page
+  base. The dark theme keeps the vivid set.
+- **Touch-unreachable actions.** Turn actions were `sm:opacity-0
+  sm:group-hover:opacity-100` — on a touch tablet they were invisible
+  *and* unhoverable, so Pin / Copy / Delete could not be used at all.
+  They now stay visible under `pointer-coarse:`.
+- **Touch targets sized by viewport, not by input.** Header controls were
+  28 px tall on every device. They are now `h-8 pointer-fine:h-7` — 32 px
+  on touch (at any width), 28 px with a mouse.
+- **Clipped controls.** The composer router chip slid under the Send
+  button below `sm` (now icon-only), the keyboard-hint row pushed the
+  model/mode/router chips out of reach at 768 px (now `lg:flex`), and the
+  code-card header clipped its copy button (window dots + meta now
+  `hidden sm:*`). A new overlap detector (`elementFromPoint` hit test)
+  guards this class of bug.
+- **Blank void on load.** `s?.history.length === 0` is false for a null
+  session, so the transcript rendered nothing before the first payload. A
+  `ConnectingHero` now fills that state, and the guard is
+  `(!s || s.history.length === 0)`.
+- **Popovers had no semantics.** Model / mode / router popovers were plain
+  `<div>`s; they now expose `role="menu"` + `aria-label`, and rows are
+  `role="menuitemradio"` with `aria-checked`.
+
 ## Benchmarks
 
 `cargo bench --bench hot_paths` (dependency-free, `harness = false`; also

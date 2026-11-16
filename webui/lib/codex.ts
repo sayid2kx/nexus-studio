@@ -1,11 +1,24 @@
 /**
- * Codex Canvas utilities: extraction, title parsing, prompt detection, and preview sandboxing.
+ * Codex Canvas utilities: multi-language extraction, title parsing, prompt routing,
+ * repair of incomplete/streaming HTML, and preview sandboxing.
  */
+
+export interface ProjectFile {
+  name: string;
+  path: string;
+  language: string;
+  content: string;
+}
 
 export interface CodexArtifact {
   code: string;
   title: string;
+  language: string;
   isComplete: boolean;
+  canPreview: boolean;
+  isProject?: boolean;
+  projectType?: "html" | "nextjs" | "django" | "react" | "python" | "rust" | "fullstack" | "generic";
+  files?: ProjectFile[];
 }
 
 export interface CodexVersion {
@@ -13,6 +26,11 @@ export interface CodexVersion {
   version: number;
   title: string;
   code: string;
+  language?: string;
+  canPreview?: boolean;
+  isProject?: boolean;
+  projectType?: CodexArtifact["projectType"];
+  files?: ProjectFile[];
   timestamp: number;
 }
 
@@ -26,63 +44,508 @@ export function isHtmlPrompt(prompt: string): boolean {
     /html\s+page\s+from/i,
     /show\s+(?:the\s+)?information\s+(?:in\s+a\s+proper\s*way|properway)?\s*in\s+(?:an?|the)?\s*html\s+page/i,
     /to\s+show\s+information\s+(?:in\s+a\s+proper\s*way|properway)?\s*from\s+this\s+chat\s+in\s+an?\s*html\s+page/i,
-    /(?:in|into|as)\s+an?\s+html\s+page/i,
+    /(?:in|into|as)\s+(?:an?\s+)?html(?:\s+page)?\b/i,
+    /(?:in|on)\s+(?:the\s+)?(?:canvas|codex)\b/i,
     /create\s+(?:an?|the)?\s*(?:interactive\s+)?(?:html|web)\s+page/i,
     /build\s+(?:an?|the)?\s*(?:interactive\s+)?(?:html|web)\s+page/i,
     /make\s+(?:an?|the)?\s*(?:interactive\s+)?(?:html|web)\s+page/i,
     /(?:design|create|build)\s+(?:a\s+)?website/i,
     /interactive\s+dashboard\s+(?:in|using)\s+html/i,
+    /interactive\s+(?:visualizer|guide|comparison|breakdown|explainer|stepper)/i,
     /\b(?:codex|canvas|artifact)\b/i,
     /render\s+(?:this\s+)?(?:as|in)\s+html/i,
     /visualize\s+(?:this\s+)?(?:in|as)\s+html/i,
+    /visualize\s+.*?\s+(?:in|using|with|as)\s+html/i,
+    /^(?:\/canvas|\/html)\b/i,
   ];
 
   return patterns.some((p) => p.test(q));
 }
 
+/** Check if user prompt is asking a coding-related question. */
+export function isCodingPrompt(prompt: string): boolean {
+  if (!prompt || typeof prompt !== "string") return false;
+  if (isHtmlPrompt(prompt)) return true;
+  const q = prompt.toLowerCase().trim();
+
+  const codingPatterns = [
+    /\b(?:code|coding|program|script|function|class|interface|type|algorithm|refactor|debug|compile)\b/i,
+    /\b(?:write|create|implement|build|develop|generate|refactor|debug|fix)\s+(?:a\s+|an\s+|the\s+)?(?:code|script|function|class|interface|type|struct|program|algorithm|module|api|component|service|server|scraper)\b/i,
+    /\b(?:in|using|with)\s+(?:python|rust|typescript|javascript|golang|go|c\+\+|cpp|csharp|c#|java|kotlin|swift|sql|bash|shell)\b/i,
+    /\b(?:python|rust|typescript|javascript|golang|go|c\+\+|csharp|sql|bash)\s+(?:script|code|function|class|interface|type|program|example|service|server|api|backend|frontend)\b/i,
+    /\b(?:leetcode|dsa|binary\s+tree|linked\s+list|dynamic\s+programming|sorting\s+algorithm|regex)\b/i,
+    /^(?:\/code|\/codex)\b/i,
+  ];
+
+  return codingPatterns.some((p) => p.test(q));
+}
+
+/** Normalize language identifier to standard canonical name. */
+export function normalizeLanguage(lang: string): string {
+  const l = (lang || "").toLowerCase().trim();
+  switch (l) {
+    case "html":
+    case "htm":
+    case "canvas":
+    case "codex":
+      return "html";
+    case "ts":
+    case "tsx":
+    case "typescript":
+      return "typescript";
+    case "js":
+    case "jsx":
+    case "javascript":
+      return "javascript";
+    case "py":
+    case "python":
+      return "python";
+    case "rs":
+    case "rust":
+      return "rust";
+    case "go":
+    case "golang":
+      return "go";
+    case "cpp":
+    case "c++":
+    case "cxx":
+    case "cc":
+    case "c":
+      return "cpp";
+    case "cs":
+    case "csharp":
+    case "c#":
+      return "csharp";
+    case "java":
+      return "java";
+    case "kt":
+    case "kotlin":
+      return "kotlin";
+    case "swift":
+      return "swift";
+    case "sql":
+      return "sql";
+    case "sh":
+    case "bash":
+    case "shell":
+    case "zsh":
+      return "bash";
+    case "css":
+    case "scss":
+    case "sass":
+      return "css";
+    case "json":
+      return "json";
+    case "yaml":
+    case "yml":
+      return "yaml";
+    default:
+      return l || "text";
+  }
+}
+
+/** Returns file extension for download based on language. */
+export function getFileExtension(language: string): string {
+  const norm = normalizeLanguage(language);
+  switch (norm) {
+    case "html":
+      return ".html";
+    case "typescript":
+      return ".ts";
+    case "javascript":
+      return ".js";
+    case "python":
+      return ".py";
+    case "rust":
+      return ".rs";
+    case "go":
+      return ".go";
+    case "cpp":
+      return ".cpp";
+    case "csharp":
+      return ".cs";
+    case "java":
+      return ".java";
+    case "kotlin":
+      return ".kt";
+    case "swift":
+      return ".swift";
+    case "sql":
+      return ".sql";
+    case "bash":
+      return ".sh";
+    case "css":
+      return ".css";
+    case "json":
+      return ".json";
+    case "yaml":
+      return ".yaml";
+    default:
+      return ".txt";
+  }
+}
+
+/** Returns human-friendly display name for language. */
+export function getLanguageDisplayName(language: string): string {
+  const norm = normalizeLanguage(language);
+  switch (norm) {
+    case "html":
+      return "HTML5 / Web";
+    case "typescript":
+      return "TypeScript";
+    case "javascript":
+      return "JavaScript";
+    case "python":
+      return "Python 3";
+    case "rust":
+      return "Rust";
+    case "go":
+      return "Go";
+    case "cpp":
+      return "C++";
+    case "csharp":
+      return "C#";
+    case "java":
+      return "Java";
+    case "kotlin":
+      return "Kotlin";
+    case "swift":
+      return "Swift";
+    case "sql":
+      return "SQL";
+    case "bash":
+      return "Bash Shell";
+    case "css":
+      return "CSS3";
+    case "json":
+      return "JSON";
+    default:
+      return norm ? norm.toUpperCase() : "Code";
+  }
+}
+
+/** Returns brand/syntax accent color for language badge. */
+export function getLanguageColor(language: string): string {
+  const norm = normalizeLanguage(language);
+  switch (norm) {
+    case "html":
+      return "#00d4aa"; // teal
+    case "typescript":
+      return "#3178c6"; // ts blue
+    case "javascript":
+      return "#f7df1e"; // js yellow
+    case "python":
+      return "#3572A5"; // python blue
+    case "rust":
+      return "#dea584"; // rust copper
+    case "go":
+      return "#00ADD8"; // go cyan
+    case "cpp":
+      return "#f34b7d"; // cpp pink
+    case "csharp":
+      return "#178600"; // csharp green
+    case "java":
+      return "#b07219"; // java brown
+    case "sql":
+      return "#e38c00"; // sql amber
+    case "bash":
+      return "#89e051"; // bash green
+    default:
+      return "#64748b"; // slate
+  }
+}
+
 /**
- * Extract HTML artifact (code and descriptive title) from text or markdown.
- * Handles both complete and currently streaming code blocks.
+ * Check if a code string is a complete HTML document or complete interactive web page.
  */
-export function extractHtmlArtifact(text: string): CodexArtifact | null {
-  if (!text || typeof text !== "string") return null;
+export function isCompleteHtml(code: string): boolean {
+  if (!code || typeof code !== "string" || code.length < 40) return false;
+  const lower = code.toLowerCase().trim();
+  if (lower.startsWith("<!doctype html") || lower.includes("<!doctype html")) return true;
+  if (lower.includes("<html") && (lower.includes("<body") || lower.includes("</html") || lower.includes("<script") || lower.includes("<style"))) return true;
+  return false;
+}
 
-  // 1. Check for fenced html code block: ```html ... ```
-  const fencedRegex = /```(?:html|htm|canvas|codex)\s*([\s\S]*?)(?:```|$)/i;
-  const fencedMatch = text.match(fencedRegex);
+/**
+ * Split a multi-file project block (common in Django, Next.js, and full-stack projects)
+ * into distinct ProjectFile entries.
+ */
+export function parseProjectFiles(code: string, defaultLanguage: string): ProjectFile[] {
+  if (!code || typeof code !== "string") return [];
 
-  let rawHtml = "";
-  let isComplete = false;
+  // Match file dividers such as:
+  // // File: app/page.tsx
+  // # File: mysite/settings.py
+  // /* File: package.json */
+  // <!-- File: index.html -->
+  // === app/page.tsx ===
+  // --- path/to/file ---
+  // // [File: path/to/file]
+  // # [File: path/to/file]
+  // ### 1. `manage.py`
+  // ### app/page.tsx
+  const fileHeaderRegex = /(?:^|\n)(?:\/{2,3}|#|\/\*|<!--|###)\s*(?:\[\s*)?(?:File|file|Path|path)?[:\s-]*`?([a-zA-Z0-9_\-./\\]+\.[a-zA-Z0-9_-]+)`?(?:\s*\])?(?:\s*\*\/|-->)?(?:\s*===|\s*---)?(?:\n|$)/g;
 
-  if (fencedMatch && fencedMatch[1]) {
-    rawHtml = fencedMatch[1].trim();
-    isComplete = text.includes("```" + (fencedMatch[0].startsWith("```html") ? "html" : "") ) && text.slice(fencedMatch.index! + 3).includes("```");
-  } else {
-    // 2. Check for raw <!DOCTYPE html> ... </html> or <html> ... </html>
-    const rawDocRegex = /(<!DOCTYPE\s+html[\s\S]*?(?:<\/html>|$)|<html[\s\S]*?(?:<\/html>|$))/i;
-    const rawMatch = text.match(rawDocRegex);
-    if (rawMatch && rawMatch[1]) {
-      rawHtml = rawMatch[1].trim();
-      isComplete = /<\/html>/i.test(rawHtml);
+  const matches: Array<{ name: string; path: string; index: number; headerLength: number }> = [];
+  let m: RegExpExecArray | null;
+
+  while ((m = fileHeaderRegex.exec(code)) !== null) {
+    const rawPath = m[1].trim();
+    if (rawPath.includes(".") && !rawPath.startsWith("http") && !/^\d+\.\d+$/.test(rawPath)) {
+      const fileName = rawPath.split(/[\/\\]/).pop() || rawPath;
+      matches.push({
+        name: fileName,
+        path: rawPath,
+        index: m.index,
+        headerLength: m[0].length,
+      });
     }
   }
 
-  // Must look like an HTML document with minimal structure
-  if (!rawHtml) return null;
-  const hasHtmlTag = /<html/i.test(rawHtml) || /<!DOCTYPE/i.test(rawHtml) || /<body/i.test(rawHtml) || /<div|<header|<section|<main/i.test(rawHtml);
-  if (!hasHtmlTag) return null;
+  if (matches.length <= 1) {
+    const ext = getFileExtension(defaultLanguage);
+    const defaultName = defaultLanguage === "html" ? "index.html" : `main${ext}`;
+    return [
+      {
+        name: matches[0]?.name || defaultName,
+        path: matches[0]?.path || defaultName,
+        language: defaultLanguage,
+        content: code.trim(),
+      },
+    ];
+  }
 
-  // Minimum size threshold to be a genuine webpage canvas
-  if (rawHtml.length < 50) return null;
+  const files: ProjectFile[] = [];
+  for (let i = 0; i < matches.length; i++) {
+    const current = matches[i];
+    const startIndex = current.index + current.headerLength;
+    const endIndex = i + 1 < matches.length ? matches[i + 1].index : code.length;
+    const content = code.slice(startIndex, endIndex).trim();
 
-  // Extract title
-  const title = extractTitle(rawHtml);
+    const ext = current.name.split(".").pop()?.toLowerCase() || "";
+    let lang = defaultLanguage;
+    if (["ts", "tsx"].includes(ext)) lang = "typescript";
+    else if (["js", "jsx"].includes(ext)) lang = "javascript";
+    else if (ext === "py") lang = "python";
+    else if (ext === "rs") lang = "rust";
+    else if (ext === "go") lang = "go";
+    else if (["html", "htm"].includes(ext)) lang = "html";
+    else if (ext === "css") lang = "css";
+    else if (ext === "json") lang = "json";
+    else if (["sh", "bash"].includes(ext)) lang = "bash";
+    else if (ext === "sql") lang = "sql";
 
-  return {
-    code: rawHtml,
-    title,
-    isComplete,
-  };
+    files.push({
+      name: current.name,
+      path: current.path,
+      language: lang,
+      content,
+    });
+  }
+
+  return files;
+}
+
+/**
+ * Detect if a code block is a full working coding project (Django, Next.js, full-stack, etc.)
+ * vs casual code snippets (e.g. 2-3 JavaScript classes explaining a concept).
+ */
+export function detectProjectType(
+  code: string,
+  language: string,
+  fencedTag?: string
+): { isProject: boolean; projectType: CodexArtifact["projectType"] } {
+  const normLang = normalizeLanguage(language);
+  const lowerTag = (fencedTag || "").toLowerCase();
+
+  if (normLang === "html" || lowerTag === "html" || lowerTag === "canvas") {
+    return { isProject: false, projectType: "html" };
+  }
+
+  // Django project detection
+  if (
+    lowerTag === "django" ||
+    /from\s+django|import\s+django|django\.conf|DJANGO_SETTINGS_MODULE|models\.Model|manage\.py|urlpatterns\s*=\s*\[/i.test(code)
+  ) {
+    return { isProject: true, projectType: "django" };
+  }
+
+  // Next.js / React project detection
+  if (
+    lowerTag === "nextjs" ||
+    lowerTag === "next" ||
+    /from\s+["']next\/|next\.config|app\/page\.tsx|package\.json.*"next"/i.test(code) ||
+    ((normLang === "typescript" || normLang === "javascript") &&
+      /['"]use client['"]|['"]use server['"]|from\s+["']react["']/i.test(code) &&
+      /export\s+default\s+function/i.test(code))
+  ) {
+    return { isProject: true, projectType: "nextjs" };
+  }
+
+  // Multi-file projects (2 or more demarcated files)
+  const files = parseProjectFiles(code, normLang);
+  if (files.length >= 2 || lowerTag === "project" || lowerTag === "fullstack" || lowerTag === "codex") {
+    return { isProject: true, projectType: "fullstack" };
+  }
+
+  // Explicit title / service module header (e.g. # Title: ... Service / Engine / App)
+  if (
+    /^(?:\/\/\s*|#\s*|\/\*\s*)(?:title|project|app)?[:\s-]*.*(?:project|application|system|service|server|fullstack|engine)/im.test(code)
+  ) {
+    return {
+      isProject: true,
+      projectType: normLang === "python" ? "python" : normLang === "rust" ? "rust" : "generic",
+    };
+  }
+
+  // Substantive Rust service/data structure module
+  if (normLang === "rust" && /pub\s+struct\s+\w+\s*\{[\s\S]*impl\s+/i.test(code)) {
+    return { isProject: true, projectType: "rust" };
+  }
+
+  return { isProject: false, projectType: undefined };
+}
+
+/**
+ * Check if a code snippet represents a full project (used by Markdown.tsx).
+ */
+export function isProjectCode(code: string, language: string): boolean {
+  if (!code || code.length < 50) return false;
+  const normLang = normalizeLanguage(language);
+  if (normLang === "html") return false;
+  return detectProjectType(code, normLang, language).isProject;
+}
+
+/**
+ * Extract Codex artifact (complete HTML file or full working coding projects).
+ * Returns null for casual explanatory code snippets (e.g. 2-3 JavaScript classes explaining syntax).
+ * Evaluates all code blocks across the message and selects the largest complete document/project.
+ */
+export function extractCodexArtifact(text: string): CodexArtifact | null {
+  if (!text || typeof text !== "string") return null;
+
+  // 1. Priority A: Check for fenced HTML blocks: ```html ... ```
+  // Scan all blocks to find the largest, most complete document (handles 1000+ line documents)
+  const fencedHtmlGlobalRegex = /```(?:html|htm|canvas|codex)\s*([\s\S]*?)(?:```|$)/gi;
+  let htmlMatch: RegExpExecArray | null;
+  let bestHtmlCandidate: { code: string; isComplete: boolean; isDoc: boolean } | null = null;
+
+  while ((htmlMatch = fencedHtmlGlobalRegex.exec(text)) !== null) {
+    const rawHtml = htmlMatch[1].trim();
+    if (rawHtml.length < 40) continue;
+    const isDoc = isCompleteHtml(rawHtml);
+    const isComplete = text.slice(htmlMatch.index + 3).includes("```");
+
+    if (
+      !bestHtmlCandidate ||
+      (isDoc && !bestHtmlCandidate.isDoc) ||
+      (isDoc === bestHtmlCandidate.isDoc && rawHtml.length > bestHtmlCandidate.code.length)
+    ) {
+      bestHtmlCandidate = { code: rawHtml, isComplete, isDoc };
+    }
+  }
+
+  if (bestHtmlCandidate) {
+    const title = extractTitle(bestHtmlCandidate.code);
+    return {
+      code: bestHtmlCandidate.code,
+      title,
+      language: "html",
+      isComplete: bestHtmlCandidate.isComplete,
+      canPreview: true,
+      isProject: false,
+      projectType: "html",
+      files: [{ name: "index.html", path: "index.html", language: "html", content: bestHtmlCandidate.code }],
+    };
+  }
+
+  // 2. Priority B: Check for raw <!DOCTYPE html> ... </html> or <html> ... </html>
+  const rawDocRegex = /(<!DOCTYPE\s+html[\s\S]*?(?:<\/html>|$)|<html[\s\S]*?(?:<\/html>|$))/i;
+  const rawMatch = text.match(rawDocRegex);
+  if (rawMatch && rawMatch[1] && rawMatch[1].trim().length >= 50) {
+    const rawHtml = rawMatch[1].trim();
+    const isComplete = /<\/html>/i.test(rawHtml);
+    const title = extractTitle(rawHtml);
+    return {
+      code: rawHtml,
+      title,
+      language: "html",
+      isComplete,
+      canPreview: true,
+      isProject: false,
+      projectType: "html",
+      files: [{ name: "index.html", path: "index.html", language: "html", content: rawHtml }],
+    };
+  }
+
+  // 3. Priority C: Check for Full Working Coding Projects (Django, Next.js, multi-file projects, or explicit project tags)
+  // Scan all blocks to select the most comprehensive project block
+  const generalFencedRegex = /```([a-zA-Z0-9_+#-]+)\s*([\s\S]*?)(?:```|$)/g;
+  let match: RegExpExecArray | null;
+  let bestProjectCandidate: {
+    code: string;
+    lang: string;
+    title: string;
+    files: ProjectFile[];
+    projectType: CodexArtifact["projectType"];
+    isComplete: boolean;
+  } | null = null;
+
+  while ((match = generalFencedRegex.exec(text)) !== null) {
+    const rawLang = match[1].toLowerCase();
+    const normLang = normalizeLanguage(rawLang);
+
+    // Skip non-code fences like chart, mermaid, json-data, text
+    if (["chart", "chart:bar", "chart:line", "chart:area", "chart:donut", "chart:pie", "mermaid", "dataviz", "diff"].includes(rawLang)) {
+      continue;
+    }
+
+    const rawCode = (match[2] || "").trim();
+    if (rawCode.length < 50) continue;
+
+    // Check project qualifications
+    const projectInfo = detectProjectType(rawCode, normLang, rawLang);
+    if (projectInfo.isProject) {
+      const isComplete = text.slice(match.index + 3).includes("```");
+      const title = extractCodeTitle(rawCode, normLang);
+      const files = parseProjectFiles(rawCode, normLang);
+
+      if (
+        !bestProjectCandidate ||
+        files.length > bestProjectCandidate.files.length ||
+        (files.length === bestProjectCandidate.files.length && rawCode.length > bestProjectCandidate.code.length)
+      ) {
+        bestProjectCandidate = {
+          code: rawCode,
+          lang: normLang,
+          title,
+          files,
+          projectType: projectInfo.projectType,
+          isComplete,
+        };
+      }
+    }
+  }
+
+  if (bestProjectCandidate) {
+    return {
+      code: bestProjectCandidate.code,
+      title: bestProjectCandidate.title,
+      language: bestProjectCandidate.lang,
+      isComplete: bestProjectCandidate.isComplete,
+      canPreview: false,
+      isProject: true,
+      projectType: bestProjectCandidate.projectType,
+      files: bestProjectCandidate.files,
+    };
+  }
+
+  return null;
+}
+
+/** Backward compatibility alias for HTML extraction. */
+export function extractHtmlArtifact(text: string): CodexArtifact | null {
+  return extractCodexArtifact(text);
 }
 
 /** Extract title from HTML content (<title>, <h1>, or fallback). */
@@ -111,12 +574,71 @@ export function extractTitle(html: string): string {
   return "Interactive Web Canvas";
 }
 
+/** Extract descriptive title from non-HTML code (comments, class/function definition). */
+export function extractCodeTitle(code: string, language: string): string {
+  // 1. Try leading comment title (e.g. // Title: ... or # Title: ...)
+  const commentMatch = code.match(/^(?:\/\/\s*|#\s*|\/\*\s*)(?:title|module|task|file|description)?[:\s-]*([A-Za-z0-9_\-\s.]+)(?:\*\/)?$/im);
+  if (commentMatch && commentMatch[1]) {
+    const clean = commentMatch[1].trim();
+    if (clean.length >= 3 && clean.length <= 50) return clean;
+  }
+
+  // 2. Try class name (e.g. class UserService, struct OrderManager)
+  const classMatch = code.match(/\b(?:class|struct|interface|enum|type)\s+([A-Za-z0-9_]+)/);
+  if (classMatch && classMatch[1]) {
+    return `${classMatch[1]} (${getLanguageDisplayName(language)})`;
+  }
+
+  // 3. Try function name (e.g. fn process_stream, def run_crawler)
+  const funcMatch = code.match(/\b(?:def|fn|function|func|public\s+void|const)\s+([A-Za-z0-9_]+)\s*(?:=|\(|<)/);
+  if (funcMatch && funcMatch[1] && funcMatch[1] !== "main") {
+    return `${funcMatch[1]}() (${getLanguageDisplayName(language)})`;
+  }
+
+  return `${getLanguageDisplayName(language)} Module`;
+}
+
+/**
+ * Repairs incomplete or streaming HTML so that it renders cleanly in the iframe
+ * without throwing fatal JavaScript SyntaxErrors or crashing styling.
+ */
+export function repairHtmlForPreview(rawHtml: string): string {
+  let html = rawHtml.trim();
+  if (!html) return "";
+
+  // 1. Check if unclosed <script>
+  const scriptOpenCount = (html.match(/<script\b[^>]*>/gi) || []).length;
+  const scriptCloseCount = (html.match(/<\/script>/gi) || []).length;
+  if (scriptOpenCount > scriptCloseCount) {
+    // During live streaming, a half-written script tag causes syntax parsing failure
+    html += "\n// [Nexus: script block closed safely during live generation]\n</script>";
+  }
+
+  // 2. Check if unclosed <style>
+  const styleOpenCount = (html.match(/<style\b[^>]*>/gi) || []).length;
+  const styleCloseCount = (html.match(/<\/style>/gi) || []).length;
+  if (styleOpenCount > styleCloseCount) {
+    html += "\n/* [Nexus: style block closed safely] */\n</style>";
+  }
+
+  // 3. Check if body / html tags are opened without closing
+  if (/<body\b[^>]*>/i.test(html) && !/<\/body>/i.test(html)) {
+    html += "\n</body>";
+  }
+  if (/<html\b[^>]*>/i.test(html) && !/<\/html>/i.test(html)) {
+    html += "\n</html>";
+  }
+
+  return html;
+}
+
 /**
  * Format HTML code to be previewed in a sandboxed iframe.
- * Injects error catcher and message bridge safely.
+ * Injects error catcher, auto-repairs unclosed tags, and injects runtime guards safely.
  */
 export function buildSandboxHtml(rawHtml: string, currentTheme: "dark" | "light" = "dark"): string {
-  let doc = rawHtml.trim();
+  // First auto-repair any unclosed/streaming HTML tags
+  let doc = repairHtmlForPreview(rawHtml);
 
   // If missing DOCTYPE, wrap in complete HTML skeleton
   if (!/<!DOCTYPE/i.test(doc) && !/<html/i.test(doc)) {
@@ -127,7 +649,7 @@ export function buildSandboxHtml(rawHtml: string, currentTheme: "dark" | "light"
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Interactive Preview</title>
   <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; padding: 20px; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; padding: 20px; line-height: 1.6; }
   </style>
 </head>
 <body>

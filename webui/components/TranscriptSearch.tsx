@@ -26,8 +26,8 @@ export function TranscriptSearch({
   }, [query, onSearchChange]);
 
   return (
-    <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-900/90 border border-slate-700/80 shadow-lg backdrop-blur-md animate-in fade-in slide-in-from-top-2">
-      <span className="text-xs text-slate-400">🔍</span>
+    <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-panel border border-line shadow-lg backdrop-blur-md animate-in fade-in slide-in-from-top-2">
+      <span className="text-xs text-frost-dim">🔍</span>
       <input
         type="text"
         autoFocus
@@ -42,22 +42,22 @@ export function TranscriptSearch({
             onClose();
           }
         }}
-        className="w-44 sm:w-56 bg-transparent text-xs text-slate-200 placeholder-slate-500 focus:outline-none"
+        className="w-44 sm:w-56 bg-transparent text-xs text-frost placeholder-frost-faint focus:outline-none"
       />
 
       {query && (
-        <span className="text-[11px] font-mono text-slate-400 whitespace-nowrap px-1">
+        <span className="text-[11px] font-mono text-frost-dim whitespace-nowrap px-1">
           {matchesCount > 0 ? `${currentMatchIndex + 1} of ${matchesCount}` : "0 matches"}
         </span>
       )}
 
-      <div className="flex items-center gap-1 border-l border-slate-700/80 pl-1.5">
+      <div className="flex items-center gap-1 border-l border-line pl-1.5">
         <button
           type="button"
           title="Previous match (Shift+Enter)"
           onClick={onPrevMatch}
           disabled={matchesCount === 0}
-          className="w-6 h-6 rounded flex items-center justify-center text-xs text-slate-400 hover:text-slate-100 hover:bg-slate-800 disabled:opacity-30 disabled:hover:bg-transparent"
+          className="w-7 h-7 rounded flex items-center justify-center text-xs text-frost-dim hover:text-frost hover:bg-panel-hover disabled:opacity-30 disabled:hover:bg-transparent"
         >
           ▲
         </button>
@@ -66,7 +66,7 @@ export function TranscriptSearch({
           title="Next match (Enter)"
           onClick={onNextMatch}
           disabled={matchesCount === 0}
-          className="w-6 h-6 rounded flex items-center justify-center text-xs text-slate-400 hover:text-slate-100 hover:bg-slate-800 disabled:opacity-30 disabled:hover:bg-transparent"
+          className="w-7 h-7 rounded flex items-center justify-center text-xs text-frost-dim hover:text-frost hover:bg-panel-hover disabled:opacity-30 disabled:hover:bg-transparent"
         >
           ▼
         </button>
@@ -74,7 +74,7 @@ export function TranscriptSearch({
           type="button"
           title="Close search (Esc)"
           onClick={onClose}
-          className="w-6 h-6 rounded flex items-center justify-center text-xs text-slate-400 hover:text-slate-100 hover:bg-slate-800"
+          className="w-7 h-7 rounded flex items-center justify-center text-xs text-frost-dim hover:text-frost hover:bg-panel-hover"
         >
           ✕
         </button>

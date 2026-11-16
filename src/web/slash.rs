@@ -67,6 +67,7 @@ pub enum Action {
     Chart(String),
     Diagram(String),
     Blast(String),
+    Router(String),
     Exit,
     Unknown(String),
 }
@@ -127,6 +128,7 @@ pub fn classify(content: &str) -> Option<Action> {
         "chart" | "visualize" | "viz" => Action::Chart(arg),
         "diagram" | "mermaid" | "flowchart" => Action::Diagram(arg),
         "blast" | "impact" => Action::Blast(arg),
+        "router" | "route" => Action::Router(arg),
         "exit" | "quit" | "q" => Action::Exit,
         other => Action::Unknown(other.to_string()),
     };
@@ -1198,6 +1200,121 @@ pub async fn handle(st: &Arc<AppState>, action: Action) -> ConsoleResult {
                 engine
                     .send_message(
                         format!("📐 /diagram: {topic}"),
+                        SendMessageOptions {
+                            prompt_for_model: Some(prompt),
+                            ..Default::default()
+                        },
+                    )
+                    .await;
+            });
+            ConsoleResult::ok()
+        }
+        Action::Router(spec) => {
+            let trimmed = spec.trim();
+            if trimmed.is_empty() {
+                st.engine.add_system_message(
+                    "🧭 **Nexus Cognitive Router & Strategy Guide**\n\n\
+                    The Cognitive Router dynamically analyzes query complexity, domain, and presentation needs:\n\n\
+                    - ⚡ **Fast / Instant Route**: For simple syntax, factual lookups, brief commands → Direct, concise, zero-fluff answer.\n\
+                    - 🧠 **Deep Reasoning Route**: For architecture, concurrency, refactoring, algorithms → In-depth breakdown, edge cases, trade-offs.\n\
+                    - 💻 **Codex Canvas Route**: For coding & full modules (HTML/Web, Python, Rust, TS, Go, etc.) → Opens the dedicated Codex IDE pane with complete code and live browser preview for HTML.\n\
+                    - 📊 **Visual / Chart Route**: For benchmarks, metrics, Big-O comparisons → Generates interactive charts and data tables.\n\n\
+                    **Usage**: `/router [auto|fast|deep|codex|chart] <query>` (alias `/route`)",
+                );
+                return ConsoleResult::ok();
+            }
+            if !st.try_claim_busy() {
+                return ConsoleResult::err_code(
+                    StatusCode::CONFLICT,
+                    "A turn is already running".into(),
+                );
+            }
+            // Parse mode and query: e.g. "/router fast explain let vs var" or "/router deep design cache"
+            let (route_mode, subquery): (String, String) = if let Some(first_space) = trimmed.find(' ') {
+                let m = &trimmed[..first_space];
+                let rest = trimmed[first_space + 1..].trim();
+                let mode = match m.to_ascii_lowercase().as_str() {
+                    "fast" | "quick" | "instant" => "fast",
+                    "deep" | "think" | "reason" => "deep",
+                    "codex" | "code" | "canvas" => "codex",
+                    "chart" | "viz" | "visual" => "chart",
+                    "auto" => "auto",
+                    _ => "auto",
+                };
+                (mode.to_string(), rest.to_string())
+            } else {
+                let mode = match trimmed.to_ascii_lowercase().as_str() {
+                    "fast" | "quick" | "instant" => "fast",
+                    "deep" | "think" | "reason" => "deep",
+                    "codex" | "code" | "canvas" => "codex",
+                    "chart" | "viz" | "visual" => "chart",
+                    "auto" => "auto",
+                    _ => "auto",
+                };
+                (mode.to_string(), String::new())
+            };
+
+            if subquery.is_empty() {
+                let desc = match route_mode.as_str() {
+                    "fast" => "⚡ **Fast / Instant Route Activated**: Subsequent queries will be answered with concise, zero-fluff brevity.",
+                    "deep" => "🧠 **Deep Reasoning Route Activated**: Subsequent queries will undergo deep multi-phase reasoning and trade-off analysis.",
+                    "codex" => "💻 **Codex Canvas Route Activated**: Coding queries will open and populate the Codex dual-pane IDE workspace.",
+                    "chart" => "📊 **Visual / Chart Route Activated**: Analytical queries will include rich interactive charts and structured tables.",
+                    _ => "🧭 **Auto Cognitive Router Activated**: Query complexity and domain will automatically dictate cognitive depth and tool activation.",
+                };
+                st.engine.add_system_message(desc);
+                st.release_busy();
+                return ConsoleResult::ok();
+            }
+
+            let prompt = match route_mode.as_str() {
+                "fast" => format!(
+                    "[ROUTER DIRECTIVE: FAST PATH]\n\
+                    The user has explicitly selected the FAST/INSTANT route for this question.\n\
+                    - Provide a direct, highly concise answer in the very first sentence.\n\
+                    - Zero unsolicited historical narrative or conversational filler.\n\
+                    - Deliver clean code, exact command, or factual definition with minimal essential explanation.\n\n\
+                    Question: {subquery}"
+                ),
+                "deep" => format!(
+                    "[ROUTER DIRECTIVE: DEEP REASONING PATH]\n\
+                    The user has explicitly selected the DEEP REASONING route for this problem.\n\
+                    - Methodically decompose the architectural problem before proposing solutions.\n\
+                    - Explicitly evaluate trade-offs (latency vs throughput, memory vs CPU, consistency vs availability).\n\
+                    - Analyze edge cases, failure modes, and security/concurrency implications.\n\
+                    - Present a structured, phased implementation roadmap.\n\n\
+                    Question: {subquery}"
+                ),
+                "codex" => format!(
+                    "[ROUTER DIRECTIVE: CODEX CANVAS PATH]\n\
+                    The user has selected the CODEX coding route for this request.\n\
+                    - Activate the Codex dual-pane workspace.\n\
+                    - If HTML/Web, emit a complete, self-contained single ```html block that previews live in browser.\n\
+                    - If any other programming language (Python, Rust, TypeScript, Go, etc.), emit a complete, production-grade code block.\n\
+                    - STRICT ANTI-TRUNCATION: Never emit partial snippets or 'rest of code' comments; output 100% complete, runnable code.\n\n\
+                    Coding Task: {subquery}"
+                ),
+                "chart" => format!(
+                    "[ROUTER DIRECTIVE: INTERACTIVE CHART PATH]\n\
+                    The user has requested visual analytical routing for this question.\n\
+                    - Output an interactive chart block using ```chart code fence containing a valid JSON specification (bar, line, area, or donut).\n\
+                    - Provide a structured data table alongside the visual chart.\n\
+                    - Summarize key quantitative trends and takeaways.\n\n\
+                    Analysis Query: {subquery}"
+                ),
+                _ => format!("{subquery}"),
+            };
+
+            st.engine.add_system_message(format!(
+                "🧭 Cognitive Router executing [{route_mode} route]: **{subquery}**…"
+            ));
+            let engine = st.engine.clone();
+            let latch = st.busy_guard();
+            tokio::spawn(async move {
+                let _latch = latch;
+                engine
+                    .send_message(
+                        format!("🧭 /router {route_mode}: {subquery}"),
                         SendMessageOptions {
                             prompt_for_model: Some(prompt),
                             ..Default::default()

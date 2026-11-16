@@ -5,7 +5,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { loadOlderHistory, pushToast, useNexus } from "@/lib/store";
 import { Markdown } from "./Markdown";
-import { AssistantTurn, Header, SystemNotice, ToolGroup, UserTurn, WelcomeHero } from "./Turns";
+import { AssistantTurn, ConnectingHero, Header, SystemNotice, ToolGroup, UserTurn, WelcomeHero } from "./Turns";
 import { TranscriptSearch } from "./TranscriptSearch";
 import Spinner from "@/components/Spinner";
 
@@ -152,7 +152,12 @@ export default function Transcript() {
             </div>
           )}
 
-          {s?.history.length === 0 && !draft && welcome && <WelcomeHero w={welcome} />}
+          {/* The transcript is empty until the backend hands over a session —
+              render the welcome (or connecting) hero in that case too, so
+              the canvas is never a blank void. */}
+          {(!s || s.history.length === 0) &&
+            !draft &&
+            (welcome ? <WelcomeHero w={welcome} /> : <ConnectingHero />)}
 
           {s?.history.map((m) => (
             <div key={m.id} id={`msg-${m.id}`} className="transition-all duration-300">

@@ -256,7 +256,7 @@ export default function Sessions() {
                           </span>
                           <button
                             onClick={() => setConfirming(it.id)}
-                            className="spring-press shrink-0 text-frost-faint opacity-0 transition group-hover:opacity-100 hover:!text-ember"
+                            className="spring-press shrink-0 text-frost-dim opacity-0 transition group-hover:opacity-100 pointer-coarse:opacity-100 hover:!text-ember"
                             title="Delete Chat"
                           >
                             <GlyphTrash />

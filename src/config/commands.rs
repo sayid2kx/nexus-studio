@@ -22,7 +22,7 @@ pub struct SlashCommandDef {
 /// commands (`/compact`, `/init`, `/memory`, `/undo`, `/redo`, `/plan`,
 /// `/go`, `/todo`, `/doctor`, `/quiz`, `/soap`, `/script`, `/commit`,
 /// `/diff`, `/context`, `/permissions`, `/prompt`) added post-port.
-pub static SLASH_COMMANDS: [SlashCommandDef; 33] = [
+pub static SLASH_COMMANDS: [SlashCommandDef; 34] = [
     SlashCommandDef {
         id: "/new",
         name: "/new",
@@ -341,6 +341,16 @@ pub static SLASH_COMMANDS: [SlashCommandDef; 33] = [
         description: "Analyze AST blast radius and caller impact before editing a file",
         detailed_help: Some("/blast <file_path> (alias /impact)"),
         aliases: &["/impact"],
+        show_in_picker: true,
+    },
+    SlashCommandDef {
+        id: "/router",
+        name: "/router",
+        syntax: "/router [mode]",
+        icon: "🧭",
+        description: "Adaptive cognitive router: fast instant answers, deep reasoning, codex, or visual charts",
+        detailed_help: Some("/router [auto|fast|deep|codex|chart] <query> (alias /route)"),
+        aliases: &["/route"],
         show_in_picker: true,
     },
     SlashCommandDef {

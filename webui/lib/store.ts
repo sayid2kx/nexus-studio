@@ -5,7 +5,13 @@
 import { create } from "zustand";
 import { api } from "./api";
 import { sounds } from "./sound";
-import { extractHtmlArtifact, type CodexVersion } from "./codex";
+import {
+  extractCodexArtifact,
+  type CodexVersion,
+  type ProjectFile,
+  parseProjectFiles,
+  normalizeLanguage,
+} from "./codex";
 import type {
   Envelope, HistoryItem, MessageItem, PermissionRequestWire,
   QuestionRequestWire, SessionState, ToolCallEntry, WelcomeInfo,
@@ -38,13 +44,19 @@ function flushDeltas(): void {
   useNexus.setState((st) => {
     const nextDraft = draft ? st.draft + draft : st.draft;
     let codexUpdate = {};
-    if (st.pendingCodexAutoOpen || st.codexOpen) {
-      const artifact = extractHtmlArtifact(nextDraft);
+    const shouldCheck = st.pendingCodexAutoOpen || st.codexOpen;
+    if (shouldCheck) {
+      const artifact = extractCodexArtifact(nextDraft);
       if (artifact && artifact.code) {
+        const parsedFiles = artifact.files || parseProjectFiles(artifact.code, artifact.language);
         codexUpdate = {
           codexOpen: true,
           codexCode: artifact.code,
           codexTitle: artifact.title,
+          codexLanguage: artifact.language,
+          codexCanPreview: artifact.canPreview,
+          codexFiles: parsedFiles,
+          ...(artifact.canPreview ? {} : { codexView: "code" as const }),
         };
       }
     }
@@ -72,6 +84,14 @@ function discardDeltas(): void {
   }
 }
 
+export interface CodexThreadEntry {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  timestamp: number;
+  version?: number;
+}
+
 interface NexusState {
   conn: ConnState;
   session: SessionState | null;
@@ -94,17 +114,30 @@ interface NexusState {
   shortcutsModalOpen: boolean;
   searchBarOpen: boolean;
   scratchpadOpen: boolean;
-  /** Codex Canvas dual-pane workspace state */
+  /** Cognitive Router state */
+  routerMode: "auto" | "fast" | "deep" | "codex" | "chart";
+  setRouterMode(mode: "auto" | "fast" | "deep" | "codex" | "chart"): void;
+  /** Responsive mobile active tab ("chat" | "codex") */
+  mobileTab: "chat" | "codex";
+  setMobileTab(tab: "chat" | "codex"): void;
+  /** Dual-pane draggable split width percentage (25 to 75) */
+  splitRatio: number;
+  setSplitRatio(ratio: number): void;
+  /** Codex Modal workspace & Threaded state */
   codexOpen: boolean;
   codexCode: string;
   codexTitle: string;
   codexLanguage: string;
+  codexCanPreview: boolean;
   codexView: "preview" | "code";
   codexViewport: "desktop" | "tablet" | "mobile";
   codexVersions: CodexVersion[];
   codexVersionIndex: number;
   codexFullscreen: boolean;
   pendingCodexAutoOpen: boolean;
+  codexFiles: ProjectFile[];
+  codexActiveFileIndex: number;
+  codexThread: CodexThreadEntry[];
   setConn(c: ConnState): void;
   setToast(t: string | null): void;
   setVault(v: boolean): void;
@@ -116,12 +149,19 @@ interface NexusState {
   setSearchBarOpen(open: boolean): void;
   setScratchpadOpen(open: boolean): void;
   setCodexOpen(open: boolean): void;
-  setCodexCode(code: string, title?: string, language?: string): void;
+  setCodexCode(code: string, title?: string, language?: string, canPreview?: boolean, files?: ProjectFile[]): void;
   setCodexView(view: "preview" | "code"): void;
   setCodexViewport(vp: "desktop" | "tablet" | "mobile"): void;
   setCodexVersionIndex(index: number): void;
   setCodexFullscreen(fs: boolean): void;
   setPendingCodexAutoOpen(pending: boolean): void;
+  setCodexFiles(files: ProjectFile[]): void;
+  setCodexActiveFileIndex(idx: number): void;
+  updateCodexActiveFileContent(content: string): void;
+  saveCodexRevision(newContent: string, revisionTitle?: string): void;
+  addCodexThreadEntry(entry: Omit<CodexThreadEntry, "id" | "timestamp">): void;
+  clearCodexThread(): void;
+  sendCodexThreadPrompt(prompt: string): Promise<void>;
   closeCodex(): void;
   toggleMessagePin(id: string): void;
   applyEnvelope(e: Envelope): void;
@@ -147,17 +187,27 @@ export const useNexus = create<NexusState>((set, get) => ({
   shortcutsModalOpen: false,
   searchBarOpen: false,
   scratchpadOpen: false,
+  routerMode: "auto",
+  mobileTab: "chat",
+  splitRatio: 50,
   codexOpen: false,
   codexCode: "",
   codexTitle: "Interactive Web Canvas",
   codexLanguage: "html",
+  codexCanPreview: true,
   codexView: "preview",
   codexViewport: "desktop",
   codexVersions: [],
   codexVersionIndex: 0,
   codexFullscreen: false,
   pendingCodexAutoOpen: false,
+  codexFiles: [],
+  codexActiveFileIndex: 0,
+  codexThread: [],
 
+  setRouterMode: (routerMode) => set({ routerMode }),
+  setMobileTab: (mobileTab) => set({ mobileTab }),
+  setSplitRatio: (splitRatio) => set({ splitRatio: Math.min(Math.max(splitRatio, 25), 75) }),
   setConn: (conn) => set({ conn }),
   setToast: (toast) => set({ toast }),
   setVault: (vault) => set({ vault }),
@@ -169,9 +219,107 @@ export const useNexus = create<NexusState>((set, get) => ({
   setSearchBarOpen: (searchBarOpen) => set({ searchBarOpen }),
   setScratchpadOpen: (scratchpadOpen) => set({ scratchpadOpen }),
   setCodexOpen: (codexOpen) => set({ codexOpen }),
-  setCodexCode: (code, title, language = "html") =>
+  setCodexFiles: (codexFiles) => set({ codexFiles }),
+  setCodexActiveFileIndex: (codexActiveFileIndex) => set({ codexActiveFileIndex }),
+  updateCodexActiveFileContent: (newContent) =>
     set((st) => {
-      const cleanTitle = title || st.codexTitle || "Interactive Web Canvas";
+      const files = st.codexFiles.length > 0 ? [...st.codexFiles] : [{
+        name: st.codexLanguage === "html" ? "index.html" : "main",
+        path: st.codexLanguage === "html" ? "index.html" : "main",
+        language: st.codexLanguage,
+        content: newContent,
+      }];
+      const idx = st.codexActiveFileIndex;
+      if (files[idx]) {
+        files[idx] = { ...files[idx], content: newContent };
+      }
+      return {
+        codexFiles: files,
+        codexCode: idx === 0 ? newContent : st.codexCode,
+      };
+    }),
+  saveCodexRevision: (newContent, revisionTitle) =>
+    set((st) => {
+      const files = st.codexFiles.length > 0 ? [...st.codexFiles] : [{
+        name: st.codexLanguage === "html" ? "index.html" : "main",
+        path: st.codexLanguage === "html" ? "index.html" : "main",
+        language: st.codexLanguage,
+        content: newContent,
+      }];
+      const idx = st.codexActiveFileIndex;
+      if (files[idx]) {
+        files[idx] = { ...files[idx], content: newContent };
+      }
+      const versions = [...st.codexVersions];
+      const newVer: CodexVersion = {
+        id: `v${versions.length + 1}-${Date.now()}`,
+        version: versions.length + 1,
+        title: revisionTitle || `Edit: ${files[idx]?.name || "code"}`,
+        code: idx === 0 ? newContent : st.codexCode,
+        language: st.codexLanguage,
+        canPreview: st.codexCanPreview,
+        files,
+        timestamp: Date.now(),
+      };
+      return {
+        codexFiles: files,
+        codexCode: idx === 0 ? newContent : st.codexCode,
+        codexVersions: [...versions, newVer],
+        codexVersionIndex: versions.length,
+      };
+    }),
+  addCodexThreadEntry: (entry) =>
+    set((st) => ({
+      codexThread: [
+        ...st.codexThread,
+        {
+          id: `entry-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          timestamp: Date.now(),
+          ...entry,
+        },
+      ],
+    })),
+  clearCodexThread: () => set({ codexThread: [] }),
+  sendCodexThreadPrompt: async (prompt: string) => {
+    const st = get();
+    if (!prompt.trim()) return;
+    const activeVer = st.codexVersions[st.codexVersionIndex] || {
+      version: 1,
+      title: st.codexTitle,
+      language: st.codexLanguage,
+    };
+    const userEntry: CodexThreadEntry = {
+      id: `user-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      role: "user",
+      text: prompt.trim(),
+      timestamp: Date.now(),
+      version: activeVer.version,
+    };
+    set((prev) => ({
+      codexThread: [...prev.codexThread, userEntry],
+    }));
+    const contextualMessage = `[Codex Workspace Directive: Following up on ${st.codexTitle} (${st.codexLanguage}, v${activeVer.version})]
+User instruction: ${prompt.trim()}
+
+CRITICAL CODEX FULL-CODE ENFORCEMENT CONTRACT:
+The code editor and live preview in Codex require the COMPLETE, 100% FULL code.
+1. You MUST output the entire code file from line 1 (<!DOCTYPE html> or top-level imports) to the very last line.
+2. Even if the codebase is 1000+ lines, DO NOT truncate, do NOT omit sections, and do NOT write placeholders (such as "// ... existing code ...").
+3. NEVER output only the added lines or partial diffs. Re-emit the complete code file with the updates seamlessly incorporated.`;
+    try {
+      await api.message(contextualMessage);
+    } catch (err: unknown) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      pushToast(`Failed to send thread prompt: ${errMsg}`);
+    }
+  },
+  setCodexCode: (code, title, language = "html", canPreview, files) =>
+    set((st) => {
+      const normLang = normalizeLanguage(language);
+      const cleanTitle = title || st.codexTitle || "Interactive Workspace";
+      const isHtml = normLang === "html";
+      const actualCanPreview = canPreview !== undefined ? canPreview : isHtml;
+      const parsedFiles = files && files.length > 0 ? files : parseProjectFiles(code, normLang);
       const versions = [...st.codexVersions];
       const isNew = versions.length === 0 || versions[versions.length - 1].code !== code;
       let nextVersions = versions;
@@ -182,6 +330,9 @@ export const useNexus = create<NexusState>((set, get) => ({
           version: versions.length + 1,
           title: cleanTitle,
           code,
+          language: normLang,
+          canPreview: actualCanPreview,
+          files: parsedFiles,
           timestamp: Date.now(),
         };
         nextVersions = [...versions, newVer];
@@ -190,9 +341,13 @@ export const useNexus = create<NexusState>((set, get) => ({
       return {
         codexCode: code,
         codexTitle: cleanTitle,
-        codexLanguage: language,
+        codexLanguage: normLang,
+        codexCanPreview: actualCanPreview,
+        codexFiles: parsedFiles,
+        codexActiveFileIndex: 0,
         codexVersions: nextVersions,
         codexVersionIndex: nextIndex,
+        ...(!actualCanPreview ? { codexView: "code" as const } : {}),
       };
     }),
   setCodexView: (codexView) => set({ codexView }),
@@ -200,10 +355,16 @@ export const useNexus = create<NexusState>((set, get) => ({
   setCodexVersionIndex: (index) =>
     set((st) => {
       const v = st.codexVersions[index];
+      if (!v) return { codexVersionIndex: index };
+      const parsedFiles = v.files && v.files.length > 0 ? v.files : parseProjectFiles(v.code, v.language || st.codexLanguage);
       return {
         codexVersionIndex: index,
-        codexCode: v ? v.code : st.codexCode,
-        codexTitle: v ? v.title : st.codexTitle,
+        codexCode: v.code,
+        codexTitle: v.title,
+        codexLanguage: v.language || st.codexLanguage,
+        codexCanPreview: v.canPreview !== undefined ? v.canPreview : (v.language === "html"),
+        codexFiles: parsedFiles,
+        codexActiveFileIndex: 0,
       };
     }),
   setCodexFullscreen: (codexFullscreen) => set({ codexFullscreen }),
@@ -261,11 +422,18 @@ export const useNexus = create<NexusState>((set, get) => ({
         const codexRestore = restoredArt ? {
           codexCode: restoredArt.code,
           codexTitle: restoredArt.title,
+          codexLanguage: restoredArt.language || "html",
+          codexCanPreview: restoredArt.canPreview !== undefined ? restoredArt.canPreview : (restoredArt.language === "html"),
+          codexFiles: restoredArt.files || parseProjectFiles(restoredArt.code, restoredArt.language || "html"),
+          codexActiveFileIndex: 0,
           codexVersions: [{
             id: `v1-${Date.now()}`,
             version: 1,
             title: restoredArt.title,
             code: restoredArt.code,
+            language: restoredArt.language || "html",
+            canPreview: restoredArt.canPreview !== undefined ? restoredArt.canPreview : (restoredArt.language === "html"),
+            files: restoredArt.files || parseProjectFiles(restoredArt.code, restoredArt.language || "html"),
             timestamp: Date.now(),
           }],
           codexVersionIndex: 0,
@@ -311,11 +479,14 @@ export const useNexus = create<NexusState>((set, get) => ({
           liveTools: [],
           codexOpen: false,
           codexCode: "",
-          codexTitle: "Interactive Web Canvas",
+          codexTitle: "Interactive Workspace",
           codexVersions: [],
           codexVersionIndex: 0,
           codexFullscreen: false,
           pendingCodexAutoOpen: false,
+          codexFiles: [],
+          codexActiveFileIndex: 0,
+          codexThread: [],
         });
         break;
       case "sessionStarted":
@@ -342,11 +513,18 @@ export const useNexus = create<NexusState>((set, get) => ({
         const codexRestore = restoredArt ? {
           codexCode: restoredArt.code,
           codexTitle: restoredArt.title,
+          codexLanguage: restoredArt.language || "html",
+          codexCanPreview: restoredArt.canPreview !== undefined ? restoredArt.canPreview : (restoredArt.language === "html"),
+          codexFiles: restoredArt.files || parseProjectFiles(restoredArt.code, restoredArt.language || "html"),
+          codexActiveFileIndex: 0,
           codexVersions: [{
             id: `v1-${Date.now()}`,
             version: 1,
             title: restoredArt.title,
             code: restoredArt.code,
+            language: restoredArt.language || "html",
+            canPreview: restoredArt.canPreview !== undefined ? restoredArt.canPreview : (restoredArt.language === "html"),
+            files: restoredArt.files || parseProjectFiles(restoredArt.code, restoredArt.language || "html"),
             timestamp: Date.now(),
           }],
           codexVersionIndex: 0,
@@ -375,32 +553,56 @@ export const useNexus = create<NexusState>((set, get) => ({
           const final: MessageItem = { ...stripTag(e.item), isStreaming: false };
           if (st.draft) final.isStreaming = false;
 
-          // Check for Codex Canvas HTML artifact
-          const artifact = extractHtmlArtifact(final.content);
+          // Check for Codex Canvas artifact (HTML or full projects)
+          const artifact = extractCodexArtifact(final.content);
           let codexUpdates = {};
           if (artifact && artifact.code) {
             const versions = [...st.codexVersions];
             const isNew = versions.length === 0 || versions[versions.length - 1].code !== artifact.code;
             let nextVersions = versions;
             let nextIndex = st.codexVersionIndex;
+            const parsedFiles = artifact.files || parseProjectFiles(artifact.code, artifact.language);
             if (isNew) {
               const newVer: CodexVersion = {
                 id: `v${versions.length + 1}-${Date.now()}`,
                 version: versions.length + 1,
                 title: artifact.title,
                 code: artifact.code,
+                language: artifact.language,
+                canPreview: artifact.canPreview,
+                isProject: artifact.isProject,
+                projectType: artifact.projectType,
+                files: parsedFiles,
                 timestamp: Date.now(),
               };
               nextVersions = [...versions, newVer];
               nextIndex = nextVersions.length - 1;
             }
+
+            let nextThread = st.codexThread;
+            if (st.codexOpen || st.pendingCodexAutoOpen || st.codexThread.length > 0) {
+              const threadEntry: CodexThreadEntry = {
+                id: `entry-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                role: "assistant",
+                text: `Updated ${artifact.title} (v${nextVersions.length}).`,
+                timestamp: Date.now(),
+                version: nextVersions.length,
+              };
+              nextThread = [...st.codexThread, threadEntry];
+            }
+
             codexUpdates = {
-              codexOpen: st.pendingCodexAutoOpen || st.codexOpen ? true : st.codexOpen,
+              codexOpen: st.codexOpen || st.pendingCodexAutoOpen,
               codexCode: artifact.code,
               codexTitle: artifact.title,
+              codexLanguage: artifact.language,
+              codexCanPreview: artifact.canPreview,
+              codexFiles: parsedFiles,
               codexVersions: nextVersions,
               codexVersionIndex: nextIndex,
+              codexThread: nextThread,
               pendingCodexAutoOpen: false,
+              ...(artifact.canPreview ? {} : { codexView: "code" as const }),
             };
           }
 
@@ -457,6 +659,10 @@ export const useNexus = create<NexusState>((set, get) => ({
     }
   },
 }));
+
+if (typeof window !== "undefined") {
+  (window as unknown as { __nexus?: typeof useNexus }).__nexus = useNexus;
+}
 
 /** GET /api/state → apply as a `state` envelope (REST returns a bare snapshot). */
 export async function resyncState(): Promise<void> {
@@ -544,10 +750,10 @@ function welcomeOf(items: HistoryItem[]): WelcomeInfo | null {
   const w = items.find((i) => i.type === "welcome");
   return w ? stripTag(w as { type: "welcome" } & WelcomeInfo) : null;
 }
-function findLatestCodexInHistory(history: MessageItem[]): { code: string; title: string } | null {
+function findLatestCodexInHistory(history: MessageItem[]): import("./codex").CodexArtifact | null {
   for (let i = history.length - 1; i >= 0; i -= 1) {
     if (history[i].role === "assistant") {
-      const art = extractHtmlArtifact(history[i].content);
+      const art = extractCodexArtifact(history[i].content);
       if (art && art.code) return art;
     }
   }

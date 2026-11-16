@@ -15,6 +15,7 @@ import { FileExplorer } from "./FileExplorer";
 import { TemplatesModal } from "./TemplatesModal";
 import { ShortcutsModal } from "./ShortcutsModal";
 import { Scratchpad } from "./Scratchpad";
+import { CodexModal } from "./CodexModal";
 
 export default function Modals() {
   const permission = useNexus((x) => x.permission);
@@ -71,6 +72,7 @@ export default function Modals() {
         open={scratchpadOpen}
         onClose={() => setScratchpadOpen(false)}
       />
+      <CodexModal />
     </>
   );
 }
@@ -191,7 +193,7 @@ function PermissionModal({ req }: { req: ReturnType<typeof useNexus.getState>["p
             type="button"
             onClick={() => void copyTarget()}
             aria-label={copied ? "Target copied" : "Copy target"}
-            className="spring-press shrink-0 rounded-full border border-line bg-panel-soft px-2 py-0.5 text-[10px] font-medium text-frost-faint opacity-60 transition hover:text-frost focus-visible:opacity-100 sm:opacity-0 sm:group-hover/target:opacity-100"
+            className="spring-press shrink-0 rounded-full border border-line bg-panel-soft px-2 py-1 pointer-fine:py-0.5 min-h-8 pointer-fine:min-h-0 text-[10px] font-medium text-frost-dim opacity-60 transition hover:text-frost focus-visible:opacity-100 sm:opacity-0 sm:group-hover/target:opacity-100 pointer-coarse:opacity-100"
           >
             {copied ? "copied" : "copy"}
           </button>

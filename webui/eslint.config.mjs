@@ -12,6 +12,11 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Browser-automation harnesses (Playwright) are scripts, not app code:
+    // they bridge `any` across the page.evaluate boundary on purpose.
+    // Unit tests (*.test.ts) stay linted.
+    "test/**/*.ts",
+    "!test/**/*.test.ts",
   ]),
 ]);
 

@@ -23,6 +23,7 @@ export function TemplatesModal({ open, onClose, onSelectTemplate }: TemplatesMod
   const [search, setSearch] = useState<string>("");
   const [loading, setLoading] = useState<boolean>(false);
   const [selectedPreview, setSelectedPreview] = useState<PromptTemplate | null>(null);
+  const [mobileView, setMobileView] = useState<"list" | "preview">("list");
 
   useEffect(() => {
     if (!open) return;
@@ -57,43 +58,43 @@ export function TemplatesModal({ open, onClose, onSelectTemplate }: TemplatesMod
     <div
       role="dialog"
       aria-modal="true"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in"
+      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-overlay backdrop-blur-md anim-fade"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-4xl h-[85vh] flex flex-col rounded-2xl bg-slate-900/95 border border-slate-700/80 shadow-2xl overflow-hidden"
+        className="glass w-full max-w-4xl h-[90vh] sm:h-[85vh] flex flex-col rounded-2xl border border-line shadow-2xl overflow-hidden anim-sheet"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800 bg-slate-900/50">
-          <div className="flex items-center gap-3">
+        <div className="flex items-center justify-between px-4 sm:px-6 py-3.5 border-b border-line bg-panel-soft/60">
+          <div className="flex items-center gap-2.5">
             <span className="text-xl">📑</span>
             <div>
-              <h2 className="text-base font-semibold text-slate-100">Domain Prompt Templates Library</h2>
-              <p className="text-xs text-slate-400">Curated, battle-tested frameworks for Software, Content, Clinical Medicine, & Education</p>
+              <h2 className="text-[14px] sm:text-base font-semibold text-frost">Domain Prompt Templates Library</h2>
+              <p className="text-[11px] sm:text-xs text-frost-dim">Curated, battle-tested frameworks for Software, Content, Clinical Medicine, & Education</p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-100 hover:bg-slate-800 transition-colors"
+            className="w-8 h-8 rounded-lg flex items-center justify-center text-frost-dim hover:text-frost hover:bg-panel-soft transition-colors"
           >
             ✕
           </button>
         </div>
 
         {/* Filter bar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-3 border-b border-slate-800/80 bg-slate-900/30">
-          <div className="flex items-center gap-1.5 p-1 bg-slate-800/80 rounded-lg border border-slate-700/50 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 px-4 sm:px-6 py-2.5 border-b border-line bg-panel-soft/30">
+          <div className="flex items-center gap-1.5 p-1 bg-surface-inset rounded-xl border border-line text-xs overflow-x-auto no-scrollbar max-w-full">
             {["all", "coding", "finance", "content", "medical", "education"].map((cat) => (
               <button
                 key={cat}
                 type="button"
                 onClick={() => setCategory(cat)}
-                className={`px-3 py-1 font-medium rounded-md capitalize transition-all ${
+                className={`px-3 py-1 font-medium rounded-lg capitalize transition-all shrink-0 ${
                   category === cat
-                    ? "bg-teal-500/20 text-teal-300 border border-teal-500/40"
-                    : "text-slate-400 hover:text-slate-200"
+                    ? "bg-teal-core text-white shadow-sm font-semibold"
+                    : "text-frost-dim hover:text-frost"
                 }`}
               >
                 {cat}
@@ -101,19 +102,19 @@ export function TemplatesModal({ open, onClose, onSelectTemplate }: TemplatesMod
             ))}
           </div>
 
-          <div className="relative w-64">
+          <div className="relative w-full sm:w-60">
             <input
               type="text"
               placeholder="Search templates..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="w-full px-3 py-1.5 text-xs rounded-lg bg-slate-800/80 border border-slate-700 text-slate-200 placeholder-slate-500 focus:outline-none focus:border-teal-500/80"
+              className="w-full px-3 py-1.5 text-xs rounded-xl bg-surface-inset border border-line text-frost placeholder:text-frost-faint focus:outline-none focus:border-teal-bright"
             />
             {search && (
               <button
                 type="button"
                 onClick={() => setSearch("")}
-                className="absolute right-2.5 top-2 text-slate-500 hover:text-slate-300 text-xs"
+                className="absolute right-2.5 top-2 text-frost-faint hover:text-frost text-xs"
               >
                 ✕
               </button>
@@ -121,34 +122,65 @@ export function TemplatesModal({ open, onClose, onSelectTemplate }: TemplatesMod
           </div>
         </div>
 
+        {/* Mobile Tab Indicator (only shown on small screens when a template is selected) */}
+        {selectedPreview && (
+          <div className="flex md:hidden items-center border-b border-line bg-panel-soft/80 p-1 text-xs">
+            <button
+              type="button"
+              onClick={() => setMobileView("list")}
+              className={`flex-1 py-1.5 rounded-lg text-center font-medium transition ${
+                mobileView === "list" ? "bg-teal-core text-white shadow-sm" : "text-frost-dim hover:text-frost"
+              }`}
+            >
+              📑 Templates List
+            </button>
+            <button
+              type="button"
+              onClick={() => setMobileView("preview")}
+              className={`flex-1 py-1.5 rounded-lg text-center font-medium transition ${
+                mobileView === "preview" ? "bg-teal-core text-white shadow-sm" : "text-frost-dim hover:text-frost"
+              }`}
+            >
+              👁️ Preview ({selectedPreview.title.slice(0, 18)}…)
+            </button>
+          </div>
+        )}
+
         {/* Split layout: Templates grid on left, preview on right */}
-        <div className="flex-1 flex overflow-hidden">
+        <div className="flex-1 flex flex-col md:flex-row overflow-hidden min-h-0">
           {/* Templates list */}
-          <div className="w-1/2 border-r border-slate-800 overflow-y-auto p-4 space-y-2.5">
+          <div
+            className={`w-full md:w-1/2 border-r border-line overflow-y-auto p-3 sm:p-4 space-y-2.5 ${
+              mobileView === "list" || !selectedPreview ? "flex flex-col flex-1" : "hidden md:flex md:flex-col"
+            }`}
+          >
             {loading ? (
-              <div className="py-20 text-center text-xs text-slate-500">Loading prompt templates...</div>
+              <div className="py-20 text-center text-xs text-frost-faint">Loading prompt templates...</div>
             ) : templates.length === 0 ? (
-              <div className="py-20 text-center text-xs text-slate-500">No matching templates found.</div>
+              <div className="py-20 text-center text-xs text-frost-faint">No matching templates found.</div>
             ) : (
               templates.map((t) => {
                 const isSelected = selectedPreview?.id === t.id;
                 return (
                   <div
                     key={t.id}
-                    onClick={() => setSelectedPreview(t)}
+                    onClick={() => {
+                      setSelectedPreview(t);
+                      setMobileView("preview");
+                    }}
                     className={`p-3 rounded-xl border cursor-pointer transition-all ${
                       isSelected
-                        ? "bg-teal-500/10 border-teal-500/50 shadow-sm"
-                        : "bg-slate-800/30 border-slate-700/50 hover:bg-slate-800/60 hover:border-slate-600"
+                        ? "bg-teal-core/15 border-teal-core/50 shadow-sm"
+                        : "bg-panel-soft border-line hover:bg-panel-hover"
                     }`}
                   >
                     <div className="flex items-center justify-between">
-                      <span className="text-xs font-semibold text-slate-200">{t.title}</span>
-                      <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-teal-400 capitalize">
+                      <span className="text-xs font-semibold text-frost">{t.title}</span>
+                      <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-panel-soft border border-line text-teal-bright capitalize">
                         {t.category}
                       </span>
                     </div>
-                    <p className="text-[11px] text-slate-400 mt-1 line-clamp-2">{t.description}</p>
+                    <p className="text-[11px] text-frost-dim mt-1 line-clamp-2">{t.description}</p>
                   </div>
                 );
               })
@@ -156,34 +188,47 @@ export function TemplatesModal({ open, onClose, onSelectTemplate }: TemplatesMod
           </div>
 
           {/* Template preview */}
-          <div className="w-1/2 flex flex-col bg-slate-950 overflow-hidden">
+          <div
+            className={`w-full md:w-1/2 flex flex-col bg-surface-inset overflow-hidden ${
+              mobileView === "preview" && selectedPreview ? "flex flex-1" : "hidden md:flex"
+            }`}
+          >
             {selectedPreview ? (
               <>
-                <div className="p-4 border-b border-slate-800 bg-slate-900/40">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <h3 className="text-sm font-semibold text-slate-100">{selectedPreview.title}</h3>
-                      <p className="text-xs text-slate-400 mt-0.5">{selectedPreview.description}</p>
+                <div className="p-3.5 sm:p-4 border-b border-line bg-panel-soft/50">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <h3 className="text-xs sm:text-sm font-semibold text-frost truncate">{selectedPreview.title}</h3>
+                      <p className="text-[11px] text-frost-dim mt-0.5 truncate">{selectedPreview.description}</p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onSelectTemplate(selectedPreview.template);
-                        onClose();
-                      }}
-                      className="px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-teal-500 hover:bg-teal-400 text-slate-950 transition-colors shadow-md flex items-center gap-1.5"
-                    >
-                      🚀 Use Template
-                    </button>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setMobileView("list")}
+                        className="md:hidden px-2 py-1 text-xs rounded-lg border border-line bg-panel-soft text-frost-dim hover:text-frost"
+                      >
+                        ← Back
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSelectTemplate(selectedPreview.template);
+                          onClose();
+                        }}
+                        className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-teal-core hover:brightness-110 text-white transition shadow-sm flex items-center gap-1.5"
+                      >
+                        🚀 Use Template
+                      </button>
+                    </div>
                   </div>
                 </div>
 
-                <div className="flex-1 overflow-auto p-4 font-mono text-xs text-slate-300 whitespace-pre-wrap leading-relaxed select-all">
+                <div className="flex-1 overflow-auto p-4 font-mono text-xs text-frost whitespace-pre-wrap leading-relaxed select-all">
                   {selectedPreview.template}
                 </div>
               </>
             ) : (
-              <div className="flex-1 flex items-center justify-center text-xs text-slate-500">
+              <div className="flex-1 flex items-center justify-center text-xs text-frost-faint">
                 Select a template to preview prompt
               </div>
             )}
@@ -191,12 +236,12 @@ export function TemplatesModal({ open, onClose, onSelectTemplate }: TemplatesMod
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-between px-6 py-2.5 border-t border-slate-800 bg-slate-900/50 text-xs text-slate-500">
-          <span>Clicking &ldquo;Use Template&rdquo; populates the composer ready to fill parameters.</span>
+        <div className="flex items-center justify-between px-4 sm:px-6 py-2.5 border-t border-line bg-panel-soft/60 text-[11px] sm:text-xs text-frost-faint">
+          <span className="truncate">Clicking &ldquo;Use Template&rdquo; populates the composer ready to fill parameters.</span>
           <button
             type="button"
             onClick={onClose}
-            className="px-3 py-1 text-xs font-medium rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 transition-colors"
+            className="spring-press px-3 py-1 text-xs font-medium rounded-lg border border-line bg-panel-soft hover:bg-panel-hover text-frost-dim transition"
           >
             Close
           </button>

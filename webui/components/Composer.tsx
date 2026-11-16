@@ -8,8 +8,16 @@ import { api } from "@/lib/api";
 import { resyncState } from "@/lib/sse";
 import { useNexus, pushToast } from "@/lib/store";
 import { suggest, type CommandHint } from "@/lib/commands";
-import { isHtmlPrompt } from "@/lib/codex";
+import { isHtmlPrompt, isCodingPrompt } from "@/lib/codex";
 import type { SymbolItem } from "@/types/wire";
+
+const ROUTER_ROUTES = [
+  { id: "auto", label: "Auto", icon: "🧭", desc: "Adaptive: classifies complexity & domain automatically" },
+  { id: "fast", label: "Fast", icon: "⚡", desc: "Instant: concise, direct answer with zero fluff" },
+  { id: "deep", label: "Deep Think", icon: "🧠", desc: "Reasoning: deep architectural breakdown & trade-offs" },
+  { id: "codex", label: "Codex", icon: "💻", desc: "IDE: opens dual-pane workspace for full code & canvas" },
+  { id: "chart", label: "Chart", icon: "📊", desc: "Visual: generates interactive charts & data tables" },
+] as const;
 
 const MODES = [
   { id: "code", label: "Coding", color: "var(--color-mode-code)" },
@@ -28,7 +36,10 @@ const MODELS = [
 
 export default function Composer() {
   const s = useNexus((x) => x.session);
+  const routerMode = useNexus((x) => x.routerMode);
+  const setRouterMode = useNexus((x) => x.setRouterMode);
   const [value, setValue] = useState("");
+  const [routerOpen, setRouterOpen] = useState(false);
   const [modeOpen, setModeOpen] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [modelOpen, setModelOpen] = useState(false);
@@ -166,6 +177,7 @@ export default function Composer() {
     if (/^\/mode\s*$/i.test(content)) { setModeOpen(true); return true; }
     if (/^\/clear\s*$/i.test(content)) { setClearOpen(true); return true; }
     if (/^\/compact\s*$/i.test(content)) { setCompactOpen(true); return true; }
+    if (/^\/(?:router|route)\s*$/i.test(content)) { setRouterOpen(true); return true; }
     return false;
   };
 
@@ -177,10 +189,26 @@ export default function Composer() {
       setDismissedQuery(null);
       return;
     }
-    if (isHtmlPrompt(content)) {
+    const currentRoute = useNexus.getState().routerMode;
+    const shouldOpenCodex = currentRoute === "codex" || isHtmlPrompt(content) || isCodingPrompt(content);
+    if (shouldOpenCodex) {
       useNexus.getState().setPendingCodexAutoOpen(true);
     }
-    submitCommand(content);
+
+    let finalMessage = content;
+    if (!content.startsWith("/")) {
+      if (currentRoute === "fast") {
+        finalMessage = `[Router: Fast Response]\n${content}`;
+      } else if (currentRoute === "deep") {
+        finalMessage = `[Router: Deep Reasoning]\n${content}`;
+      } else if (currentRoute === "codex") {
+        finalMessage = `[Router: Codex Canvas]\n${content}`;
+      } else if (currentRoute === "chart") {
+        finalMessage = `[Router: Interactive Chart]\n${content}`;
+      }
+    }
+
+    submitCommand(finalMessage);
   };
 
   const selectCommand = (id: string) => {
@@ -199,6 +227,7 @@ export default function Composer() {
   const closePickers = () => {
     setModelOpen(false);
     setModeOpen(false);
+    setRouterOpen(false);
     setReviewOpen(false);
     setClearOpen(false);
     setCompactOpen(false);
@@ -215,12 +244,12 @@ export default function Composer() {
   };
 
   useEffect(() => {
-    if (!modelOpen && !modeOpen && !reviewOpen && !clearOpen && !compactOpen && !objectiveKind) return;
+    if (!modelOpen && !modeOpen && !routerOpen && !reviewOpen && !clearOpen && !compactOpen && !objectiveKind) return;
     const frame = requestAnimationFrame(() => {
       pickerRef.current?.querySelector<HTMLElement>("button, input, textarea")?.focus();
     });
     return () => cancelAnimationFrame(frame);
-  }, [modelOpen, modeOpen, reviewOpen, clearOpen, compactOpen, objectiveKind]);
+  }, [modelOpen, modeOpen, routerOpen, reviewOpen, clearOpen, compactOpen, objectiveKind]);
 
   const onPickerKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (e.key === "Escape") {
@@ -274,6 +303,16 @@ export default function Composer() {
       e.preventDefault();
       setModeOpen((v) => !v);
       setModelOpen(false);
+      setRouterOpen(false);
+      return;
+    }
+
+    // Alt+R toggles router picker
+    if (e.altKey && e.key.toLowerCase() === "r") {
+      e.preventDefault();
+      setRouterOpen((v) => !v);
+      setModelOpen(false);
+      setModeOpen(false);
       return;
     }
 
@@ -486,7 +525,7 @@ export default function Composer() {
           {/* Bottom Segmented Controls */}
           <div className="flex min-h-[48px] items-center justify-between gap-2 border-t border-line/60 px-3 py-1.5 sm:px-4">
             {/* Left: Model & Mode Segmented Controls */}
-            <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
+            <div className="flex min-w-0 items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar py-0.5">
               <button
                 type="button"
                 onClick={() => { setModelOpen((v) => !v); setModeOpen(false); }}
@@ -520,11 +559,41 @@ export default function Composer() {
                 <span className="h-1.5 w-1.5 rounded-full" style={{ background: mode.color }} />
                 <span>{mode.label}</span>
               </button>
+
+              {/* Cognitive Router Capsule */}
+              {(() => {
+                const activeRoute = ROUTER_ROUTES.find((r) => r.id === routerMode) || ROUTER_ROUTES[0];
+                return (
+                  <button
+                    type="button"
+                    onClick={() => { setRouterOpen((v) => !v); setModelOpen(false); setModeOpen(false); }}
+                    aria-label={`Cognitive Router path: ${activeRoute.label}`}
+                    aria-expanded={routerOpen}
+                    title="Choose cognitive router path (Alt+R)"
+                    className={`spring-press flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
+                      routerOpen || routerMode !== "auto"
+                        ? "border-teal-core/50 bg-teal-core/20 text-teal-bright shadow-sm"
+                        : "border-line bg-panel-soft/80 text-frost-dim hover:bg-panel-hover hover:text-frost"
+                    }`}
+                  >
+                    <span>{activeRoute.icon}</span>
+                    <span className="hidden sm:inline font-mono text-[10px] text-frost-faint">Route:</span>
+                    {/* Below the sm breakpoint the three chips plus the send
+                        button no longer fit on one row — the icon alone keeps
+                        the router reachable instead of clipping its label.
+                        The accessible name still carries the active path. */}
+                    <span className="hidden sm:inline">{activeRoute.label}</span>
+                  </button>
+                );
+              })()}
             </div>
 
             {/* Right: Keyboard Hints & Apple Send/Stop Button */}
             <div className="flex shrink-0 items-center gap-2">
-              <span className="hidden items-center gap-1 text-[10.5px] text-frost-faint md:flex">
+              {/* The hints only appear once the composer row is wide enough
+                  for them AND the chips — below that they push the model /
+                  mode / router chips out of reach. */}
+              <span className="hidden items-center gap-1 text-[10.5px] text-frost-faint lg:flex">
                 <kbd className="kbd">↵</kbd>
                 <span>send</span>
                 <span className="px-0.5 opacity-40">·</span>
@@ -568,9 +637,38 @@ export default function Composer() {
           </div>
         </div>
 
-        {/* Popovers for Model, Mode, Review, Plan/Goal, Clear, Compact */}
-        {(modelOpen || modeOpen || reviewOpen || clearOpen || compactOpen || objectiveKind) && (
+        {/* Popovers for Model, Mode, Router, Review, Plan/Goal, Clear, Compact */}
+        {(modelOpen || modeOpen || routerOpen || reviewOpen || clearOpen || compactOpen || objectiveKind) && (
           <div ref={pickerRef} className="contents" onKeyDown={onPickerKeyDown}>
+            {routerOpen && (
+              <Popover title="Cognitive Router Strategy (Alt+R)">
+                {ROUTER_ROUTES.map((r) => (
+                  <Row
+                    key={r.id}
+                    active={r.id === routerMode}
+                    onClick={() => {
+                      setRouterMode(r.id);
+                      pushToast(`🧭 Router: ${r.label} Route Activated`);
+                      closePickers();
+                    }}
+                  >
+                    <div className="flex flex-col text-left py-0.5">
+                      <div className="flex items-center gap-2 text-[12.5px] font-medium text-frost">
+                        <span>{r.icon}</span>
+                        <span>{r.label}</span>
+                        {r.id === "auto" && (
+                          <span className="rounded bg-teal-core/20 px-1.5 py-0.2 font-mono text-[9px] text-teal-bright">
+                            Adaptive
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-[10.5px] text-frost-faint leading-normal mt-0.5">{r.desc}</span>
+                    </div>
+                  </Row>
+                ))}
+              </Popover>
+            )}
+
             {modelOpen && (
               <Popover title="Model Architecture">
                 {MODELS.map((m) => (
@@ -721,7 +819,11 @@ export default function Composer() {
 
 function Popover({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <div className="glass absolute bottom-[calc(100%+10px)] left-0 z-30 w-60 overflow-hidden rounded-[20px] shadow-2xl anim-rise">
+    <div
+      role="menu"
+      aria-label={title}
+      className="glass absolute bottom-[calc(100%+10px)] left-0 z-30 w-60 overflow-hidden rounded-[20px] shadow-2xl anim-rise"
+    >
       <div className="border-b border-line px-3.5 py-2 text-[10.5px] font-semibold uppercase tracking-[0.1em] text-frost-faint">
         {title}
       </div>
@@ -733,13 +835,16 @@ function Popover({ title, children }: { title: string; children: React.ReactNode
 function Row({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
   return (
     <button
+      type="button"
+      role="menuitemradio"
+      aria-checked={active}
       onClick={onClick}
       className={`flex w-full items-center justify-between rounded-[10px] px-3 py-2 text-left transition ${
         active ? "bg-teal-core/15 text-frost font-medium" : "text-frost-dim hover:bg-panel-soft hover:text-frost"
       }`}
     >
       {children}
-      {active && <span className="text-teal-bright text-[13px] font-bold">✓</span>}
+      {active && <span className="text-teal-bright text-[13px] font-bold" aria-hidden="true">✓</span>}
     </button>
   );
 }

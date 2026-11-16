@@ -18,6 +18,8 @@ export default function WorkspaceHeader() {
   const setCodexOpen = useNexus((x) => x.setCodexOpen);
   const codexCode = useNexus((x) => x.codexCode);
   const codexVersions = useNexus((x) => x.codexVersions);
+  const mobileTab = useNexus((x) => x.mobileTab);
+  const setMobileTab = useNexus((x) => x.setMobileTab);
 
   const busy = session?.busy ?? false;
   const label =
@@ -64,23 +66,34 @@ export default function WorkspaceHeader() {
       </div>
 
       {/* Right: Clean, Purposeful Controls */}
-      <div className="flex shrink-0 items-center gap-2">
+      <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
         {/* Codex Canvas Toggle Button */}
         {codexCode && (
           <button
             type="button"
-            onClick={() => setCodexOpen(!codexOpen)}
-            title={codexOpen ? "Hide Codex Canvas" : "Open Codex Canvas"}
-            className={`spring-press flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-xs transition ${
+            onClick={() => {
+              if (!codexOpen) {
+                setCodexOpen(true);
+                setMobileTab("codex");
+              } else {
+                if (typeof window !== "undefined" && window.innerWidth < 1024) {
+                  setMobileTab(mobileTab === "codex" ? "chat" : "codex");
+                } else {
+                  setCodexOpen(false);
+                }
+              }
+            }}
+            title={codexOpen ? "Toggle Codex Canvas" : "Open Codex Canvas"}
+            className={`spring-press flex h-8 pointer-fine:h-7 items-center gap-1.5 rounded-lg border px-2 sm:px-2.5 text-xs transition ${
               codexOpen
-                ? "border-teal-core/50 bg-teal-core/20 text-teal-300 font-medium shadow-sm"
+                ? "border-teal-core/50 bg-teal-core/20 text-teal-bright font-medium shadow-sm"
                 : "border-line bg-panel-soft text-frost-dim hover:text-frost hover:bg-panel-hover"
             }`}
           >
             <span className="text-[11px]">🎨</span>
-            <span className="hidden sm:inline font-medium">Canvas</span>
-            {codexVersions.length > 1 && (
-              <span className="rounded-full bg-teal-core/30 px-1.5 py-0.2 font-mono text-[10px] text-teal-bright">
+            <span className="hidden xs:inline font-medium">Canvas</span>
+            {codexVersions.length > 0 && (
+              <span className="rounded-full bg-teal-core/30 px-1.5 py-0.2 font-mono text-[9.5px] text-teal-bright">
                 v{codexVersions.length}
               </span>
             )}
@@ -92,9 +105,9 @@ export default function WorkspaceHeader() {
           type="button"
           onClick={() => setSearchBarOpen(!searchBarOpen)}
           title="Search conversation (⌘F)"
-          className={`spring-press flex h-7 items-center gap-1.5 rounded-lg border px-2 text-xs transition ${
+          className={`spring-press flex h-8 pointer-fine:h-7 items-center gap-1.5 rounded-lg border px-2 text-xs transition ${
             searchBarOpen
-              ? "border-teal-core/50 bg-teal-core/20 text-teal-300"
+              ? "border-teal-core/50 bg-teal-core/20 text-teal-bright"
               : "border-line bg-panel-soft text-frost-dim hover:text-frost hover:bg-panel-hover"
           }`}
         >
@@ -107,11 +120,12 @@ export default function WorkspaceHeader() {
           type="button"
           onClick={() => setVault(true)}
           title="Command Palette & Chats (⌘K)"
-          className="spring-press hidden sm:flex h-7 items-center gap-1.5 rounded-lg border border-line bg-panel-soft px-2.5 text-xs text-frost-dim hover:bg-panel-hover hover:text-frost transition"
+          aria-label="Open command palette and chats"
+          className="spring-press flex h-8 pointer-fine:h-7 items-center gap-1.5 rounded-lg border border-line bg-panel-soft px-2 sm:px-2.5 text-xs text-frost-dim hover:bg-panel-hover hover:text-frost transition"
         >
           <CommandGlyph />
-          <span className="text-[11px] font-medium">Palette</span>
-          <kbd className="font-mono text-[10px] text-frost-faint">⌘K</kbd>
+          <span className="hidden sm:inline text-[11px] font-medium">Palette</span>
+          <kbd className="hidden md:inline font-mono text-[10px] text-frost-faint">⌘K</kbd>
         </button>
 
         {/* Scratchpad Trigger */}
@@ -121,7 +135,7 @@ export default function WorkspaceHeader() {
           title="Toggle Scratchpad (⌘\)"
           className={`spring-press hidden md:flex h-7 items-center gap-1 rounded-lg border px-2 text-xs transition ${
             scratchpadOpen
-              ? "border-teal-core/50 bg-teal-core/20 text-teal-300"
+              ? "border-teal-core/50 bg-teal-core/20 text-teal-bright"
               : "border-line bg-panel-soft text-frost-dim hover:text-frost hover:bg-panel-hover"
           }`}
         >
@@ -134,15 +148,15 @@ export default function WorkspaceHeader() {
           type="button"
           onClick={() => setShortcutsModalOpen(true)}
           title="Keyboard Shortcuts (?)"
-          className="spring-press flex h-7 w-7 items-center justify-center rounded-lg border border-line bg-panel-soft text-xs text-frost-dim hover:bg-panel-hover hover:text-frost transition"
+          className="spring-press flex h-8 pointer-fine:h-7 w-8 pointer-fine:w-7 items-center justify-center rounded-lg border border-line bg-panel-soft text-xs text-frost-dim hover:bg-panel-hover hover:text-frost transition"
         >
           <KeyboardGlyph />
         </button>
 
         {/* Status indicator capsule */}
-        <div className="flex items-center gap-2 rounded-full border border-line bg-panel-soft/70 px-2.5 py-1 backdrop-blur-md transition-colors sm:px-3">
+        <div className="flex items-center gap-1.5 sm:gap-2 rounded-full border border-line bg-panel-soft/70 px-2 sm:px-3 py-1 backdrop-blur-md transition-colors shrink-0">
           <span className={`h-1.5 w-1.5 rounded-full transition-all duration-300 ${dotColor}`} />
-          <span className="text-[11px] font-medium tracking-tight text-frost-dim">{label}</span>
+          <span className="hidden xs:inline text-[11px] font-medium tracking-tight text-frost-dim">{label}</span>
         </div>
 
         {/* Mobile New Chat Button */}
@@ -150,7 +164,7 @@ export default function WorkspaceHeader() {
           type="button"
           onClick={newChat}
           disabled={busy}
-          className="grid h-7 w-7 place-items-center rounded-lg border border-line bg-panel-soft text-frost-dim transition hover:bg-panel-hover hover:text-frost active:scale-95 disabled:cursor-not-allowed disabled:opacity-40 md:hidden"
+          className="grid h-8 pointer-fine:h-7 w-8 pointer-fine:w-7 place-items-center rounded-lg border border-line bg-panel-soft text-frost-dim transition hover:bg-panel-hover hover:text-frost active:scale-95 disabled:cursor-not-allowed disabled:opacity-40 md:hidden"
           aria-label="Start a new chat"
           title="New chat"
         >

@@ -8,6 +8,7 @@
  */
 
 @theme {
+  --breakpoint-xs: 480px;
   --color-ink-950: #fbfbfd;
   --color-ink-900: #f5f5f7;
   --color-ink-850: #eeeeF0;
@@ -17,24 +18,33 @@
 
   --color-frost: #1d1d1f;
   --color-frost-dim: #515154;
-  --color-frost-faint: #86868b;
+  /* Muted text. Must clear 4.5:1 on --color-ink-950 (WCAG AA) — #86868b
+     only reached 3.51:1, so the light theme uses the darker #6e6e73. */
+  --color-frost-faint: #6e6e73;
 
   --color-teal-core: #0071e3;
-  --color-teal-bright: #007aff;
+  /* Accent used for text as well as fills: #007aff is only 3.89:1 on the
+     light surface, so the light theme drops to #0066cc (5.39:1). */
+  --color-teal-bright: #0066cc;
   --color-violet-frost: #5856d6;
   --color-amber-hint: #ff9500;
-  --color-blue-frost: #007aff;
+  --color-blue-frost: #0066cc;
   --color-pink-frost: #af52de;
   --color-ember: #ff3b30;
-  --color-mint: #34c759;
+  /* Success green — also used as text on the light surface. */
+  --color-mint: #22833b;
 
-  --color-mode-code: #007aff;
+  /* Mode identity colours. In the light theme they are applied as TEXT on a
+     12% tint, so they must clear 4.5:1 against the surface — the vivid
+     originals (#007aff, #f59e0b, …) only reached 2.1–4.1:1. The dark theme
+     keeps the vivid set below. */
+  --color-mode-code: #006ee7;
   --color-mode-architect: #5856d6;
-  --color-mode-debug: #ff3b30;
-  --color-mode-general: #30b0c7;
-  --color-mode-creative: #af52de;
-  --color-mode-medical: #10b981;
-  --color-mode-tutor: #f59e0b;
+  --color-mode-debug: #e50c00;
+  --color-mode-general: #227d8d;
+  --color-mode-creative: #aa38e4;
+  --color-mode-medical: #0b835b;
+  --color-mode-tutor: #a35f00;
 
   --color-panel-soft: rgba(0, 0, 0, 0.035);
   --color-panel-hover: rgba(0, 0, 0, 0.065);
@@ -92,7 +102,9 @@
 
   --color-frost: #f5f5f7;
   --color-frost-dim: #a1a1a6;
-  --color-frost-faint: #6e6e73;
+  /* Dark-theme muted text: it also sits on the lighter composer panel
+     (#18181c), so it is tuned against that surface, not the page base. */
+  --color-frost-faint: #8a8a8f;
 
   --color-teal-core: #2997ff;
   --color-teal-bright: #0a84ff;
@@ -649,4 +661,12 @@ textarea:focus-visible {
 
 @media (max-width: 640px) {
   .nexus-prose { font-size: 14.5px; }
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }

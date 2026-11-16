@@ -8,6 +8,8 @@ import remarkGfm from "remark-gfm";
 import type { AnchorHTMLAttributes, ReactNode } from "react";
 import { repairCompactPipeTables } from "@/lib/markdown";
 import { getCachedHighlight, highlightCode } from "@/lib/highlighter";
+import { useNexus, pushToast } from "@/lib/store";
+import { getFileExtension, isProjectCode } from "@/lib/codex";
 import { MermaidDiagram } from "./MermaidDiagram";
 import { InteractiveChart } from "./InteractiveChart";
 import { InteractiveTable } from "./InteractiveTable";
@@ -71,7 +73,7 @@ function PreBlock({ children }: { children?: ReactNode }) {
     return <MetricCards code={code} />;
   }
 
-  if (isHtmlCanvasCode(code, language)) {
+  if (isHtmlCanvasCode(code, language) || isProjectCode(code, language)) {
     return <CodexCard code={code} language={language} />;
   }
 
@@ -201,12 +203,12 @@ function CodeShell({
   const [wrap, setWrap] = useState(false);
 
   const downloadSnippet = () => {
-    const ext = language || "txt";
+    const ext = getFileExtension(language || "text");
     const blob = new Blob([code], { type: "text/plain;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `snippet.${ext}`;
+    a.download = `snippet${ext}`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -217,8 +219,9 @@ function CodeShell({
     <div className="group relative my-3.5 overflow-hidden rounded-[16px] border border-line bg-code-surface shadow-sm">
       {/* macOS Window Header Bar */}
       <div className="flex min-h-9 items-center gap-2.5 border-b border-line bg-panel-soft/60 px-3.5 py-1.5">
-        {/* Window controls */}
-        <div className="flex items-center gap-1.5" aria-hidden="true">
+        {/* Window controls — decorative, dropped on narrow screens so the
+            wrap / save / copy actions stay reachable. */}
+        <div className="hidden sm:flex items-center gap-1.5" aria-hidden="true">
           <span className="h-2.5 w-2.5 rounded-full bg-[#ff5f56]/75" />
           <span className="h-2.5 w-2.5 rounded-full bg-[#ffbd2e]/75" />
           <span className="h-2.5 w-2.5 rounded-full bg-[#27c93f]/75" />
@@ -228,12 +231,30 @@ function CodeShell({
           {title || language || "Code"}
         </span>
 
-        <span className="shrink-0 font-mono text-[10px] uppercase tracking-[0.08em] text-frost-faint">
+        <span className="hidden sm:inline shrink-0 font-mono text-[10px] uppercase tracking-[0.08em] text-frost-faint">
           {language || "text"}
         </span>
-        <span className="shrink-0 text-[10.5px] tabular-nums text-frost-faint">
+        <span className="hidden sm:inline shrink-0 text-[10.5px] tabular-nums text-frost-faint">
           {lineCount} {lineCount === 1 ? "line" : "lines"}
         </span>
+
+        {/* Open in Codex Button */}
+        {code.length > 50 && (
+          <button
+            type="button"
+            title="Open in Codex Canvas panel"
+            onClick={() => {
+              useNexus.getState().setCodexCode(code, title || `${language || "Code"} Module`, language || "text", false);
+              useNexus.getState().setCodexOpen(true);
+              useNexus.getState().setMobileTab("codex");
+              pushToast(`💻 Opened in Codex IDE`);
+            }}
+            className="spring-press hidden sm:flex shrink-0 items-center gap-1 rounded-full border border-teal-core/30 bg-teal-core/10 px-2 py-0.5 text-[10px] text-teal-bright transition hover:bg-teal-core/20 hover:text-white"
+          >
+            <span>💻</span>
+            <span>codex</span>
+          </button>
+        )}
 
         {/* Wrap toggle */}
         <button
@@ -241,7 +262,7 @@ function CodeShell({
           title={wrap ? "Disable word wrap" : "Enable word wrap"}
           onClick={() => setWrap(!wrap)}
           className={`spring-press flex shrink-0 items-center gap-1 rounded-full border border-line px-2 py-0.5 text-[10px] transition ${
-            wrap ? "bg-teal-500/20 text-teal-300 border-teal-500/40" : "bg-panel-soft text-frost-faint hover:text-frost"
+            wrap ? "bg-teal-core/20 text-teal-bright border-teal-core/40" : "bg-panel-soft text-frost-faint hover:text-frost"
           }`}
         >
           <span>wrap</span>

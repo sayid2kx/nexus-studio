@@ -77,32 +77,32 @@ export function ExportModal({ open, onClose }: ExportModalProps) {
     <div
       role="dialog"
       aria-modal="true"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in"
+      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-overlay backdrop-blur-md anim-fade"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-3xl max-h-[85vh] flex flex-col rounded-2xl bg-slate-900/95 border border-slate-700/80 shadow-2xl overflow-hidden"
+        className="glass w-full max-w-3xl max-h-[85vh] flex flex-col rounded-2xl border border-line shadow-2xl overflow-hidden anim-sheet"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800 bg-slate-900/50">
-          <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 sm:px-6 py-3.5 border-b border-line bg-panel-soft/60">
+          <div className="flex items-center gap-2.5">
             <span className="text-xl">💾</span>
             <div>
-              <h2 className="text-base font-semibold text-slate-100">Export Session Transcript</h2>
-              <p className="text-xs text-slate-400">Save your conversation as Markdown, standalone HTML, or JSON</p>
+              <h2 className="text-[14px] sm:text-base font-semibold text-frost">Export Session Transcript</h2>
+              <p className="text-[11px] sm:text-xs text-frost-dim">Save your conversation as Markdown, standalone HTML, or JSON</p>
             </div>
           </div>
 
           {/* Format Tabs */}
-          <div className="flex items-center gap-1 p-1 bg-slate-800/80 rounded-lg border border-slate-700/50">
+          <div className="flex items-center gap-1 p-1 bg-surface-inset rounded-xl border border-line overflow-x-auto no-scrollbar">
             <button
               type="button"
               onClick={() => setFormat("md")}
-              className={`px-3 py-1 text-xs font-medium rounded-md transition-all ${
+              className={`px-3 py-1 text-xs font-medium rounded-lg transition-all shrink-0 ${
                 format === "md"
-                  ? "bg-teal-500/20 text-teal-300 border border-teal-500/40 shadow-sm"
-                  : "text-slate-400 hover:text-slate-200"
+                  ? "bg-teal-core text-white shadow-sm font-semibold"
+                  : "text-frost-dim hover:text-frost"
               }`}
             >
               Markdown (.md)
@@ -110,10 +110,10 @@ export function ExportModal({ open, onClose }: ExportModalProps) {
             <button
               type="button"
               onClick={() => setFormat("html")}
-              className={`px-3 py-1 text-xs font-medium rounded-md transition-all ${
+              className={`px-3 py-1 text-xs font-medium rounded-lg transition-all shrink-0 ${
                 format === "html"
-                  ? "bg-teal-500/20 text-teal-300 border border-teal-500/40 shadow-sm"
-                  : "text-slate-400 hover:text-slate-200"
+                  ? "bg-teal-core text-white shadow-sm font-semibold"
+                  : "text-frost-dim hover:text-frost"
               }`}
             >
               Styled Web (.html)
@@ -121,10 +121,10 @@ export function ExportModal({ open, onClose }: ExportModalProps) {
             <button
               type="button"
               onClick={() => setFormat("json")}
-              className={`px-3 py-1 text-xs font-medium rounded-md transition-all ${
+              className={`px-3 py-1 text-xs font-medium rounded-lg transition-all shrink-0 ${
                 format === "json"
-                  ? "bg-teal-500/20 text-teal-300 border border-teal-500/40 shadow-sm"
-                  : "text-slate-400 hover:text-slate-200"
+                  ? "bg-teal-core text-white shadow-sm font-semibold"
+                  : "text-frost-dim hover:text-frost"
               }`}
             >
               Raw Data (.json)
@@ -133,9 +133,9 @@ export function ExportModal({ open, onClose }: ExportModalProps) {
         </div>
 
         {/* Code / Content Preview */}
-        <div className="flex-1 overflow-auto p-4 bg-slate-950 font-mono text-xs text-slate-300 select-all whitespace-pre-wrap leading-relaxed">
+        <div className="flex-1 overflow-auto p-4 bg-surface-inset font-mono text-xs text-frost select-all whitespace-pre-wrap leading-relaxed">
           {loading ? (
-            <div className="flex items-center justify-center py-20 text-slate-500">
+            <div className="flex items-center justify-center py-20 text-frost-faint">
               Generating {format.toUpperCase()} export...
             </div>
           ) : (
@@ -144,8 +144,8 @@ export function ExportModal({ open, onClose }: ExportModalProps) {
         </div>
 
         {/* Footer actions */}
-        <div className="flex items-center justify-between px-6 py-3 border-t border-slate-800 bg-slate-900/50">
-          <span className="text-xs text-slate-500">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 px-4 sm:px-6 py-2.5 border-t border-line bg-panel-soft/60">
+          <span className="text-[11px] sm:text-xs text-frost-faint">
             {content.length.toLocaleString()} characters · {content.split("\n").length} lines
           </span>
 
@@ -153,21 +153,21 @@ export function ExportModal({ open, onClose }: ExportModalProps) {
             <button
               type="button"
               onClick={handleCopy}
-              className="px-4 py-1.5 text-xs font-medium rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors flex items-center gap-1.5"
+              className="spring-press px-3.5 py-1.5 text-xs font-medium rounded-lg border border-line bg-panel-soft hover:bg-panel-hover text-frost transition-colors flex items-center gap-1.5"
             >
               {copied ? "✓ Copied!" : "📋 Copy"}
             </button>
             <button
               type="button"
               onClick={handleDownload}
-              className="px-4 py-1.5 text-xs font-semibold rounded-lg bg-teal-500 hover:bg-teal-400 text-slate-950 transition-colors shadow-md flex items-center gap-1.5"
+              className="spring-press px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-teal-core hover:brightness-110 text-white transition-colors shadow-sm flex items-center gap-1.5"
             >
-              📥 Download File
+              📥 Download
             </button>
             <button
               type="button"
               onClick={onClose}
-              className="px-3 py-1.5 text-xs text-slate-400 hover:text-slate-200 transition-colors"
+              className="spring-press px-3 py-1.5 text-xs text-frost-dim hover:text-frost transition-colors"
             >
               Close
             </button>
