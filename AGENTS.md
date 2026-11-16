@@ -223,10 +223,10 @@ A senior-engineering pass over the Rust backend for the browser product.
 
 ### System prompt
 
-- `TONE` (defined in TS, never composed) is now the shared
-  **Response Discipline** section in every mode: answer-first, no preamble,
-  structure follows content, receipts over recaps, one `ask_user` batch,
-  never claim what the transcript cannot corroborate.
+- `RESPONSE_DISCIPLINE` (was `TONE`; defined in TS, never composed) is now
+  the shared **Response Discipline** section in every mode: answer-first, no
+  preamble, structure follows content, receipts over recaps, one `ask_user`
+  batch, never claim what the transcript cannot corroborate.
 - New `BROWSER_WORKSPACE` section in every mode: what the browser renders
   (streamed markdown, tool cards, permission dialogs, todo/plan panels,
   attachment chips, session sidebar), and the rules that follow — never
@@ -276,6 +276,43 @@ tsc + web unit tests), lint and production build are clean.
   copy-paste fidelity rules and reconnect-aware continuity.
 - Verified: production build clean; headless-Chromium check of the full
   boot → composer → `/review` flows; Rust suite unchanged (339 + 5 green).
+
+### System-prompt reorganization — one rule, one home (2026-11-16)
+
+`src/config/modes.rs` was rebuilt around a **section registry**. The prompt
+used to be seven copy-pasted `push_str` chains with the same rules restated
+in different words in each one; it is now assembled from data.
+
+- **Registry**: `SectionId` enumerates every rule category (22 sections),
+  `PromptPhase` groups them into seven phases, `SECTION_PLAN` is the
+  canonical order every mode shares, and `ModeProfile` carries the only
+  genuinely mode-specific text (a mission + an optional doctrine).
+  `compose_template()` builds any mode from those three pieces — one
+  assembly path, not seven.
+- **One rule, one home**: each rule now lives in exactly one section;
+  everything else cross-references it by name ("… is in *Tool Usage
+  Policy*"). The zero-tool decision was stated in four places — it is now
+  owned by `TOOL_ELIGIBILITY` alone. Same for the permission gate
+  (`TOOL_POLICY`), the language contract (`MULTILINGUAL_PROTOCOL`), the
+  verification ladder (`QUALITY`) and the scope rules (`SAFETY_ENV`).
+- **New sections**: `TOOL_ELIGIBILITY` (the tool-or-answer decision),
+  `ROUTING` (the Cognitive Router, lifted out of the workspace brief),
+  `CODEX_CANVAS` (the canvas contract, split out of `BROWSER_WORKSPACE`),
+  `COMMAND_CRAFT` (shell craft, split out of `EXPLORATION`).
+- **Instruction map**: every prompt opens with a phase table generated
+  from the same registry that composes it, so the table of contents can
+  never drift from the sections that follow it.
+- **Uniform modes**: all seven modes now share one spine and declare a
+  mission (Medical/Tutor previously had none); Creative now includes the
+  exploration protocol it used to omit.
+- **Enforced by tests**: `no_rule_is_stated_in_two_sections` fails the
+  build if any sentence appears in two sections (or in a mode doctrine
+  that already owns it) — a rule that changes now MOVES instead of being
+  restated. `the_prompt_follows_the_canonical_phase_order`,
+  `the_instruction_map_lists_every_section_in_order` and
+  `shared_spine_is_identical_across_modes` lock the structure.
+- Prompt size held flat: ~87 KB per mode (was ~84 KB) — the ~1.6 KB map is
+  paid for by the deduplication.
 
 ## Benchmarks
 
@@ -481,7 +518,8 @@ surface (texts, caps, string-locks) untouched. Version bumped 0.1.0 → 0.2.0.
   attachment_chip_lines}` + `Alt+1..9` key arm; chips render above the
   input in the zone.
 - **System prompt**: "Terminal output economy" section in
-  `BASE_INSTRUCTIONS` (long code → files via tools; inline code < ~20 lines).
+  `OUTPUT_FORMAT` (was `BASE_INSTRUCTIONS`; long code → files via tools;
+  inline code < ~20 lines).
 - Headless `parse_cli` restructured for clippy `never_loop` (semantics
   unchanged).
 - `cargo test` = **450 unit + 7 integration green**; `cargo check` clean,
@@ -573,10 +611,11 @@ and a visible plan mode with task-by-task execution. Version bumped
   the task pending (stuck `in_progress` demoted on stop), resume via `/go`.
 - **System prompts (`config/modes.rs`)**: `HARNESS_PLAYBOOK` (ask_user
   etiquette, todo_write truthfulness, silent per-task working plan)
-  inserted before `BASE_INSTRUCTIONS` in all 5 mode templates; `PLAN_MODE`
+  inserted before `OUTPUT_FORMAT` in all 5 mode templates; `PLAN_MODE`
   (read-only research, `Current State / Strategy / Tasks / Risks`,
-  forbidden-mutation rules, ends `Plan ready — run /go…`); TONE rule 4
-  rewritten to one `ask_user` batch; TASK_EXECUTION plan bullet now
+  forbidden-mutation rules, ends `Plan ready — run /go…`);
+  `RESPONSE_DISCIPLINE` rule 4 (was `TONE` rule 4) rewritten to one
+  `ask_user` batch; TASK_EXECUTION plan bullet now
   references `todo_write`.
 - **UI (`ui/question_prompt.rs`, `ui/todo_display.rs` — new)**: question
   modal (header chip `Question n of total · header`, wrapped question,
