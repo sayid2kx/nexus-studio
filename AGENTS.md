@@ -322,8 +322,9 @@ Three Playwright harnesses drive the real app in **Google Chrome**
 | Script | Purpose |
 |---|---|
 | `bun run audit:ux` | 8-viewport matrix (1920→360): overflow, contrast, touch targets, overlap, ARIA names, landmarks, headings, keyboard reachability, focus ring, CLS/long tasks, console errors, interaction flows |
-| `bun run audit:visual` | Per-surface contrast probe (welcome / connecting / codex card / file explorer / transcript search) in **both** themes |
+| `bun run audit:visual` | Per-surface contrast probe (welcome / connecting / codex card / file explorer / transcript search / permission gate / question sheet / shortcuts modal) in **both** themes |
 | `bun run audit:connecting` | Asserts the transcript is never a blank void when the backend delivers no session |
+| `bun run audit:markdown` | Asserts a valid GFM table renders as a `<table>`, not as raw pipe text |
 
 They live in `webui/test/` and are excluded from ESLint (browser-evaluate
 bridges use `any` deliberately); `*.test.ts` stays linted. Screenshots land in
@@ -363,6 +364,31 @@ bridges use `any` deliberately); `*.test.ts` stays linted. Screenshots land in
 - **Popovers had no semantics.** Model / mode / router popovers were plain
   `<div>`s; they now expose `role="menu"` + `aria-label`, and rows are
   `role="menuitemradio"` with `aria-checked`.
+
+**Second pass — found by reading the rendered screenshots, not by the audit:**
+
+- **Valid markdown tables rendered as raw pipe text.**
+  `repairCompactPipeTables` scans a line for a packed
+  header+delimiter, and it mistook a **valid 5-column delimiter row**
+  (`| :--- | :--- | :--- | :--- | :--- |`) for one — splitting it into
+  `| :--- | :--- | :---` + `| :--- | :--- |`. remark-gfm then rejected
+  the block and the whole table rendered as one run of pipe text. The
+  repair now refuses to touch a line that is already a valid delimiter
+  row; three regression tests cover it, and `audit:markdown` asserts the
+  table renders as a real `<table>` in Chrome.
+- **Remaining light-theme accents failed as text.** `--color-amber-hint`
+  (2.32:1), `--color-ember` (3.55:1) and `--color-pink-frost` (4.13:1)
+  are used as label text on their own tints — the permission gate's
+  "Always" and "Deny" labels were the worst case. All three are darkened
+  in the light theme.
+- **White on the dark-theme accent fill was 3.02:1.** `--color-teal-core`
+  is the fill under white labels (New Chat, Send, the user bubble, active
+  tabs); `#2997ff` gave white text only 3.02:1. The dark theme now uses
+  `#0a6fd8` (white = 4.91:1).
+
+The visual probe now covers eight surfaces × two themes — including the
+permission gate, the question sheet and the shortcuts modal, which the
+first pass never opened.
 
 ## Benchmarks
 

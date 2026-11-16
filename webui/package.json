@@ -11,7 +11,8 @@
     "typecheck": "tsc --noEmit",
     "audit:ux": "bun run test/ux-audit.ts",
     "audit:visual": "bun run test/visual-probe.ts",
-    "audit:connecting": "bun run test/connecting-state.ts"
+    "audit:connecting": "bun run test/connecting-state.ts",
+    "audit:markdown": "bun run test/markdown-render.ts"
   },
   "dependencies": {
     "mermaid": "^12.3.0",

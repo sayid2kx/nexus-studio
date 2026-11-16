@@ -189,6 +189,53 @@ async function main() {
             await page.waitForTimeout(500);
           },
         ],
+        [
+          `${theme}-permission-gate`,
+          async () => {
+            await page.evaluate(() => (window as any).__nexus.getState().setSearchBarOpen(false));
+            await page.waitForTimeout(300);
+            await page.evaluate(() =>
+              (window as any).__nexus.setState({
+                permission: {
+                  id: "perm-1",
+                  tool: "run_command",
+                  action: "destructive",
+                  target: "cargo test --bin nexus-server",
+                  preview: "Running unit test harness for nexus-server binary…",
+                },
+              })
+            );
+            await page.waitForTimeout(600);
+          },
+        ],
+        [
+          `${theme}-question-sheet`,
+          async () => {
+            await page.evaluate(() => (window as any).__nexus.setState({ permission: null }));
+            await page.waitForTimeout(300);
+            await page.evaluate(() =>
+              (window as any).__nexus.setState({
+                question: {
+                  id: "q-1",
+                  header: "Deployment target",
+                  question: "Where should this land?",
+                  options: ["Staging", "Production", "Canary"],
+                  multi: false,
+                },
+              })
+            );
+            await page.waitForTimeout(600);
+          },
+        ],
+        [
+          `${theme}-shortcuts-modal`,
+          async () => {
+            await page.evaluate(() => (window as any).__nexus.setState({ question: null }));
+            await page.waitForTimeout(300);
+            await page.evaluate(() => (window as any).__nexus.getState().setShortcutsModalOpen(true));
+            await page.waitForTimeout(600);
+          },
+        ],
       ];
 
       for (const [name, open] of surfaces) {

@@ -24,13 +24,19 @@
 
   --color-teal-core: #0071e3;
   /* Accent used for text as well as fills: #007aff is only 3.89:1 on the
-     light surface, so the light theme drops to #0066cc (5.39:1). */
+     light surface, so the light theme drops to #0066cc (5.39:1).
+     In the dark theme --color-teal-core is the FILL under white labels —
+     #2997ff gave white text only 3.02:1, so the dark theme uses a deeper
+     blue that clears AA (white on #0a6fd8 = 4.91:1). */
   --color-teal-bright: #0066cc;
   --color-violet-frost: #5856d6;
-  --color-amber-hint: #ff9500;
+  /* Warning amber — also used as text on its own tint. #ff9500 reached only
+     2.32:1 on the light surface, so the light theme darkens it. */
+  --color-amber-hint: #a86200;
   --color-blue-frost: #0066cc;
-  --color-pink-frost: #af52de;
-  --color-ember: #ff3b30;
+  --color-pink-frost: #ab35e6;
+  /* Error red — also used as text on its own tint (#ff3b30 = 3.55:1). */
+  --color-ember: #e50c00;
   /* Success green — also used as text on the light surface. */
   --color-mint: #22833b;
 
@@ -106,7 +112,7 @@
      (#18181c), so it is tuned against that surface, not the page base. */
   --color-frost-faint: #8a8a8f;
 
-  --color-teal-core: #2997ff;
+  --color-teal-core: #0a6fd8;
   --color-teal-bright: #0a84ff;
   --color-violet-frost: #af52de;
   --color-amber-hint: #ff9f0a;

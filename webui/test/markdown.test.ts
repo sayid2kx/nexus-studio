@@ -79,4 +79,38 @@ describe("repairCompactPipeTables", () => {
     const input = "| a | b | | --- | --- |";
     expect(repairCompactPipeTables(input)).toBe(input);
   });
+
+  // Regression: a valid delimiter row must never be mistaken for a packed
+  // header+delimiter line. When it was, the row was split in two and the
+  // whole table stopped being a GFM table — it rendered as raw pipe text.
+  test("keeps a valid 5-column delimiter row intact", () => {
+    const input = [
+      "| Microservice | Language | RPS Throughput | P99 Latency | Status |",
+      "| :--- | :--- | :--- | :--- | :--- |",
+      "| Core SSE Bus | Rust | 145,000 | 0.8ms | Healthy |",
+      "| UI Renderer | TypeScript | 32,000 | 1.2ms | Healthy |",
+    ].join("\n");
+    expect(repairCompactPipeTables(input)).toBe(input);
+  });
+
+  test("keeps a valid plain delimiter row of 3+ columns intact", () => {
+    const input = [
+      "| a | b | c | d |",
+      "| --- | --- | --- | --- |",
+      "| 1 | 2 | 3 | 4 |",
+    ].join("\n");
+    expect(repairCompactPipeTables(input)).toBe(input);
+  });
+
+  test("keeps a colon-aligned delimiter row intact after a plain one", () => {
+    const input = [
+      "| a | b | c |",
+      "| --- | --- | --- |",
+      "| 1 | 2 | 3 |",
+      "| x | y | z |",
+      "| :--- | :--- | :--- |",
+      "| 4 | 5 | 6 |",
+    ].join("\n");
+    expect(repairCompactPipeTables(input)).toBe(input);
+  });
 });

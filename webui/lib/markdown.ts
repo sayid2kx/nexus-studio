@@ -60,6 +60,12 @@ export function repairCompactPipeTables(markdown: string): string {
 
 /** Split a flattened header + delimiter + body into two markdown lines. */
 function splitInlineTableLine(line: string): { header: string; delimiterLine: string } | null {
+  // A line that is ALREADY a valid delimiter row must never be "repaired" —
+  // scanning its pipes would find a spurious header/delimiter pairing and
+  // split the row in two, which breaks the whole table (remark-gfm then
+  // refuses the block and it renders as raw pipe text).
+  if (parseDelimiterRow(line)) return null;
+
   for (let pipe = line.indexOf("|"); pipe >= 0; pipe = line.indexOf("|", pipe + 1)) {
     const header = line.slice(0, pipe).trimEnd();
     const delimiter = parseDelimiterRow(line.slice(pipe));
