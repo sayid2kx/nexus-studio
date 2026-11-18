@@ -114,6 +114,9 @@ interface NexusState {
   shortcutsModalOpen: boolean;
   searchBarOpen: boolean;
   scratchpadOpen: boolean;
+  gitModalOpen: boolean;
+  computeModalOpen: boolean;
+  setComputeModalOpen(open: boolean): void;
   /** Cognitive Router state */
   routerMode: "auto" | "fast" | "deep" | "codex" | "chart";
   setRouterMode(mode: "auto" | "fast" | "deep" | "codex" | "chart"): void;
@@ -148,6 +151,7 @@ interface NexusState {
   setShortcutsModalOpen(open: boolean): void;
   setSearchBarOpen(open: boolean): void;
   setScratchpadOpen(open: boolean): void;
+  setGitModalOpen(open: boolean): void;
   setCodexOpen(open: boolean): void;
   setCodexCode(code: string, title?: string, language?: string, canPreview?: boolean, files?: ProjectFile[]): void;
   setCodexView(view: "preview" | "code"): void;
@@ -187,6 +191,8 @@ export const useNexus = create<NexusState>((set, get) => ({
   shortcutsModalOpen: false,
   searchBarOpen: false,
   scratchpadOpen: false,
+  gitModalOpen: false,
+  computeModalOpen: false,
   routerMode: "auto",
   mobileTab: "chat",
   splitRatio: 50,
@@ -218,6 +224,8 @@ export const useNexus = create<NexusState>((set, get) => ({
   setShortcutsModalOpen: (shortcutsModalOpen) => set({ shortcutsModalOpen }),
   setSearchBarOpen: (searchBarOpen) => set({ searchBarOpen }),
   setScratchpadOpen: (scratchpadOpen) => set({ scratchpadOpen }),
+  setGitModalOpen: (gitModalOpen) => set({ gitModalOpen }),
+  setComputeModalOpen: (computeModalOpen) => set({ computeModalOpen }),
   setCodexOpen: (codexOpen) => set({ codexOpen }),
   setCodexFiles: (codexFiles) => set({ codexFiles }),
   setCodexActiveFileIndex: (codexActiveFileIndex) => set({ codexActiveFileIndex }),

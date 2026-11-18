@@ -111,3 +111,47 @@ function splitCompactRows(row: string, columns: number): string[] {
   if (split.length < 2 || split.some((part) => tableCells(part).length !== columns)) return [row];
   return split;
 }
+
+/**
+ * Normalizes LaTeX math delimiters outside code fences:
+ * - Converts display math `\[ ... \]` to `\n\n$$\n...\n$$\n\n`
+ * - Converts inline math `\( ... \)` to `$ ... $`
+ * - Wraps single-line `$$ ... $$` with blank lines so remark-math parses display mode
+ * - Escapes literal currency amounts ($100, $6,352.45) so they are not treated as math
+ * - Preserves code blocks (```...```) and inline code spans (`...`) verbatim.
+ */
+export function prepareLatexMath(markdown: string): string {
+  if (!markdown) return markdown;
+
+  // Split markdown into code blocks/spans vs normal text
+  const parts = markdown.split(/(```[\s\S]*?```|`[^`\n]+`)/g);
+  for (let i = 0; i < parts.length; i += 2) {
+    let text = parts[i];
+
+    // 1. Normalize \[ ... \] to display math block
+    text = text.replace(/\\\[([\s\S]*?)\\\]/g, (_m, formula) => {
+      const trimmed = formula.trim();
+      return `\n\n$$\n${trimmed}\n$$\n\n`;
+    });
+
+    // 2. Normalize \( ... \) to inline math $ ... $
+    text = text.replace(/\\\(([\s\S]*?)\\\)/g, (_m, formula) => {
+      const trimmed = formula.trim();
+      return `$${trimmed}$`;
+    });
+
+    // 3. Escape plain currency dollars (e.g. $100, $6,352.45) outside math formulas
+    text = text.replace(/(^|[\s(\[])\$(\d[\d,.]*)/g, (_match, prefix, amount) => {
+      return `${prefix}\\$${amount}`;
+    });
+
+    // 4. Ensure $$ ... $$ display blocks are wrapped with clean blank lines
+    text = text.replace(/\n*\$\$([\s\S]*?)\$\$\n*/g, (_m, formula) => {
+      const trimmed = formula.trim();
+      return `\n\n$$\n${trimmed}\n$$\n\n`;
+    });
+
+    parts[i] = text;
+  }
+  return parts.join("");
+}

@@ -4,12 +4,12 @@ import {
   isCodingPrompt,
   extractHtmlArtifact,
   extractCodexArtifact,
-  extractTitle,
-  extractCodeTitle,
   repairHtmlForPreview,
   buildSandboxHtml,
   getFileExtension,
   getLanguageDisplayName,
+  injectLibraryIntoHtml,
+  POPULAR_CDN_LIBRARIES,
 } from "../lib/codex";
 
 describe("isHtmlPrompt", () => {
@@ -300,5 +300,13 @@ describe("file extensions and language metadata", () => {
     expect(getLanguageDisplayName("rust")).toBe("Rust");
     expect(getLanguageDisplayName("typescript")).toBe("TypeScript");
     expect(getLanguageDisplayName("html")).toBe("HTML5 / Web");
+  });
+
+  test("injects CDN library into head or document properly", () => {
+    const raw = `<!DOCTYPE html><html><head><title>Test</title></head><body><h1>Hello</h1></body></html>`;
+    const tailwind = POPULAR_CDN_LIBRARIES.find((l) => l.name === "Tailwind CSS")!;
+    const injected = injectLibraryIntoHtml(raw, tailwind.tag);
+    expect(injected).toContain(tailwind.tag);
+    expect(injected).toContain("</head>");
   });
 });

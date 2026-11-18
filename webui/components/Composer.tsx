@@ -3,7 +3,7 @@
 // Composer — Apple Liquid Dynamic Capsule: autogrow textarea, Enter sends,
 // Stop while streaming, slash autocomplete, mode/model quick segmented pickers.
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { resyncState } from "@/lib/sse";
 import { useNexus, pushToast } from "@/lib/store";
@@ -103,10 +103,7 @@ export default function Composer() {
   const isSymbolOpen = symbolQuery !== null && dismissedSymbolQuery !== value;
 
   useEffect(() => {
-    if (symbolQuery === null) {
-      setSymbolResults([]);
-      return;
-    }
+    if (symbolQuery === null) return;
     let active = true;
     const timer = setTimeout(() => {
       api.symbols(symbolQuery)

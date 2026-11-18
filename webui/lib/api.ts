@@ -81,10 +81,111 @@ export const api = {
     request<{ symbols: import("@/types/wire").SymbolItem[] }>(`/api/symbols?q=${encodeURIComponent(q || "")}`),
   blast: (file: string, symbol?: string) =>
     request<{ ok: boolean; summary: string; markdown: string }>(`/api/blast?file=${encodeURIComponent(file)}${symbol ? `&symbol=${encodeURIComponent(symbol)}` : ""}`),
-  undo: () =>
-    request<{ ok: boolean; message: string; file?: string }>("/api/undo", { method: "POST" }),
+  undo: (file?: string) =>
+    request<{ ok: boolean; message: string; file?: string }>("/api/undo", {
+      method: "POST",
+      body: JSON.stringify(file ? { file } : {}),
+    }),
   pinMessage: (id: string, pinned: boolean) =>
     request<{ ok: boolean; id: string; pinned: boolean }>("/api/message/pin", { method: "POST", body: JSON.stringify({ id, pinned }) }),
+
+  gitStatus: () =>
+    request<{
+      ok: boolean;
+      status: {
+        isRepo: boolean;
+        branch: string;
+        hasChanges: boolean;
+        files: Array<{ path: string; status: string; staged: boolean; additions: number; deletions: number }>;
+        statSummary: string;
+        totalAdditions: number;
+        totalDeletions: number;
+      };
+    }>("/api/git/status"),
+
+  gitDiff: (path?: string) =>
+    request<{
+      ok: boolean;
+      isRepo: boolean;
+      branch: string;
+      hasChanges: boolean;
+      statSummary: string;
+      diff: string;
+      filesChanged: string[];
+    }>(`/api/git/diff${path ? `?path=${encodeURIComponent(path)}` : ""}`),
+
+  gitCommit: (message?: string) =>
+    request<{
+      ok: boolean;
+      result: {
+        commitSha: string;
+        branch: string;
+        message: string;
+        filesCount: number;
+        statSummary: string;
+      };
+    }>("/api/git/commit", {
+      method: "POST",
+      body: JSON.stringify({ message }),
+    }),
+
+  gitDiscard: (path?: string) =>
+    request<{ ok: boolean; message: string }>("/api/git/discard", {
+      method: "POST",
+      body: JSON.stringify({ path }),
+    }),
+
+  checkpoints: () =>
+    request<{
+      ok: boolean;
+      checkpoints: Array<{
+        original: string;
+        backup: string;
+        tool: string;
+        at: string;
+        existed: boolean;
+        bytes: number;
+      }>;
+    }>("/api/checkpoints"),
+
+  search: (q: string, content = false, limit = 50) =>
+    request<{
+      ok: boolean;
+      query: string;
+      matches: Array<{ file: string; line?: number; text?: string }>;
+    }>(`/api/search?q=${encodeURIComponent(q)}&content=${content}&limit=${limit}`),
+
+  computeAnalyze: (text: string) =>
+    request<{
+      ok: boolean;
+      stats: { char_count: number; word_count: number; line_count: number; non_empty_lines: number; byte_count: number };
+      checksum: number;
+      crc32: string;
+    }>("/api/compute/analyze", { method: "POST", body: JSON.stringify({ text }) }),
+
+  computeComplexity: (code: string) =>
+    request<{
+      ok: boolean;
+      report: { total_lines: number; code_lines: number; comment_lines: number; blank_lines: number; branch_count: number; estimated_cyclomatic: number; maintainability_score: number };
+    }>("/api/compute/complexity", { method: "POST", body: JSON.stringify({ code }) }),
+
+  computeDiff: (a: string, b: string) =>
+    request<{ ok: boolean; distance: number; similarity: number }>("/api/compute/diff", {
+      method: "POST",
+      body: JSON.stringify({ a, b }),
+    }),
+
+  computeCsv2Md: (csv: string) =>
+    request<{ ok: boolean; markdown: string }>("/api/compute/csv2md", {
+      method: "POST",
+      body: JSON.stringify({ csv }),
+    }),
+
+  computeBase64: (data: string, mode: "encode" | "decode" = "encode") =>
+    request<{ ok: boolean; encoded?: string; text?: string; bytes?: number }>("/api/compute/base64", {
+      method: "POST",
+      body: JSON.stringify({ data, mode }),
+    }),
 };
 
 export function eventSourceUrl(): string {

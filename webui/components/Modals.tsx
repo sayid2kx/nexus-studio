@@ -16,6 +16,8 @@ import { TemplatesModal } from "./TemplatesModal";
 import { ShortcutsModal } from "./ShortcutsModal";
 import { Scratchpad } from "./Scratchpad";
 import { CodexModal } from "./CodexModal";
+import { GitDiffModal } from "./GitDiffModal";
+import { ComputeModal } from "./ComputeModal";
 
 export default function Modals() {
   const permission = useNexus((x) => x.permission);
@@ -35,6 +37,10 @@ export default function Modals() {
   const setShortcutsModalOpen = useNexus((x) => x.setShortcutsModalOpen);
   const scratchpadOpen = useNexus((x) => x.scratchpadOpen);
   const setScratchpadOpen = useNexus((x) => x.setScratchpadOpen);
+  const gitModalOpen = useNexus((x) => x.gitModalOpen);
+  const setGitModalOpen = useNexus((x) => x.setGitModalOpen);
+  const computeModalOpen = useNexus((x) => x.computeModalOpen);
+  const setComputeModalOpen = useNexus((x) => x.setComputeModalOpen);
 
   const handleInsertText = (text: string) => {
     window.dispatchEvent(new CustomEvent("nexus-insert-text", { detail: text }));
@@ -72,7 +78,15 @@ export default function Modals() {
         open={scratchpadOpen}
         onClose={() => setScratchpadOpen(false)}
       />
+      <GitDiffModal
+        open={gitModalOpen}
+        onClose={() => setGitModalOpen(false)}
+      />
       <CodexModal />
+      <ComputeModal
+        open={computeModalOpen}
+        onClose={() => setComputeModalOpen(false)}
+      />
     </>
   );
 }

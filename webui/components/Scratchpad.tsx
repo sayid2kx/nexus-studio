@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useRef } from "react";
+import { useCallback, useEffect, useState, useRef } from "react";
 import { pushToast } from "@/lib/store";
 
 interface ScratchpadProps {
@@ -11,16 +11,15 @@ interface ScratchpadProps {
 const STORAGE_KEY = "nexus-scratchpad-content";
 
 export function Scratchpad({ open, onClose }: ScratchpadProps) {
-  const [content, setContent] = useState("");
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
-
-  // Load from local storage
-  useEffect(() => {
+  const [content, setContent] = useState(() => {
+    if (typeof window === "undefined") return "";
     try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved) setContent(saved);
-    } catch {}
-  }, []);
+      return localStorage.getItem(STORAGE_KEY) || "";
+    } catch {
+      return "";
+    }
+  });
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   // Save to local storage
   const updateContent = (val: string) => {
@@ -30,7 +29,7 @@ export function Scratchpad({ open, onClose }: ScratchpadProps) {
     } catch {}
   };
 
-  const insertIntoChat = () => {
+  const insertIntoChat = useCallback(() => {
     const text = content.trim();
     if (!text) {
       pushToast("Scratchpad is empty");
@@ -40,7 +39,7 @@ export function Scratchpad({ open, onClose }: ScratchpadProps) {
     window.dispatchEvent(new CustomEvent("nexus-insert-text", { detail: snippet }));
     pushToast("✓ Piped scratchpad into chat prompt");
     onClose();
-  };
+  }, [content, onClose]);
 
   const copyToClipboard = async () => {
     if (!content.trim()) return;
@@ -74,7 +73,7 @@ export function Scratchpad({ open, onClose }: ScratchpadProps) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, content, onClose]);
+  }, [open, onClose, insertIntoChat]);
 
   if (!open) return null;
 

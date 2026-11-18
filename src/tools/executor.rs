@@ -16,6 +16,7 @@ use crate::services::permission::PermissionService;
 use crate::types::{PermissionDecision, ToolCall, ToolContext, ToolResult};
 use once_cell::sync::Lazy;
 use serde_json::Value;
+use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::future::pending;
 use std::path::{Path, PathBuf};
@@ -105,30 +106,52 @@ async fn kill_process_group(pgid: i32, signal: &'static str) {
     }
 }
 
-/// One stream → capped buffer. Stops consuming once the cap is reached (the
-/// writer then stalls into a full pipe / gets EPIPE) — mirrors TS
-/// `consumeStreamToCap`. Returns lossy-decoded text + whether truncation hit.
+/// One stream → dual-boundary capped buffer (preserves head + tail).
+/// When output exceeds cap_bytes, retains command start and failure/exit tail
+/// so diagnostics, compiler errors, and test failure summaries are never lost.
 async fn read_stream_to_cap<R: tokio::io::AsyncRead + Unpin>(
     mut reader: R,
     cap_bytes: usize,
 ) -> (String, bool) {
     let mut truncated = false;
     let mut received = 0usize;
-    // Ring-capped: never buffer the entire stream beyond the TS cap.
-    let mut raw: Vec<u8> = Vec::with_capacity(cap_bytes.saturating_add(8192).min(64 * 1024));
+    let head_cap = (cap_bytes / 3).max(8 * 1024).min(cap_bytes);
+    let tail_cap = cap_bytes.saturating_sub(head_cap);
+
+    let mut head: Vec<u8> = Vec::with_capacity(head_cap);
+    let mut tail: VecDeque<u8> = VecDeque::with_capacity(tail_cap);
     let mut chunk = vec![0u8; 16 * 1024];
+    let max_drain = cap_bytes.saturating_mul(10).max(1024 * 1024);
+
     loop {
         match reader.read(&mut chunk).await {
             Ok(0) => break,
             Ok(n) => {
                 received += n;
-                if raw.len() < cap_bytes {
-                    raw.extend_from_slice(&chunk[..n]);
+                if head.len() < head_cap {
+                    let take_head = n.min(head_cap - head.len());
+                    head.extend_from_slice(&chunk[..take_head]);
+                    if take_head < n && tail_cap > 0 {
+                        for &b in &chunk[take_head..n] {
+                            if tail.len() >= tail_cap {
+                                tail.pop_front();
+                            }
+                            tail.push_back(b);
+                        }
+                    }
+                } else if tail_cap > 0 {
+                    for &b in &chunk[..n] {
+                        if tail.len() >= tail_cap {
+                            tail.pop_front();
+                        }
+                        tail.push_back(b);
+                    }
                 }
-                if raw.len() > cap_bytes {
-                    raw.truncate(cap_bytes);
+
+                if received > cap_bytes {
+                    truncated = true;
                 }
-                if raw.len() >= cap_bytes || received > cap_bytes.saturating_add(8192) {
+                if received >= max_drain {
                     truncated = true;
                     break;
                 }
@@ -136,7 +159,26 @@ async fn read_stream_to_cap<R: tokio::io::AsyncRead + Unpin>(
             Err(_) => break, // stream may error on kill — keep what we have
         }
     }
-    (String::from_utf8_lossy(&raw).into_owned(), truncated)
+
+    if !truncated {
+        let mut full = head;
+        let (t1, t2) = tail.as_slices();
+        full.extend_from_slice(t1);
+        full.extend_from_slice(t2);
+        (String::from_utf8_lossy(&full).into_owned(), false)
+    } else {
+        let head_str = String::from_utf8_lossy(&head);
+        let (t1, t2) = tail.as_slices();
+        let mut tail_vec = Vec::with_capacity(t1.len() + t2.len());
+        tail_vec.extend_from_slice(t1);
+        tail_vec.extend_from_slice(t2);
+        let tail_str = String::from_utf8_lossy(&tail_vec);
+        let omitted = received.saturating_sub(head.len() + tail.len());
+        let output = format!(
+            "{head_str}\n\n[... {omitted} bytes truncated to preserve compiler/test diagnostics ...]\n\n{tail_str}"
+        );
+        (output, true)
+    }
 }
 
 /// Re-poll-safe, multi-waiter result slot backed by a `tokio::sync::watch`
@@ -835,6 +877,19 @@ async fn exec_list_directory(args: &Value) -> ToolResult {
     )
 }
 
+fn format_dual_boundary(text: &str, max_chars: usize) -> String {
+    let count = text.chars().count();
+    if count <= max_chars {
+        return text.to_string();
+    }
+    let head_chars = (max_chars / 3).max(2000).min(max_chars);
+    let tail_chars = max_chars.saturating_sub(head_chars);
+    let head: String = text.chars().take(head_chars).collect();
+    let tail: String = text.chars().skip(count.saturating_sub(tail_chars)).collect();
+    let omitted = count.saturating_sub(head_chars + tail_chars);
+    format!("{head}\n\n[... {omitted} characters omitted to preserve failure diagnostics ...]\n\n{tail}")
+}
+
 async fn exec_run_command(args: &Value) -> ToolResult {
     let start = Instant::now();
     let dur = || start.elapsed().as_millis() as u64;
@@ -883,14 +938,10 @@ async fn exec_run_command(args: &Value) -> ToolResult {
         },
     ];
     if !stdout.is_empty() {
-        let mut sec = format!("\n--- stdout ---\n{}", take_chars(&stdout, 50_000));
-        if stdout.chars().count() >= 50_000 {
-            sec.push_str("\n[output truncated]");
-        }
-        sections.push(sec);
+        sections.push(format!("\n--- stdout ---\n{}", format_dual_boundary(&stdout, 50_000)));
     }
     if !stderr.is_empty() {
-        sections.push(format!("\n--- stderr ---\n{}", take_chars(&stderr, 10_000)));
+        sections.push(format!("\n--- stderr ---\n{}", format_dual_boundary(&stderr, 15_000)));
     }
 
     let success = !result.timed_out && !result.aborted && result.exit_code == 0;
@@ -1311,6 +1362,125 @@ async fn exec_edit_file(args: &Value) -> ToolResult {
         );
     }
 
+    // 4. Indentation-flexible multi-line match (tolerates indentation differences across lines)
+    let norm_lines_ref: Vec<&str> = norm_content.split('\n').collect();
+    let old_lines_ref: Vec<&str> = norm_old_text.split('\n').collect();
+    let mut flex_matches = Vec::new();
+    if !old_lines_ref.is_empty() && old_lines_ref.len() <= norm_lines_ref.len() {
+        let win_size = old_lines_ref.len();
+        for w in 0..=(norm_lines_ref.len() - win_size) {
+            let mut matched = true;
+            for i in 0..win_size {
+                if norm_lines_ref[w + i].trim() != old_lines_ref[i].trim() {
+                    matched = false;
+                    break;
+                }
+            }
+            if matched {
+                flex_matches.push(w);
+            }
+        }
+    }
+
+    if flex_matches.len() == 1 || (flex_matches.len() > 1 && replace_all) {
+        let mut norm_lines: Vec<String> = norm_lines_ref.iter().map(|s| s.to_string()).collect();
+        let new_lines_raw: Vec<&str> = norm_new_text.split('\n').collect();
+        let old_line_count = old_lines_ref.len();
+        let replaced_count = flex_matches.len();
+
+        for &start_idx in flex_matches.iter().rev() {
+            let orig_first = &norm_lines[start_idx];
+            let orig_indent: String = orig_first.chars().take_while(|c| c.is_whitespace()).collect();
+            let old_first_indent: String = old_lines_ref[0].chars().take_while(|c| c.is_whitespace()).collect();
+
+            let adjusted_new_lines: Vec<String> = new_lines_raw
+                .iter()
+                .map(|nl| {
+                    if nl.trim().is_empty() {
+                        return String::new();
+                    }
+                    if !old_first_indent.is_empty() && nl.starts_with(&old_first_indent) {
+                        format!("{}{}", orig_indent, &nl[old_first_indent.len()..])
+                    } else if !orig_indent.is_empty() && !nl.starts_with(&orig_indent) {
+                        format!("{}{}", orig_indent, nl.trim_start())
+                    } else {
+                        nl.to_string()
+                    }
+                })
+                .collect();
+
+            let upper = (start_idx + old_line_count).min(norm_lines.len());
+            norm_lines.splice(start_idx..upper, adjusted_new_lines);
+        }
+
+        let mut replaced_content = norm_lines.join("\n");
+        if is_crlf {
+            replaced_content = replaced_content.replace('\n', "\r\n");
+        }
+        if let Err(e) = tokio::fs::write(&file_path, &replaced_content).await {
+            return ToolResult::err(format!("Failed to edit file: {e}"), dur());
+        }
+
+        let note = if replaced_count > 1 {
+            format!(" (replace_all, {replaced_count} occurrence(s))")
+        } else {
+            String::new()
+        };
+        return ToolResult::ok(
+            format!(
+                "Edited {path_str}: replaced {replaced_count} occurrence(s){note} ({old_line_count} line(s) → {} line(s)) with indentation tolerance{}",
+                new_lines_raw.len(),
+                format_blast()
+            ),
+            dur(),
+        );
+    }
+    if flex_matches.len() > 1 {
+        return ToolResult::err(
+            uniqueness_error(&path_str, flex_matches.len(), replace_all),
+            dur(),
+        );
+    }
+
+    // Diagnostic hint: find closest anchor or similar lines for actionable self-healing
+    let diagnostic_hint = {
+        let first_non_empty = old_lines_ref.iter().find(|l| !l.trim().is_empty()).map(|l| l.trim());
+        let mut found_line = None;
+        if let Some(target) = first_non_empty {
+            for (idx, line) in norm_lines_ref.iter().enumerate() {
+                if line.trim() == target {
+                    found_line = Some(idx);
+                    break;
+                }
+            }
+            if found_line.is_none() {
+                for (idx, line) in norm_lines_ref.iter().enumerate() {
+                    if line.trim().starts_with(target) || (!target.is_empty() && line.contains(target)) {
+                        found_line = Some(idx);
+                        break;
+                    }
+                }
+            }
+        }
+
+        if let Some(idx) = found_line {
+            let start = idx.saturating_sub(1);
+            let end = (idx + old_lines_ref.len() + 1).min(norm_lines_ref.len());
+            let mut snippet = String::new();
+            for i in start..end {
+                snippet.push_str(&format!("{:4} | {}\n", i + 1, norm_lines_ref[i]));
+            }
+            format!(
+                "\n\n🔍 Similar lines found at lines {}-{} in {path_str}:\n----------------------------------------\n{}----------------------------------------\nNotice any differences in indentation, quotation marks, or whitespace above. Re-run edit_file using the exact lines from the file.",
+                start + 1,
+                end,
+                snippet
+            )
+        } else {
+            "\nTip: Use read_file to inspect the file's current contents and indentation before editing.".to_string()
+        }
+    };
+
     let preview = if old_text.chars().count() > 80 {
         format!("{}...", take_chars(&old_text, 77))
     } else {
@@ -1318,7 +1488,7 @@ async fn exec_edit_file(args: &Value) -> ToolResult {
     };
     ToolResult::err(
         format!(
-            "Could not find the exact text to replace in {path_str}.\nTarget snippet: \"{preview}\"\nTip: Use read_file to inspect the file's current contents and indentation before editing."
+            "Could not find the exact text to replace in {path_str}.\nTarget snippet: \"{preview}\"{diagnostic_hint}"
         ),
         dur(),
     )

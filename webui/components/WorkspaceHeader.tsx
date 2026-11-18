@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect } from "react";
 import { api } from "@/lib/api";
 import { resyncState } from "@/lib/sse";
 import { pushToast, useNexus } from "@/lib/store";
@@ -14,12 +15,27 @@ export default function WorkspaceHeader() {
   const setVault = useNexus((x) => x.setVault);
   const scratchpadOpen = useNexus((x) => x.scratchpadOpen);
   const setScratchpadOpen = useNexus((x) => x.setScratchpadOpen);
+  const gitModalOpen = useNexus((x) => x.gitModalOpen);
+  const setGitModalOpen = useNexus((x) => x.setGitModalOpen);
   const codexOpen = useNexus((x) => x.codexOpen);
   const setCodexOpen = useNexus((x) => x.setCodexOpen);
   const codexCode = useNexus((x) => x.codexCode);
   const codexVersions = useNexus((x) => x.codexVersions);
   const mobileTab = useNexus((x) => x.mobileTab);
   const setMobileTab = useNexus((x) => x.setMobileTab);
+  const computeModalOpen = useNexus((x) => x.computeModalOpen);
+  const setComputeModalOpen = useNexus((x) => x.setComputeModalOpen);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "g" && !e.shiftKey) {
+        e.preventDefault();
+        setGitModalOpen(!useNexus.getState().gitModalOpen);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [setGitModalOpen]);
 
   const busy = session?.busy ?? false;
   const label =
@@ -55,13 +71,15 @@ export default function WorkspaceHeader() {
         </h1>
 
         {session?.gitBranch && (
-          <span
-            className="hidden max-w-44 items-center gap-1.5 truncate rounded-full border border-line bg-panel-soft/80 px-2.5 py-0.5 font-mono text-[11px] text-frost-dim transition-colors hover:bg-panel-hover sm:inline-flex"
-            title={`Branch: ${session.gitBranch}`}
+          <button
+            type="button"
+            onClick={() => setGitModalOpen(!gitModalOpen)}
+            className="spring-press hidden max-w-44 items-center gap-1.5 truncate rounded-full border border-line bg-panel-soft/80 px-2.5 py-1 h-7 pointer-fine:h-6.5 font-mono text-[11px] text-frost-dim transition-colors hover:bg-panel-hover hover:text-frost lg:inline-flex cursor-pointer"
+            title={`Branch: ${session.gitBranch} — Click to inspect git changes & diffs (⌘G)`}
           >
             <BranchGlyph />
             <span className="truncate">{session.gitBranch}</span>
-          </span>
+          </button>
         )}
       </div>
 
@@ -126,6 +144,39 @@ export default function WorkspaceHeader() {
           <CommandGlyph />
           <span className="hidden sm:inline text-[11px] font-medium">Palette</span>
           <kbd className="hidden md:inline font-mono text-[10px] text-frost-faint">⌘K</kbd>
+        </button>
+
+        {/* Git Changes Trigger */}
+        <button
+          type="button"
+          onClick={() => setGitModalOpen(!gitModalOpen)}
+          title="Git Changes & Diff (⌘G)"
+          aria-label="Open Git Changes and Diff Viewer"
+          className={`spring-press flex h-8 pointer-fine:h-7 items-center gap-1.5 rounded-lg border px-2 sm:px-2.5 text-xs transition ${
+            gitModalOpen
+              ? "border-teal-core/50 bg-teal-core/20 text-teal-bright font-medium"
+              : "border-line bg-panel-soft text-frost-dim hover:bg-panel-hover hover:text-frost"
+          }`}
+        >
+          <span className="text-[12px]">📊</span>
+          <span className="hidden sm:inline text-[11px] font-medium">Changes</span>
+          <kbd className="hidden md:inline font-mono text-[10px] text-frost-faint">⌘G</kbd>
+        </button>
+
+        {/* Compute & Dev Workbench Trigger */}
+        <button
+          type="button"
+          onClick={() => setComputeModalOpen(!computeModalOpen)}
+          title="Compute & Dev Workbench (Complexity, Hashes, Diff, Base64)"
+          aria-label="Open Compute & Dev Workbench"
+          className={`spring-press flex h-8 pointer-fine:h-7 items-center gap-1.5 rounded-lg border px-2 sm:px-2.5 text-xs transition ${
+            computeModalOpen
+              ? "border-teal-core/50 bg-teal-core/20 text-teal-bright font-medium"
+              : "border-line bg-panel-soft text-frost-dim hover:bg-panel-hover hover:text-frost"
+          }`}
+        >
+          <span className="text-[12px]">⚡</span>
+          <span className="hidden sm:inline text-[11px] font-medium">Compute</span>
         </button>
 
         {/* Scratchpad Trigger */}

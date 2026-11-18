@@ -1340,3 +1340,61 @@ async fn unknown_tool_names_fail_fast() {
     assert_eq!(result.error.as_deref(), Some("Unknown tool: no_such_tool"));
     assert_eq!(prompted.load(Ordering::SeqCst), 0);
 }
+
+#[tokio::test]
+async fn edit_tolerates_flexible_indentation() {
+    let file = tmp_dir("edit-indent").join("code.rs");
+    let initial = "fn main() {\n    let x = 1;\n    let y = 2;\n    println!(\"{}\", x + y);\n}\n";
+    run_tool("write_file", json!({ "path": file, "content": initial })).await;
+
+    // Model provides 2 spaces of indentation instead of 4 spaces
+    let edit_res = run_tool(
+        "edit_file",
+        json!({
+            "path": file,
+            "old_text": "let x = 1;\nlet y = 2;",
+            "new_text": "let x = 10;\nlet y = 20;",
+        }),
+    )
+    .await;
+
+    assert!(edit_res.success, "{:?}", edit_res.error);
+    let read_res = run_tool("read_file", json!({ "path": file })).await;
+    let content = read_res.output.unwrap_or_default();
+    assert!(content.contains("let x = 10;"));
+    assert!(content.contains("let y = 20;"));
+}
+
+#[tokio::test]
+async fn edit_diagnostic_shows_similar_lines() {
+    let file = tmp_dir("edit-diag").join("sample.ts");
+    let initial = "function calculateTotal(items: Item[]) {\n  let sum = 0;\n  for (const item of items) {\n    sum += item.price;\n  }\n  return sum;\n}\n";
+    run_tool("write_file", json!({ "path": file, "content": initial })).await;
+
+    // Model gets a line slightly wrong (e.g. wrong parameter name)
+    let edit_res = run_tool(
+        "edit_file",
+        json!({
+            "path": file,
+            "old_text": "function calculateTotal(elements: Item[]) {\n  let sum = 0;\n",
+            "new_text": "function calculateTotal(elements: Item[]) {\n  let sum = 10;\n",
+        }),
+    )
+    .await;
+
+    assert!(!edit_res.success);
+    let err = edit_res.error.unwrap_or_default();
+    assert!(err.contains("Could not find the exact text"));
+    assert!(err.contains("Similar lines found at lines") || err.contains("calculateTotal"));
+}
+
+#[tokio::test]
+async fn run_command_preserves_head_and_tail_on_truncation() {
+    // Produce 120KB of lines
+    let cmd = "python3 -c 'print(\"START_MARKER\"); [print(f\"line_{i}\") for i in range(3000)]; print(\"END_FAILURE_SUMMARY\")'";
+    let res = run_tool("run_command", json!({ "command": cmd })).await;
+    assert!(res.success, "{:?}", res.error);
+    let out = res.output.unwrap_or_default();
+    assert!(out.contains("START_MARKER"));
+    assert!(out.contains("END_FAILURE_SUMMARY"));
+}

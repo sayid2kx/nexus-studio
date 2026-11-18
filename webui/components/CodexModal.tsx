@@ -6,7 +6,7 @@
 // in-place code editing with instant live-preview reactivity, version history, and thread pane.
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useNexus, pushToast, type CodexThreadEntry } from "@/lib/store";
+import { useNexus, pushToast } from "@/lib/store";
 import {
   buildSandboxHtml,
   getFileExtension,
@@ -14,6 +14,9 @@ import {
   getLanguageColor,
   normalizeLanguage,
   type ProjectFile,
+  POPULAR_CDN_LIBRARIES,
+  injectLibraryIntoHtml,
+  type CdnLibrary,
 } from "@/lib/codex";
 import Spinner from "@/components/Spinner";
 
@@ -55,7 +58,17 @@ export function CodexModal() {
   const [editableCode, setEditableCode] = useState("");
   const [jumpLine, setJumpLine] = useState("");
 
+  // Live Canvas HTML Preview Enhancements
+  const [consoleLogs, setConsoleLogs] = useState<Array<{ id: string; level: "log" | "info" | "warn" | "error"; args: string[]; timestamp: number }>>([]);
+  const [consoleOpen, setConsoleOpen] = useState(false);
+  const [consoleFilter, setConsoleFilter] = useState<"all" | "log" | "warn" | "error">("all");
+  const [zoomPercent, setZoomPercent] = useState(100);
+  const [showRuler, setShowRuler] = useState(false);
+  const [cdnMenuOpen, setCdnMenuOpen] = useState(false);
+  const [interceptedUrl, setInterceptedUrl] = useState<string | null>(null);
+
   const versionsDropdownRef = useRef<HTMLDivElement>(null);
+  const cdnDropdownRef = useRef<HTMLDivElement>(null);
   const threadScrollRef = useRef<HTMLDivElement>(null);
   const codeScrollRef = useRef<HTMLDivElement>(null);
 
@@ -95,12 +108,6 @@ export function CodexModal() {
   const activeCode = currentFile.content || activeCodeRaw;
   const currentFileLanguage = normalizeLanguage(currentFile.language || activeLanguage);
 
-  // Sync editableCode when activeCode changes and user is not currently actively typing edits
-  useEffect(() => {
-    if (!isEditing) {
-      setEditableCode(activeCode);
-    }
-  }, [activeCode, isEditing]);
 
   // Search match count calculation
   const matchCount = useMemo(() => {
@@ -116,38 +123,47 @@ export function CodexModal() {
     return count;
   }, [activeCode, searchQuery]);
 
-  // Listen for iframe postMessage runtime errors
+  // Listen for iframe postMessage runtime errors and console streams
   useEffect(() => {
     const handleMessage = (e: MessageEvent) => {
-      if (e.data && e.data.type === "nexus-codex-error") {
+      if (!e.data || typeof e.data !== "object") return;
+      if (e.data.type === "nexus-codex-error") {
         setRuntimeErrors((prev) => [
-          ...prev.slice(-3),
+          ...prev.slice(-4),
           { message: e.data.message || "Script error", lineno: e.data.lineno },
         ]);
+      } else if (e.data.type === "nexus-codex-console") {
+        setConsoleLogs((prev) => [
+          ...prev.slice(-99),
+          {
+            id: Math.random().toString(36).substring(2, 9),
+            level: e.data.level || "log",
+            args: Array.isArray(e.data.args) ? e.data.args : [String(e.data.args)],
+            timestamp: e.data.timestamp || Date.now(),
+          },
+        ]);
+      } else if (e.data.type === "nexus-codex-navigation") {
+        setInterceptedUrl(e.data.href || "");
       }
     };
     window.addEventListener("message", handleMessage);
     return () => window.removeEventListener("message", handleMessage);
   }, []);
 
-  // Auto-scroll thread to bottom when new messages arrive
+  // Close dropdowns on outside click
   useEffect(() => {
-    if (threadScrollRef.current) {
-      threadScrollRef.current.scrollTop = threadScrollRef.current.scrollHeight;
-    }
-  }, [codexThread.length, sessionBusy]);
-
-  // Close versions dropdown on outside click
-  useEffect(() => {
-    if (!versionsMenuOpen) return;
+    if (!versionsMenuOpen && !cdnMenuOpen) return;
     const onClick = (e: MouseEvent) => {
       if (versionsDropdownRef.current && !versionsDropdownRef.current.contains(e.target as Node)) {
         setVersionsMenuOpen(false);
       }
+      if (cdnDropdownRef.current && !cdnDropdownRef.current.contains(e.target as Node)) {
+        setCdnMenuOpen(false);
+      }
     };
     window.addEventListener("mousedown", onClick);
     return () => window.removeEventListener("mousedown", onClick);
-  }, [versionsMenuOpen]);
+  }, [versionsMenuOpen, cdnMenuOpen]);
 
   // Keyboard shortcut (Escape exits fullscreen or closes modal)
   useEffect(() => {
@@ -155,6 +171,14 @@ export function CodexModal() {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
+        if (cdnMenuOpen) {
+          setCdnMenuOpen(false);
+          return;
+        }
+        if (versionsMenuOpen) {
+          setVersionsMenuOpen(false);
+          return;
+        }
         if (codexFullscreen) {
           setCodexFullscreen(false);
         } else {
@@ -164,7 +188,7 @@ export function CodexModal() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [codexOpen, codexFullscreen, setCodexFullscreen, setCodexOpen]);
+  }, [codexOpen, codexFullscreen, cdnMenuOpen, versionsMenuOpen, setCodexFullscreen, setCodexOpen]);
 
   if (!codexOpen) return null;
 
@@ -225,6 +249,40 @@ export function CodexModal() {
   const handleChipClick = (prompt: string) => {
     if (sessionBusy) return;
     void sendCodexThreadPrompt(prompt);
+  };
+
+  const handleInjectCdn = (lib: CdnLibrary) => {
+    const updated = injectLibraryIntoHtml(activeCode, lib.tag);
+    if (updated === activeCode) {
+      pushToast(`${lib.name} is already present`);
+      setCdnMenuOpen(false);
+      return;
+    }
+    saveCodexRevision(updated, `Add ${lib.name}`);
+    setEditableCode(updated);
+    setCdnMenuOpen(false);
+    pushToast(`✓ Injected ${lib.name}`);
+  };
+
+  const handleFixErrorWithAi = (err: { message: string; lineno?: number }) => {
+    const prompt = `Fix the JavaScript runtime error: "${err.message}"${err.lineno ? ` at line ${err.lineno}` : ""}. Ensure all variables and functions are defined properly.`;
+    setThreadInput(prompt);
+    setMobileModalTab("thread");
+    pushToast("Loaded fix prompt into Thread");
+  };
+
+  const downloadStandaloneBundle = () => {
+    const standalone = buildSandboxHtml(activeCode);
+    const blob = new Blob([standalone], { type: "text/html;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${activeTitle.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "bundle"}.standalone.html`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    pushToast("✓ Downloaded standalone bundle");
   };
 
   const handleSaveEdit = () => {
@@ -466,6 +524,135 @@ export function CodexModal() {
               </div>
             )}
 
+            {/* Zoom Controls (HTML only) */}
+            {isHtml && codexView === "preview" && (
+              <div className="hidden xl:flex items-center rounded-lg border border-white/10 bg-white/[0.04] p-0.5 mr-1 font-mono text-[10px]">
+                <button
+                  type="button"
+                  onClick={() => setZoomPercent(75)}
+                  className={`rounded px-1.5 py-0.5 transition ${zoomPercent === 75 ? "bg-teal-core text-white font-medium" : "text-slate-300 hover:text-white"}`}
+                  title="Zoom 75%"
+                >
+                  75%
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setZoomPercent(100)}
+                  className={`rounded px-1.5 py-0.5 transition ${zoomPercent === 100 ? "bg-teal-core text-white font-medium" : "text-slate-300 hover:text-white"}`}
+                  title="Zoom 100% (Default)"
+                >
+                  100%
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setZoomPercent(125)}
+                  className={`rounded px-1.5 py-0.5 transition ${zoomPercent === 125 ? "bg-teal-core text-white font-medium" : "text-slate-300 hover:text-white"}`}
+                  title="Zoom 125%"
+                >
+                  125%
+                </button>
+              </div>
+            )}
+
+            {/* Pixel Ruler Toggle (HTML only) */}
+            {isHtml && codexView === "preview" && (
+              <button
+                type="button"
+                onClick={() => setShowRuler(!showRuler)}
+                title={showRuler ? "Hide alignment ruler" : "Show pixel ruler"}
+                className={`spring-press hidden sm:flex h-8 px-2 items-center gap-1 rounded-lg border text-xs transition ${
+                  showRuler
+                    ? "border-teal-500/50 bg-teal-core/25 text-teal-300 font-medium"
+                    : "border-white/10 bg-white/[0.06] text-slate-300 hover:text-white"
+                }`}
+              >
+                <span>📏</span>
+                <span className="hidden md:inline text-[11px]">Ruler</span>
+              </button>
+            )}
+
+            {/* Live Console Toggle (HTML only) */}
+            {isHtml && codexView === "preview" && (
+              <button
+                type="button"
+                onClick={() => setConsoleOpen(!consoleOpen)}
+                title="Toggle live console output"
+                className={`spring-press flex h-8 px-2 items-center gap-1.5 rounded-lg border text-xs transition ${
+                  consoleOpen
+                    ? "border-teal-500/50 bg-teal-core/25 text-teal-300 font-medium shadow-sm"
+                    : "border-white/10 bg-white/[0.06] text-slate-300 hover:text-white"
+                }`}
+              >
+                <span>⚡</span>
+                <span className="hidden md:inline text-[11px]">Console</span>
+                {consoleLogs.length > 0 && (
+                  <span className={`rounded-full px-1.5 py-0.2 font-mono text-[9px] font-bold ${
+                    consoleLogs.some((l) => l.level === "error") ? "bg-red-500/30 text-red-300" : "bg-teal-500/30 text-teal-300"
+                  }`}>
+                    {consoleLogs.length}
+                  </span>
+                )}
+              </button>
+            )}
+
+            {/* CDN Library Injector Dropdown (HTML only) */}
+            {isHtml && (
+              <div className="relative" ref={cdnDropdownRef}>
+                <button
+                  type="button"
+                  onClick={() => setCdnMenuOpen(!cdnMenuOpen)}
+                  title="Inject CDN library (Tailwind, Lucide, Charts, etc.)"
+                  className="spring-press hidden sm:flex h-8 px-2 items-center gap-1 rounded-lg border border-white/10 bg-white/[0.06] text-slate-300 hover:text-white transition text-xs"
+                >
+                  <span>📦</span>
+                  <span className="hidden md:inline text-[11px]">CDN</span>
+                  <span className="text-[9px] opacity-75">▾</span>
+                </button>
+
+                {cdnMenuOpen && (
+                  <div className="anim-scale absolute right-0 top-full mt-1.5 w-64 rounded-xl border border-white/15 bg-[#0f172a] p-1.5 shadow-2xl z-40">
+                    <div className="px-2 py-1 text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
+                      Add CDN Library
+                    </div>
+                    <div className="space-y-1">
+                      {POPULAR_CDN_LIBRARIES.map((lib) => (
+                        <button
+                          key={lib.name}
+                          type="button"
+                          onClick={() => handleInjectCdn(lib)}
+                          className="flex w-full items-start gap-2 rounded-lg p-2 text-left hover:bg-white/[0.08] transition"
+                        >
+                          <span className="text-sm">📌</span>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center justify-between text-xs font-semibold text-white">
+                              <span>{lib.name}</span>
+                              <span className="rounded bg-teal-500/20 px-1 text-[9px] font-mono text-teal-300">
+                                {lib.category}
+                              </span>
+                            </div>
+                            <div className="text-[10.5px] text-slate-400 truncate">{lib.description}</div>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Standalone Bundle Download (HTML only) */}
+            {isHtml && (
+              <button
+                type="button"
+                onClick={downloadStandaloneBundle}
+                title="Download single-file self-contained HTML bundle"
+                className="spring-press hidden md:flex h-8 px-2 items-center gap-1 rounded-lg border border-white/10 bg-white/[0.06] text-slate-300 hover:text-white transition text-xs"
+              >
+                <span>💾</span>
+                <span className="hidden xl:inline text-[11px]">Bundle</span>
+              </button>
+            )}
+
             {/* Refresh iframe (HTML only) */}
             {isHtml && codexView === "preview" && (
               <button
@@ -638,40 +825,168 @@ export function CodexModal() {
           >
             {/* View Mode A: Live HTML Sandboxed Preview */}
             {canPreview && codexView === "preview" ? (
-              <div className="relative flex flex-1 min-h-0 flex-col items-center justify-center bg-[#070b14] overflow-auto p-2 sm:p-4">
-                {/* Responsive Viewport Wrapper */}
-                <div
-                  className={`relative h-full transition-all duration-300 rounded-xl overflow-hidden border border-white/10 shadow-2xl bg-white ${
-                    codexViewport === "mobile"
-                      ? "w-[375px] max-w-full"
-                      : codexViewport === "tablet"
-                        ? "w-[768px] max-w-full"
-                        : "w-full"
-                  }`}
-                >
-                  <iframe
-                    key={refreshKey}
-                    title={activeTitle}
-                    srcDoc={sandboxedSrc}
-                    sandbox="allow-scripts allow-modals allow-forms allow-same-origin"
-                    className="h-full w-full border-0 bg-white"
-                  />
-                </div>
+              <div className="relative flex flex-1 min-h-0 flex-col items-center justify-center bg-[#070b14] overflow-hidden p-1 sm:p-3">
+                {/* Pixel Ruler (Top) */}
+                {showRuler && (
+                  <div className="w-full h-5 border-b border-teal-500/30 bg-[#09101d] flex items-end px-2 text-[9px] font-mono text-teal-400 select-none overflow-hidden shrink-0">
+                    <div className="flex justify-between w-full opacity-70">
+                      <span>0px</span>
+                      <span>200px</span>
+                      <span>400px</span>
+                      <span>600px</span>
+                      <span>800px</span>
+                      <span>1024px</span>
+                      <span>1280px</span>
+                    </div>
+                  </div>
+                )}
 
-                {/* Runtime Error Toaster */}
-                {runtimeErrors.length > 0 && (
-                  <div className="absolute bottom-3 left-4 right-4 z-20 rounded-xl border border-red-500/40 bg-red-950/90 p-2.5 backdrop-blur-md">
-                    <div className="flex items-center justify-between text-xs font-semibold text-red-300">
-                      <span>⚠️ Runtime Script Exception ({runtimeErrors.length})</span>
+                {/* External Link Intercept Banner */}
+                {interceptedUrl && (
+                  <div className="w-full flex items-center justify-between bg-teal-950/80 border-b border-teal-500/40 px-3 py-1.5 text-xs text-teal-200 shrink-0 z-20 backdrop-blur-md">
+                    <div className="flex items-center gap-2 truncate">
+                      <span>🔗</span>
+                      <span className="truncate">Navigation link intercepted: <span className="font-mono text-teal-300">{interceptedUrl}</span></span>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
                       <button
                         type="button"
-                        onClick={() => setRuntimeErrors([])}
-                        className="text-[10px] text-red-400 hover:text-red-200"
+                        onClick={() => {
+                          window.open(interceptedUrl, "_blank");
+                          setInterceptedUrl(null);
+                        }}
+                        className="rounded bg-teal-core px-2 py-0.5 text-[11px] font-medium text-white hover:brightness-110"
+                      >
+                        Open in New Tab
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setInterceptedUrl(null)}
+                        className="text-slate-400 hover:text-white text-[11px]"
                       >
                         Dismiss
                       </button>
                     </div>
-                    <div className="mt-1 text-[11px] font-mono text-slate-300 truncate">
+                  </div>
+                )}
+
+                {/* Responsive Viewport Wrapper with Zoom Scale */}
+                <div className="relative flex-1 w-full min-h-0 overflow-auto flex items-start justify-center p-2">
+                  <div
+                    style={{
+                      transform: zoomPercent !== 100 ? `scale(${zoomPercent / 100})` : undefined,
+                      transformOrigin: "top center",
+                    }}
+                    className={`relative h-full transition-all duration-200 rounded-xl overflow-hidden border border-white/10 shadow-2xl bg-white ${
+                      codexViewport === "mobile"
+                        ? "w-[375px] max-w-full"
+                        : codexViewport === "tablet"
+                          ? "w-[768px] max-w-full"
+                          : "w-full"
+                    }`}
+                  >
+                    <iframe
+                      key={refreshKey}
+                      title={activeTitle}
+                      srcDoc={sandboxedSrc}
+                      sandbox="allow-scripts allow-modals allow-forms allow-same-origin"
+                      className="h-full w-full border-0 bg-white"
+                    />
+                  </div>
+                </div>
+
+                {/* Interactive Live Console Panel */}
+                {consoleOpen && (
+                  <div className="w-full h-44 sm:h-52 border-t border-white/10 bg-[#090e1a] flex flex-col shrink-0 z-20">
+                    <div className="flex items-center justify-between border-b border-white/10 px-3 py-1.5 text-xs bg-white/[0.02]">
+                      <div className="flex items-center gap-2">
+                        <span className="font-semibold text-slate-200">Live Console</span>
+                        <div className="flex items-center gap-1 rounded bg-white/[0.04] p-0.5 text-[10px] font-mono">
+                          {(["all", "log", "warn", "error"] as const).map((filter) => (
+                            <button
+                              key={filter}
+                              type="button"
+                              onClick={() => setConsoleFilter(filter)}
+                              className={`rounded px-1.5 py-0.5 uppercase transition ${
+                                consoleFilter === filter ? "bg-teal-core text-white font-bold" : "text-slate-400 hover:text-white"
+                              }`}
+                            >
+                              {filter}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setConsoleLogs([])}
+                          className="text-[10.5px] text-slate-400 hover:text-white"
+                          title="Clear console output"
+                        >
+                          Clear
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConsoleOpen(false)}
+                          className="text-slate-400 hover:text-white text-xs"
+                          title="Close console"
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    </div>
+                    <div className="flex-1 overflow-y-auto p-2 font-mono text-[11px] space-y-1">
+                      {consoleLogs.length === 0 ? (
+                        <div className="text-slate-500 italic py-4 text-center">No console output yet. (console.log, warn, error from preview stream here)</div>
+                      ) : (
+                        consoleLogs
+                          .filter((l) => consoleFilter === "all" || l.level === consoleFilter)
+                          .map((log) => (
+                            <div
+                              key={log.id}
+                              className={`flex items-start gap-2 rounded px-2 py-0.5 ${
+                                log.level === "error"
+                                  ? "bg-red-950/40 text-red-300 border-l-2 border-red-500"
+                                  : log.level === "warn"
+                                    ? "bg-amber-950/30 text-amber-300 border-l-2 border-amber-500"
+                                    : "text-slate-300 hover:bg-white/[0.03]"
+                              }`}
+                            >
+                              <span className="text-[9.5px] opacity-60 shrink-0">
+                                {new Date(log.timestamp).toLocaleTimeString([], { hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" })}
+                              </span>
+                              <span className="font-bold text-[10px] uppercase opacity-75 shrink-0">[{log.level}]</span>
+                              <span className="break-all whitespace-pre-wrap flex-1">{log.args.join(" ")}</span>
+                            </div>
+                          ))
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* Runtime Error Toaster with AI Repair Button */}
+                {runtimeErrors.length > 0 && (
+                  <div className="absolute bottom-3 left-4 right-4 z-30 rounded-xl border border-red-500/40 bg-red-950/95 p-3 backdrop-blur-md shadow-2xl">
+                    <div className="flex items-center justify-between text-xs font-semibold text-red-300 mb-1">
+                      <span>⚠️ Runtime Script Exception ({runtimeErrors.length})</span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleFixErrorWithAi(runtimeErrors[runtimeErrors.length - 1])}
+                          className="spring-press rounded bg-red-600 hover:bg-red-500 text-white px-2 py-0.5 text-[10.5px] font-medium"
+                        >
+                          🛠️ Fix with AI
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setRuntimeErrors([])}
+                          className="text-[10px] text-red-400 hover:text-red-200"
+                        >
+                          Dismiss
+                        </button>
+                      </div>
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-300 truncate">
                       {runtimeErrors[runtimeErrors.length - 1].message}
                     </div>
                   </div>

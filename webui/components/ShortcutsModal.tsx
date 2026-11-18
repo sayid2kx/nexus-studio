@@ -42,6 +42,7 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
       group: "Navigation & Views",
       items: [
         { kbd: ["⌘ / Ctrl", "K"], desc: "Open Command Palette & Chat Vault (↑↓ navigate, ↵ load)" },
+        { kbd: ["⌘ / Ctrl", "G"], desc: "Open Git Changes & Worktree Diff Viewer" },
         { kbd: ["⌘ / Ctrl", "\\"], desc: "Toggle Interactive Workspace Scratchpad" },
         { kbd: ["⌘ / Ctrl", "F"], desc: "Find in conversation transcript" },
         { kbd: ["j", "/", "k"], desc: "Scroll transcript down / up smoothly" },
@@ -58,6 +59,8 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
         { kbd: ["⌘ / Ctrl", "⇧ Shift", "D"], desc: "Toggle Light and Dark appearance" },
         { kbd: ["⌘ / Ctrl", "E"], desc: "Export session (Markdown, HTML, JSON)" },
         { kbd: ["⌘ / Ctrl", "S"], desc: "Open Session Analytics & Token telemetry" },
+        { kbd: ["⚡ Compute"], desc: "Open Compute & Dev Workbench (Complexity, Hashes, Diff, Base64)" },
+        { kbd: ["🎨 Canvas"], desc: "Toggle Canvas Workspace (HTML live preview, multi-device viewports, console)" },
         { kbd: ["?"], desc: "Open this keyboard shortcuts cheat sheet" },
       ],
     },

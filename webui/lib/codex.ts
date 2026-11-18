@@ -636,7 +636,7 @@ export function repairHtmlForPreview(rawHtml: string): string {
  * Format HTML code to be previewed in a sandboxed iframe.
  * Injects error catcher, auto-repairs unclosed tags, and injects runtime guards safely.
  */
-export function buildSandboxHtml(rawHtml: string, currentTheme: "dark" | "light" = "dark"): string {
+export function buildSandboxHtml(rawHtml: string): string {
   // First auto-repair any unclosed/streaming HTML tags
   let doc = repairHtmlForPreview(rawHtml);
 
@@ -658,10 +658,51 @@ export function buildSandboxHtml(rawHtml: string, currentTheme: "dark" | "light"
 </html>`;
   }
 
-  // Inject a runtime error monitor before </head> or at start of <body>
+  // Inject a runtime console monitor and error catcher before </head> or at start of <body>
   const monitorScript = `
 <script>
 (function() {
+  // Capture console streams
+  ['log', 'info', 'warn', 'error'].forEach(function(level) {
+    var orig = console[level];
+    console[level] = function() {
+      try {
+        var args = Array.prototype.slice.call(arguments).map(function(item) {
+          if (item === null) return 'null';
+          if (item === undefined) return 'undefined';
+          if (typeof item === 'object') {
+            try { return JSON.stringify(item); } catch(_) { return String(item); }
+          }
+          return String(item);
+        });
+        window.parent.postMessage({
+          type: 'nexus-codex-console',
+          level: level,
+          args: args,
+          timestamp: Date.now()
+        }, '*');
+      } catch (_) {}
+      if (orig) orig.apply(console, arguments);
+    };
+  });
+
+  // Intercept navigation links
+  document.addEventListener('click', function(e) {
+    var target = e.target;
+    while (target && target.tagName !== 'A') {
+      target = target.parentElement;
+    }
+    if (target && target.href && !target.href.startsWith('javascript:') && !target.href.includes('#')) {
+      e.preventDefault();
+      try {
+        window.parent.postMessage({
+          type: 'nexus-codex-navigation',
+          href: target.href
+        }, '*');
+      } catch (_) {}
+    }
+  }, true);
+
   window.addEventListener('error', function(e) {
     try {
       window.parent.postMessage({
@@ -693,4 +734,62 @@ export function buildSandboxHtml(rawHtml: string, currentTheme: "dark" | "light"
     return doc.replace(/<body[^>]*>/i, (m) => `${m}\n${monitorScript}`);
   }
   return monitorScript + "\n" + doc;
+}
+
+export interface CdnLibrary {
+  name: string;
+  category: string;
+  tag: string;
+  description: string;
+}
+
+export const POPULAR_CDN_LIBRARIES: CdnLibrary[] = [
+  {
+    name: "Tailwind CSS",
+    category: "CSS",
+    tag: '<script src="https://cdn.tailwindcss.com"></script>',
+    description: "Utility-first CSS framework",
+  },
+  {
+    name: "Font Awesome 6",
+    category: "Icons",
+    tag: '<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">',
+    description: "Vector icons and social logos",
+  },
+  {
+    name: "Chart.js",
+    category: "Charts",
+    tag: '<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>',
+    description: "Responsive HTML5 charts",
+  },
+  {
+    name: "D3.js",
+    category: "Data Viz",
+    tag: '<script src="https://d3js.org/d3.v7.min.js"></script>',
+    description: "Data-driven document visualizer",
+  },
+  {
+    name: "Canvas Confetti",
+    category: "Effects",
+    tag: '<script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js"></script>',
+    description: "Celebration confetti animation",
+  },
+  {
+    name: "Lucide Icons",
+    category: "Icons",
+    tag: '<script src="https://unpkg.com/lucide@latest"></script>',
+    description: "Clean open-source icon set",
+  },
+];
+
+/** Injects a CDN script or link tag into an HTML document. */
+export function injectLibraryIntoHtml(html: string, tag: string): string {
+  if (html.includes(tag)) return html;
+  if (/<\/head>/i.test(html)) {
+    return html.replace(/<\/head>/i, `  ${tag}\n</head>`);
+  }
+  if (/<body/i.test(html)) {
+    return html.replace(/<body[^>]*>/i, (m) => `${m}\n  ${tag}`);
+  }
+  return `${tag}\n${html}`;
 }

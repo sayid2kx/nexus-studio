@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { repairCompactPipeTables } from "../lib/markdown";
+import { repairCompactPipeTables, prepareLatexMath } from "../lib/markdown";
 
 describe("repairCompactPipeTables", () => {
   test("passes plain text through untouched", () => {
@@ -112,5 +112,48 @@ describe("repairCompactPipeTables", () => {
       "| 4 | 5 | 6 |",
     ].join("\n");
     expect(repairCompactPipeTables(input)).toBe(input);
+  });
+});
+
+describe("prepareLatexMath", () => {
+  test("escapes standalone currency dollars to prevent accidental math rendering", () => {
+    const input = "Price is $50 and fee is $10.50";
+    expect(prepareLatexMath(input)).toBe("Price is \\$50 and fee is \\$10.50");
+  });
+
+  test("passes plain text without currency through untouched", () => {
+    const input = "Plain words with no special math or money symbols";
+    expect(prepareLatexMath(input)).toBe(input);
+  });
+
+  test("converts bracketed display math \\[ ... \\] to $$ ... $$", () => {
+    const input = "Formula:\n\\[ E = mc^2 \\]";
+    expect(prepareLatexMath(input)).toBe("Formula:\n\n$$\nE = mc^2\n$$\n\n");
+  });
+
+  test("converts parenthesized inline math \\( ... \\) to $ ... $", () => {
+    const input = "Given \\( a^2 + b^2 = c^2 \\), find c.";
+    expect(prepareLatexMath(input)).toBe("Given $a^2 + b^2 = c^2$, find c.");
+  });
+
+  test("wraps single-line $$ ... $$ with blank lines", () => {
+    const input = "The equation is $$a + b = c$$ in text";
+    expect(prepareLatexMath(input)).toBe("The equation is \n\n$$\na + b = c\n$$\n\n in text");
+  });
+
+  test("leaves code fences untouched", () => {
+    const input = "```rust\nlet x = vec!\\[1, 2, 3\\];\nlet cost = \"$50\";\n```\nFormula: \\[ x = 1 \\]";
+    const output = prepareLatexMath(input);
+    expect(output).toContain("let x = vec!\\[1, 2, 3\\];");
+    expect(output).toContain("let cost = \"$50\";");
+    expect(output).toContain("$$\nx = 1\n$$");
+  });
+
+  test("leaves inline code spans untouched", () => {
+    const input = "Run `command \\(test\\)` with cost `$100` and \\[ y = 2 \\]";
+    const output = prepareLatexMath(input);
+    expect(output).toContain("`command \\(test\\)`");
+    expect(output).toContain("`$100`");
+    expect(output).toContain("$$\ny = 2\n$$");
   });
 });

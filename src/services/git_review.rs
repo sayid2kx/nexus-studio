@@ -737,7 +737,8 @@ fn js_parse_int(s: &str) -> Option<i64> {
 }
 
 /// Result of an automated or message-guided git commit.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct GitCommitResult {
     pub commit_sha: String,
     pub branch: String,
@@ -909,6 +910,130 @@ pub fn create_git_commit(cwd: &Path, user_message: Option<&str>) -> anyhow::Resu
         files_count: files.len(),
         stat_summary,
     })
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitStatusEntry {
+    pub path: String,
+    pub status: String,
+    pub staged: bool,
+    pub additions: usize,
+    pub deletions: usize,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitStatusReport {
+    pub is_repo: bool,
+    pub branch: String,
+    pub has_changes: bool,
+    pub files: Vec<GitStatusEntry>,
+    pub stat_summary: String,
+    pub total_additions: usize,
+    pub total_deletions: usize,
+}
+
+/// Detailed structured git working-tree status report.
+pub fn get_git_status_report(cwd: &Path) -> anyhow::Result<GitStatusReport> {
+    if !is_git_repository(cwd) {
+        anyhow::bail!("Not a git repository");
+    }
+    let branch = get_current_branch(cwd);
+    let porcelain = run_git(&["status", "--porcelain"], cwd).unwrap_or_default();
+    if porcelain.trim().is_empty() {
+        return Ok(GitStatusReport {
+            is_repo: true,
+            branch,
+            has_changes: false,
+            files: Vec::new(),
+            stat_summary: "Working tree clean".into(),
+            total_additions: 0,
+            total_deletions: 0,
+        });
+    }
+
+    let numstat = run_git(&["diff", "HEAD", "--numstat"], cwd).unwrap_or_default();
+    let mut num_map = std::collections::HashMap::new();
+    let mut total_additions = 0usize;
+    let mut total_deletions = 0usize;
+    for line in numstat.lines() {
+        let parts: Vec<&str> = line.split('\t').collect();
+        if parts.len() >= 3 {
+            let adds = parts[0].parse::<usize>().unwrap_or(0);
+            let dels = parts[1].parse::<usize>().unwrap_or(0);
+            total_additions += adds;
+            total_deletions += dels;
+            num_map.insert(parts[2].trim().to_string(), (adds, dels));
+        }
+    }
+
+    let mut files = Vec::new();
+    for line in porcelain.lines() {
+        if line.len() < 3 {
+            continue;
+        }
+        let index_code = line.chars().next().unwrap_or(' ');
+        let work_code = line.chars().nth(1).unwrap_or(' ');
+        let path = line[3..].trim().to_string();
+        let (adds, dels) = num_map.get(&path).cloned().unwrap_or((0, 0));
+        let (status, staged) = match (index_code, work_code) {
+            ('?', '?') => ("untracked", false),
+            ('A', _) => ("added", true),
+            ('M', ' ') => ("modified", true),
+            (' ', 'M') | ('M', 'M') => ("modified", false),
+            ('D', _) => ("deleted", true),
+            (' ', 'D') => ("deleted", false),
+            ('R', _) => ("renamed", true),
+            _ => ("modified", false),
+        };
+        files.push(GitStatusEntry {
+            path,
+            status: status.to_string(),
+            staged,
+            additions: adds,
+            deletions: dels,
+        });
+    }
+
+    let stat_summary = run_git(&["diff", "HEAD", "--stat"], cwd).unwrap_or_default();
+
+    Ok(GitStatusReport {
+        is_repo: true,
+        branch,
+        has_changes: !files.is_empty(),
+        files,
+        stat_summary,
+        total_additions,
+        total_deletions,
+    })
+}
+
+/// Discard uncommitted changes for a specific file or the entire repository.
+pub fn discard_working_tree_changes(cwd: &Path, subpath: Option<&str>) -> anyhow::Result<String> {
+    if !is_git_repository(cwd) {
+        anyhow::bail!("Not a git repository");
+    }
+    match subpath.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(p) => {
+            let status = run_git(&["status", "--porcelain", "--", p], cwd).unwrap_or_default();
+            if status.starts_with("??") {
+                let _ = run_git(&["clean", "-fd", "--", p], cwd);
+                let full = cwd.join(p);
+                if full.exists() {
+                    let _ = std::fs::remove_file(&full).or_else(|_| std::fs::remove_dir_all(&full));
+                }
+            } else {
+                run_git(&["checkout", "HEAD", "--", p], cwd)?;
+            }
+            Ok(format!("Discarded changes in `{p}`"))
+        }
+        None => {
+            run_git(&["checkout", "HEAD", "--", "."], cwd)?;
+            run_git(&["clean", "-fd"], cwd)?;
+            Ok("Discarded all uncommitted working tree changes".into())
+        }
+    }
 }
 
 // ─────────────────────────────────────────────
@@ -1379,5 +1504,26 @@ mod tests {
             suggest_commit_message(&["src/main.rs".into()]),
             "feat: update main.rs"
         );
+    }
+
+    #[test]
+    fn git_status_report_and_discard_flow() {
+        let dir = setup_fixture("status_flow");
+        let initial_status = get_git_status_report(&dir).unwrap();
+        assert!(initial_status.is_repo);
+        assert!(!initial_status.has_changes);
+
+        // Modify a file
+        std::fs::write(dir.join("sample.txt"), "modified content here\n").unwrap();
+        let changed_status = get_git_status_report(&dir).unwrap();
+        assert!(changed_status.has_changes);
+        assert_eq!(changed_status.files.len(), 1);
+        assert_eq!(changed_status.files[0].path, "sample.txt");
+
+        // Discard changes
+        let discard_res = discard_working_tree_changes(&dir, Some("sample.txt")).unwrap();
+        assert!(discard_res.contains("Discarded"));
+        let clean_status = get_git_status_report(&dir).unwrap();
+        assert!(!clean_status.has_changes);
     }
 }

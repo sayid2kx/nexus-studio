@@ -14,6 +14,8 @@ export default function Rail() {
   const codexCode = useNexus((x) => x.codexCode);
   const codexOpen = useNexus((x) => x.codexOpen);
   const setCodexOpen = useNexus((x) => x.setCodexOpen);
+  const gitModalOpen = useNexus((x) => x.gitModalOpen);
+  const setGitModalOpen = useNexus((x) => x.setGitModalOpen);
 
   const refresh = () => void resyncState().catch(() => undefined);
   const busy = s?.busy ?? false;
@@ -65,11 +67,18 @@ export default function Rail() {
       <div className="mt-6 px-3">
         <RailLabel>Workspace</RailLabel>
         <div className="mt-1 space-y-0.5">
-          <Row
-            glyph={<GlyphGit />}
-            label={s?.gitBranch ?? "No git branch"}
-            dim={!s?.gitBranch}
-          />
+          <button
+            type="button"
+            onClick={() => setGitModalOpen(!gitModalOpen)}
+            className="w-full text-left"
+            title="Inspect Git Working Tree Changes & Diffs (⌘G)"
+          >
+            <Row
+              glyph={<GlyphGit />}
+              label={s?.gitBranch ?? "No git branch"}
+              dim={!s?.gitBranch}
+            />
+          </button>
           {s?.contextFile && (
             <Row glyph={<GlyphBrain />} label={s.contextFile} />
           )}

@@ -61,6 +61,17 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/symbols", get(get_symbols))
         .route("/api/undo", post(post_undo))
         .route("/api/message/pin", post(post_message_pin))
+        .route("/api/git/diff", get(get_git_diff))
+        .route("/api/git/status", get(get_git_status))
+        .route("/api/git/commit", post(post_git_commit))
+        .route("/api/git/discard", post(post_git_discard))
+        .route("/api/checkpoints", get(get_checkpoints))
+        .route("/api/search", get(get_search))
+        .route("/api/compute/analyze", post(post_compute_analyze))
+        .route("/api/compute/complexity", post(post_compute_complexity))
+        .route("/api/compute/diff", post(post_compute_diff))
+        .route("/api/compute/csv2md", post(post_compute_csv2md))
+        .route("/api/compute/base64", post(post_compute_base64))
         .layer(cors_layer())
         .with_state(state)
 }
@@ -472,6 +483,77 @@ async fn post_calc_eval(Json(body): Json<CalcEvalBody>) -> ConsoleResult {
 }
 
 #[derive(serde::Deserialize)]
+struct ComputeAnalyzeBody {
+    text: String,
+}
+
+async fn post_compute_analyze(Json(body): Json<ComputeAnalyzeBody>) -> ConsoleResult {
+    let stats = crate::utils::compute::analyze_text(&body.text);
+    let checksum = crate::utils::compute::compute_simple_checksum(&body.text);
+    let crc32 = crate::utils::compute::compute_crc32(body.text.as_bytes());
+    ConsoleResult::json(json!({
+        "ok": true,
+        "stats": stats,
+        "checksum": checksum,
+        "crc32": format!("{:08x}", crc32)
+    }))
+}
+
+#[derive(serde::Deserialize)]
+struct ComputeComplexityBody {
+    code: String,
+}
+
+async fn post_compute_complexity(Json(body): Json<ComputeComplexityBody>) -> ConsoleResult {
+    let report = crate::utils::compute::analyze_code_complexity(&body.code);
+    ConsoleResult::json(json!({ "ok": true, "report": report }))
+}
+
+#[derive(serde::Deserialize)]
+struct ComputeDiffBody {
+    a: String,
+    b: String,
+}
+
+async fn post_compute_diff(Json(body): Json<ComputeDiffBody>) -> ConsoleResult {
+    let dist = crate::utils::compute::levenshtein_distance(&body.a, &body.b);
+    let sim = crate::utils::compute::similarity_ratio(&body.a, &body.b);
+    ConsoleResult::json(json!({ "ok": true, "distance": dist, "similarity": sim }))
+}
+
+#[derive(serde::Deserialize)]
+struct ComputeCsvBody {
+    csv: String,
+}
+
+async fn post_compute_csv2md(Json(body): Json<ComputeCsvBody>) -> ConsoleResult {
+    let md = crate::utils::compute::csv_to_markdown_table(&body.csv);
+    ConsoleResult::json(json!({ "ok": true, "markdown": md }))
+}
+
+#[derive(serde::Deserialize)]
+struct ComputeBase64Body {
+    data: String,
+    mode: String,
+}
+
+async fn post_compute_base64(Json(body): Json<ComputeBase64Body>) -> ConsoleResult {
+    if body.mode == "decode" {
+        match crate::utils::compute::decode_base64(&body.data) {
+            Ok(bytes) => {
+                let text = String::from_utf8(bytes.clone())
+                    .unwrap_or_else(|_| format!("<binary: {} bytes>", bytes.len()));
+                ConsoleResult::json(json!({ "ok": true, "text": text, "bytes": bytes.len() }))
+            }
+            Err(e) => ConsoleResult::err(e),
+        }
+    } else {
+        let enc = crate::utils::compute::encode_base64(body.data.as_bytes());
+        ConsoleResult::json(json!({ "ok": true, "encoded": enc }))
+    }
+}
+
+#[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ClinicalLookupQuery {
     #[serde(default)]
@@ -698,9 +780,26 @@ async fn get_symbols(
     }
 }
 
-async fn post_undo(State(st): State<Arc<AppState>>) -> ConsoleResult {
+#[derive(serde::Deserialize, Default)]
+struct UndoBody {
+    #[serde(default)]
+    file: Option<String>,
+}
+
+async fn post_undo(
+    State(st): State<Arc<AppState>>,
+    body: Option<Json<UndoBody>>,
+) -> ConsoleResult {
     let session_id = st.engine.session_id_snapshot();
-    match crate::services::checkpoints::pop_latest(&session_id) {
+    let target_file = body.and_then(|b| b.file.clone());
+    let cp_opt = match target_file {
+        Some(ref f) => {
+            let list = crate::services::checkpoints::list(&session_id);
+            list.into_iter().find(|cp| cp.original.ends_with(f) || &cp.original == f)
+        }
+        None => crate::services::checkpoints::pop_latest(&session_id),
+    };
+    match cp_opt {
         None => ConsoleResult::json(json!({
             "ok": false,
             "message": "No file edit checkpoints found to restore for this session."
@@ -721,6 +820,243 @@ async fn post_undo(State(st): State<Arc<AppState>>) -> ConsoleResult {
             }
             Err(err) => ConsoleResult::err(format!("Failed to restore checkpoint: {err}")),
         },
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct GitDiffQuery {
+    #[serde(default)]
+    path: Option<String>,
+}
+
+async fn get_git_diff(
+    State(st): State<Arc<AppState>>,
+    Query(q): Query<GitDiffQuery>,
+) -> ConsoleResult {
+    let cwd = st.cwd.clone();
+    let subpath = q.path.clone();
+    let res = tokio::task::spawn_blocking(move || {
+        crate::services::git_review::get_working_tree_diff(&cwd, subpath.as_deref())
+    })
+    .await;
+
+    match res {
+        Ok(Ok(diff_info)) => ConsoleResult::json(json!({
+            "ok": true,
+            "isRepo": diff_info.is_repo,
+            "branch": diff_info.branch,
+            "hasChanges": diff_info.has_changes,
+            "statSummary": diff_info.stat_summary,
+            "diff": diff_info.diff,
+            "filesChanged": diff_info.files_changed,
+        })),
+        Ok(Err(err)) => ConsoleResult::json(json!({
+            "ok": false,
+            "error": format!("{err}"),
+            "hasChanges": false,
+            "isRepo": false,
+        })),
+        Err(e) => ConsoleResult::err(format!("Git diff task failed: {e}")),
+    }
+}
+
+async fn get_git_status(State(st): State<Arc<AppState>>) -> ConsoleResult {
+    let cwd = st.cwd.clone();
+    let res = tokio::task::spawn_blocking(move || {
+        crate::services::git_review::get_git_status_report(&cwd)
+    })
+    .await;
+
+    match res {
+        Ok(Ok(report)) => ConsoleResult::json(json!({
+            "ok": true,
+            "status": report,
+        })),
+        Ok(Err(err)) => ConsoleResult::json(json!({
+            "ok": false,
+            "error": format!("{err}"),
+        })),
+        Err(e) => ConsoleResult::err(format!("Git status task failed: {e}")),
+    }
+}
+
+#[derive(serde::Deserialize, Default)]
+struct GitCommitBody {
+    #[serde(default)]
+    message: Option<String>,
+}
+
+async fn post_git_commit(
+    State(st): State<Arc<AppState>>,
+    Json(body): Json<GitCommitBody>,
+) -> ConsoleResult {
+    let cwd = st.cwd.clone();
+    let msg = body.message.clone();
+    let res = tokio::task::spawn_blocking(move || {
+        crate::services::git_review::create_git_commit(&cwd, msg.as_deref())
+    })
+    .await;
+
+    match res {
+        Ok(Ok(result)) => ConsoleResult::json(json!({
+            "ok": true,
+            "result": result,
+        })),
+        Ok(Err(err)) => ConsoleResult::err(format!("{err}")),
+        Err(e) => ConsoleResult::err(format!("Git commit task failed: {e}")),
+    }
+}
+
+#[derive(serde::Deserialize, Default)]
+struct GitDiscardBody {
+    #[serde(default)]
+    path: Option<String>,
+}
+
+async fn post_git_discard(
+    State(st): State<Arc<AppState>>,
+    Json(body): Json<GitDiscardBody>,
+) -> ConsoleResult {
+    let cwd = st.cwd.clone();
+    let path = body.path.clone();
+    let res = tokio::task::spawn_blocking(move || {
+        crate::services::git_review::discard_working_tree_changes(&cwd, path.as_deref())
+    })
+    .await;
+
+    match res {
+        Ok(Ok(msg)) => ConsoleResult::json(json!({
+            "ok": true,
+            "message": msg,
+        })),
+        Ok(Err(err)) => ConsoleResult::err(format!("{err}")),
+        Err(e) => ConsoleResult::err(format!("Git discard task failed: {e}")),
+    }
+}
+
+async fn get_checkpoints(State(st): State<Arc<AppState>>) -> ConsoleResult {
+    let session_id = st.engine.session_id_snapshot();
+    let cps = crate::services::checkpoints::list(&session_id);
+    ConsoleResult::json(json!({
+        "ok": true,
+        "checkpoints": cps,
+    }))
+}
+
+#[derive(serde::Deserialize)]
+struct SearchQuery {
+    q: String,
+    #[serde(default)]
+    content: bool,
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SearchMatchItem {
+    file: String,
+    line: Option<usize>,
+    text: Option<String>,
+}
+
+async fn get_search(
+    State(st): State<Arc<AppState>>,
+    Query(q): Query<SearchQuery>,
+) -> ConsoleResult {
+    let cwd = st.cwd.clone();
+    let query_lower = q.q.to_lowercase();
+    let search_content = q.content;
+    let max_limit = q.limit.unwrap_or(50).min(100);
+
+    if query_lower.trim().is_empty() {
+        return ConsoleResult::json(json!({
+            "ok": true,
+            "query": q.q,
+            "matches": Vec::<SearchMatchItem>::new(),
+        }));
+    }
+
+    let res = tokio::task::spawn_blocking(move || {
+        let mut matches = Vec::new();
+        for entry in walkdir::WalkDir::new(&cwd)
+            .max_depth(8)
+            .into_iter()
+            .filter_entry(|e| {
+                let name = e.file_name().to_string_lossy();
+                if e.file_type().is_dir() {
+                    !matches!(
+                        name.as_ref(),
+                        ".git"
+                            | "target"
+                            | "node_modules"
+                            | "dist"
+                            | ".next"
+                            | "build"
+                            | "venv"
+                            | ".venv"
+                            | ".cache"
+                    )
+                } else {
+                    true
+                }
+            })
+            .flatten()
+        {
+            if !entry.file_type().is_file() {
+                continue;
+            }
+            let p = entry.path();
+            let rel = p.strip_prefix(&cwd).unwrap_or(p).to_string_lossy().to_string();
+
+            if !search_content {
+                if rel.to_lowercase().contains(&query_lower) {
+                    matches.push(SearchMatchItem {
+                        file: rel,
+                        line: None,
+                        text: None,
+                    });
+                    if matches.len() >= max_limit {
+                        break;
+                    }
+                }
+            } else {
+                if let Ok(meta) = entry.metadata() {
+                    if meta.len() > 512 * 1024 {
+                        continue;
+                    }
+                }
+                let Ok(content) = std::fs::read_to_string(p) else {
+                    continue;
+                };
+                for (idx, line) in content.lines().enumerate() {
+                    if line.to_lowercase().contains(&query_lower) {
+                        matches.push(SearchMatchItem {
+                            file: rel.clone(),
+                            line: Some(idx + 1),
+                            text: Some(line.trim().to_string()),
+                        });
+                        if matches.len() >= max_limit {
+                            break;
+                        }
+                    }
+                }
+                if matches.len() >= max_limit {
+                    break;
+                }
+            }
+        }
+        matches
+    })
+    .await;
+
+    match res {
+        Ok(m) => ConsoleResult::json(json!({
+            "ok": true,
+            "query": q.q,
+            "matches": m,
+        })),
+        Err(e) => ConsoleResult::err(format!("Search task failed: {e}")),
     }
 }
 
@@ -1320,6 +1656,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn posts_compute_endpoints() {
+        let res = super::post_compute_analyze(axum::Json(super::ComputeAnalyzeBody {
+            text: "Hello Rust Workspace".to_string(),
+        }))
+        .await;
+        if let super::ConsoleResult::Json(v) = res {
+            assert_eq!(v["ok"], true);
+            assert_eq!(v["stats"]["word_count"], 3);
+        } else {
+            panic!("Expected Json result");
+        }
+
+        let diff_res = super::post_compute_diff(axum::Json(super::ComputeDiffBody {
+            a: "cat".to_string(),
+            b: "car".to_string(),
+        }))
+        .await;
+        if let super::ConsoleResult::Json(v) = diff_res {
+            assert_eq!(v["ok"], true);
+            assert_eq!(v["distance"], 1);
+        } else {
+            panic!("Expected Json result");
+        }
+    }
+
+    #[tokio::test]
     async fn posts_content_analyze() {
         let res = super::post_content_analyze(axum::Json(super::ContentAnalyzeBody {
             text: "Nexus workspace is lightning fast and production ready.".to_string(),
@@ -1328,6 +1690,57 @@ mod tests {
         if let super::ConsoleResult::Json(v) = res {
             assert!(v["metrics"]["wordCount"].as_u64().unwrap() >= 8);
             assert!(v["report"].as_str().unwrap().contains("Content Analysis Report"));
+        } else {
+            panic!("Expected Json result");
+        }
+    }
+
+    fn test_state() -> std::sync::Arc<super::AppState> {
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let engine = std::sync::Arc::new(crate::chat::ChatEngine::new(tx));
+        let (bus, _) = tokio::sync::broadcast::channel(16);
+        let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+        super::AppState::new(engine, bus, cwd)
+    }
+
+    #[tokio::test]
+    async fn gets_git_diff_and_status() {
+        let st = test_state();
+        let status_res = super::get_git_status(axum::extract::State(st.clone())).await;
+        if let super::ConsoleResult::Json(v) = status_res {
+            assert!(v.get("ok").is_some());
+        } else {
+            panic!("Expected Json result");
+        }
+
+        let diff_res = super::get_git_diff(
+            axum::extract::State(st),
+            axum::extract::Query(super::GitDiffQuery { path: None }),
+        )
+        .await;
+        if let super::ConsoleResult::Json(v) = diff_res {
+            assert!(v.get("ok").is_some());
+        } else {
+            panic!("Expected Json result");
+        }
+    }
+
+    #[tokio::test]
+    async fn gets_search_matches() {
+        let st = test_state();
+        let res = super::get_search(
+            axum::extract::State(st),
+            axum::extract::Query(super::SearchQuery {
+                q: "routes".to_string(),
+                content: false,
+                limit: Some(10),
+            }),
+        )
+        .await;
+        if let super::ConsoleResult::Json(v) = res {
+            assert_eq!(v["ok"], true);
+            let matches = v["matches"].as_array().unwrap();
+            assert!(!matches.is_empty());
         } else {
             panic!("Expected Json result");
         }

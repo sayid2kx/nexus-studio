@@ -2,11 +2,15 @@
 
 // Assistant prose and complete, copyable macOS-styled source panels.
 
-import { memo, useEffect, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
+import rehypeKatex from "rehype-katex";
+import katex from "katex";
 import type { AnchorHTMLAttributes, ReactNode } from "react";
-import { repairCompactPipeTables } from "@/lib/markdown";
+import type { PluggableList } from "unified";
+import { prepareLatexMath, repairCompactPipeTables } from "@/lib/markdown";
 import { getCachedHighlight, highlightCode } from "@/lib/highlighter";
 import { useNexus, pushToast } from "@/lib/store";
 import { getFileExtension, isProjectCode } from "@/lib/codex";
@@ -17,7 +21,16 @@ import { FinancialModel } from "./FinancialModel";
 import { MetricCards } from "./MetricCards";
 import { CodexCard } from "./CodexCard";
 
-const remarkPlugins = [remarkGfm];
+const remarkPlugins = [remarkGfm, remarkMath];
+const rehypePlugins: PluggableList = [
+  [
+    rehypeKatex,
+    {
+      throwOnError: false,
+      strict: false,
+    },
+  ],
+];
 
 // Stable component mapping for ReactMarkdown reconciliation
 const markdownComponents = {
@@ -31,8 +44,12 @@ const markdownComponents = {
 export const Markdown = memo(function Markdown({ text }: { text: string }) {
   return (
     <div className="nexus-prose">
-      <ReactMarkdown remarkPlugins={remarkPlugins} components={markdownComponents}>
-        {repairCompactPipeTables(text)}
+      <ReactMarkdown
+        remarkPlugins={remarkPlugins}
+        rehypePlugins={rehypePlugins}
+        components={markdownComponents}
+      >
+        {prepareLatexMath(repairCompactPipeTables(text))}
       </ReactMarkdown>
     </div>
   );
@@ -44,6 +61,15 @@ function PreBlock({ children }: { children?: ReactNode }) {
 
   if (language === "mermaid") {
     return <MermaidDiagram code={code} />;
+  }
+
+  if (
+    language === "math" ||
+    language === "latex" ||
+    language === "tex" ||
+    language === "katex"
+  ) {
+    return <MathBlock code={code} language={language} />;
   }
 
   if (
@@ -103,6 +129,107 @@ function isChartJson(code: string): boolean {
   } catch {}
   return false;
 }
+
+/** Interactive LaTeX math formula renderer with rendered view, TeX source toggle, and copy action. */
+export const MathBlock = memo(function MathBlock({
+  code,
+  language,
+  title,
+}: {
+  code: string;
+  language: string;
+  title?: string;
+}) {
+  const [copied, setCopied] = useState(false);
+  const [viewSource, setViewSource] = useState(false);
+
+  const html = useMemo(() => {
+    try {
+      return katex.renderToString(code.trim(), {
+        displayMode: true,
+        throwOnError: false,
+        strict: false,
+      });
+    } catch {
+      return null;
+    }
+  }, [code]);
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1400);
+    } catch {
+      // The source remains selectable when clipboard access is unavailable.
+    }
+  };
+
+  return (
+    <div className="group relative my-3.5 overflow-hidden rounded-[16px] border border-line bg-code-surface shadow-sm">
+      {/* macOS Window Header Bar */}
+      <div className="flex min-h-9 items-center gap-2.5 border-b border-line bg-panel-soft/60 px-3.5 py-1.5">
+        <div className="hidden sm:flex items-center gap-1.5" aria-hidden="true">
+          <span className="h-2.5 w-2.5 rounded-full bg-[#ff5f56]/75" />
+          <span className="h-2.5 w-2.5 rounded-full bg-[#ffbd2e]/75" />
+          <span className="h-2.5 w-2.5 rounded-full bg-[#27c93f]/75" />
+        </div>
+
+        <span className="min-w-0 flex-1 truncate px-1 text-[11.5px] font-medium text-frost-dim" title={title}>
+          {title || "LaTeX Formula"}
+        </span>
+
+        <span className="hidden sm:inline shrink-0 font-mono text-[10px] uppercase tracking-[0.08em] text-frost-faint">
+          {language || "math"}
+        </span>
+
+        {/* View mode toggle */}
+        <button
+          type="button"
+          title={viewSource ? "Show rendered math formula" : "Show TeX source"}
+          onClick={() => setViewSource(!viewSource)}
+          className={`spring-press flex shrink-0 items-center gap-1 rounded-full border border-line px-2 py-0.5 text-[10px] transition ${
+            viewSource
+              ? "bg-teal-core/20 text-teal-bright border-teal-core/40"
+              : "bg-panel-soft text-frost-faint hover:text-frost"
+          }`}
+        >
+          <span>{viewSource ? "rendered" : "tex"}</span>
+        </button>
+
+        {/* Apple Copy Button */}
+        <button
+          type="button"
+          aria-label={copied ? "Formula copied" : "Copy LaTeX formula"}
+          onClick={() => void copy()}
+          className="spring-press flex shrink-0 items-center gap-1 rounded-full border border-line bg-panel-soft px-2.5 py-0.5 text-[10.5px] font-medium text-frost-dim transition hover:bg-panel-hover hover:text-frost focus-visible:opacity-100"
+        >
+          {copied ? (
+            <>
+              <span className="text-mint font-bold">✓</span>
+              <span>copied</span>
+            </>
+          ) : (
+            <span>copy</span>
+          )}
+        </button>
+      </div>
+
+      <div className="max-h-[62vh] overflow-x-auto overflow-y-auto px-4 py-3.5">
+        {viewSource || !html ? (
+          <pre className="m-0 whitespace-pre font-mono text-[12.5px] leading-[1.65] text-frost-dim">
+            <code>{code}</code>
+          </pre>
+        ) : (
+          <div
+            className="katex-display-container my-1 flex justify-center overflow-x-auto text-frost"
+            dangerouslySetInnerHTML={{ __html: html }}
+          />
+        )}
+      </div>
+    </div>
+  );
+});
 
 /** Shared highlighted source view for markdown fences and generated files with Apple window styling. */
 export const CodeCard = memo(function CodeCard({

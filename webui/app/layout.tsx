@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Inter, Instrument_Serif, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
+import "katex/dist/katex.min.css";
 
 // Inter — the web's closest cut to SF Pro: neutral, SF-graduated weights,
 // already kerned, VARIABLE. Instrument Serif carries the wordmark in a

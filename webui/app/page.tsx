@@ -22,8 +22,6 @@ export default function NexusRoot() {
   const [connectionError, setConnectionError] = useState("");
   const conn = useNexus((s) => s.conn);
   const toast = useNexus((s) => s.toast);
-  const codexOpen = useNexus((s) => s.codexOpen);
-  const codexFullscreen = useNexus((s) => s.codexFullscreen);
 
   useEffect(() => {
     if (phase !== "boot") return;
@@ -73,6 +71,7 @@ export default function NexusRoot() {
         if (state.statsModalOpen) { state.setStatsModalOpen(false); return; }
         if (state.fileExplorerOpen) { state.setFileExplorerOpen(false); return; }
         if (state.templatesModalOpen) { state.setTemplatesModalOpen(false); return; }
+        if (state.computeModalOpen) { state.setComputeModalOpen(false); return; }
         if (state.searchBarOpen) { state.setSearchBarOpen(false); return; }
         if (state.permission || state.question) return;
 

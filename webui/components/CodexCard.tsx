@@ -209,7 +209,7 @@ export const CodexCard = memo(function CodexCard({
           <iframe
             title={title}
             srcDoc={buildSandboxHtml(code)}
-            sandbox="allow-scripts allow-forms allow-modals allow-popups"
+            sandbox="allow-scripts allow-forms allow-modals allow-popups allow-same-origin"
             className="h-full w-full rounded-xl border border-line bg-white dark:bg-[#0c1017]"
           />
         </div>

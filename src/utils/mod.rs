@@ -1,4 +1,5 @@
 pub mod calc;
+pub mod compute;
 pub mod content;
 pub mod context_bridge;
 pub mod education;

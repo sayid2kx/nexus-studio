@@ -22,6 +22,11 @@ export default function Sessions() {
   const [fresh, setFresh] = useState<StoredSessionSummary[] | null>(null);
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const [prevQuery, setPrevQuery] = useState(query);
+  if (prevQuery !== query) {
+    setPrevQuery(query);
+    setSelectedIndex(0);
+  }
   const [renaming, setRenaming] = useState<string | null>(null);
   const [draftTitle, setDraftTitle] = useState("");
   const [confirming, setConfirming] = useState<string | null>(null);
@@ -51,9 +56,6 @@ export default function Sessions() {
   const grouped = useMemo(() => group(filter(list, query)), [list, query]);
   const flatItems = useMemo(() => grouped.flatMap(([, items]) => items), [grouped]);
 
-  useEffect(() => {
-    setSelectedIndex(0);
-  }, [query]);
 
   // Scroll active item into view
   useEffect(() => {
