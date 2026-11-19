@@ -132,61 +132,29 @@ export const CodexCard = memo(function CodexCard({
 
         {/* Right: Actions */}
         <div className="flex items-center gap-1.5">
-          {/* Main Actions for HTML vs Other Code */}
-          {isHtml ? (
-            <>
-              {/* Quick inline preview toggle */}
-              <button
-                type="button"
-                onClick={() => setPreviewInline(!previewInline)}
-                title={previewInline ? "Hide rendered preview" : "Live interactive HTML preview"}
-                className={`spring-press flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold transition ${
-                  previewInline
-                    ? "bg-teal-core text-white shadow-send"
-                    : "bg-teal-core/20 border border-teal-core/40 text-teal-bright hover:bg-teal-core/30"
-                }`}
-              >
-                <span>{previewInline ? "Hide Preview" : "👁️ Live Preview"}</span>
-              </button>
+          {/* Main "Expand Canvas" Button */}
+          <button
+            type="button"
+            onClick={openInModal}
+            className={`spring-press flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold transition ${
+              isCurrentlyActiveInPanel
+                ? "bg-teal-core/25 border border-teal-core text-teal-bright"
+                : "bg-teal-core text-white shadow-send hover:brightness-110 active:scale-95"
+            }`}
+          >
+            <CanvasIcon />
+            <span>{isCurrentlyActiveInPanel ? "Active in Canvas ↗" : "🎨 Expand Canvas"}</span>
+          </button>
 
-              {/* Direct Open in New Tab Button */}
-              <button
-                type="button"
-                onClick={openInNewTab}
-                title="Open rendered page in a new browser tab"
-                className="spring-press flex items-center gap-1.5 rounded-full border border-line bg-panel-soft px-2.5 py-1 text-[10.5px] font-medium text-frost-dim hover:text-frost hover:bg-panel-hover transition"
-              >
-                <PopoutIcon />
-                <span className="hidden sm:inline">Browser Tab</span>
-              </button>
-
-              {/* Open in Canvas / Codex Modal */}
-              <button
-                type="button"
-                onClick={openInModal}
-                title="Open interactive Codex Canvas workspace"
-                className={`spring-press hidden xs:flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10.5px] font-medium transition ${
-                  isCurrentlyActiveInPanel
-                    ? "bg-teal-core/25 border-teal-core text-teal-bright"
-                    : "border-line bg-panel-soft text-frost-dim hover:text-frost hover:bg-panel-hover"
-                }`}
-              >
-                <CanvasIcon />
-                <span>{isCurrentlyActiveInPanel ? "Active ↗" : "Canvas"}</span>
-              </button>
-            </>
-          ) : (
+          {/* Quick inline preview toggle - only shown when canvas preview is already expanded */}
+          {isHtml && previewInline && (
             <button
               type="button"
-              onClick={openInModal}
-              className={`spring-press flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold transition ${
-                isCurrentlyActiveInPanel
-                  ? "bg-teal-core/25 border border-teal-core text-teal-bright"
-                  : "bg-teal-core text-white shadow-send hover:brightness-110 active:scale-95"
-              }`}
+              onClick={() => setPreviewInline(false)}
+              title="Collapse preview"
+              className="spring-press flex items-center gap-1 rounded-full border border-teal-core/40 bg-teal-core/20 text-teal-bright px-2.5 py-1 text-[10.5px] font-medium transition"
             >
-              <CanvasIcon />
-              <span>{isCurrentlyActiveInPanel ? "Active in Modal ↗" : "🚀 Open in Codex Modal"}</span>
+              <span>Hide Preview</span>
             </button>
           )}
 
@@ -195,7 +163,7 @@ export const CodexCard = memo(function CodexCard({
             type="button"
             onClick={() => setShowCode(!showCode)}
             title={showCode ? "Hide source code" : "View source code"}
-            className={`spring-press hidden md:flex items-center gap-1 rounded-full border border-line px-2 py-1 text-[10.5px] transition ${
+            className={`spring-press hidden md:flex items-center gap-1 rounded-full border border-line px-2.5 py-1 text-[10.5px] transition ${
               showCode ? "bg-teal-core/20 text-teal-bright border-teal-core/40" : "bg-panel-soft text-frost-dim hover:text-frost"
             }`}
           >
@@ -227,11 +195,21 @@ export const CodexCard = memo(function CodexCard({
       {/* Inline Preview (if toggled, HTML only) */}
       {isHtml && previewInline && (
         <div className="relative h-[480px] w-full border-b border-line bg-surface-inset/50 p-2 anim-sheet">
+          <div className="flex justify-end pb-1.5 px-1">
+            <button
+              type="button"
+              onClick={openInNewTab}
+              className="spring-press flex items-center gap-1.5 text-[11px] font-medium text-teal-bright hover:underline"
+            >
+              <PopoutIcon />
+              <span>Open in Full Browser Tab ↗</span>
+            </button>
+          </div>
           <iframe
             title={title}
             srcDoc={buildSandboxHtml(code)}
             sandbox="allow-scripts allow-forms allow-modals allow-popups"
-            className="h-full w-full rounded-xl border border-line bg-white dark:bg-[#0c1017]"
+            className="h-[calc(100%-28px)] w-full rounded-xl border border-line bg-white dark:bg-[#0c1017]"
           />
         </div>
       )}
@@ -255,51 +233,26 @@ export const CodexCard = memo(function CodexCard({
                 color: langColor,
               }}
             >
-              {isHtml ? "🌐" : "⚡"}
+              {isHtml ? "🎨" : "⚡"}
             </div>
             <div>
               <div className="font-medium text-frost text-[13px]">{title}</div>
               <div className="text-frost-faint text-[11px] mt-0.5">
                 {isHtml
-                  ? "Interactive HTML web page ready to preview inline, open in browser, or edit in canvas."
+                  ? "Complete interactive HTML web page. Click to expand in Canvas."
                   : `Complete production-grade ${langName} module ready to inspect, copy, or download.`}
               </div>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {isHtml && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => setPreviewInline(true)}
-                  className="spring-press flex items-center gap-1.5 rounded-xl bg-teal-core text-white px-3.5 py-2 text-xs font-semibold shadow-send hover:brightness-110 transition active:scale-98"
-                >
-                  <span>👁️</span>
-                  <span>Live Preview</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={openInNewTab}
-                  className="spring-press flex items-center gap-1.5 rounded-xl bg-panel-soft border border-line px-3 py-2 text-xs font-medium text-frost-dim hover:text-frost transition active:scale-98"
-                  title="Open rendered HTML page in a new browser tab"
-                >
-                  <span>🌐</span>
-                  <span>Open in Browser</span>
-                </button>
-              </>
-            )}
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={openInModal}
-              className={`spring-press flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-medium transition active:scale-98 ${
-                isHtml
-                  ? "bg-panel-soft border-line text-frost-dim hover:text-frost"
-                  : "bg-teal-core/15 border-teal-core/30 text-teal-bright hover:bg-teal-core/25"
-              }`}
+              className="spring-press flex items-center gap-2 rounded-xl bg-teal-core text-white shadow-send px-4 py-2 text-xs font-semibold hover:brightness-110 active:scale-98 transition"
             >
-              <span>{isHtml ? "🎨 Canvas Editor" : "🚀 Open in Codex Modal"}</span>
-              <span>➔</span>
+              <span>🎨</span>
+              <span>{isCurrentlyActiveInPanel ? "Active in Canvas ↗" : "Expand Canvas ➔"}</span>
             </button>
           </div>
         </div>
