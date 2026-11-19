@@ -9,6 +9,7 @@
     "lint": "eslint",
     "test": "bun test",
     "typecheck": "tsc --noEmit",
+    "test:canvas": "bun run test/canvas-ui-chrome.ts",
     "audit:ux": "bun run test/ux-audit.ts",
     "audit:visual": "bun run test/visual-probe.ts",
     "audit:connecting": "bun run test/connecting-state.ts",

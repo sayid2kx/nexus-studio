@@ -92,6 +92,11 @@ async fn security_middleware(
     req: Request,
     next: Next,
 ) -> Result<Response, (StatusCode, Json<Value>)> {
+    // 0. CORS preflight OPTIONS requests are unauthenticated per W3C specification
+    if req.method() == Method::OPTIONS {
+        return Ok(next.run(req).await);
+    }
+
     // 1. Host header validation (DNS rebinding attack protection)
     if let Some(host_val) = req.headers().get(header::HOST) {
         if let Ok(host_str) = host_val.to_str() {

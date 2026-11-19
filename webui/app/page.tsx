@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { openNexusStream, closeNexusStream, resyncState } from "@/lib/sse";
-import { api } from "@/lib/api";
+import { api, ensureAuthToken } from "@/lib/api";
 import { pushToast, useNexus } from "@/lib/store";
 import Spinner from "@/components/Spinner";
 
@@ -25,14 +25,9 @@ export default function NexusRoot() {
 
   useEffect(() => {
     if (phase !== "boot") return;
-    // Probe the backend cheaply; the first SSE frame carries the session
-    // snapshot, so boot must not fetch and discard a second full state body.
-    // Lifecycle rule: `closeNexusStream` may ONLY run on real unmount —
-    // a phase-change cleanup must not kill the stream (that was the
-    // "prompt sent but no response ever renders" bug of 2026-11-01).
     let alive = true;
-    api
-      .health()
+    ensureAuthToken()
+      .then(() => api.health())
       .then(() => {
         if (!alive) return;
         openNexusStream();

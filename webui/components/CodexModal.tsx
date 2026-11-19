@@ -376,32 +376,32 @@ export function CodexModal() {
         }`}
       >
         {/* ── Top Header Bar ─────────────────────────────────────────────── */}
-        <header className="flex min-h-12 shrink-0 items-center justify-between border-b border-white/[0.08] bg-[#0c1322] px-3 sm:px-4 py-2 z-20">
+        <header className="flex min-h-12 shrink-0 items-center justify-between border-b border-white/[0.08] bg-[#0c1322] px-3 sm:px-4 py-2 z-20 gap-3">
           {/* Left: Window Controls, Title, Version Pill */}
-          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+          <div className="flex min-w-0 shrink-0 items-center gap-2 sm:gap-3">
             {/* Close button */}
             <button
               type="button"
               onClick={() => setCodexOpen(false)}
               title="Close modal (Esc)"
-              className="spring-press flex h-9 w-9 items-center justify-center rounded-xl border border-white/15 bg-white/[0.06] text-slate-300 hover:text-white hover:border-teal-500/50 hover:bg-white/[0.12] transition"
+              className="spring-press flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/15 bg-white/[0.06] text-slate-300 hover:text-white hover:border-teal-500/50 hover:bg-white/[0.12] transition"
             >
               <CloseGlyph />
             </button>
 
             {/* Project / HTML Icon & Title */}
             <div className="flex min-w-0 items-center gap-2">
-              <span className="text-base select-none">
+              <span className="text-base select-none shrink-0">
                 {isHtml ? "🎨" : isDjango ? "🐍" : isNextjs ? "▲" : "💻"}
               </span>
-              <span className="truncate text-xs sm:text-sm font-semibold text-white max-w-[140px] sm:max-w-[280px]" title={activeTitle}>
+              <span className="truncate text-xs sm:text-sm font-semibold text-white max-w-[120px] sm:max-w-[200px] md:max-w-[280px]" title={activeTitle}>
                 {activeTitle}
               </span>
             </div>
 
             {/* Language / Project Badge */}
             <span
-              className="hidden sm:inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-mono font-medium"
+              className="hidden sm:inline-flex shrink-0 items-center rounded-full border px-2 py-0.5 text-[10px] font-mono font-medium whitespace-nowrap"
               style={{
                 color: langColor,
                 borderColor: `${langColor}50`,
@@ -413,11 +413,11 @@ export function CodexModal() {
 
             {/* Version Selector Dropdown */}
             {codexVersions.length > 0 && (
-              <div className="relative" ref={versionsDropdownRef}>
+              <div className="relative shrink-0" ref={versionsDropdownRef}>
                 <button
                   type="button"
                   onClick={() => setVersionsMenuOpen(!versionsMenuOpen)}
-                  className="spring-press flex items-center gap-1 rounded-full border border-teal-core/50 bg-teal-core/20 px-2.5 py-0.5 text-[10.5px] font-mono font-medium text-teal-300 hover:bg-teal-core/30 transition"
+                  className="spring-press flex items-center gap-1 rounded-full border border-teal-core/50 bg-teal-core/20 px-2.5 py-0.5 text-[10.5px] font-mono font-medium text-teal-300 hover:bg-teal-core/30 transition whitespace-nowrap"
                   title="Switch revision"
                 >
                   <span>v{activeVersion ? activeVersion.version : codexVersions.length}</span>
@@ -460,165 +460,37 @@ export function CodexModal() {
           </div>
 
           {/* Center: View Switcher (Preview vs Code) */}
-          <div className="hidden md:flex items-center rounded-xl border border-white/15 bg-white/[0.05] p-1 shadow-sm">
+          <div className="hidden md:flex shrink-0 items-center rounded-xl border border-white/15 bg-white/[0.05] p-1 shadow-sm">
             {canPreview && (
               <button
                 type="button"
                 onClick={() => setCodexView("preview")}
-                className={`spring-press flex h-8 items-center gap-2 rounded-lg px-4 text-xs font-semibold transition ${
+                className={`spring-press flex h-8 items-center gap-2 rounded-lg px-4 text-xs font-semibold whitespace-nowrap transition ${
                   codexView === "preview"
                     ? "bg-teal-core text-white shadow-send"
                     : "text-slate-300 hover:text-white hover:bg-white/[0.06]"
                 }`}
               >
                 <EyeGlyph />
-                <span>Live Preview</span>
+                <span className="whitespace-nowrap">Live Preview</span>
               </button>
             )}
             <button
               type="button"
               onClick={() => setCodexView("code")}
-              className={`spring-press flex h-8 items-center gap-2 rounded-lg px-4 text-xs font-semibold transition ${
+              className={`spring-press flex h-8 items-center gap-2 rounded-lg px-4 text-xs font-semibold whitespace-nowrap transition ${
                 codexView === "code" || !canPreview
                   ? "bg-teal-core text-white shadow-send"
                   : "text-slate-300 hover:text-white hover:bg-white/[0.06]"
               }`}
             >
               <CodeGlyph />
-              <span>Code & Files {files.length > 1 ? `(${files.length})` : ""}</span>
+              <span className="whitespace-nowrap">Code & Files {files.length > 1 ? `(${files.length})` : ""}</span>
             </button>
           </div>
 
           {/* Right: Actions & Tools */}
-          <div className="flex items-center gap-1.5 sm:gap-2">
-            {/* Viewport switcher (for HTML preview) */}
-            {isHtml && codexView === "preview" && (
-              <div className="hidden lg:flex items-center rounded-xl border border-white/15 bg-white/[0.05] p-1 shadow-sm">
-                <button
-                  type="button"
-                  onClick={() => setCodexViewport("desktop")}
-                  title="Desktop viewport (100% full width)"
-                  className={`spring-press flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition ${
-                    codexViewport === "desktop"
-                      ? "bg-teal-core text-white font-semibold shadow-sm"
-                      : "text-slate-300 hover:text-white hover:bg-white/[0.06]"
-                  }`}
-                >
-                  <span className="text-xs">🖥️</span>
-                  <span>Desktop</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setCodexViewport("tablet")}
-                  title="Tablet viewport (768px)"
-                  className={`spring-press flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition ${
-                    codexViewport === "tablet"
-                      ? "bg-teal-core text-white font-semibold shadow-sm"
-                      : "text-slate-300 hover:text-white hover:bg-white/[0.06]"
-                  }`}
-                >
-                  <span className="text-xs">📱</span>
-                  <span>Tablet</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setCodexViewport("mobile")}
-                  title="Mobile viewport (375px)"
-                  className={`spring-press flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition ${
-                    codexViewport === "mobile"
-                      ? "bg-teal-core text-white font-semibold shadow-sm"
-                      : "text-slate-300 hover:text-white hover:bg-white/[0.06]"
-                  }`}
-                >
-                  <span className="text-xs">📱</span>
-                  <span>Mobile</span>
-                </button>
-              </div>
-            )}
-
-            {/* Zoom Controls (HTML only) */}
-            {isHtml && codexView === "preview" && (
-              <div className="hidden xl:flex items-center rounded-xl border border-white/15 bg-white/[0.05] p-1 shadow-sm font-mono text-xs">
-                <button
-                  type="button"
-                  onClick={() => setZoomPercent(75)}
-                  className={`spring-press flex h-8 items-center rounded-lg px-2.5 text-xs font-medium transition ${
-                    zoomPercent === 75
-                      ? "bg-teal-core text-white font-semibold shadow-sm"
-                      : "text-slate-300 hover:text-white hover:bg-white/[0.06]"
-                  }`}
-                  title="Zoom 75%"
-                >
-                  75%
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setZoomPercent(100)}
-                  className={`spring-press flex h-8 items-center rounded-lg px-2.5 text-xs font-medium transition ${
-                    zoomPercent === 100
-                      ? "bg-teal-core text-white font-semibold shadow-sm"
-                      : "text-slate-300 hover:text-white hover:bg-white/[0.06]"
-                  }`}
-                  title="Zoom 100% (Default)"
-                >
-                  100%
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setZoomPercent(125)}
-                  className={`spring-press flex h-8 items-center rounded-lg px-2.5 text-xs font-medium transition ${
-                    zoomPercent === 125
-                      ? "bg-teal-core text-white font-semibold shadow-sm"
-                      : "text-slate-300 hover:text-white hover:bg-white/[0.06]"
-                  }`}
-                  title="Zoom 125%"
-                >
-                  125%
-                </button>
-              </div>
-            )}
-
-            {/* Pixel Ruler Toggle (HTML only) */}
-            {isHtml && codexView === "preview" && (
-              <button
-                type="button"
-                onClick={() => setShowRuler(!showRuler)}
-                title={showRuler ? "Hide alignment ruler" : "Show pixel ruler"}
-                className={`spring-press hidden sm:flex h-9 px-3 items-center gap-1.5 rounded-xl border text-xs font-medium transition ${
-                  showRuler
-                    ? "border-teal-500/50 bg-teal-core/25 text-teal-300 font-semibold shadow-sm"
-                    : "border-white/15 bg-white/[0.06] text-slate-300 hover:text-white hover:bg-white/[0.1]"
-                }`}
-              >
-                <span>📏</span>
-                <span className="hidden md:inline">Ruler</span>
-              </button>
-            )}
-
-            {/* Live Console Toggle (HTML only) */}
-            {isHtml && codexView === "preview" && (
-              <button
-                type="button"
-                onClick={() => setConsoleOpen(!consoleOpen)}
-                title="Toggle live console output"
-                className={`spring-press flex h-9 px-3 items-center gap-1.5 rounded-xl border text-xs font-medium transition ${
-                  consoleOpen
-                    ? "border-teal-500/50 bg-teal-core/25 text-teal-300 font-semibold shadow-sm"
-                    : "border-white/15 bg-white/[0.06] text-slate-300 hover:text-white hover:bg-white/[0.1]"
-                }`}
-              >
-                <span>⚡</span>
-                <span className="hidden md:inline">Console</span>
-                {consoleLogs.length > 0 && (
-                  <span className={`rounded-full px-1.5 py-0.2 font-mono text-[10px] font-bold ${
-                    consoleLogs.some((l) => l.level === "error") ? "bg-red-500/40 text-red-200" : "bg-teal-500/40 text-teal-200"
-                  }`}>
-                    {consoleLogs.length}
-                  </span>
-                )}
-              </button>
-            )}
-
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             {/* CDN Library Injector Dropdown (HTML only) */}
             {isHtml && (
               <div className="relative" ref={cdnDropdownRef}>
@@ -626,7 +498,7 @@ export function CodexModal() {
                   type="button"
                   onClick={() => setCdnMenuOpen(!cdnMenuOpen)}
                   title="Inject CDN library (Tailwind, Lucide, Charts, etc.)"
-                  className="spring-press hidden sm:flex h-9 px-3 items-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.06] text-slate-300 hover:text-white hover:bg-white/[0.1] transition text-xs font-medium"
+                  className="spring-press hidden sm:flex h-9 px-3 items-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.06] text-slate-300 hover:text-white hover:bg-white/[0.1] transition text-xs font-medium whitespace-nowrap"
                 >
                   <span>📦</span>
                   <span className="hidden md:inline">CDN</span>
@@ -670,22 +542,10 @@ export function CodexModal() {
                 type="button"
                 onClick={downloadStandaloneBundle}
                 title="Download single-file self-contained HTML bundle"
-                className="spring-press hidden md:flex h-9 px-3 items-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.06] text-slate-300 hover:text-white hover:bg-white/[0.1] transition text-xs font-medium"
+                className="spring-press hidden md:flex h-9 px-3 items-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.06] text-slate-300 hover:text-white hover:bg-white/[0.1] transition text-xs font-medium whitespace-nowrap"
               >
                 <span>💾</span>
                 <span className="hidden xl:inline">Bundle</span>
-              </button>
-            )}
-
-            {/* Refresh iframe (HTML only) */}
-            {isHtml && codexView === "preview" && (
-              <button
-                type="button"
-                onClick={() => setRefreshKey((k) => k + 1)}
-                title="Reload preview"
-                className="spring-press flex h-9 w-9 items-center justify-center rounded-xl border border-white/15 bg-white/[0.06] text-slate-300 hover:text-white hover:bg-white/[0.1] transition"
-              >
-                <RefreshGlyph />
               </button>
             )}
 
@@ -695,7 +555,7 @@ export function CodexModal() {
                 type="button"
                 onClick={openInNewTab}
                 title="Open rendered HTML page in a new native browser tab"
-                className="spring-press flex h-9 px-3.5 items-center gap-2 rounded-xl bg-teal-core text-white shadow-send hover:brightness-110 active:scale-98 transition text-xs font-semibold"
+                className="spring-press flex h-9 px-3.5 items-center gap-2 rounded-xl bg-teal-core text-white shadow-send hover:brightness-110 active:scale-98 transition text-xs font-semibold whitespace-nowrap"
               >
                 <PopoutGlyph />
                 <span className="hidden sm:inline">Open in Browser</span>
@@ -850,55 +710,142 @@ export function CodexModal() {
           >
             {/* View Mode A: Live HTML Sandboxed Preview */}
             {canPreview && codexView === "preview" ? (
-              <div className="relative flex flex-1 min-h-0 flex-col items-center justify-center bg-[#070b14] overflow-hidden p-1 sm:p-3">
-                {/* Responsive Viewport Sub-bar on smaller screens (< lg) */}
-                <div className="flex lg:hidden items-center justify-between w-full border-b border-white/10 bg-[#09101d] px-3 py-2 shrink-0 text-xs gap-2">
-                  <div className="flex items-center rounded-lg border border-white/15 bg-white/[0.06] p-0.5 shadow-sm">
-                    <button
-                      type="button"
-                      onClick={() => setCodexViewport("desktop")}
-                      className={`spring-press px-2.5 py-1 rounded-md text-xs transition ${
-                        codexViewport === "desktop" ? "bg-teal-core text-white font-semibold shadow-sm" : "text-slate-300 hover:text-white"
-                      }`}
-                    >
-                      🖥️ Desktop
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setCodexViewport("tablet")}
-                      className={`spring-press px-2.5 py-1 rounded-md text-xs transition ${
-                        codexViewport === "tablet" ? "bg-teal-core text-white font-semibold shadow-sm" : "text-slate-300 hover:text-white"
-                      }`}
-                    >
-                      📱 Tablet
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setCodexViewport("mobile")}
-                      className={`spring-press px-2.5 py-1 rounded-md text-xs transition ${
-                        codexViewport === "mobile" ? "bg-teal-core text-white font-semibold shadow-sm" : "text-slate-300 hover:text-white"
-                      }`}
-                    >
-                      📱 Mobile
-                    </button>
+              <div className="relative flex flex-1 min-h-0 flex-col bg-[#070b14] overflow-hidden">
+                {/* ── Canvas Live Preview Sub-Toolbar ─────────────────────────────── */}
+                <div className="flex flex-wrap items-center justify-between w-full border-b border-white/[0.08] bg-[#0c1322] px-3 sm:px-4 py-2 shrink-0 gap-2 z-10 text-xs">
+                  {/* Left: Viewport Presets & Zoom Controls */}
+                  <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
+                    {/* Viewport Switcher */}
+                    <div className="flex items-center rounded-xl border border-white/15 bg-white/[0.05] p-1 shadow-sm shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setCodexViewport("desktop")}
+                        title="Desktop viewport (100% full width)"
+                        className={`spring-press flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium whitespace-nowrap transition ${
+                          codexViewport === "desktop"
+                            ? "bg-teal-core text-white font-semibold shadow-sm"
+                            : "text-slate-300 hover:text-white hover:bg-white/[0.06]"
+                        }`}
+                      >
+                        <span className="text-xs">🖥️</span>
+                        <span>Desktop</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCodexViewport("tablet")}
+                        title="Tablet viewport (768px)"
+                        className={`spring-press flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium whitespace-nowrap transition ${
+                          codexViewport === "tablet"
+                            ? "bg-teal-core text-white font-semibold shadow-sm"
+                            : "text-slate-300 hover:text-white hover:bg-white/[0.06]"
+                        }`}
+                      >
+                        <span className="text-xs">📱</span>
+                        <span>Tablet</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCodexViewport("mobile")}
+                        title="Mobile viewport (375px)"
+                        className={`spring-press flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium whitespace-nowrap transition ${
+                          codexViewport === "mobile"
+                            ? "bg-teal-core text-white font-semibold shadow-sm"
+                            : "text-slate-300 hover:text-white hover:bg-white/[0.06]"
+                        }`}
+                      >
+                        <span className="text-xs">📱</span>
+                        <span>Mobile</span>
+                      </button>
+                    </div>
+
+                    {/* Zoom Presets */}
+                    <div className="hidden sm:flex items-center rounded-xl border border-white/15 bg-white/[0.05] p-1 shadow-sm font-mono text-xs shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setZoomPercent(75)}
+                        className={`spring-press flex h-8 items-center rounded-lg px-2.5 text-xs font-medium transition ${
+                          zoomPercent === 75
+                            ? "bg-teal-core text-white font-semibold shadow-sm"
+                            : "text-slate-300 hover:text-white hover:bg-white/[0.06]"
+                        }`}
+                        title="Zoom 75%"
+                      >
+                        75%
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setZoomPercent(100)}
+                        className={`spring-press flex h-8 items-center rounded-lg px-2.5 text-xs font-medium transition ${
+                          zoomPercent === 100
+                            ? "bg-teal-core text-white font-semibold shadow-sm"
+                            : "text-slate-300 hover:text-white hover:bg-white/[0.06]"
+                        }`}
+                        title="Zoom 100% (Default)"
+                      >
+                        100%
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setZoomPercent(125)}
+                        className={`spring-press flex h-8 items-center rounded-lg px-2.5 text-xs font-medium transition ${
+                          zoomPercent === 125
+                            ? "bg-teal-core text-white font-semibold shadow-sm"
+                            : "text-slate-300 hover:text-white hover:bg-white/[0.06]"
+                        }`}
+                        title="Zoom 125%"
+                      >
+                        125%
+                      </button>
+                    </div>
                   </div>
-                  <div className="flex items-center gap-1.5">
+
+                  {/* Right: Preview Tools (Ruler, Console, Reload) */}
+                  <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                    {/* Pixel Ruler Toggle */}
+                    <button
+                      type="button"
+                      onClick={() => setShowRuler(!showRuler)}
+                      title={showRuler ? "Hide alignment ruler" : "Show pixel ruler"}
+                      className={`spring-press flex h-8 px-3 items-center gap-1.5 rounded-xl border text-xs font-medium transition ${
+                        showRuler
+                          ? "border-teal-500/50 bg-teal-core/25 text-teal-300 font-semibold shadow-sm"
+                          : "border-white/15 bg-white/[0.06] text-slate-300 hover:text-white hover:bg-white/[0.1]"
+                      }`}
+                    >
+                      <span>📏</span>
+                      <span className="hidden sm:inline">Ruler</span>
+                    </button>
+
+                    {/* Live Console Drawer Toggle */}
+                    <button
+                      type="button"
+                      onClick={() => setConsoleOpen(!consoleOpen)}
+                      title="Toggle live console output"
+                      className={`spring-press flex h-8 px-3 items-center gap-1.5 rounded-xl border text-xs font-medium transition ${
+                        consoleOpen
+                          ? "border-teal-500/50 bg-teal-core/25 text-teal-300 font-semibold shadow-sm"
+                          : "border-white/15 bg-white/[0.06] text-slate-300 hover:text-white hover:bg-white/[0.1]"
+                      }`}
+                    >
+                      <span>⚡</span>
+                      <span className="hidden sm:inline">Console</span>
+                      {consoleLogs.length > 0 && (
+                        <span className={`rounded-full px-1.5 py-0.2 font-mono text-[10px] font-bold ${
+                          consoleLogs.some((l) => l.level === "error") ? "bg-red-500/40 text-red-200" : "bg-teal-500/40 text-teal-200"
+                        }`}>
+                          {consoleLogs.length}
+                        </span>
+                      )}
+                    </button>
+
+                    {/* Reload Preview */}
                     <button
                       type="button"
                       onClick={() => setRefreshKey((k) => k + 1)}
-                      className="spring-press flex h-7.5 w-7.5 items-center justify-center rounded-lg border border-white/15 bg-white/[0.06] text-slate-300 hover:text-white"
                       title="Reload preview"
+                      className="spring-press flex h-8 w-8 items-center justify-center rounded-xl border border-white/15 bg-white/[0.06] text-slate-300 hover:text-white hover:bg-white/[0.1] transition"
                     >
                       <RefreshGlyph />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={openInNewTab}
-                      className="spring-press flex h-7.5 items-center gap-1 rounded-lg bg-teal-core text-white px-2.5 text-xs font-semibold shadow-sm hover:brightness-110"
-                      title="Open in new browser tab"
-                    >
-                      <PopoutGlyph />
-                      <span>Browser</span>
                     </button>
                   </div>
                 </div>
