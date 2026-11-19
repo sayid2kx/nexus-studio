@@ -165,6 +165,11 @@ export default function NexusRoot() {
         try { localStorage.setItem("nexus-theme", next); } catch {}
         return;
       }
+      if (isCmd && e.altKey && e.key.toLowerCase() === "c") {
+        e.preventDefault();
+        state.setCodexOpen(!state.codexOpen);
+        return;
+      }
       if (isCmd && e.shiftKey && e.key.toLowerCase() === "c") {
         e.preventDefault();
         const codeCards = document.querySelectorAll("pre code");

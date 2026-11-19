@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { openHtmlInNewTab } from "@/lib/codex";
 
 interface TreeNode {
   name: string;
@@ -161,6 +162,17 @@ export function FileExplorer({ open, onClose, onAttachFile }: FileExplorerProps)
                     >
                       ← Back
                     </button>
+                    {/\.(html?|svg)$/i.test(selectedFile) && (
+                      <button
+                        type="button"
+                        onClick={() => openHtmlInNewTab(fileContent)}
+                        className="px-2.5 py-1 text-xs font-semibold rounded-lg border border-teal-core/40 bg-teal-core/15 text-teal-bright hover:bg-teal-core/25 transition shadow-sm flex items-center gap-1"
+                        title="Preview rendered HTML in a new browser tab"
+                      >
+                        <span>🌐</span>
+                        <span>Preview in Browser</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => {

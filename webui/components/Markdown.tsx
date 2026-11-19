@@ -13,7 +13,13 @@ import type { PluggableList } from "unified";
 import { prepareLatexMath, repairCompactPipeTables } from "@/lib/markdown";
 import { getCachedHighlight, highlightCode } from "@/lib/highlighter";
 import { useNexus, pushToast } from "@/lib/store";
-import { getFileExtension, isProjectCode } from "@/lib/codex";
+import {
+  buildSandboxHtml,
+  getFileExtension,
+  isProjectCode,
+  normalizeLanguage,
+  openHtmlInNewTab,
+} from "@/lib/codex";
 import { MermaidDiagram } from "./MermaidDiagram";
 import { InteractiveChart } from "./InteractiveChart";
 import { InteractiveTable } from "./InteractiveTable";
@@ -113,10 +119,31 @@ function PreBlock({ children }: { children?: ReactNode }) {
 function isHtmlCanvasCode(code: string, language: string): boolean {
   const lang = language.toLowerCase();
   const isHtmlLang = lang === "html" || lang === "htm" || lang === "canvas" || lang === "codex";
-  if (!code || code.length < 50) return false;
+  if (!code || code.length < 40) return false;
   if (/<!DOCTYPE\s+html/i.test(code)) return true;
   if (/<html[\s>]/i.test(code)) return true;
-  if (isHtmlLang && (/<(?:head|body|style|script)[\s>]/i.test(code) || /<(?:div|header|section|table|main)[\s>]/i.test(code))) return true;
+  if (
+    isHtmlLang &&
+    (/<(?:head|body|style|script|div|header|section|table|main|article|form|svg|canvas|button)[\s>]/i.test(code) ||
+      code.includes("</"))
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function isHtmlSnippet(code: string, language?: string): boolean {
+  const lang = (language || "").toLowerCase().trim();
+  if (lang === "html" || lang === "htm" || lang === "canvas" || lang === "codex" || lang === "svg") {
+    return true;
+  }
+  const trimmed = code.trim();
+  if (/^<!DOCTYPE\s+html/i.test(trimmed) || /^<html[\s>]/i.test(trimmed)) {
+    return true;
+  }
+  if (/<(?:html|head|body|div|section|article|main|header|footer|form|table|svg|button|style|script)[\s>]/i.test(code)) {
+    return true;
+  }
   return false;
 }
 
@@ -332,10 +359,13 @@ function CodeShell({
   children: ReactNode;
 }) {
   const [wrap, setWrap] = useState(false);
+  const [showPreview, setShowPreview] = useState(false);
+  const normLang = normalizeLanguage(language || "");
+  const isHtml = normLang === "html" || isHtmlSnippet(code, language);
 
   const downloadSnippet = () => {
     const ext = getFileExtension(language || "text");
-    const blob = new Blob([code], { type: "text/plain;charset=utf-8" });
+    const blob = new Blob([code], { type: isHtml ? "text/html;charset=utf-8" : "text/plain;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
@@ -369,21 +399,56 @@ function CodeShell({
           {lineCount} {lineCount === 1 ? "line" : "lines"}
         </span>
 
-        {/* Open in Codex Button */}
+        {/* HTML Live Preview Toggle Button */}
+        {isHtml && (
+          <button
+            type="button"
+            title={showPreview ? "View source code" : "Preview rendered HTML inline"}
+            onClick={() => setShowPreview(!showPreview)}
+            className={`spring-press flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10.5px] font-semibold transition ${
+              showPreview
+                ? "border-teal-core/50 bg-teal-core text-white shadow-sm"
+                : "border-teal-core/30 bg-teal-core/10 text-teal-bright hover:bg-teal-core/20"
+            }`}
+          >
+            <span>{showPreview ? "💻 Code" : "👁️ Preview"}</span>
+          </button>
+        )}
+
+        {/* HTML Open in Browser / New Tab Button */}
+        {isHtml && (
+          <button
+            type="button"
+            title="Open rendered HTML page in new browser tab"
+            onClick={() => {
+              openHtmlInNewTab(code);
+              pushToast("🌐 Opened HTML preview in new tab");
+            }}
+            className="spring-press flex shrink-0 items-center gap-1 rounded-full border border-line bg-panel-soft px-2 py-0.5 text-[10px] text-frost-dim transition hover:bg-panel-hover hover:text-frost"
+          >
+            <span>🌐</span>
+            <span className="hidden sm:inline">Browser</span>
+          </button>
+        )}
+
+        {/* Open in Codex / Canvas Button */}
         {code.length > 50 && (
           <button
             type="button"
-            title="Open in Codex Canvas panel"
+            title={isHtml ? "Open in Codex Canvas with live preview" : "Open in Codex Canvas panel"}
             onClick={() => {
-              useNexus.getState().setCodexCode(code, title || `${language || "Code"} Module`, language || "text", false);
+              useNexus.getState().setCodexCode(code, title || `${language || "Code"} Module`, isHtml ? "html" : (language || "text"), isHtml);
+              if (isHtml) {
+                useNexus.getState().setCodexView("preview");
+              }
               useNexus.getState().setCodexOpen(true);
               useNexus.getState().setMobileTab("codex");
-              pushToast(`💻 Opened in Codex IDE`);
+              pushToast(isHtml ? `🎨 Opened in Codex Canvas Live Preview` : `💻 Opened in Codex IDE`);
             }}
             className="spring-press hidden sm:flex shrink-0 items-center gap-1 rounded-full border border-teal-core/30 bg-teal-core/10 px-2 py-0.5 text-[10px] text-teal-bright transition hover:bg-teal-core/20 hover:text-white"
           >
-            <span>💻</span>
-            <span>codex</span>
+            <span>{isHtml ? "🎨" : "💻"}</span>
+            <span>{isHtml ? "canvas" : "codex"}</span>
           </button>
         )}
 
@@ -426,9 +491,20 @@ function CodeShell({
           )}
         </button>
       </div>
-      <div className={`max-h-[62vh] overflow-auto px-4 py-3 ${wrap ? "[&_pre]:!whitespace-pre-wrap [&_code]:!whitespace-pre-wrap" : ""}`}>
-        {children}
-      </div>
+      {isHtml && showPreview ? (
+        <div className="relative h-[420px] w-full border-t border-line bg-surface-inset/50 p-2 anim-sheet">
+          <iframe
+            title={title || "HTML Live Preview"}
+            srcDoc={buildSandboxHtml(code)}
+            sandbox="allow-scripts allow-forms allow-modals allow-popups"
+            className="h-full w-full rounded-xl border border-line bg-white dark:bg-[#0c1017]"
+          />
+        </div>
+      ) : (
+        <div className={`max-h-[62vh] overflow-auto px-4 py-3 ${wrap ? "[&_pre]:!whitespace-pre-wrap [&_code]:!whitespace-pre-wrap" : ""}`}>
+          {children}
+        </div>
+      )}
     </div>
   );
 }

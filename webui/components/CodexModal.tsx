@@ -673,10 +673,11 @@ export function CodexModal() {
               <button
                 type="button"
                 onClick={openInNewTab}
-                title="Open in new browser tab"
-                className="spring-press flex h-8 w-8 min-h-[36px] min-w-[36px] items-center justify-center rounded-lg border border-white/10 bg-white/[0.06] text-slate-300 hover:text-white transition"
+                title="Open rendered HTML page in a new native browser tab"
+                className="spring-press flex h-8 px-2.5 items-center gap-1.5 rounded-lg border border-teal-500/40 bg-teal-core/20 text-teal-bright hover:bg-teal-core/30 hover:text-white transition text-xs font-medium"
               >
                 <PopoutGlyph />
+                <span className="hidden sm:inline">Open in Browser</span>
               </button>
             )}
 

@@ -29,6 +29,7 @@ export function CommandPalette() {
   const setComputeModalOpen = useNexus((s) => s.setComputeModalOpen);
   const setShortcutsModalOpen = useNexus((s) => s.setShortcutsModalOpen);
   const setSearchBarOpen = useNexus((s) => s.setSearchBarOpen);
+  const setCodexOpen = useNexus((s) => s.setCodexOpen);
 
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -109,6 +110,16 @@ export function CommandPalette() {
     },
 
     // Tools & Views
+    {
+      id: "codex-canvas",
+      category: "Tools & Views",
+      title: "Codex Canvas & HTML Live Preview",
+      description: "Interactive HTML preview, multi-file code editor, and live canvas",
+      icon: "🎨",
+      shortcut: "⌘⌥C",
+      keywords: ["canvas", "preview", "html", "browser", "codex", "render", "view"],
+      action: () => setCodexOpen(true),
+    },
     {
       id: "git-diff",
       category: "Tools & Views",
@@ -250,7 +261,7 @@ export function CommandPalette() {
   ], [
     setVault, setGitModalOpen, setFileExplorerOpen, setScratchpadOpen,
     setTemplatesModalOpen, setStatsModalOpen, setExportModalOpen,
-    setComputeModalOpen, setShortcutsModalOpen, setSearchBarOpen,
+    setComputeModalOpen, setShortcutsModalOpen, setSearchBarOpen, setCodexOpen,
   ]);
 
   const filtered = useMemo(() => {

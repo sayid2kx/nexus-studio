@@ -793,3 +793,13 @@ export function injectLibraryIntoHtml(html: string, tag: string): string {
   }
   return `${tag}\n${html}`;
 }
+
+/** Opens rendered HTML safely in a new browser tab. */
+export function openHtmlInNewTab(html: string): void {
+  if (typeof window === "undefined") return;
+  const sandboxed = buildSandboxHtml(html);
+  const blob = new Blob([sandboxed], { type: "text/html;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  window.open(url, "_blank");
+}
+

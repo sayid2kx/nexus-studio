@@ -60,7 +60,7 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
         { kbd: ["⌘ / Ctrl", "E"], desc: "Export session (Markdown, HTML, JSON)" },
         { kbd: ["⌘ / Ctrl", "S"], desc: "Open Session Analytics & Token telemetry" },
         { kbd: ["⚡ Compute"], desc: "Open Compute & Dev Workbench (Complexity, Hashes, Diff, Base64)" },
-        { kbd: ["🎨 Canvas"], desc: "Toggle Canvas Workspace (HTML live preview, multi-device viewports, console)" },
+        { kbd: ["⌘ / Ctrl", "⌥ Option", "C"], desc: "Toggle Canvas Workspace (HTML live preview, multi-device viewports, console)" },
         { kbd: ["?"], desc: "Open this keyboard shortcuts cheat sheet" },
       ],
     },
