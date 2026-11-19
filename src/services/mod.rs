@@ -1,4 +1,6 @@
+pub mod background_process;
 pub mod checkpoints;
+pub mod fingerprint;
 pub mod git_review;
 pub mod goal_engine;
 pub mod permission;

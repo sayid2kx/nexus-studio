@@ -71,6 +71,7 @@ export function CodexModal() {
   const cdnDropdownRef = useRef<HTMLDivElement>(null);
   const threadScrollRef = useRef<HTMLDivElement>(null);
   const codeScrollRef = useRef<HTMLDivElement>(null);
+  const iframeRef = useRef<HTMLIFrameElement>(null);
 
   // Active code, title, and language based on version selector
   const activeVersion = codexVersions[codexVersionIndex];
@@ -126,6 +127,8 @@ export function CodexModal() {
   // Listen for iframe postMessage runtime errors and console streams
   useEffect(() => {
     const handleMessage = (e: MessageEvent) => {
+      // Security: verify that the message originates exclusively from the sandboxed preview iframe
+      if (!iframeRef.current || e.source !== iframeRef.current.contentWindow) return;
       if (!e.data || typeof e.data !== "object") return;
       if (e.data.type === "nexus-codex-error") {
         setRuntimeErrors((prev) => [
@@ -886,10 +889,11 @@ export function CodexModal() {
                     }`}
                   >
                     <iframe
+                      ref={iframeRef}
                       key={refreshKey}
                       title={activeTitle}
                       srcDoc={sandboxedSrc}
-                      sandbox="allow-scripts allow-modals allow-forms allow-same-origin"
+                      sandbox="allow-scripts allow-modals allow-forms"
                       className="h-full w-full border-0 bg-white"
                     />
                   </div>

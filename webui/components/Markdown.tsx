@@ -38,7 +38,11 @@ const markdownComponents = {
   table: ({ children }: { children?: ReactNode }) => (
     <InteractiveTable>{children}</InteractiveTable>
   ),
-  a: (p: AnchorHTMLAttributes<HTMLAnchorElement>) => <a {...p} target="_blank" rel="noreferrer" />,
+  a: (p: AnchorHTMLAttributes<HTMLAnchorElement>) => {
+    const href = p.href || "";
+    const isSafe = /^(https?:|mailto:|#|\/)/i.test(href.trim());
+    return <a {...p} href={isSafe ? href : "#blocked-unsafe-link"} target="_blank" rel="noopener noreferrer" />;
+  },
 };
 
 export const Markdown = memo(function Markdown({ text }: { text: string }) {

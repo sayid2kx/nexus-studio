@@ -62,6 +62,7 @@ export default function NexusRoot() {
 
       // Escape key hierarchy
       if (e.key === "Escape") {
+        if (state.paletteOpen) { state.setPaletteOpen(false); return; }
         if (state.codexFullscreen) { state.setCodexFullscreen(false); return; }
         if (state.codexOpen) { state.setCodexOpen(false); return; }
         if (state.vault) { state.setVault(false); return; }
@@ -96,6 +97,11 @@ export default function NexusRoot() {
 
       // Modifiers: Cmd / Ctrl shortcuts
       if (isCmd && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        state.setPaletteOpen(!state.paletteOpen);
+        return;
+      }
+      if (isCmd && e.key.toLowerCase() === "l") {
         e.preventDefault();
         state.setVault(!state.vault);
         return;

@@ -18,6 +18,7 @@ import { Scratchpad } from "./Scratchpad";
 import { CodexModal } from "./CodexModal";
 import { GitDiffModal } from "./GitDiffModal";
 import { ComputeModal } from "./ComputeModal";
+import { CommandPalette } from "./CommandPalette";
 
 export default function Modals() {
   const permission = useNexus((x) => x.permission);
@@ -48,6 +49,7 @@ export default function Modals() {
 
   return (
     <>
+      <CommandPalette />
       <PlanCard plan={pendingPlan} busy={busy} />
       <QuestionModal key={question?.id ?? "closed"} request={question} />
       <PermissionModal req={permission} />

@@ -477,6 +477,22 @@ pub static EXTENDED_TOOLS: Lazy<Vec<ToolDefinition>> = Lazy::new(|| {
             icon: "📊",
             danger_level: DangerLevel::Safe,
         },
+        ToolDefinition {
+            declaration: FunctionDeclaration {
+                name: "complete_goal".into(),
+                description: "Signal verified completion of an autonomous goal. Requires concrete evidence of what was achieved and tested. If a verification command (e.g. `cargo test`, `npm test`) is provided, it will be executed as an automated quality gate before completion is accepted.".into(),
+                parameters: Some(schema_object(
+                    &[
+                        ("evidence", string_prop("Detailed evidence and summary of what was accomplished and verified")),
+                        ("verification_command", string_prop("Optional automated test or build command to verify completion (e.g. 'cargo test', 'npm test')")),
+                    ],
+                    &["evidence"],
+                )),
+            },
+            category: ToolCategory::System,
+            icon: "🏁",
+            danger_level: DangerLevel::Safe,
+        },
     ]
 });
 
@@ -612,9 +628,9 @@ mod tests {
         assert!(!decls.iter().any(|d| d.name == "ask_user"));
         assert!(!decls.iter().any(|d| d.name == "todo_write"));
 
-        // Control-and-extension augmented surface: 8 + 3 + 10 = 21, in catalog order.
+        // Control-and-extension augmented surface: 8 + 3 + 11 = 22, in catalog order.
         let with_control = tool_declarations_with_control();
-        assert_eq!(with_control.len(), 21);
+        assert_eq!(with_control.len(), 22);
         assert_eq!(with_control[8].name, "think_again");
         assert_eq!(with_control[9].name, "ask_user");
         assert_eq!(with_control[10].name, "todo_write");
@@ -628,6 +644,7 @@ mod tests {
         assert_eq!(with_control[18].name, "flashcard_builder");
         assert_eq!(with_control[19].name, "prompt_templates");
         assert_eq!(with_control[20].name, "data_visualize");
+        assert_eq!(with_control[21].name, "complete_goal");
 
         let viz = get_tool_info("data_visualize").expect("data_visualize resolvable");
         assert_eq!(viz.icon, "📊");

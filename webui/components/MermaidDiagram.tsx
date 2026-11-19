@@ -39,6 +39,7 @@ export const MermaidDiagram = memo(function MermaidDiagram({
 
         mermaid.initialize({
           startOnLoad: false,
+          securityLevel: "strict",
           theme: isDark ? "dark" : "default",
           themeVariables: {
             fontFamily:
@@ -56,7 +57,6 @@ export const MermaidDiagram = memo(function MermaidDiagram({
             clusterBorder: isDark ? "#24242a" : "#e5e5ea",
             edgeLabelBackground: isDark ? "#1c1c21" : "#ffffff",
           },
-          securityLevel: "loose",
         });
 
         const id = `mermaid-${Math.random().toString(36).slice(2, 9)}`;

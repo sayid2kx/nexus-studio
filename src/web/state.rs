@@ -50,6 +50,8 @@ pub struct AppState {
     pub goal: parking_lot::RwLock<Option<GoalState>>,
     /// Cancellation handle for a running autonomous goal.
     pub goal_cancel: parking_lot::Mutex<Option<CancellationToken>>,
+    /// Optional bearer auth token required to access the API.
+    pub auth_token: Option<String>,
 }
 
 impl AppState {
@@ -58,6 +60,16 @@ impl AppState {
         bus: broadcast::Sender<Arc<str>>,
         cwd: PathBuf,
     ) -> Arc<Self> {
+        let auth_token = std::env::var("NEXUS_AUTH_TOKEN").ok().filter(|s| !s.trim().is_empty());
+        Self::with_auth(engine, bus, cwd, auth_token)
+    }
+
+    pub fn with_auth(
+        engine: Arc<ChatEngine>,
+        bus: broadcast::Sender<Arc<str>>,
+        cwd: PathBuf,
+        auth_token: Option<String>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             engine,
             bus,
@@ -65,6 +77,7 @@ impl AppState {
             busy: AtomicBool::new(false),
             goal: parking_lot::RwLock::new(None),
             goal_cancel: parking_lot::Mutex::new(None),
+            auth_token,
         })
     }
 

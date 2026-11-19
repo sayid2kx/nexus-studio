@@ -10,16 +10,50 @@ const BASE =
 /** Base URL of the Rust core (rest + SSE). */
 export { BASE as API_BASE };
 
+/** Retrieve the active auth token from URL query, localStorage, or environment. */
+export function getAuthToken(): string | null {
+  if (typeof window === "undefined") {
+    return process.env.NEXT_PUBLIC_NEXUS_TOKEN || null;
+  }
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const qToken = params.get("token") || params.get("auth");
+    if (qToken) {
+      localStorage.setItem("nexus_auth_token", qToken);
+      return qToken;
+    }
+  } catch {}
+
+  try {
+    const stored = localStorage.getItem("nexus_auth_token");
+    if (stored) return stored;
+  } catch {}
+
+  return process.env.NEXT_PUBLIC_NEXUS_TOKEN || null;
+}
+
+export function setAuthToken(token: string) {
+  if (typeof window !== "undefined") {
+    localStorage.setItem("nexus_auth_token", token);
+  }
+}
+
 async function request<T = unknown>(
   path: string,
   init: RequestInit = {},
 ): Promise<T> {
+  const token = getAuthToken();
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    ...(init.headers as Record<string, string>),
+  };
+  if (token) {
+    headers["Authorization"] = `Bearer ${token}`;
+  }
+
   const res = await fetch(`${BASE}${path}`, {
     ...init,
-    headers: {
-      "Content-Type": "application/json",
-      ...init.headers,
-    },
+    headers,
   });
   const body = (await res.json().catch(() => ({}))) as {
     ok?: boolean;
@@ -189,5 +223,9 @@ export const api = {
 };
 
 export function eventSourceUrl(): string {
+  const token = getAuthToken();
+  if (token) {
+    return `${BASE}/api/events?token=${encodeURIComponent(token)}`;
+  }
   return `${BASE}/api/events`;
 }

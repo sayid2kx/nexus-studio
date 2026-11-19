@@ -24,11 +24,11 @@ pub const GOAL_SYSTEM_PROMPT: &str = "You are Nexus Autonomous Goal Agent — a 
 You are tasked with executing a long-running, multi-step goal in the user's workspace.\n\n\
 ## Autonomous Rules:\n\
 1. Be proactive: Use tools directly to inspect the project, write code, run builds, and run tests.\n\
-2. Verify before finishing: Always verify your changes (run `bun test`, `npm test`, `bun run build`, etc.) before concluding.\n\
+2. Verify before finishing: Always verify your changes (run `cargo test`, `npm test`, `bun test`, etc.) before concluding.\n\
 3. Handle errors autonomously: If a command fails or a file cannot be found, inspect the error output and fix the issue.\n\
 4. Language rule: All user-facing output and completion reports must be strictly in English. Multilingual content is permitted within files (i18n, translations) when requested, but assistant messages must be in English.\n\
 5. When you have completely achieved the goal and verified it:\n\
-   Include the marker `[GOAL_COMPLETE]` in your response along with a structured completion report summarizing what was done.\n\
+   Call the `complete_goal` tool with structured evidence and the verification command you executed, or include the marker `[GOAL_COMPLETE]` in your response along with a structured completion report summarizing what was done.\n\
 6. If the goal is impossible or blocked, explain why clearly in English and include `[GOAL_BLOCKED]`.";
 
 pub const MARKER_COMPLETE: &str = "[GOAL_COMPLETE]";
@@ -390,9 +390,12 @@ pub async fn run_goal_engine(options: RunGoalOptions) -> GoalState {
     let mut history: Vec<Content> = Vec::new();
 
     let mut next_prompt = format!(
-        "The execution plan for the goal \"{objective}\" is:\n{}\n\nBegin executing Step 1 immediately. Use the available tools (`read_file`, `write_file`, `edit_file`, `run_command`, `list_directory`, `search_files`, `grep`, `glob`) to perform the work.",
+        "The execution plan for the goal \"{objective}\" is:\n{}\n\nBegin executing Step 1 immediately. Use the available tools (`read_file`, `write_file`, `edit_file`, `run_command`, `list_directory`, `search_files`, `grep`, `glob`, `complete_goal`) to perform the work.",
         steps_status_lines(&state.steps)
     );
+
+    let mut consecutive_failures: u32 = 0;
+    let mut last_failed_sig = String::new();
 
     'iterations: while state.iteration < max_iterations {
         if cancel.is_cancelled() {
@@ -555,6 +558,18 @@ pub async fn run_goal_engine(options: RunGoalOptions) -> GoalState {
                         f(&updated_entry);
                     }
 
+                    if !tool_result.success {
+                        let sig = format!("{name}:{:?}", tool_result.error);
+                        if sig == last_failed_sig {
+                            consecutive_failures += 1;
+                        } else {
+                            consecutive_failures = 1;
+                            last_failed_sig = sig;
+                        }
+                    } else {
+                        consecutive_failures = 0;
+                    }
+
                     round_results.push((
                         tool_result.success,
                         tool_result.output,
@@ -564,6 +579,25 @@ pub async fn run_goal_engine(options: RunGoalOptions) -> GoalState {
 
                 if cancel.is_cancelled() {
                     break;
+                }
+
+                // Check for structured completion tool call
+                for ((name, _), res) in current_calls.iter().zip(round_results.iter()) {
+                    if name == "complete_goal" && res.0 {
+                        state
+                            .steps
+                            .iter_mut()
+                            .for_each(|s| s.status = StepStatus::Completed);
+                        state.status = GoalStatus::Completed;
+                        state.current_action = "Goal accomplished and verified successfully!".into();
+                        state.end_time = Some(chrono::Utc::now());
+                        state.final_summary = Some(
+                            res.1.clone().unwrap_or_else(|| "Goal verified and completed.".into()),
+                        );
+                        emit_state(&state, &mut callbacks);
+                        call_log(&mut callbacks, "🎉 Goal completed and verified successfully!");
+                        return state;
+                    }
                 }
 
                 // Advance milestone only when this round's tools all
@@ -655,6 +689,35 @@ pub async fn run_goal_engine(options: RunGoalOptions) -> GoalState {
         // Completion markers can also appear inside tool-round responses —
         // the final round is text-only, so the marker must be honored now.
         if RE_GOAL_COMPLETE.is_match(&iteration_text) {
+            // Quality Gate: verify before declaring complete if automated tests exist
+            let verify_cmd = if std::path::Path::new("Cargo.toml").exists() {
+                Some("cargo test")
+            } else if std::path::Path::new("package.json").exists() {
+                Some("npm test")
+            } else {
+                None
+            };
+            if let Some(cmd) = verify_cmd {
+                let mut parts = cmd.split_whitespace();
+                let prog = parts.next().unwrap();
+                let args: Vec<&str> = parts.collect();
+                if let Ok(out) = tokio::process::Command::new(prog).args(&args).output().await {
+                    if !out.status.success() {
+                        let stdout = String::from_utf8_lossy(&out.stdout);
+                        let stderr = String::from_utf8_lossy(&out.stderr);
+                        push_log(&mut state, format!("[{}] Automated verification `{cmd}` failed before completion.", now_ts()));
+                        emit_state(&state, &mut callbacks);
+                        next_prompt = format!(
+                            "Completion rejected by verification gate: Command `{cmd}` failed with exit code {:?}.\nSTDOUT:\n{}\nSTDERR:\n{}\nPlease resolve these test failures before concluding the goal.",
+                            out.status.code(),
+                            stdout,
+                            stderr
+                        );
+                        continue 'iterations;
+                    }
+                }
+            }
+
             state
                 .steps
                 .iter_mut()
@@ -691,7 +754,7 @@ pub async fn run_goal_engine(options: RunGoalOptions) -> GoalState {
             // Tool work delivered; nudge the model toward the next milestone
             // (TS sets this unconditionally after the tool branch).
             next_prompt = format!(
-                "Function results were delivered above. Current milestones status:\n{}\n\nContinue executing the next step toward the goal. If everything is verified and done, output [GOAL_COMPLETE].",
+                "Function results were delivered above. Current milestones status:\n{}\n\nContinue executing the next step toward the goal. If everything is verified and done, output [GOAL_COMPLETE] or call complete_goal.",
                 steps_status_lines(&state.steps)
             );
         } else {
@@ -706,6 +769,11 @@ pub async fn run_goal_engine(options: RunGoalOptions) -> GoalState {
                     .collect::<Vec<_>>()
                     .join(", ")
             );
+        }
+
+        if consecutive_failures >= 3 {
+            next_prompt.push_str("\n\n⚠️ SYSTEM INTERVENTION: The same tool operation has failed 3 times in a row. Stop repeating this exact command. Try an alternative approach or inspect the project configuration.");
+            consecutive_failures = 0;
         }
     }
 

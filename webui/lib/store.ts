@@ -117,6 +117,8 @@ interface NexusState {
   gitModalOpen: boolean;
   computeModalOpen: boolean;
   setComputeModalOpen(open: boolean): void;
+  paletteOpen: boolean;
+  setPaletteOpen(open: boolean): void;
   /** Cognitive Router state */
   routerMode: "auto" | "fast" | "deep" | "codex" | "chart";
   setRouterMode(mode: "auto" | "fast" | "deep" | "codex" | "chart"): void;
@@ -193,6 +195,7 @@ export const useNexus = create<NexusState>((set, get) => ({
   scratchpadOpen: false,
   gitModalOpen: false,
   computeModalOpen: false,
+  paletteOpen: false,
   routerMode: "auto",
   mobileTab: "chat",
   splitRatio: 50,
@@ -226,6 +229,7 @@ export const useNexus = create<NexusState>((set, get) => ({
   setScratchpadOpen: (scratchpadOpen) => set({ scratchpadOpen }),
   setGitModalOpen: (gitModalOpen) => set({ gitModalOpen }),
   setComputeModalOpen: (computeModalOpen) => set({ computeModalOpen }),
+  setPaletteOpen: (paletteOpen) => set({ paletteOpen }),
   setCodexOpen: (codexOpen) => set({ codexOpen }),
   setCodexFiles: (codexFiles) => set({ codexFiles }),
   setCodexActiveFileIndex: (codexActiveFileIndex) => set({ codexActiveFileIndex }),

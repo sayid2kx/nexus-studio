@@ -2414,6 +2414,21 @@ impl ChatEngine {
             let _ = engine.events.send(ChatEvent::ToolCallsUpdated(snapshot));
         }
 
+        // Enforce Architect Mode read-only gate
+        if *engine.mode.read() == crate::types::TaskMode::Architect
+            && matches!(entry.name.as_str(), "write_file" | "edit_file")
+        {
+            let mut slots = engine.live_tools.write();
+            let slot = &mut slots[idx];
+            slot.status = ToolStatus::Error;
+            slot.error = Some("Mutating tools are blocked in Architect mode. Architect mode is strictly read-only for system architecture exploration and planning. Switch to Code mode with `/mode code` or run `/go` to execute changes.".to_string());
+            slot.duration_ms = Some(0);
+            let snapshot = Arc::new(slots.clone());
+            drop(slots);
+            let _ = engine.events.send(ChatEvent::ToolCallsUpdated(snapshot));
+            return;
+        }
+
         // Checkpoint (SOTA `/undo`): snapshot the target before every gated
         // file mutation. Best-effort — a snapshot failure never blocks the
         // tool. The permission service resolves the exact absolute target.

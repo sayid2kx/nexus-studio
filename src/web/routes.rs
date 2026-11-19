@@ -11,8 +11,9 @@ use crate::chat::SendMessageOptions;
 use crate::types::{GeminiModel, TaskMode};
 use axum::{
     Json, Router,
-    extract::{Query, State},
-    http::{HeaderValue, Method, StatusCode, header},
+    extract::{Query, Request, State},
+    http::{HeaderName, HeaderValue, Method, StatusCode, header},
+    middleware::{self, Next},
     response::{IntoResponse, Response, Sse},
     routing::{delete, get, post},
 };
@@ -72,8 +73,110 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/compute/diff", post(post_compute_diff))
         .route("/api/compute/csv2md", post(post_compute_csv2md))
         .route("/api/compute/base64", post(post_compute_base64))
+        .route("/api/process/start", post(post_process_start))
+        .route("/api/process/logs", get(get_process_logs))
+        .route("/api/process/stop", post(post_process_stop))
+        .route("/api/process/list", get(get_process_list))
+        .route("/api/project/fingerprint", get(get_project_fingerprint))
+        .layer(middleware::from_fn_with_state(state.clone(), security_middleware))
         .layer(cors_layer())
         .with_state(state)
+}
+
+/// Security middleware enforcing:
+/// 1. Host header validation (DNS rebinding protection)
+/// 2. Origin header validation for state-changing operations (CSRF protection)
+/// 3. Ephemeral / configured Bearer auth token validation
+async fn security_middleware(
+    State(state): State<Arc<AppState>>,
+    req: Request,
+    next: Next,
+) -> Result<Response, (StatusCode, Json<Value>)> {
+    // 1. Host header validation (DNS rebinding attack protection)
+    if let Some(host_val) = req.headers().get(header::HOST) {
+        if let Ok(host_str) = host_val.to_str() {
+            if !is_loopback_host(host_str) && !is_allowed_host(host_str) {
+                return Err((
+                    StatusCode::FORBIDDEN,
+                    Json(json!({
+                        "ok": false,
+                        "error": format!("Forbidden: Host '{}' is not permitted (DNS rebinding protection)", host_str)
+                    })),
+                ));
+            }
+        }
+    }
+
+    // 2. Origin validation on state-changing requests (CSRF protection)
+    let method = req.method();
+    if method == Method::POST || method == Method::DELETE || method == Method::PUT || method == Method::PATCH {
+        if let Some(origin_val) = req.headers().get(header::ORIGIN) {
+            if let Ok(origin_str) = origin_val.to_str() {
+                if !is_loopback_origin(origin_str) && !extra_origins().iter().any(|o| o == origin_str) {
+                    return Err((
+                        StatusCode::FORBIDDEN,
+                        Json(json!({
+                            "ok": false,
+                            "error": format!("Forbidden: Cross-origin mutation request from '{}' rejected", origin_str)
+                        })),
+                    ));
+                }
+            }
+        }
+    }
+
+    // 3. Bearer authentication token validation
+    if let Some(ref expected) = state.auth_token {
+        let path = req.uri().path();
+        if path != "/api/health" {
+            let mut authorized = false;
+
+            if let Some(auth_val) = req.headers().get(header::AUTHORIZATION) {
+                if let Ok(auth_str) = auth_val.to_str() {
+                    if let Some(token) = auth_str.strip_prefix("Bearer ").or_else(|| auth_str.strip_prefix("bearer ")) {
+                        if token.trim() == expected {
+                            authorized = true;
+                        }
+                    }
+                }
+            }
+
+            if !authorized {
+                if let Some(tok_val) = req.headers().get("x-nexus-auth").or_else(|| req.headers().get("X-Nexus-Auth")) {
+                    if let Ok(tok_str) = tok_val.to_str() {
+                        if tok_str.trim() == expected {
+                            authorized = true;
+                        }
+                    }
+                }
+            }
+
+            if !authorized {
+                if let Some(query) = req.uri().query() {
+                    for pair in query.split('&') {
+                        if let Some((k, v)) = pair.split_once('=') {
+                            if (k == "token" || k == "auth") && v == expected {
+                                authorized = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+
+            if !authorized {
+                return Err((
+                    StatusCode::UNAUTHORIZED,
+                    Json(json!({
+                        "ok": false,
+                        "error": "Unauthorized: Valid authentication token required"
+                    })),
+                ));
+            }
+        }
+    }
+
+    Ok(next.run(req).await)
 }
 
 /// Origins allowed to call the API from a browser.
@@ -91,8 +194,12 @@ fn cors_layer() -> CorsLayer {
             };
             is_loopback_origin(origin) || extra_origins().iter().any(|o| o == origin)
         }))
-        .allow_methods([Method::GET, Method::POST, Method::DELETE])
-        .allow_headers([header::CONTENT_TYPE])
+        .allow_methods([Method::GET, Method::POST, Method::DELETE, Method::PUT, Method::OPTIONS])
+        .allow_headers([
+            header::CONTENT_TYPE,
+            header::AUTHORIZATION,
+            HeaderName::from_static("x-nexus-auth"),
+        ])
 }
 
 /// Parsed `NEXUS_CORS_ORIGINS` (comma-separated exact origins).
@@ -140,6 +247,48 @@ fn is_loopback_origin(origin: &str) -> bool {
         || host
             .parse::<std::net::Ipv4Addr>()
             .is_ok_and(|ip| ip.is_loopback())
+}
+
+/// Check whether the Host header represents a legitimate loopback address.
+pub fn is_loopback_host(host_header: &str) -> bool {
+    let host = host_header.trim();
+    if host.is_empty() {
+        return false;
+    }
+    let host_only = if let Some(after) = host.strip_prefix('[') {
+        match after.split_once(']') {
+            Some((h, _)) => h,
+            None => return false,
+        }
+    } else {
+        match host.split_once(':') {
+            Some((h, _)) => h,
+            None => host,
+        }
+    };
+
+    if host_only.eq_ignore_ascii_case("localhost") || host_only == "::1" {
+        return true;
+    }
+    if let Ok(ip) = host_only.parse::<std::net::IpAddr>() {
+        return ip.is_loopback();
+    }
+    false
+}
+
+/// Check if a host is explicitly allowed via NEXUS_ALLOWED_HOSTS.
+fn is_allowed_host(host_header: &str) -> bool {
+    static ALLOWED: once_cell::sync::Lazy<Vec<String>> = once_cell::sync::Lazy::new(|| {
+        std::env::var("NEXUS_ALLOWED_HOSTS")
+            .unwrap_or_default()
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect()
+    });
+    let host = host_header.split(':').next().unwrap_or(host_header).trim();
+    ALLOWED.iter().any(|allowed| allowed.eq_ignore_ascii_case(host))
 }
 
 // ─────────────────────────────────────────────
@@ -1558,6 +1707,73 @@ impl IntoResponse for ConsoleResult {
     }
 }
 
+#[derive(serde::Deserialize)]
+struct ProcessStartBody {
+    command: String,
+    cwd: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct ProcessStopBody {
+    id: String,
+}
+
+#[derive(serde::Deserialize)]
+struct ProcessLogsQuery {
+    id: String,
+    tail: Option<usize>,
+}
+
+async fn post_process_start(
+    State(st): State<Arc<AppState>>,
+    Json(body): Json<ProcessStartBody>,
+) -> ConsoleResult {
+    let cwd = body
+        .cwd
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| st.cwd.clone());
+    match crate::services::background_process::PROCESS_MANAGER
+        .spawn(&body.command, &cwd)
+        .await
+    {
+        Ok(info) => ConsoleResult::json(json!({ "ok": true, "process": info })),
+        Err(e) => ConsoleResult::err(e),
+    }
+}
+
+async fn get_process_logs(
+    Query(q): Query<ProcessLogsQuery>,
+) -> ConsoleResult {
+    match crate::services::background_process::PROCESS_MANAGER.get_logs(&q.id, q.tail) {
+        Some(lines) => ConsoleResult::json(json!({ "ok": true, "id": q.id, "lines": lines })),
+        None => ConsoleResult::err(format!("Process '{}' not found", q.id)),
+    }
+}
+
+async fn post_process_stop(
+    Json(body): Json<ProcessStopBody>,
+) -> ConsoleResult {
+    match crate::services::background_process::PROCESS_MANAGER
+        .stop(&body.id)
+        .await
+    {
+        Ok(_) => ConsoleResult::json(json!({ "ok": true })),
+        Err(e) => ConsoleResult::err(e),
+    }
+}
+
+async fn get_process_list() -> ConsoleResult {
+    let list = crate::services::background_process::PROCESS_MANAGER.list();
+    ConsoleResult::json(json!({ "ok": true, "processes": list }))
+}
+
+async fn get_project_fingerprint(
+    State(st): State<Arc<AppState>>,
+) -> ConsoleResult {
+    let fp = crate::services::fingerprint::load_or_detect(&st.cwd).await;
+    ConsoleResult::json(json!({ "ok": true, "fingerprint": fp }))
+}
+
 // ─────────────────────────────────────────────
 // Tests (offline — handlers that never touch the engine internals)
 // ─────────────────────────────────────────────
@@ -1589,6 +1805,33 @@ mod tests {
     }
 
     #[test]
+    fn host_validation_accepts_loopback_hosts_only() {
+        for ok in [
+            "localhost",
+            "localhost:7421",
+            "127.0.0.1",
+            "127.0.0.1:7421",
+            "[::1]:7421",
+            "[::1]",
+            "127.0.0.9:3000",
+        ] {
+            assert!(super::is_loopback_host(ok), "{ok} should be allowed loopback host");
+        }
+        for bad in [
+            "evil.com",
+            "evil.com:7421",
+            "localhost.evil.com",
+            "192.168.1.1:7421",
+            "10.0.0.1",
+            "169.254.169.254",
+            "",
+            "[::2]:7421",
+        ] {
+            assert!(!super::is_loopback_host(bad), "{bad} must be refused by host check");
+        }
+    }
+
+    #[test]
     fn decision_bodies_reject_unknown_verbs() {
         // route-level shape test lives here as a doc contract: unknown
         // decisions map to 400s via parse_decision, not panics.
@@ -1616,7 +1859,7 @@ mod tests {
         let res = super::get_tools().await;
         if let super::ConsoleResult::Json(v) = res {
             let tools = v.get("tools").and_then(serde_json::Value::as_array).unwrap();
-            assert_eq!(tools.len(), 21);
+            assert_eq!(tools.len(), 22);
             assert!(tools.iter().any(|t| t["name"] == "read_file"));
             assert!(tools.iter().any(|t| t["name"] == "content_metrics"));
             assert!(tools.iter().any(|t| t["name"] == "clinical_reference"));

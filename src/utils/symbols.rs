@@ -29,7 +29,7 @@ pub struct SymbolInfo {
     pub signature: String,
 }
 
-// Pre-compiled regex patterns for zero-allocation hot-path extraction
+// Pre-compiled regex patterns for efficient symbol extraction without repeated recompilation
 static RUST_FN: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"(?m)^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:const\s+)?fn\s+([a-zA-Z0-9_]+)\s*(<[^>]*>)?\s*\(([^)]*)\)").unwrap());
 static RUST_STRUCT: Lazy<Regex> =

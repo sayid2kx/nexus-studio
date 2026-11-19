@@ -12,7 +12,7 @@ export default function WorkspaceHeader() {
   const searchBarOpen = useNexus((x) => x.searchBarOpen);
   const setSearchBarOpen = useNexus((x) => x.setSearchBarOpen);
   const setShortcutsModalOpen = useNexus((x) => x.setShortcutsModalOpen);
-  const setVault = useNexus((x) => x.setVault);
+  const setPaletteOpen = useNexus((x) => x.setPaletteOpen);
   const scratchpadOpen = useNexus((x) => x.scratchpadOpen);
   const setScratchpadOpen = useNexus((x) => x.setScratchpadOpen);
   const gitModalOpen = useNexus((x) => x.gitModalOpen);
@@ -81,6 +81,16 @@ export default function WorkspaceHeader() {
             <span className="truncate">{session.gitBranch}</span>
           </button>
         )}
+
+        {session?.autoMode && (
+          <span
+            className="flex items-center gap-1.5 rounded-full border border-amber-500/50 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-amber-400 shadow-[0_0_10px_rgba(245,158,11,0.25)] animate-pulse"
+            title="YOLO Mode Active: Tool commands and mutations are automatically approved (/permissions off to disable)"
+          >
+            <span>⚠️</span>
+            <span className="hidden xs:inline">YOLO Mode</span>
+          </span>
+        )}
       </div>
 
       {/* Right: Clean, Purposeful Controls */}
@@ -136,9 +146,9 @@ export default function WorkspaceHeader() {
         {/* Command Palette Trigger */}
         <button
           type="button"
-          onClick={() => setVault(true)}
-          title="Command Palette & Chats (⌘K)"
-          aria-label="Open command palette and chats"
+          onClick={() => setPaletteOpen(true)}
+          title="Command Palette (⌘K)"
+          aria-label="Open command palette"
           className="spring-press flex h-8 pointer-fine:h-7 items-center gap-1.5 rounded-lg border border-line bg-panel-soft px-2 sm:px-2.5 text-xs text-frost-dim hover:bg-panel-hover hover:text-frost transition"
         >
           <CommandGlyph />

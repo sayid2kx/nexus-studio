@@ -56,7 +56,34 @@ async fn run() -> anyhow::Result<()> {
     let (bus, _) = broadcast::channel::<Arc<str>>(BUS_CAPACITY);
     web::spawn_pump(queue, bus.clone());
 
-    let state = AppState::new(engine, bus, cwd.clone());
+    // Security: ephemeral or configured bearer auth token
+    let auth_token = if std::env::var("NEXUS_NO_AUTH").as_deref() == Ok("1") {
+        None
+    } else if let Ok(tok) = std::env::var("NEXUS_AUTH_TOKEN") {
+        if tok.trim().is_empty() {
+            None
+        } else {
+            Some(tok.trim().to_string())
+        }
+    } else {
+        let generated = uuid::Uuid::new_v4().to_string().replace('-', "");
+        if let Some(home) = dirs::home_dir() {
+            let token_path = home.join(".nexus-cli").join("auth_token");
+            if let Some(parent) = token_path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            if let Ok(()) = std::fs::write(&token_path, &generated) {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = std::fs::set_permissions(&token_path, std::fs::Permissions::from_mode(0o600));
+                }
+            }
+        }
+        Some(generated)
+    };
+
+    let state = AppState::with_auth(engine, bus, cwd.clone(), auth_token.clone());
 
     let listener = tokio::net::TcpListener::bind(bind).await?;
     println!(
@@ -64,6 +91,12 @@ async fn run() -> anyhow::Result<()> {
         listener.local_addr()?,
         cwd.display()
     );
+    if let Some(ref tok) = auth_token {
+        println!("nexus-server security: Auth token active (~/.nexus-cli/auth_token)");
+        println!("                       Bearer: {tok}");
+    } else {
+        println!("nexus-server security: Authentication disabled (NEXUS_NO_AUTH=1)");
+    }
     axum::serve(listener, web::router(state)).await?;
     Ok(())
 }

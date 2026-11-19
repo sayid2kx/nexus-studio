@@ -13,7 +13,7 @@
 //! `permission_service()`.
 
 use crate::services::permission::PermissionService;
-use crate::types::{PermissionDecision, ToolCall, ToolContext, ToolResult};
+use crate::types::{ToolCall, ToolContext, ToolResult};
 use once_cell::sync::Lazy;
 use serde_json::Value;
 use std::collections::VecDeque;
@@ -223,6 +223,36 @@ async fn wait_all(
     let _ = wait_slot.wait().await;
 }
 
+/// Scrub sensitive credentials and tokens from the child process environment.
+fn scrub_sensitive_env(cmd: &mut tokio::process::Command) {
+    let sensitive_exact = [
+        "GEMINI_API_KEY",
+        "MONGODB_URI",
+        "NEXUS_AUTH_TOKEN",
+        "AWS_ACCESS_KEY_ID",
+        "AWS_SECRET_ACCESS_KEY",
+        "AWS_SESSION_TOKEN",
+        "GITHUB_TOKEN",
+        "GH_TOKEN",
+        "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY",
+    ];
+    for key in sensitive_exact {
+        cmd.env_remove(key);
+    }
+    for (k, _) in std::env::vars() {
+        let upper = k.to_ascii_uppercase();
+        if upper.contains("SECRET")
+            || upper.contains("PASSWORD")
+            || upper.ends_with("_TOKEN")
+            || upper.ends_with("_KEY")
+            || upper.starts_with("NEXUS_")
+        {
+            cmd.env_remove(&k);
+        }
+    }
+}
+
 /// Spawn `argv` detached (own process group), collect capped stdout/stderr,
 /// and enforce a hard timeout with SIGTERM→SIGKILL escalation.
 pub async fn run_process(argv: &[&str], opts: &ProcessOpts) -> anyhow::Result<ProcessRunResult> {
@@ -260,6 +290,7 @@ pub async fn run_process(argv: &[&str], opts: &ProcessOpts) -> anyhow::Result<Pr
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .env("FORCE_COLOR", "0"); // tools must not emit ANSI styling
+    scrub_sensitive_env(&mut cmd);
     #[cfg(unix)]
     cmd.process_group(0); // detached → group-wide kill is possible
 
@@ -619,7 +650,7 @@ fn sanitize_tool_bytes(text: &str) -> String {
 // Tool implementations
 // ─────────────────────────────────────────────
 
-async fn exec_read_file(args: &Value) -> ToolResult {
+pub(crate) async fn exec_read_file(args: &Value) -> ToolResult {
     let start = Instant::now();
     let dur = || start.elapsed().as_millis() as u64;
     let file_path = resolve_path(&str_arg(args, "path"));
@@ -734,7 +765,7 @@ async fn exec_read_file(args: &Value) -> ToolResult {
     )
 }
 
-async fn exec_write_file(args: &Value) -> ToolResult {
+pub(crate) async fn exec_write_file(args: &Value) -> ToolResult {
     let start = Instant::now();
     let dur = || start.elapsed().as_millis() as u64;
     let file_path = resolve_path(&str_arg(args, "path"));
@@ -847,7 +878,7 @@ fn list_dir_walk<'a>(
     })
 }
 
-async fn exec_list_directory(args: &Value) -> ToolResult {
+pub(crate) async fn exec_list_directory(args: &Value) -> ToolResult {
     let start = Instant::now();
     let dur = || start.elapsed().as_millis() as u64;
     let path_arg = str_arg(args, "path");
@@ -890,7 +921,7 @@ fn format_dual_boundary(text: &str, max_chars: usize) -> String {
     format!("{head}\n\n[... {omitted} characters omitted to preserve failure diagnostics ...]\n\n{tail}")
 }
 
-async fn exec_run_command(args: &Value) -> ToolResult {
+pub(crate) async fn exec_run_command(args: &Value) -> ToolResult {
     let start = Instant::now();
     let dur = || start.elapsed().as_millis() as u64;
     let command = str_arg(args, "command");
@@ -961,7 +992,7 @@ async fn exec_run_command(args: &Value) -> ToolResult {
     }
 }
 
-async fn exec_search_files(args: &Value) -> ToolResult {
+pub(crate) async fn exec_search_files(args: &Value) -> ToolResult {
     let start = Instant::now();
     let dur = || start.elapsed().as_millis() as u64;
     let pattern = str_arg(args, "pattern").trim().to_string();
@@ -1190,7 +1221,7 @@ async fn exec_search_files(args: &Value) -> ToolResult {
     )
 }
 
-async fn exec_edit_file(args: &Value) -> ToolResult {
+pub(crate) async fn exec_edit_file(args: &Value) -> ToolResult {
     let start = Instant::now();
     let dur = || start.elapsed().as_millis() as u64;
     let file_path = resolve_path(&str_arg(args, "path"));
@@ -1494,7 +1525,7 @@ async fn exec_edit_file(args: &Value) -> ToolResult {
     )
 }
 
-async fn exec_grep(args: &Value) -> ToolResult {
+pub(crate) async fn exec_grep(args: &Value) -> ToolResult {
     let start = Instant::now();
     let dur = || start.elapsed().as_millis() as u64;
     let pattern = str_arg(args, "pattern").trim().to_string();
@@ -1714,7 +1745,7 @@ async fn exec_grep(args: &Value) -> ToolResult {
     )
 }
 
-async fn exec_glob(args: &Value) -> ToolResult {
+pub(crate) async fn exec_glob(args: &Value) -> ToolResult {
     let start = Instant::now();
     let dur = || start.elapsed().as_millis() as u64;
     let pattern = str_arg(args, "pattern").trim().to_string();
@@ -1809,92 +1840,13 @@ async fn exec_glob(args: &Value) -> ToolResult {
 
 /// Execute the tool named `call.name` with `call.args` inside `ctx`.
 ///
-/// Mutating tools (`write_file`, `edit_file`, destructive `run_command`)
-/// call `ctx.prompt.request(...)` before doing work; read-only tools run
-/// ungated. Never panics on bad args — returns a descriptive error result.
+/// Delegates to the extensible `ToolRegistry` which enforces schema validation,
+/// permission gates, tool execution, and automated post-edit verification.
 pub async fn execute_tool(call: &ToolCall, ctx: &ToolContext) -> ToolResult {
-    // Unknown tool names fail fast, like the TS executors map miss.
-    // (Control tools never touch the filesystem: `think_again` acks
-    // instantly; `ask_user` pauses on the UI's question gate; `todo_write`
-    // validates + acks — the chat engine records the list state.)
-    if !matches!(
-        call.name.as_str(),
-        "read_file"
-            | "write_file"
-            | "list_directory"
-            | "run_command"
-            | "search_files"
-            | "edit_file"
-            | "grep"
-            | "glob"
-            | "think_again"
-            | "ask_user"
-            | "todo_write"
-            | "web_fetch"
-            | "file_tree"
-            | "code_symbols"
-            | "calc_eval"
-            | "content_metrics"
-            | "clinical_reference"
-            | "quiz_generator"
-            | "flashcard_builder"
-            | "prompt_templates"
-    ) {
-        return ToolResult::err(format!("Unknown tool: {}", call.name), 0);
-    }
-
-    // ── Permission gate ─────────────────────────
-    // Mutating tools (write_file, edit_file, destructive run_command)
-    // must be granted before they run. Existing "Always" grants skip
-    // the prompt entirely.
-    if let Some(req) = PERMISSIONS.find_permission_request(&call.name, &call.args)
-        && !PERMISSIONS.has_grant(&req.tool, &req.target)
-    {
-        let decision = ctx.prompt.request(req.clone()).await;
-        match decision {
-            PermissionDecision::No => {
-                return ToolResult::err(
-                    format!(
-                        "Permission denied by the user for this {0}. Do NOT retry this operation and do NOT use other tools as a workaround. Continue responding conversationally; mention that the user declined.",
-                        req.action
-                    ),
-                    0,
-                );
-            }
-            PermissionDecision::Always => {
-                PERMISSIONS.grant_always(&req.tool, &req.target);
-            }
-            PermissionDecision::Once => {}
-        }
-    }
-
-    match call.name.as_str() {
-        "read_file" => exec_read_file(&call.args).await,
-        "write_file" => exec_write_file(&call.args).await,
-        "list_directory" => exec_list_directory(&call.args).await,
-        "run_command" => exec_run_command(&call.args).await,
-        "search_files" => exec_search_files(&call.args).await,
-        "edit_file" => exec_edit_file(&call.args).await,
-        "grep" => exec_grep(&call.args).await,
-        "glob" => exec_glob(&call.args).await,
-        "think_again" => exec_think_again(),
-        "ask_user" => exec_ask_user(&call.args, &ctx.questions).await,
-        "todo_write" => exec_todo_write(&call.args),
-        "web_fetch" => exec_web_fetch(&call.args).await,
-        "file_tree" => exec_file_tree(&call.args, &ctx.cwd).await,
-        "code_symbols" => exec_code_symbols(&call.args, &ctx.cwd).await,
-        "calc_eval" => exec_calc_eval(&call.args),
-        "content_metrics" => exec_content_metrics(&call.args),
-        "clinical_reference" => exec_clinical_reference(&call.args),
-        "quiz_generator" => exec_quiz_generator(&call.args),
-        "flashcard_builder" => exec_flashcard_builder(&call.args),
-        "prompt_templates" => exec_prompt_templates(&call.args),
-        "data_visualize" => exec_data_visualize(&call.args),
-        _ => unreachable!("validated above"),
-    }
+    crate::tools::registry::DEFAULT_REGISTRY.execute(call, ctx).await
 }
 
-async fn exec_web_fetch(args: &serde_json::Value) -> ToolResult {
+pub(crate) async fn exec_web_fetch(args: &serde_json::Value) -> ToolResult {
     let start = Instant::now();
     let Some(url) = args.get("url").and_then(|v| v.as_str()) else {
         return ToolResult::err("Missing required argument 'url'", 0);
@@ -1908,7 +1860,7 @@ async fn exec_web_fetch(args: &serde_json::Value) -> ToolResult {
     }
 }
 
-async fn exec_file_tree(args: &serde_json::Value, cwd: &Path) -> ToolResult {
+pub(crate) async fn exec_file_tree(args: &serde_json::Value, cwd: &Path) -> ToolResult {
     let start = Instant::now();
     let path = args
         .get("path")
@@ -1948,7 +1900,7 @@ async fn exec_file_tree(args: &serde_json::Value, cwd: &Path) -> ToolResult {
     }
 }
 
-async fn exec_code_symbols(args: &serde_json::Value, cwd: &Path) -> ToolResult {
+pub(crate) async fn exec_code_symbols(args: &serde_json::Value, cwd: &Path) -> ToolResult {
     let start = Instant::now();
     let Some(path_str) = args.get("path").and_then(|v| v.as_str()) else {
         return ToolResult::err("Missing required argument 'path'", 0);
@@ -1973,7 +1925,7 @@ async fn exec_code_symbols(args: &serde_json::Value, cwd: &Path) -> ToolResult {
     }
 }
 
-fn exec_calc_eval(args: &serde_json::Value) -> ToolResult {
+pub(crate) fn exec_calc_eval(args: &serde_json::Value) -> ToolResult {
     let start = Instant::now();
     let Some(expr) = args.get("expression").and_then(|v| v.as_str()) else {
         return ToolResult::err("Missing required argument 'expression'", 0);
@@ -1994,7 +1946,7 @@ fn exec_calc_eval(args: &serde_json::Value) -> ToolResult {
     }
 }
 
-fn exec_content_metrics(args: &serde_json::Value) -> ToolResult {
+pub(crate) fn exec_content_metrics(args: &serde_json::Value) -> ToolResult {
     let start = Instant::now();
     let Some(text) = args.get("text").and_then(|v| v.as_str()) else {
         return ToolResult::err("Missing required argument 'text'", 0);
@@ -2004,7 +1956,7 @@ fn exec_content_metrics(args: &serde_json::Value) -> ToolResult {
     ToolResult::ok(report, start.elapsed().as_millis() as u64)
 }
 
-fn exec_clinical_reference(args: &serde_json::Value) -> ToolResult {
+pub(crate) fn exec_clinical_reference(args: &serde_json::Value) -> ToolResult {
     let start = Instant::now();
     let mut out = String::with_capacity(1024);
 
@@ -2057,7 +2009,7 @@ fn exec_clinical_reference(args: &serde_json::Value) -> ToolResult {
     ToolResult::ok(out, start.elapsed().as_millis() as u64)
 }
 
-fn exec_quiz_generator(args: &serde_json::Value) -> ToolResult {
+pub(crate) fn exec_quiz_generator(args: &serde_json::Value) -> ToolResult {
     let start = Instant::now();
     let Some(topic) = args.get("topic").and_then(|v| v.as_str()) else {
         return ToolResult::err("Missing required argument 'topic'", 0);
@@ -2094,7 +2046,7 @@ fn exec_quiz_generator(args: &serde_json::Value) -> ToolResult {
     ToolResult::ok(md, start.elapsed().as_millis() as u64)
 }
 
-fn exec_flashcard_builder(args: &serde_json::Value) -> ToolResult {
+pub(crate) fn exec_flashcard_builder(args: &serde_json::Value) -> ToolResult {
     let start = Instant::now();
     let Some(topic) = args.get("topic").and_then(|v| v.as_str()) else {
         return ToolResult::err("Missing required argument 'topic'", 0);
@@ -2143,7 +2095,7 @@ fn exec_flashcard_builder(args: &serde_json::Value) -> ToolResult {
     ToolResult::ok(md, start.elapsed().as_millis() as u64)
 }
 
-fn exec_prompt_templates(args: &serde_json::Value) -> ToolResult {
+pub(crate) fn exec_prompt_templates(args: &serde_json::Value) -> ToolResult {
     let start = Instant::now();
     let cat = args.get("category").and_then(|v| v.as_str());
     let query = args.get("query").and_then(|v| v.as_str());
@@ -2163,7 +2115,7 @@ fn exec_prompt_templates(args: &serde_json::Value) -> ToolResult {
     ToolResult::ok(out, start.elapsed().as_millis() as u64)
 }
 
-fn exec_data_visualize(args: &serde_json::Value) -> ToolResult {
+pub(crate) fn exec_data_visualize(args: &serde_json::Value) -> ToolResult {
     let start = Instant::now();
     let chart_type = args
         .get("chart_type")
@@ -2232,7 +2184,7 @@ fn exec_data_visualize(args: &serde_json::Value) -> ToolResult {
 /// this static ack is upgraded to the budget-aware response by the chat
 /// engine (`chat::rethink_response`) when the call runs inside a turn, so
 /// the model learns how many rethink rounds remain.
-fn exec_think_again() -> ToolResult {
+pub(crate) fn exec_think_again() -> ToolResult {
     ToolResult::ok(
         "♻ Rethink round granted. Re-verify your previous answer against the user's \
 exact requirements and output the complete corrected solution — or finish plainly \
@@ -2241,23 +2193,67 @@ when everything already holds.",
     )
 }
 
-/// `todo_write` — replace the harness todo list (Claude TodoWrite parity).
-/// Validation only: the chat engine listens for settled `todo_write` calls
-/// and records the parsed list (UI renders it live); the goal engine runs
-/// without a todo panel, so the canonical ack keeps the loop flowing.
-fn exec_todo_write(args: &serde_json::Value) -> ToolResult {
+pub(crate) fn exec_todo_write(args: &serde_json::Value) -> ToolResult {
     match crate::services::todo::parse_todo_args(args) {
         Ok(_) => ToolResult::ok(crate::services::todo::TODO_ACK, 0),
         Err(reason) => ToolResult::err(reason, 0),
     }
 }
 
-/// `ask_user` — AskUserQuestion parity: validate the question batch, pause
-/// for the user's picks through the interactive question gate, and return a
-/// compact answer sheet for the model. Rejections describe the expected
-/// shape so the model can retry correctly; a missing gate (headless / goal
-/// engine) degrades gracefully instead of hanging.
-async fn exec_ask_user(
+pub(crate) async fn exec_complete_goal(args: &Value, cwd: &Path) -> ToolResult {
+    let start = Instant::now();
+    let Some(evidence) = args.get("evidence").and_then(Value::as_str) else {
+        return ToolResult::err("Missing required argument 'evidence' for complete_goal", 0);
+    };
+
+    if let Some(cmd) = args.get("verification_command").and_then(Value::as_str) {
+        if !cmd.trim().is_empty() {
+            let mut parts = cmd.split_whitespace();
+            if let Some(prog) = parts.next() {
+                let rest: Vec<&str> = parts.collect();
+                let output_res = tokio::process::Command::new(prog)
+                    .args(&rest)
+                    .current_dir(cwd)
+                    .output()
+                    .await;
+                match output_res {
+                    Ok(out) => {
+                        let dur = start.elapsed().as_millis() as u64;
+                        if !out.status.success() {
+                            let stdout = String::from_utf8_lossy(&out.stdout);
+                            let stderr = String::from_utf8_lossy(&out.stderr);
+                            return ToolResult::err(
+                                format!(
+                                    "Goal completion rejected: verification command '{}' failed with exit code {:?}.\nSTDOUT:\n{}\nSTDERR:\n{}\nPlease fix the failures before completing.",
+                                    cmd,
+                                    out.status.code(),
+                                    stdout,
+                                    stderr
+                                ),
+                                dur,
+                            );
+                        }
+                    }
+                    Err(e) => {
+                        let dur = start.elapsed().as_millis() as u64;
+                        return ToolResult::err(
+                            format!("Goal completion rejected: failed to execute verification command '{}': {e}", cmd),
+                            dur,
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    let dur = start.elapsed().as_millis() as u64;
+    ToolResult::ok(
+        format!("✅ Goal completed successfully with evidence:\n\n{evidence}"),
+        dur,
+    )
+}
+
+pub(crate) async fn exec_ask_user(
     args: &serde_json::Value,
     gate: &Option<std::sync::Arc<dyn crate::types::QuestionGate>>,
 ) -> ToolResult {
