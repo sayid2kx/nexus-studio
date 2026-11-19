@@ -57,7 +57,9 @@ export function GitDiffModal({ open, onClose }: GitDiffModalProps) {
         }
       }
     } catch (e) {
-      console.error("Git status failed:", e);
+      if (e instanceof Error && !e.message.includes("Unauthorized")) {
+        console.error("Git status failed:", e);
+      }
     } finally {
       setLoading(false);
     }
@@ -70,7 +72,9 @@ export function GitDiffModal({ open, onClose }: GitDiffModalProps) {
         setCheckpoints(res.checkpoints);
       }
     } catch (e) {
-      console.error("Checkpoints failed:", e);
+      if (e instanceof Error && !e.message.includes("Unauthorized")) {
+        console.error("Checkpoints failed:", e);
+      }
     }
   }, []);
 

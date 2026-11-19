@@ -3,12 +3,38 @@
 "use client";
 
 import type { HistoryPage, StoredSessionSummary } from "@/types/wire";
+import { useNexus } from "@/lib/store";
 
 const BASE =
   process.env.NEXT_PUBLIC_NEXUS_API ?? "http://127.0.0.1:7421";
 
 /** Base URL of the Rust core (rest + SSE). */
 export { BASE as API_BASE };
+
+let bootstrapPromise: Promise<string | null> | null = null;
+
+/** Ensure the auth token is loaded, auto-detecting from the local host if needed. */
+export async function ensureAuthToken(): Promise<string | null> {
+  const current = getAuthToken();
+  if (current) return current;
+
+  if (typeof window !== "undefined") {
+    if (!bootstrapPromise) {
+      bootstrapPromise = fetch("/api/auth-token")
+        .then((r) => r.json())
+        .then((data) => {
+          if (data?.ok && data?.token) {
+            setAuthToken(data.token);
+            return data.token as string;
+          }
+          return null;
+        })
+        .catch(() => null);
+    }
+    return await bootstrapPromise;
+  }
+  return null;
+}
 
 /** Retrieve the active auth token from URL query, localStorage, or environment. */
 export function getAuthToken(): string | null {
@@ -42,7 +68,11 @@ async function request<T = unknown>(
   path: string,
   init: RequestInit = {},
 ): Promise<T> {
-  const token = getAuthToken();
+  let token = getAuthToken();
+  if (!token && typeof window !== "undefined") {
+    token = await ensureAuthToken();
+  }
+
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     ...(init.headers as Record<string, string>),
@@ -55,6 +85,14 @@ async function request<T = unknown>(
     ...init,
     headers,
   });
+
+  if (res.status === 401) {
+    if (typeof window !== "undefined") {
+      useNexus.getState().setAuthRequired(true);
+      window.dispatchEvent(new CustomEvent("nexus-auth-required"));
+    }
+  }
+
   const body = (await res.json().catch(() => ({}))) as {
     ok?: boolean;
     error?: string;

@@ -94,6 +94,7 @@ async fn run() -> anyhow::Result<()> {
     if let Some(ref tok) = auth_token {
         println!("nexus-server security: Auth token active (~/.nexus-cli/auth_token)");
         println!("                       Bearer: {tok}");
+        println!("                       Web UI: http://localhost:3000?token={tok}");
     } else {
         println!("nexus-server security: Authentication disabled (NEXUS_NO_AUTH=1)");
     }

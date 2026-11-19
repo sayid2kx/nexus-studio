@@ -19,6 +19,7 @@ import { CodexModal } from "./CodexModal";
 import { GitDiffModal } from "./GitDiffModal";
 import { ComputeModal } from "./ComputeModal";
 import { CommandPalette } from "./CommandPalette";
+import { AuthModal } from "./AuthModal";
 
 export default function Modals() {
   const permission = useNexus((x) => x.permission);
@@ -49,6 +50,7 @@ export default function Modals() {
 
   return (
     <>
+      <AuthModal />
       <CommandPalette />
       <PlanCard plan={pendingPlan} busy={busy} />
       <QuestionModal key={question?.id ?? "closed"} request={question} />
