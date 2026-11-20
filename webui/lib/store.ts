@@ -107,6 +107,9 @@ interface NexusState {
   toast: string | null;
   /** chats vault (sessions sheet) — opened via /sessions, the rail, or ⌘L */
   vault: boolean;
+  /** right dock: workspace panel — todos, goal, transcript search */
+  workspacePanelOpen: boolean;
+  setWorkspacePanelOpen(open: boolean): void;
   exportModalOpen: boolean;
   statsModalOpen: boolean;
   fileExplorerOpen: boolean;
@@ -188,6 +191,7 @@ export const useNexus = create<NexusState>((set, get) => ({
   question: null,
   toast: null,
   vault: false,
+  workspacePanelOpen: false,
   exportModalOpen: false,
   statsModalOpen: false,
   fileExplorerOpen: false,
@@ -223,6 +227,7 @@ export const useNexus = create<NexusState>((set, get) => ({
   setConn: (conn) => set({ conn }),
   setToast: (toast) => set({ toast }),
   setVault: (vault) => set({ vault }),
+  setWorkspacePanelOpen: (open) => set({ workspacePanelOpen: open }),
   setExportModalOpen: (exportModalOpen) => set({ exportModalOpen }),
   setStatsModalOpen: (statsModalOpen) => set({ statsModalOpen }),
   setFileExplorerOpen: (fileExplorerOpen) => set({ fileExplorerOpen }),

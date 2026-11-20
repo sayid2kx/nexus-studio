@@ -8,12 +8,10 @@ import Spinner from "@/components/Spinner";
 
 import Rail from "@/components/Rail";
 import Transcript from "@/components/Transcript";
-import TodoPanel from "@/components/TodoPanel";
 import Composer from "@/components/Composer";
 import Modals from "@/components/Modals";
 import Sessions from "@/components/Sessions";
-import WorkspaceHeader from "@/components/WorkspaceHeader";
-import GoalPanel from "@/components/GoalPanel";
+import WorkspacePanel from "@/components/WorkspacePanel";
 
 type Phase = "boot" | "ready" | "error";
 
@@ -69,6 +67,7 @@ export default function NexusRoot() {
         if (state.templatesModalOpen) { state.setTemplatesModalOpen(false); return; }
         if (state.computeModalOpen) { state.setComputeModalOpen(false); return; }
         if (state.searchBarOpen) { state.setSearchBarOpen(false); return; }
+        if (state.workspacePanelOpen) { state.setWorkspacePanelOpen(false); return; }
         if (state.permission || state.question) return;
 
         // Cancel running turn if busy
@@ -129,6 +128,16 @@ export default function NexusRoot() {
       if (isCmd && e.key.toLowerCase() === "n") {
         e.preventDefault();
         void api.newSession().then(() => resyncState()).catch((err) => pushToast(String(err)));
+        return;
+      }
+      if (isCmd && e.key.toLowerCase() === "w") {
+        e.preventDefault();
+        state.setWorkspacePanelOpen(!state.workspacePanelOpen);
+        return;
+      }
+      if (isCmd && e.key.toLowerCase() === "u") {
+        e.preventDefault();
+        state.setScratchpadOpen(!state.scratchpadOpen);
         return;
       }
       if (isCmd && (e.key === "\\" || e.key === "|")) {
@@ -225,15 +234,11 @@ export default function NexusRoot() {
     <main className="relative flex h-dvh w-full overflow-hidden">
       <Rail />
       <section className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        <WorkspaceHeader />
-        <GoalPanel />
-
-        <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden w-full">
-          <Transcript />
-          <TodoPanel />
-          <Composer />
-        </div>
+        <Transcript />
+        <Composer />
       </section>
+
+      <WorkspacePanel />
 
       <Modals />
       <Sessions />

@@ -138,7 +138,7 @@ export const InteractiveTable = memo(function InteractiveTable({
       {/* Table Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-line bg-panel-soft/60 px-4 py-2.5">
         <div className="flex items-center gap-2">
-          <span className="text-[12px] font-semibold text-frost">Data Table</span>
+          <span className="text-[12.5px] font-semibold text-frost">Data Table</span>
           <span className="rounded-full bg-panel-soft px-2 py-0.5 text-[10.5px] tabular-nums font-mono text-frost-dim">
             {rows.length} {rows.length === 1 ? "row" : "rows"}
           </span>
@@ -157,19 +157,19 @@ export const InteractiveTable = memo(function InteractiveTable({
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search data…"
-              className="h-7 w-28 rounded-full border border-line bg-surface-inset px-2.5 text-[11px] text-frost placeholder:text-frost-faint/60 focus:w-40 focus:border-teal-bright focus:outline-none transition-all"
+              className="h-8 w-32 rounded-[10px] border border-line bg-surface-inset px-2.5 text-[11.5px] text-frost outline-none transition placeholder:text-frost-faint/60 focus:border-teal-bright/60 focus:ring-1 focus:ring-teal-bright/15"
             />
           )}
 
           {/* Table / Chart Toggle */}
           {hasNumericData && chartData && (
-            <div className="flex items-center rounded-full border border-line bg-panel-soft p-0.5 text-[11px] font-medium">
+            <div className="flex items-center gap-0.5 rounded-[10px] border border-line bg-panel-soft p-0.5 text-[11px] font-medium shadow-sm">
               <button
                 type="button"
                 onClick={() => setViewMode("table")}
-                className={`spring-press rounded-full px-2.5 py-0.5 transition ${
+                className={`spring-press rounded-[8px] px-2.5 py-0.5 transition ${
                   viewMode === "table"
-                    ? "bg-teal-core text-white shadow-sm"
+                    ? "bg-teal-bright text-white shadow-sm"
                     : "text-frost-dim hover:text-frost"
                 }`}
               >
@@ -178,9 +178,9 @@ export const InteractiveTable = memo(function InteractiveTable({
               <button
                 type="button"
                 onClick={() => setViewMode("chart")}
-                className={`spring-press rounded-full px-2.5 py-0.5 transition ${
+                className={`spring-press rounded-[8px] px-2.5 py-0.5 transition ${
                   viewMode === "chart"
-                    ? "bg-teal-core text-white shadow-sm"
+                    ? "bg-teal-bright text-white shadow-sm"
                     : "text-frost-dim hover:text-frost"
                 }`}
               >
@@ -217,9 +217,9 @@ export const InteractiveTable = memo(function InteractiveTable({
           <InteractiveChart initialData={chartData} />
         </div>
       ) : (
-        <div className="nexus-table-scroll max-h-[60vh] overflow-auto" role="region" aria-label="Scrollable data table" tabIndex={0}>
-          <table className="w-full text-left text-[12.5px]">
-            <thead className="sticky top-0 z-10 border-b border-line bg-panel-soft/95 backdrop-blur font-semibold text-frost">
+        <div className="nexus-table-scroll max-h-[60vh]" role="region" aria-label="Scrollable data table" tabIndex={0}>
+          <table className="w-full text-left">
+            <thead className="sticky top-0 z-10 border-b border-line bg-panel-soft/97 font-semibold text-frost backdrop-blur-md">
               <tr>
                 {headers.map((h, i) => (
                   <th
@@ -245,8 +245,8 @@ export const InteractiveTable = memo(function InteractiveTable({
                   {row.map((cell, cIdx) => (
                     <td
                       key={cIdx}
-                      className={`px-4 py-2 ${
-                        numericCols[cIdx] ? "font-mono tabular-nums text-frost" : ""
+                      className={`px-4 py-2.5 ${
+                        numericCols[cIdx] ? "font-mono tabular-nums text-teal-bright" : ""
                       }`}
                     >
                       {cell}

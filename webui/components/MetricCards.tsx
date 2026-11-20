@@ -45,7 +45,7 @@ export const MetricCards = memo(function MetricCards({ code }: MetricCardsProps)
             className="group relative overflow-hidden rounded-[18px] border border-line bg-surface-glass-card p-4 shadow-lift backdrop-blur-xl transition hover:border-line/80"
           >
             <div className="flex items-start justify-between gap-2">
-              <span className="text-[11.5px] font-medium text-frost-dim truncate">
+              <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-frost-faint truncate">
                 {item.label}
               </span>
               {item.change && (
@@ -62,7 +62,7 @@ export const MetricCards = memo(function MetricCards({ code }: MetricCardsProps)
             </div>
 
             <div className="mt-2 flex items-baseline justify-between gap-3">
-              <span className="font-mono text-[22px] font-bold text-frost tabular-nums">
+              <span className="font-display text-[24px] font-semibold text-teal-bright tabular-nums">
                 {String(item.value)}
               </span>
 

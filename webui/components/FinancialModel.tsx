@@ -92,11 +92,11 @@ export const FinancialModel = memo(function FinancialModel({
       {/* Header */}
       <div className="flex items-center justify-between border-b border-line bg-panel-soft/70 px-5 py-3">
         <div className="flex items-center gap-2.5">
-          <span className="grid h-7 w-7 place-items-center rounded-xl bg-teal-core/12 text-[14px] text-teal-bright">
+          <span className="grid h-8 w-8 place-items-center rounded-[12px] bg-teal-bright/12 text-[16px] text-teal-bright">
             💹
           </span>
           <div>
-            <h3 className="text-[14px] font-semibold text-frost">
+            <h3 className="text-[15px] font-semibold text-frost">
               {title || "Dynamic DCF & Financial Scenario Simulator"}
             </h3>
             <p className="text-[11px] text-frost-dim">
@@ -107,32 +107,32 @@ export const FinancialModel = memo(function FinancialModel({
       </div>
 
       {/* KPI Headline Cards */}
-      <div className="grid grid-cols-2 gap-3 p-4 sm:grid-cols-4 border-b border-line/60 bg-ink-900/30">
-        <div className="rounded-[14px] border border-line/80 bg-surface-inset p-3">
-          <p className="text-[10.5px] font-medium uppercase tracking-wider text-frost-faint">
+      <div className="grid grid-cols-2 gap-2.5 p-5 sm:grid-cols-4 border-b border-line/60 bg-panel-soft/30">
+        <div className="glass-soft rounded-[14px] border border-line p-3 shadow-sm">
+          <p className="text-[10.5px] font-semibold uppercase tracking-[0.1em] text-frost-faint">
             Enterprise Value
           </p>
-          <p className="mt-1 font-mono text-[20px] font-bold text-teal-bright tabular-nums">
+          <p className="mt-2 font-mono text-[21px] font-bold text-teal-bright tabular-nums">
             ${formatCurrency(projections.enterpriseValue)}
           </p>
           <span className="text-[10px] text-mint">DCF Valuation</span>
         </div>
 
-        <div className="rounded-[14px] border border-line/80 bg-surface-inset p-3">
-          <p className="text-[10.5px] font-medium uppercase tracking-wider text-frost-faint">
+        <div className="glass-soft rounded-[14px] border border-line p-3 shadow-sm">
+          <p className="text-[10.5px] font-semibold uppercase tracking-[0.1em] text-frost-faint">
             5-Yr Cash Flow
           </p>
-          <p className="mt-1 font-mono text-[20px] font-bold text-frost tabular-nums">
+          <p className="mt-2 font-mono text-[21px] font-bold text-frost tabular-nums">
             ${formatCurrency(projections.fcfs.reduce((a, b) => a + b, 0))}
           </p>
           <span className="text-[10px] text-frost-dim">Cumulative FCF</span>
         </div>
 
-        <div className="rounded-[14px] border border-line/80 bg-surface-inset p-3">
-          <p className="text-[10.5px] font-medium uppercase tracking-wider text-frost-faint">
+        <div className="glass-soft rounded-[14px] border border-line p-3 shadow-sm">
+          <p className="text-[10.5px] font-semibold uppercase tracking-[0.1em] text-frost-faint">
             Year 5 Revenue
           </p>
-          <p className="mt-1 font-mono text-[20px] font-bold text-frost tabular-nums">
+          <p className="mt-2 font-mono text-[21px] font-bold text-frost tabular-nums">
             ${formatCurrency(projections.revs[4])}
           </p>
           <span className="text-[10px] text-mint">
@@ -140,11 +140,11 @@ export const FinancialModel = memo(function FinancialModel({
           </span>
         </div>
 
-        <div className="rounded-[14px] border border-line/80 bg-surface-inset p-3">
-          <p className="text-[10.5px] font-medium uppercase tracking-wider text-frost-faint">
+        <div className="glass-soft rounded-[14px] border border-line p-3 shadow-sm">
+          <p className="text-[10.5px] font-semibold uppercase tracking-[0.1em] text-frost-faint">
             PV of Cash Flows
           </p>
-          <p className="mt-1 font-mono text-[20px] font-bold text-frost tabular-nums">
+          <p className="mt-2 font-mono text-[21px] font-bold text-frost tabular-nums">
             ${formatCurrency(projections.sumPvFcf)}
           </p>
           <span className="text-[10px] text-frost-dim">
@@ -154,7 +154,7 @@ export const FinancialModel = memo(function FinancialModel({
       </div>
 
       {/* Interactive Sliders Control Panel */}
-      <div className="grid grid-cols-1 gap-4 p-5 sm:grid-cols-3 border-b border-line/60">
+      <div className="grid grid-cols-1 gap-3.5 p-5 sm:grid-cols-3 border-b border-line/60">
         <div>
           <div className="flex justify-between text-[11.5px] font-medium">
             <span className="text-frost-dim">Base Revenue</span>
@@ -245,7 +245,7 @@ export const FinancialModel = memo(function FinancialModel({
               setDiscountRate(initialParams.discount);
               setTerminalGrowth(initialParams.terminal);
             }}
-            className="spring-press rounded-full border border-line bg-panel-soft px-3 py-1.5 text-[11px] font-medium text-frost-dim transition hover:bg-panel-hover hover:text-frost"
+            className="spring-press rounded-[11px] border border-line bg-panel-soft px-3.5 py-2 text-[11.5px] font-medium text-frost-dim transition hover:bg-panel-hover hover:text-frost active:scale-[0.98]"
           >
             Reset Assumptions
           </button>
@@ -253,7 +253,7 @@ export const FinancialModel = memo(function FinancialModel({
       </div>
 
       {/* Projection Chart */}
-      <div className="p-4">
+      <div className="px-5 py-4">
         <InteractiveChart initialData={chartData} />
       </div>
     </div>

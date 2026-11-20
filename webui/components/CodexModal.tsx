@@ -306,8 +306,8 @@ export function CodexModal() {
       const el = document.getElementById(`codex-line-${n}`);
       if (el) {
         el.scrollIntoView({ behavior: "smooth", block: "center" });
-        el.classList.add("bg-teal-500/30");
-        setTimeout(() => el.classList.remove("bg-teal-500/30"), 1800);
+        el.classList.add("bg-teal-bright/20");
+        setTimeout(() => el.classList.remove("bg-teal-bright/20"), 1800);
       }
     }
   };
@@ -347,7 +347,7 @@ export function CodexModal() {
         parts.push(text.slice(curr, matchIdx));
       }
       parts.push(
-        <mark key={curr} className="bg-amber-400/40 text-amber-200 rounded-xs px-0.5 font-semibold">
+        <mark key={curr} className="bg-amber-hint/35 text-amber-hint rounded-xs px-0.5 font-semibold">
           {text.slice(matchIdx, matchIdx + query.length)}
         </mark>
       );
@@ -358,7 +358,7 @@ export function CodexModal() {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 backdrop-blur-md p-0 sm:p-3 lg:p-5 anim-fade"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-overlay backdrop-blur-md p-0 sm:p-3 lg:p-5 anim-fade"
       role="dialog"
       aria-modal="true"
       aria-label="Codex Workspace Modal"
@@ -369,14 +369,14 @@ export function CodexModal() {
       }}
     >
       <div
-        className={`relative flex flex-col overflow-hidden bg-[#0a0f1d] text-slate-100 border border-teal-500/35 shadow-[0_25px_80px_rgba(0,0,0,0.85)] transition-all duration-200 ${
+        className={`relative flex flex-col overflow-hidden bg-ink-950 text-frost border border-teal-bright/35 shadow-[0_25px_80px_rgba(0,0,0,0.85)] transition-all duration-200 ${
           codexFullscreen
             ? "fixed inset-0 w-screen h-screen rounded-none z-50"
             : "w-full h-full max-sm:fixed max-sm:inset-0 max-sm:rounded-none max-w-[1440px] max-h-[95vh] rounded-2xl"
         }`}
       >
         {/* ── Top Header Bar ─────────────────────────────────────────────── */}
-        <header className="flex min-h-12 shrink-0 items-center justify-between border-b border-white/[0.08] bg-[#0c1322] px-3 sm:px-4 py-2 z-20 gap-3">
+        <header className="flex min-h-12 shrink-0 items-center justify-between border-b border-white/[0.08] bg-panel-soft/40 px-3 sm:px-4 py-2 z-20 gap-3">
           {/* Left: Window Controls, Title, Version Pill */}
           <div className="flex min-w-0 shrink-0 items-center gap-2 sm:gap-3">
             {/* Close button */}
@@ -384,7 +384,7 @@ export function CodexModal() {
               type="button"
               onClick={() => setCodexOpen(false)}
               title="Close modal (Esc)"
-              className="spring-press flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/15 bg-white/[0.06] text-slate-300 hover:text-white hover:border-teal-500/50 hover:bg-white/[0.12] transition"
+              className="spring-press flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-line bg-panel-soft text-frost-dim hover:text-white hover:border-teal-bright/50 hover:bg-white/[0.12] transition"
             >
               <CloseGlyph />
             </button>
@@ -417,7 +417,7 @@ export function CodexModal() {
                 <button
                   type="button"
                   onClick={() => setVersionsMenuOpen(!versionsMenuOpen)}
-                  className="spring-press flex items-center gap-1 rounded-full border border-teal-core/50 bg-teal-core/20 px-2.5 py-0.5 text-[10.5px] font-mono font-medium text-teal-300 hover:bg-teal-core/30 transition whitespace-nowrap"
+                  className="spring-press flex items-center gap-1 rounded-full border border-teal-core/50 bg-teal-core/20 px-2.5 py-0.5 text-[10.5px] font-mono font-medium text-teal-bright hover:bg-teal-core/30 transition whitespace-nowrap"
                   title="Switch revision"
                 >
                   <span>v{activeVersion ? activeVersion.version : codexVersions.length}</span>
@@ -425,8 +425,8 @@ export function CodexModal() {
                 </button>
 
                 {versionsMenuOpen && (
-                  <div className="anim-scale absolute left-0 top-full mt-1.5 w-64 rounded-xl border border-white/15 bg-[#0f172a] p-1 shadow-2xl z-30">
-                    <div className="px-2.5 py-1 text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
+                  <div className="anim-scale absolute left-0 top-full mt-1.5 w-64 rounded-xl border border-line bg-[#0f172a] p-1 shadow-2xl z-30">
+                    <div className="px-2.5 py-1 text-[10px] font-semibold text-frost-faint uppercase tracking-wider">
                       Revision History
                     </div>
                     <div className="max-h-56 overflow-y-auto space-y-0.5">
@@ -440,14 +440,14 @@ export function CodexModal() {
                           }}
                           className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs transition ${
                             i === codexVersionIndex
-                              ? "bg-teal-core/25 text-teal-200 font-medium border border-teal-500/40"
-                              : "text-slate-300 hover:bg-white/[0.06] hover:text-white"
+                              ? "bg-teal-core/25 text-teal-bright font-medium border border-teal-bright/40"
+                              : "text-frost-dim hover:bg-panel-soft hover:text-white"
                           }`}
                         >
                           <span className="truncate">
-                            <span className="font-mono text-teal-300">v{v.version}</span> · {v.title || "Revision"}
+                            <span className="font-mono text-teal-bright">v{v.version}</span> · {v.title || "Revision"}
                           </span>
-                          <span className="text-[10px] text-slate-400 shrink-0 ml-2">
+                          <span className="text-[10px] text-frost-faint shrink-0 ml-2">
                             {new Date(v.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
                           </span>
                         </button>
@@ -460,7 +460,7 @@ export function CodexModal() {
           </div>
 
           {/* Center: View Switcher (Preview vs Code) */}
-          <div className="hidden md:flex shrink-0 items-center rounded-xl border border-white/15 bg-white/[0.05] p-1 shadow-sm">
+          <div className="hidden md:flex shrink-0 items-center rounded-xl border border-line bg-panel-hover p-1 shadow-sm">
             {canPreview && (
               <button
                 type="button"
@@ -468,7 +468,7 @@ export function CodexModal() {
                 className={`spring-press flex h-8 items-center gap-2 rounded-lg px-4 text-xs font-semibold whitespace-nowrap transition ${
                   codexView === "preview"
                     ? "bg-teal-core text-white shadow-send"
-                    : "text-slate-300 hover:text-white hover:bg-white/[0.06]"
+                    : "text-frost-dim hover:text-white hover:bg-panel-soft"
                 }`}
               >
                 <EyeGlyph />
@@ -481,7 +481,7 @@ export function CodexModal() {
               className={`spring-press flex h-8 items-center gap-2 rounded-lg px-4 text-xs font-semibold whitespace-nowrap transition ${
                 codexView === "code" || !canPreview
                   ? "bg-teal-core text-white shadow-send"
-                  : "text-slate-300 hover:text-white hover:bg-white/[0.06]"
+                  : "text-frost-dim hover:text-white hover:bg-panel-soft"
               }`}
             >
               <CodeGlyph />
@@ -498,7 +498,7 @@ export function CodexModal() {
                   type="button"
                   onClick={() => setCdnMenuOpen(!cdnMenuOpen)}
                   title="Inject CDN library (Tailwind, Lucide, Charts, etc.)"
-                  className="spring-press hidden sm:flex h-9 px-3 items-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.06] text-slate-300 hover:text-white hover:bg-white/[0.1] transition text-xs font-medium whitespace-nowrap"
+                  className="spring-press hidden sm:flex h-9 px-3 items-center gap-1.5 rounded-xl border border-line bg-panel-soft text-frost-dim hover:text-white hover:bg-white/[0.1] transition text-xs font-medium whitespace-nowrap"
                 >
                   <span>📦</span>
                   <span className="hidden md:inline">CDN</span>
@@ -506,8 +506,8 @@ export function CodexModal() {
                 </button>
 
                 {cdnMenuOpen && (
-                  <div className="anim-scale absolute right-0 top-full mt-1.5 w-64 rounded-xl border border-white/15 bg-[#0f172a] p-1.5 shadow-2xl z-40">
-                    <div className="px-2 py-1 text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
+                  <div className="anim-scale absolute right-0 top-full mt-1.5 w-64 rounded-xl border border-line bg-[#0f172a] p-1.5 shadow-2xl z-40">
+                    <div className="px-2 py-1 text-[10px] font-semibold text-frost-faint uppercase tracking-wider">
                       Add CDN Library
                     </div>
                     <div className="space-y-1">
@@ -522,11 +522,11 @@ export function CodexModal() {
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center justify-between text-xs font-semibold text-white">
                               <span>{lib.name}</span>
-                              <span className="rounded bg-teal-500/20 px-1 text-[9px] font-mono text-teal-300">
+                              <span className="rounded bg-teal-bright/15 px-1 text-[9px] font-mono text-teal-bright">
                                 {lib.category}
                               </span>
                             </div>
-                            <div className="text-[10.5px] text-slate-400 truncate">{lib.description}</div>
+                            <div className="text-[10.5px] text-frost-faint truncate">{lib.description}</div>
                           </div>
                         </button>
                       ))}
@@ -542,7 +542,7 @@ export function CodexModal() {
                 type="button"
                 onClick={downloadStandaloneBundle}
                 title="Download single-file self-contained HTML bundle"
-                className="spring-press hidden md:flex h-9 px-3 items-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.06] text-slate-300 hover:text-white hover:bg-white/[0.1] transition text-xs font-medium whitespace-nowrap"
+                className="spring-press hidden md:flex h-9 px-3 items-center gap-1.5 rounded-xl border border-line bg-panel-soft text-frost-dim hover:text-white hover:bg-white/[0.1] transition text-xs font-medium whitespace-nowrap"
               >
                 <span>💾</span>
                 <span className="hidden xl:inline">Bundle</span>
@@ -567,7 +567,7 @@ export function CodexModal() {
               type="button"
               onClick={copyCode}
               title={`Copy ${currentFile.name} code`}
-              className="spring-press flex h-9 w-9 items-center justify-center rounded-xl border border-white/15 bg-white/[0.06] text-slate-300 hover:text-white hover:bg-white/[0.1] transition"
+              className="spring-press flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-panel-soft text-frost-dim hover:text-white hover:bg-white/[0.1] transition"
             >
               {copied ? <span className="text-emerald-400 text-xs font-bold">✓</span> : <CopyGlyph />}
             </button>
@@ -577,7 +577,7 @@ export function CodexModal() {
               type="button"
               onClick={downloadActiveFile}
               title={`Download ${currentFile.name}`}
-              className="spring-press flex h-9 w-9 items-center justify-center rounded-xl border border-white/15 bg-white/[0.06] text-slate-300 hover:text-white hover:bg-white/[0.1] transition"
+              className="spring-press flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-panel-soft text-frost-dim hover:text-white hover:bg-white/[0.1] transition"
             >
               <DownloadGlyph />
             </button>
@@ -587,7 +587,7 @@ export function CodexModal() {
               type="button"
               onClick={() => setCodexFullscreen(!codexFullscreen)}
               title={codexFullscreen ? "Restore modal size" : "Maximize full window"}
-              className="spring-press hidden sm:flex h-9 w-9 items-center justify-center rounded-xl border border-white/15 bg-white/[0.06] text-slate-300 hover:text-white hover:bg-white/[0.1] transition"
+              className="spring-press hidden sm:flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-panel-soft text-frost-dim hover:text-white hover:bg-white/[0.1] transition"
             >
               {codexFullscreen ? <CompressGlyph /> : <ExpandGlyph />}
             </button>
@@ -595,8 +595,8 @@ export function CodexModal() {
         </header>
 
         {/* ── Mobile Segmented Tab Switcher (Preview / Code vs Thread) ───── */}
-        <div className="lg:hidden flex items-center justify-between border-b border-white/[0.08] bg-[#0c1322] px-3 py-1.5 shrink-0 z-10">
-          <div className="flex w-full items-center rounded-xl border border-white/10 bg-white/[0.04] p-0.5">
+        <div className="lg:hidden flex items-center justify-between border-b border-white/[0.08] bg-panel-soft/40 px-3 py-1.5 shrink-0 z-10">
+          <div className="flex w-full items-center rounded-xl border border-line/70 bg-panel-soft/60 p-0.5">
             {canPreview ? (
               <>
                 <button
@@ -609,7 +609,7 @@ export function CodexModal() {
                   className={`spring-press flex flex-1 items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-medium transition ${
                     mobileModalTab === "workspace" && codexView === "preview"
                       ? "bg-teal-core text-white shadow-sm font-semibold"
-                      : "text-slate-300 hover:text-white"
+                      : "text-frost-dim hover:text-white"
                   }`}
                 >
                   <EyeGlyph />
@@ -625,7 +625,7 @@ export function CodexModal() {
                   className={`spring-press flex flex-1 items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-medium transition ${
                     mobileModalTab === "workspace" && codexView === "code"
                       ? "bg-teal-core text-white shadow-sm font-semibold"
-                      : "text-slate-300 hover:text-white"
+                      : "text-frost-dim hover:text-white"
                   }`}
                 >
                   <CodeGlyph />
@@ -643,7 +643,7 @@ export function CodexModal() {
                 className={`spring-press flex flex-1 items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-medium transition ${
                   mobileModalTab === "workspace"
                     ? "bg-teal-core text-white shadow-sm font-semibold"
-                    : "text-slate-300 hover:text-white"
+                    : "text-frost-dim hover:text-white"
                 }`}
               >
                 <CodeGlyph />
@@ -655,12 +655,12 @@ export function CodexModal() {
               data-tab="thread"
               onClick={() => setMobileModalTab("thread")}
               className={`spring-press flex flex-1 items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-medium transition ${
-                mobileModalTab === "thread" ? "bg-teal-core text-white shadow-sm font-semibold" : "text-slate-300 hover:text-white"
+                mobileModalTab === "thread" ? "bg-teal-core text-white shadow-sm font-semibold" : "text-frost-dim hover:text-white"
               }`}
             >
               <span>💬 Thread</span>
               {codexThread.length > 0 && (
-                <span className="rounded-full bg-teal-500/30 px-1.5 py-0.2 font-mono text-[9px] text-teal-300 font-bold">
+                <span className="rounded-full bg-teal-bright/20 px-1.5 py-0.2 font-mono text-[9px] text-teal-bright font-bold">
                   {codexThread.length}
                 </span>
               )}
@@ -670,8 +670,8 @@ export function CodexModal() {
 
         {/* ── Multi-File Tab Bar (for multi-file projects) ────────────────── */}
         {files.length > 1 && (
-          <div className="flex items-center gap-1 overflow-x-auto border-b border-white/[0.08] bg-[#080d17] px-3 py-1.5 shrink-0 no-scrollbar">
-            <span className="text-[10px] font-mono text-slate-400 uppercase mr-1.5 flex items-center gap-1">
+          <div className="flex items-center gap-1 overflow-x-auto border-b border-white/[0.08] bg-panel-soft/30 px-3 py-1.5 shrink-0 no-scrollbar">
+            <span className="text-[10px] font-mono text-frost-faint uppercase mr-1.5 flex items-center gap-1">
               <span>📁</span>
               <span>Project Files:</span>
             </span>
@@ -686,13 +686,13 @@ export function CodexModal() {
                 }}
                 className={`spring-press flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-mono transition shrink-0 ${
                   idx === codexActiveFileIndex
-                    ? "border-teal-core/70 bg-teal-core/25 text-teal-200 font-semibold"
-                    : "border-white/10 bg-white/[0.04] text-slate-300 hover:text-white hover:border-white/20"
+                    ? "border-teal-core/70 bg-teal-core/25 text-teal-bright font-semibold"
+                    : "border-line/70 bg-panel-soft/60 text-frost-dim hover:text-white hover:border-line/90"
                 }`}
               >
                 <span>📄</span>
                 <span>{file.name}</span>
-                <span className="text-[9.5px] text-slate-400">
+                <span className="text-[9.5px] text-frost-faint">
                   ({file.content ? file.content.split("\n").length : 0}L)
                 </span>
               </button>
@@ -710,13 +710,13 @@ export function CodexModal() {
           >
             {/* View Mode A: Live HTML Sandboxed Preview */}
             {canPreview && codexView === "preview" ? (
-              <div className="relative flex flex-1 min-h-0 flex-col bg-[#070b14] overflow-hidden">
+              <div className="relative flex flex-1 min-h-0 flex-col bg-panel-soft/30 overflow-hidden">
                 {/* ── Canvas Live Preview Sub-Toolbar ─────────────────────────────── */}
-                <div className="flex flex-wrap items-center justify-between w-full border-b border-white/[0.08] bg-[#0c1322] px-3 sm:px-4 py-2 shrink-0 gap-2 z-10 text-xs">
+                <div className="flex flex-wrap items-center justify-between w-full border-b border-white/[0.08] bg-panel-soft/40 px-3 sm:px-4 py-2 shrink-0 gap-2 z-10 text-xs">
                   {/* Left: Viewport Presets & Zoom Controls */}
                   <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
                     {/* Viewport Switcher */}
-                    <div className="flex items-center rounded-xl border border-white/15 bg-white/[0.05] p-1 shadow-sm shrink-0">
+                    <div className="flex items-center rounded-xl border border-line bg-panel-hover p-1 shadow-sm shrink-0">
                       <button
                         type="button"
                         onClick={() => setCodexViewport("desktop")}
@@ -724,7 +724,7 @@ export function CodexModal() {
                         className={`spring-press flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium whitespace-nowrap transition ${
                           codexViewport === "desktop"
                             ? "bg-teal-core text-white font-semibold shadow-sm"
-                            : "text-slate-300 hover:text-white hover:bg-white/[0.06]"
+                            : "text-frost-dim hover:text-white hover:bg-panel-soft"
                         }`}
                       >
                         <span className="text-xs">🖥️</span>
@@ -737,7 +737,7 @@ export function CodexModal() {
                         className={`spring-press flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium whitespace-nowrap transition ${
                           codexViewport === "tablet"
                             ? "bg-teal-core text-white font-semibold shadow-sm"
-                            : "text-slate-300 hover:text-white hover:bg-white/[0.06]"
+                            : "text-frost-dim hover:text-white hover:bg-panel-soft"
                         }`}
                       >
                         <span className="text-xs">📱</span>
@@ -750,7 +750,7 @@ export function CodexModal() {
                         className={`spring-press flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium whitespace-nowrap transition ${
                           codexViewport === "mobile"
                             ? "bg-teal-core text-white font-semibold shadow-sm"
-                            : "text-slate-300 hover:text-white hover:bg-white/[0.06]"
+                            : "text-frost-dim hover:text-white hover:bg-panel-soft"
                         }`}
                       >
                         <span className="text-xs">📱</span>
@@ -759,14 +759,14 @@ export function CodexModal() {
                     </div>
 
                     {/* Zoom Presets */}
-                    <div className="hidden sm:flex items-center rounded-xl border border-white/15 bg-white/[0.05] p-1 shadow-sm font-mono text-xs shrink-0">
+                    <div className="hidden sm:flex items-center rounded-xl border border-line bg-panel-hover p-1 shadow-sm font-mono text-xs shrink-0">
                       <button
                         type="button"
                         onClick={() => setZoomPercent(75)}
                         className={`spring-press flex h-8 items-center rounded-lg px-2.5 text-xs font-medium transition ${
                           zoomPercent === 75
                             ? "bg-teal-core text-white font-semibold shadow-sm"
-                            : "text-slate-300 hover:text-white hover:bg-white/[0.06]"
+                            : "text-frost-dim hover:text-white hover:bg-panel-soft"
                         }`}
                         title="Zoom 75%"
                       >
@@ -778,7 +778,7 @@ export function CodexModal() {
                         className={`spring-press flex h-8 items-center rounded-lg px-2.5 text-xs font-medium transition ${
                           zoomPercent === 100
                             ? "bg-teal-core text-white font-semibold shadow-sm"
-                            : "text-slate-300 hover:text-white hover:bg-white/[0.06]"
+                            : "text-frost-dim hover:text-white hover:bg-panel-soft"
                         }`}
                         title="Zoom 100% (Default)"
                       >
@@ -790,7 +790,7 @@ export function CodexModal() {
                         className={`spring-press flex h-8 items-center rounded-lg px-2.5 text-xs font-medium transition ${
                           zoomPercent === 125
                             ? "bg-teal-core text-white font-semibold shadow-sm"
-                            : "text-slate-300 hover:text-white hover:bg-white/[0.06]"
+                            : "text-frost-dim hover:text-white hover:bg-panel-soft"
                         }`}
                         title="Zoom 125%"
                       >
@@ -808,8 +808,8 @@ export function CodexModal() {
                       title={showRuler ? "Hide alignment ruler" : "Show pixel ruler"}
                       className={`spring-press flex h-8 px-3 items-center gap-1.5 rounded-xl border text-xs font-medium transition ${
                         showRuler
-                          ? "border-teal-500/50 bg-teal-core/25 text-teal-300 font-semibold shadow-sm"
-                          : "border-white/15 bg-white/[0.06] text-slate-300 hover:text-white hover:bg-white/[0.1]"
+                          ? "border-teal-bright/50 bg-teal-core/25 text-teal-bright font-semibold shadow-sm"
+                          : "border-line bg-panel-soft text-frost-dim hover:text-white hover:bg-white/[0.1]"
                       }`}
                     >
                       <span>📏</span>
@@ -823,15 +823,15 @@ export function CodexModal() {
                       title="Toggle live console output"
                       className={`spring-press flex h-8 px-3 items-center gap-1.5 rounded-xl border text-xs font-medium transition ${
                         consoleOpen
-                          ? "border-teal-500/50 bg-teal-core/25 text-teal-300 font-semibold shadow-sm"
-                          : "border-white/15 bg-white/[0.06] text-slate-300 hover:text-white hover:bg-white/[0.1]"
+                          ? "border-teal-bright/50 bg-teal-core/25 text-teal-bright font-semibold shadow-sm"
+                          : "border-line bg-panel-soft text-frost-dim hover:text-white hover:bg-white/[0.1]"
                       }`}
                     >
                       <span>⚡</span>
                       <span className="hidden sm:inline">Console</span>
                       {consoleLogs.length > 0 && (
                         <span className={`rounded-full px-1.5 py-0.2 font-mono text-[10px] font-bold ${
-                          consoleLogs.some((l) => l.level === "error") ? "bg-red-500/40 text-red-200" : "bg-teal-500/40 text-teal-200"
+                          consoleLogs.some((l) => l.level === "error") ? "bg-ember/14 text-ember" : "bg-teal-500/40 text-teal-bright"
                         }`}>
                           {consoleLogs.length}
                         </span>
@@ -843,7 +843,7 @@ export function CodexModal() {
                       type="button"
                       onClick={() => setRefreshKey((k) => k + 1)}
                       title="Reload preview"
-                      className="spring-press flex h-8 w-8 items-center justify-center rounded-xl border border-white/15 bg-white/[0.06] text-slate-300 hover:text-white hover:bg-white/[0.1] transition"
+                      className="spring-press flex h-8 w-8 items-center justify-center rounded-xl border border-line bg-panel-soft text-frost-dim hover:text-white hover:bg-white/[0.1] transition"
                     >
                       <RefreshGlyph />
                     </button>
@@ -851,7 +851,7 @@ export function CodexModal() {
                 </div>
                 {/* Pixel Ruler (Top) */}
                 {showRuler && (
-                  <div className="w-full h-5 border-b border-teal-500/30 bg-[#09101d] flex items-end px-2 text-[9px] font-mono text-teal-400 select-none overflow-hidden shrink-0">
+                  <div className="w-full h-5 border-b border-teal-500/30 bg-panel-soft/40 flex items-end px-2 text-[9px] font-mono text-teal-400 select-none overflow-hidden shrink-0">
                     <div className="flex justify-between w-full opacity-70">
                       <span>0px</span>
                       <span>200px</span>
@@ -866,10 +866,10 @@ export function CodexModal() {
 
                 {/* External Link Intercept Banner */}
                 {interceptedUrl && (
-                  <div className="w-full flex items-center justify-between bg-teal-950/80 border-b border-teal-500/40 px-3 py-1.5 text-xs text-teal-200 shrink-0 z-20 backdrop-blur-md">
+                  <div className="w-full flex items-center justify-between bg-teal-950/80 border-b border-teal-bright/40 px-3 py-1.5 text-xs text-teal-bright shrink-0 z-20 backdrop-blur-md">
                     <div className="flex items-center gap-2 truncate">
                       <span>🔗</span>
-                      <span className="truncate">Navigation link intercepted: <span className="font-mono text-teal-300">{interceptedUrl}</span></span>
+                      <span className="truncate">Navigation link intercepted: <span className="font-mono text-teal-bright">{interceptedUrl}</span></span>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
                       <button
@@ -885,7 +885,7 @@ export function CodexModal() {
                       <button
                         type="button"
                         onClick={() => setInterceptedUrl(null)}
-                        className="text-slate-400 hover:text-white text-[11px]"
+                        className="text-frost-faint hover:text-white text-[11px]"
                       >
                         Dismiss
                       </button>
@@ -900,7 +900,7 @@ export function CodexModal() {
                       transform: zoomPercent !== 100 ? `scale(${zoomPercent / 100})` : undefined,
                       transformOrigin: "top center",
                     }}
-                    className={`relative h-full transition-all duration-200 rounded-xl overflow-hidden border border-white/10 shadow-2xl bg-white ${
+                    className={`relative h-full transition-all duration-200 rounded-xl overflow-hidden border border-line/70 shadow-2xl bg-white ${
                       codexViewport === "mobile"
                         ? "w-[375px] max-w-full"
                         : codexViewport === "tablet"
@@ -921,18 +921,18 @@ export function CodexModal() {
 
                 {/* Interactive Live Console Panel */}
                 {consoleOpen && (
-                  <div className="w-full h-44 sm:h-52 border-t border-white/10 bg-[#090e1a] flex flex-col shrink-0 z-20">
-                    <div className="flex items-center justify-between border-b border-white/10 px-3 py-1.5 text-xs bg-white/[0.02]">
+                  <div className="w-full h-44 sm:h-52 border-t border-line/70 bg-[#090e1a] flex flex-col shrink-0 z-20">
+                    <div className="flex items-center justify-between border-b border-line/70 px-3 py-1.5 text-xs bg-panel-soft/40">
                       <div className="flex items-center gap-2">
-                        <span className="font-semibold text-slate-200">Live Console</span>
-                        <div className="flex items-center gap-1 rounded bg-white/[0.04] p-0.5 text-[10px] font-mono">
+                        <span className="font-semibold text-frost">Live Console</span>
+                        <div className="flex items-center gap-1 rounded bg-panel-soft/60 p-0.5 text-[10px] font-mono">
                           {(["all", "log", "warn", "error"] as const).map((filter) => (
                             <button
                               key={filter}
                               type="button"
                               onClick={() => setConsoleFilter(filter)}
                               className={`rounded px-1.5 py-0.5 uppercase transition ${
-                                consoleFilter === filter ? "bg-teal-core text-white font-bold" : "text-slate-400 hover:text-white"
+                                consoleFilter === filter ? "bg-teal-core text-white font-bold" : "text-frost-faint hover:text-white"
                               }`}
                             >
                               {filter}
@@ -944,7 +944,7 @@ export function CodexModal() {
                         <button
                           type="button"
                           onClick={() => setConsoleLogs([])}
-                          className="text-[10.5px] text-slate-400 hover:text-white"
+                          className="text-[10.5px] text-frost-faint hover:text-white"
                           title="Clear console output"
                         >
                           Clear
@@ -952,7 +952,7 @@ export function CodexModal() {
                         <button
                           type="button"
                           onClick={() => setConsoleOpen(false)}
-                          className="text-slate-400 hover:text-white text-xs"
+                          className="text-frost-faint hover:text-white text-xs"
                           title="Close console"
                         >
                           ✕
@@ -961,7 +961,7 @@ export function CodexModal() {
                     </div>
                     <div className="flex-1 overflow-y-auto p-2 font-mono text-[11px] space-y-1">
                       {consoleLogs.length === 0 ? (
-                        <div className="text-slate-500 italic py-4 text-center">No console output yet. (console.log, warn, error from preview stream here)</div>
+                        <div className="text-frost-faint/70 italic py-4 text-center">No console output yet. (console.log, warn, error from preview stream here)</div>
                       ) : (
                         consoleLogs
                           .filter((l) => consoleFilter === "all" || l.level === consoleFilter)
@@ -970,10 +970,10 @@ export function CodexModal() {
                               key={log.id}
                               className={`flex items-start gap-2 rounded px-2 py-0.5 ${
                                 log.level === "error"
-                                  ? "bg-red-950/40 text-red-300 border-l-2 border-red-500"
+                                  ? "bg-red-950/40 text-ember border-l-2 border-red-500"
                                   : log.level === "warn"
-                                    ? "bg-amber-950/30 text-amber-300 border-l-2 border-amber-500"
-                                    : "text-slate-300 hover:bg-white/[0.03]"
+                                    ? "bg-amber-hint/10 text-amber-hint border-l-2 border-amber-hint"
+                                    : "text-frost-dim hover:bg-surface-inset"
                               }`}
                             >
                               <span className="text-[9.5px] opacity-60 shrink-0">
@@ -990,27 +990,27 @@ export function CodexModal() {
 
                 {/* Runtime Error Toaster with AI Repair Button */}
                 {runtimeErrors.length > 0 && (
-                  <div className="absolute bottom-3 left-4 right-4 z-30 rounded-xl border border-red-500/40 bg-red-950/95 p-3 backdrop-blur-md shadow-2xl">
-                    <div className="flex items-center justify-between text-xs font-semibold text-red-300 mb-1">
+                  <div className="absolute bottom-3 left-4 right-4 z-30 rounded-xl border border-ember/40 bg-ember/12 p-3 backdrop-blur-md shadow-2xl">
+                    <div className="flex items-center justify-between text-xs font-semibold text-ember mb-1">
                       <span>⚠️ Runtime Script Exception ({runtimeErrors.length})</span>
                       <div className="flex items-center gap-2">
                         <button
                           type="button"
                           onClick={() => handleFixErrorWithAi(runtimeErrors[runtimeErrors.length - 1])}
-                          className="spring-press rounded bg-red-600 hover:bg-red-500 text-white px-2 py-0.5 text-[10.5px] font-medium"
+                          className="spring-press rounded bg-ember hover:bg-ember text-white px-2 py-0.5 text-[10.5px] font-medium"
                         >
                           🛠️ Fix with AI
                         </button>
                         <button
                           type="button"
                           onClick={() => setRuntimeErrors([])}
-                          className="text-[10px] text-red-400 hover:text-red-200"
+                          className="text-[10px] text-ember hover:text-ember"
                         >
                           Dismiss
                         </button>
                       </div>
                     </div>
-                    <div className="text-[11px] font-mono text-slate-300 truncate">
+                    <div className="text-[11px] font-mono text-frost-dim truncate">
                       {runtimeErrors[runtimeErrors.length - 1].message}
                     </div>
                   </div>
@@ -1018,39 +1018,39 @@ export function CodexModal() {
               </div>
             ) : !canPreview && codexView === "preview" ? (
               /* Non-HTML Project Preview / Architecture Screen */
-              <div className="flex flex-1 min-h-0 flex-col items-center justify-center p-6 text-center bg-[#070b14] overflow-auto">
+              <div className="flex flex-1 min-h-0 flex-col items-center justify-center p-6 text-center bg-panel-soft/30 overflow-auto">
                 <div className="max-w-md rounded-2xl border border-teal-500/30 bg-[#0e1627] p-6 shadow-xl text-left">
                   <div className="flex items-center gap-2.5 mb-3">
                     <span className="text-2xl">{isDjango ? "🐍" : isNextjs ? "▲" : "💻"}</span>
                     <div>
                       <h3 className="text-sm font-semibold text-white">{activeTitle}</h3>
-                      <p className="text-xs text-slate-300">
+                      <p className="text-xs text-frost-dim">
                         {isDjango ? "Django Full Project" : isNextjs ? "Next.js Full Project" : `${langName} Project`}
                       </p>
                     </div>
                   </div>
 
-                  <p className="text-xs text-slate-300 leading-relaxed mb-4">
+                  <p className="text-xs text-frost-dim leading-relaxed mb-4">
                     In-browser interactive preview executes HTML5/Web documents. For this{" "}
-                    <strong className="text-teal-300 font-mono">{langName}</strong> project, you can inspect and
+                    <strong className="text-teal-bright font-mono">{langName}</strong> project, you can inspect and
                     navigate the code files, edit directly, download the project bundle, or iterate on the backend architecture using
                     the Thread.
                   </p>
 
-                  <div className="rounded-xl border border-white/10 bg-white/[0.04] p-3 mb-4 space-y-1.5 font-mono text-xs">
-                    <div className="text-[10.5px] uppercase tracking-wider text-slate-400 mb-1">
+                  <div className="rounded-xl border border-line/70 bg-panel-soft/60 p-3 mb-4 space-y-1.5 font-mono text-xs">
+                    <div className="text-[10.5px] uppercase tracking-wider text-frost-faint mb-1">
                       Project Files ({files.length}):
                     </div>
                     {files.slice(0, 5).map((f) => (
-                      <div key={f.path} className="flex items-center justify-between text-slate-300">
+                      <div key={f.path} className="flex items-center justify-between text-frost-dim">
                         <span className="truncate">📄 {f.name}</span>
-                        <span className="text-slate-400 text-[10px]">
+                        <span className="text-frost-faint text-[10px]">
                           {f.content ? f.content.split("\n").length : 0} lines
                         </span>
                       </div>
                     ))}
                     {files.length > 5 && (
-                      <div className="text-[10px] text-slate-400 italic">+ {files.length - 5} more files</div>
+                      <div className="text-[10px] text-frost-faint italic">+ {files.length - 5} more files</div>
                     )}
                   </div>
 
@@ -1065,7 +1065,7 @@ export function CodexModal() {
                     <button
                       type="button"
                       onClick={downloadActiveFile}
-                      className="spring-press rounded-xl border border-white/10 bg-white/[0.06] px-3 py-2 text-xs font-medium text-slate-300 hover:text-white transition"
+                      className="spring-press rounded-xl border border-line/70 bg-panel-soft px-3 py-2 text-xs font-medium text-frost-dim hover:text-white transition"
                     >
                       ⬇️ Download
                     </button>
@@ -1074,9 +1074,9 @@ export function CodexModal() {
               </div>
             ) : (
               /* View Mode B: Code Editor View with 1000+ Line Support & In-Place Editing */
-              <div className="relative flex flex-1 min-h-0 flex-col overflow-hidden bg-[#070b14]">
+              <div className="relative flex flex-1 min-h-0 flex-col overflow-hidden bg-panel-soft/30">
                 {/* Search, Edit, and Navigation Subheader */}
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] bg-[#0c1322] px-3 py-1.5 text-xs text-slate-300 shrink-0">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] bg-panel-soft/40 px-3 py-1.5 text-xs text-frost-dim shrink-0">
                   {/* Left: Search input, wrap toggle, jump to line */}
                   <div className="flex flex-wrap items-center gap-2">
                     <div className="relative flex items-center">
@@ -1085,10 +1085,10 @@ export function CodexModal() {
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
                         placeholder="Search code… (⌘F)"
-                        className="w-28 sm:w-44 rounded-lg border border-white/15 bg-white/[0.06] px-2.5 py-1 text-xs text-white placeholder:text-slate-400 focus:border-teal-core focus:outline-none"
+                        className="w-28 sm:w-44 rounded-lg border border-line bg-panel-soft px-2.5 py-1 text-xs text-white placeholder:text-frost-faint focus:border-teal-core focus:outline-none"
                       />
                       {searchQuery && (
-                        <span className="ml-1.5 rounded-full bg-amber-500/25 px-2 py-0.5 text-[10px] font-mono text-amber-300 font-semibold">
+                        <span className="ml-1.5 rounded-full bg-amber-500/25 px-2 py-0.5 text-[10px] font-mono text-amber-hint font-semibold">
                           {matchCount} {matchCount === 1 ? "match" : "matches"}
                         </span>
                       )}
@@ -1098,7 +1098,7 @@ export function CodexModal() {
                       type="button"
                       onClick={() => setWrapCode(!wrapCode)}
                       className={`rounded px-2 py-1 text-[10.5px] font-mono transition ${
-                        wrapCode ? "bg-teal-core/25 text-teal-300 border border-teal-core/40" : "text-slate-400 hover:text-white border border-transparent"
+                        wrapCode ? "bg-teal-core/25 text-teal-bright border border-teal-core/40" : "text-frost-faint hover:text-white border border-transparent"
                       }`}
                       title="Toggle soft wrapping"
                     >
@@ -1106,11 +1106,11 @@ export function CodexModal() {
                     </button>
 
                     {/* Quick navigation */}
-                    <div className="hidden sm:flex items-center gap-1 border-l border-white/10 pl-2">
+                    <div className="hidden sm:flex items-center gap-1 border-l border-line/70 pl-2">
                       <button
                         type="button"
                         onClick={scrollToTop}
-                        className="rounded px-1.5 py-0.5 text-[10.5px] font-mono text-slate-400 hover:text-white"
+                        className="rounded px-1.5 py-0.5 text-[10.5px] font-mono text-frost-faint hover:text-white"
                         title="Scroll to top of file"
                       >
                         Top ↑
@@ -1118,7 +1118,7 @@ export function CodexModal() {
                       <button
                         type="button"
                         onClick={scrollToBottom}
-                        className="rounded px-1.5 py-0.5 text-[10.5px] font-mono text-slate-400 hover:text-white"
+                        className="rounded px-1.5 py-0.5 text-[10.5px] font-mono text-frost-faint hover:text-white"
                         title="Scroll to bottom of file"
                       >
                         Bottom ↓
@@ -1126,8 +1126,8 @@ export function CodexModal() {
                     </div>
 
                     {/* Jump to Line Form */}
-                    <form onSubmit={handleJumpToLine} className="hidden md:flex items-center gap-1 border-l border-white/10 pl-2">
-                      <span className="text-[10px] text-slate-400 font-mono">Go to:</span>
+                    <form onSubmit={handleJumpToLine} className="hidden md:flex items-center gap-1 border-l border-line/70 pl-2">
+                      <span className="text-[10px] text-frost-faint font-mono">Go to:</span>
                       <input
                         type="number"
                         min="1"
@@ -1135,14 +1135,14 @@ export function CodexModal() {
                         value={jumpLine}
                         onChange={(e) => setJumpLine(e.target.value)}
                         placeholder="L#"
-                        className="w-12 rounded border border-white/15 bg-white/[0.06] px-1 py-0.5 text-[10.5px] font-mono text-white placeholder:text-slate-500 focus:outline-none focus:border-teal-core"
+                        className="w-12 rounded border border-line bg-panel-soft px-1 py-0.5 text-[10.5px] font-mono text-white placeholder:text-frost-faint/70 focus:outline-none focus:border-teal-core"
                       />
                     </form>
                   </div>
 
                   {/* Right: Edit mode toggle / save & file stats */}
                   <div className="flex items-center gap-2">
-                    <span className="hidden sm:inline font-mono text-[11px] text-slate-400">
+                    <span className="hidden sm:inline font-mono text-[11px] text-frost-faint">
                       {lineCount} lines · {byteSize} KB
                     </span>
 
@@ -1159,7 +1159,7 @@ export function CodexModal() {
                         <button
                           type="button"
                           onClick={handleCancelEdit}
-                          className="spring-press rounded-lg border border-white/15 bg-white/[0.06] px-2 py-1 text-[11px] text-slate-300 hover:text-white transition"
+                          className="spring-press rounded-lg border border-line bg-panel-soft px-2 py-1 text-[11px] text-frost-dim hover:text-white transition"
                         >
                           Cancel
                         </button>
@@ -1171,7 +1171,7 @@ export function CodexModal() {
                           setEditableCode(activeCode);
                           setIsEditing(true);
                         }}
-                        className="spring-press flex items-center gap-1 rounded-lg border border-teal-500/40 bg-teal-500/20 px-2.5 py-1 text-[11px] font-mono font-medium text-teal-300 hover:bg-teal-500/30 transition"
+                        className="spring-press flex items-center gap-1 rounded-lg border border-teal-bright/40 bg-teal-bright/15 px-2.5 py-1 text-[11px] font-mono font-medium text-teal-bright hover:bg-teal-bright/20 transition"
                         title="Edit code directly in browser"
                       >
                         <span>✏️</span>
@@ -1184,12 +1184,12 @@ export function CodexModal() {
                 {/* Highlighted Code / Interactive Editor Body */}
                 <div
                   ref={codeScrollRef}
-                  className="relative flex-1 overflow-auto bg-[#070b14] p-2 sm:p-3 font-mono text-[12px] leading-6 select-text"
+                  className="relative flex-1 overflow-auto bg-panel-soft/30 p-2 sm:p-3 font-mono text-[12px] leading-6 select-text"
                 >
                   {isEditing ? (
                     /* Interactive Code Editor (TextArea with Line Numbers) */
                     <div className="relative flex min-h-full">
-                      <div className="select-none pr-3 text-right font-mono text-[11px] text-slate-500 border-r border-white/10 mr-3 shrink-0 w-14 leading-6">
+                      <div className="select-none pr-3 text-right font-mono text-[11px] text-frost-faint/70 border-r border-line/70 mr-3 shrink-0 w-14 leading-6">
                         {editableCode.split("\n").map((_, i) => (
                           <div key={i}>{i + 1}</div>
                         ))}
@@ -1228,16 +1228,16 @@ export function CodexModal() {
                         <div
                           key={i}
                           id={`codex-line-${i + 1}`}
-                          className="flex items-start font-mono text-[12px] leading-6 hover:bg-white/[0.04] group transition-colors rounded-xs"
+                          className="flex items-start font-mono text-[12px] leading-6 hover:bg-panel-soft/60 group transition-colors rounded-xs"
                           style={{ contentVisibility: "auto", containIntrinsicSize: "24px" }}
                         >
                           {/* Gutter Line Number */}
-                          <span className="w-14 select-none pr-3 text-right text-[11px] font-mono text-slate-500 border-r border-white/10 shrink-0 leading-6 group-hover:text-slate-300">
+                          <span className="w-14 select-none pr-3 text-right text-[11px] font-mono text-frost-faint/70 border-r border-line/70 shrink-0 leading-6 group-hover:text-frost-dim">
                             {i + 1}
                           </span>
                           {/* Code Content */}
                           <span
-                            className={`pl-3.5 pr-4 flex-1 text-slate-200 leading-6 font-mono ${
+                            className={`pl-3.5 pr-4 flex-1 text-frost leading-6 font-mono ${
                               wrapCode ? "whitespace-pre-wrap break-all" : "whitespace-pre"
                             }`}
                           >
@@ -1254,17 +1254,17 @@ export function CodexModal() {
 
           {/* RIGHT: Thread Pane (Focused Follow-Up Iteration with Context) */}
           <div
-            className={`w-full lg:w-[410px] shrink-0 border-l border-white/[0.08] flex flex-col bg-[#080d17] z-10 ${
+            className={`w-full lg:w-[410px] shrink-0 border-l border-white/[0.08] flex flex-col bg-panel-soft/30 z-10 ${
               mobileModalTab === "thread" ? "flex" : "hidden lg:flex"
             }`}
           >
             {/* Thread Header */}
-            <div className="flex items-center justify-between border-b border-white/[0.08] bg-[#0c1322] px-3.5 py-2 shrink-0">
+            <div className="flex items-center justify-between border-b border-white/[0.08] bg-panel-soft/40 px-3.5 py-2 shrink-0">
               <div className="flex items-center gap-2">
-                <span className="text-teal-300 text-sm">💬</span>
+                <span className="text-teal-bright text-sm">💬</span>
                 <div>
                   <h4 className="text-xs font-semibold text-white">Codex Thread</h4>
-                  <p className="text-[10px] text-slate-400">Iterating on v{activeVersion?.version || 1}</p>
+                  <p className="text-[10px] text-frost-faint">Iterating on v{activeVersion?.version || 1}</p>
                 </div>
               </div>
 
@@ -1272,7 +1272,7 @@ export function CodexModal() {
                 <button
                   type="button"
                   onClick={clearCodexThread}
-                  className="text-[10px] text-slate-400 hover:text-white transition"
+                  className="text-[10px] text-frost-faint hover:text-white transition"
                   title="Clear thread history"
                 >
                   Clear Thread
@@ -1286,12 +1286,12 @@ export function CodexModal() {
               className="flex-1 overflow-y-auto p-3 space-y-3 font-sans text-xs"
             >
               {/* Initial Thread Welcome Pill */}
-              <div className="rounded-xl border border-teal-500/30 bg-teal-950/30 p-3 text-slate-200">
-                <div className="flex items-center gap-1.5 text-teal-300 font-medium text-[11.5px] mb-1">
+              <div className="rounded-xl border border-teal-500/30 bg-teal-bright/12 p-3 text-frost">
+                <div className="flex items-center gap-1.5 text-teal-bright font-medium text-[11.5px] mb-1">
                   <span>🚀</span>
                   <span>Artifact Context Loaded: {activeTitle}</span>
                 </div>
-                <p className="text-[11px] leading-relaxed text-slate-300">
+                <p className="text-[11px] leading-relaxed text-frost-dim">
                   Ask follow-up questions in this thread to refine code, add features, refactor architecture, or restyle.
                   Each prompt carries strict full-code enforcement to regenerate complete 1000+ line code without truncation.
                 </p>
@@ -1303,12 +1303,12 @@ export function CodexModal() {
                   key={entry.id}
                   className={`flex flex-col gap-1 rounded-xl p-3 transition ${
                     entry.role === "user"
-                      ? "border border-teal-500/40 bg-teal-950/40 text-white ml-4"
-                      : "border border-white/10 bg-white/[0.04] text-slate-200 mr-4"
+                      ? "border border-teal-bright/40 bg-teal-950/40 text-white ml-4"
+                      : "border border-line/70 bg-panel-soft/60 text-frost mr-4"
                   }`}
                 >
-                  <div className="flex items-center justify-between text-[10px] font-mono text-slate-400">
-                    <span className="font-semibold text-teal-300">
+                  <div className="flex items-center justify-between text-[10px] font-mono text-frost-faint">
+                    <span className="font-semibold text-teal-bright">
                       {entry.role === "user" ? "You (Follow-Up)" : "Nexus Assistant"}
                     </span>
                     <span>
@@ -1320,7 +1320,7 @@ export function CodexModal() {
               ))}
 
               {sessionBusy && (
-                <div className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.04] p-2.5 text-slate-300 text-xs">
+                <div className="flex items-center gap-2 rounded-xl border border-line/70 bg-panel-soft/60 p-2.5 text-frost-dim text-xs">
                   <Spinner />
                   <span>Generating complete updated version…</span>
                 </div>
@@ -1329,7 +1329,7 @@ export function CodexModal() {
 
             {/* Thread Follow-Up Suggestion Pills */}
             <div className="flex flex-col border-t border-white/[0.08] bg-[#090e1a] px-3 py-2 shrink-0">
-              <div className="text-[10px] font-medium text-slate-400 mb-1.5 flex items-center justify-between">
+              <div className="text-[10px] font-medium text-frost-faint mb-1.5 flex items-center justify-between">
                 <span>✨ Follow-up suggestions:</span>
                 <span className="text-[9px] opacity-75">Click to run</span>
               </div>
@@ -1419,15 +1419,15 @@ export function CodexModal() {
             </div>
 
             {/* Thread Composer Input */}
-            <form onSubmit={handleSendThreadMessage} className="border-t border-white/[0.08] bg-[#0c1322] p-2.5 shrink-0">
-              <div className="relative flex items-center rounded-xl border border-white/15 bg-white/[0.05] focus-within:border-teal-core transition">
+            <form onSubmit={handleSendThreadMessage} className="border-t border-white/[0.08] bg-panel-soft/40 p-2.5 shrink-0">
+              <div className="relative flex items-center rounded-xl border border-line bg-panel-hover focus-within:border-teal-core transition">
                 <input
                   type="text"
                   value={threadInput}
                   onChange={(e) => setThreadInput(e.target.value)}
                   placeholder="Ask a follow-up about this project… (↵ Enter)"
                   disabled={sessionBusy}
-                  className="w-full bg-transparent px-3 py-2 text-xs text-white placeholder:text-slate-400 focus:outline-none disabled:opacity-50"
+                  className="w-full bg-transparent px-3 py-2 text-xs text-white placeholder:text-frost-faint focus:outline-none disabled:opacity-50"
                 />
                 <button
                   type="submit"
@@ -1451,7 +1451,7 @@ function ThreadChip({ label, onClick }: { label: string; onClick: () => void }) 
     <button
       type="button"
       onClick={onClick}
-      className="spring-press flex shrink-0 items-center rounded-full border border-white/10 bg-white/[0.06] px-2.5 py-1 text-[10.5px] font-medium text-slate-300 hover:border-teal-core/50 hover:bg-teal-core/15 hover:text-white transition whitespace-nowrap"
+      className="spring-press flex shrink-0 items-center rounded-full border border-line/70 bg-panel-soft px-2.5 py-1 text-[10.5px] font-medium text-frost-dim hover:border-teal-core/50 hover:bg-teal-core/15 hover:text-white transition whitespace-nowrap"
     >
       <span>{label}</span>
     </button>

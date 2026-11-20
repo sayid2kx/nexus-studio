@@ -17,7 +17,6 @@ export function ComputeModal({
 
   const [activeTab, setActiveTab] = useState<"text" | "complexity" | "diff" | "csv" | "base64">("text");
 
-  // Tab 1: Text analysis
   const [textInput, setTextInput] = useState("");
   const [textStats, setTextStats] = useState<{
     char_count: number;
@@ -29,7 +28,6 @@ export function ComputeModal({
     crc32: string;
   } | null>(null);
 
-  // Tab 2: Complexity
   const [codeInput, setCodeInput] = useState("");
   const [complexityReport, setComplexityReport] = useState<{
     total_lines: number;
@@ -41,16 +39,13 @@ export function ComputeModal({
     maintainability_score: number;
   } | null>(null);
 
-  // Tab 3: Diff
   const [diffA, setDiffA] = useState("");
   const [diffB, setDiffB] = useState("");
   const [diffResult, setDiffResult] = useState<{ distance: number; similarity: number } | null>(null);
 
-  // Tab 4: CSV to Markdown
   const [csvInput, setCsvInput] = useState("name,role,status\nAlice,Admin,Active\nBob,Developer,Active\nCharlie,Designer,Pending");
   const [markdownOutput, setMarkdownOutput] = useState("");
 
-  // Tab 5: Base64
   const [base64Input, setBase64Input] = useState("");
   const [base64Mode, setBase64Mode] = useState<"encode" | "decode">("encode");
   const [base64Output, setBase64Output] = useState("");
@@ -65,11 +60,7 @@ export function ComputeModal({
     try {
       const res = await api.computeAnalyze(textInput);
       if (res.ok) {
-        setTextStats({
-          ...res.stats,
-          checksum: res.checksum,
-          crc32: res.crc32,
-        });
+        setTextStats({ ...res.stats, checksum: res.checksum, crc32: res.crc32 });
       }
     } catch (e) {
       pushToast(String(e));
@@ -83,9 +74,7 @@ export function ComputeModal({
     setBusy(true);
     try {
       const res = await api.computeComplexity(codeInput);
-      if (res.ok) {
-        setComplexityReport(res.report);
-      }
+      if (res.ok) setComplexityReport(res.report);
     } catch (e) {
       pushToast(String(e));
     } finally {
@@ -97,9 +86,7 @@ export function ComputeModal({
     setBusy(true);
     try {
       const res = await api.computeDiff(diffA, diffB);
-      if (res.ok) {
-        setDiffResult({ distance: res.distance, similarity: res.similarity });
-      }
+      if (res.ok) setDiffResult({ distance: res.distance, similarity: res.similarity });
     } catch (e) {
       pushToast(String(e));
     } finally {
@@ -112,9 +99,7 @@ export function ComputeModal({
     setBusy(true);
     try {
       const res = await api.computeCsv2Md(csvInput);
-      if (res.ok) {
-        setMarkdownOutput(res.markdown);
-      }
+      if (res.ok) setMarkdownOutput(res.markdown);
     } catch (e) {
       pushToast(String(e));
     } finally {
@@ -127,9 +112,7 @@ export function ComputeModal({
     setBusy(true);
     try {
       const res = await api.computeBase64(base64Input, base64Mode);
-      if (res.ok) {
-        setBase64Output(res.encoded || res.text || "");
-      }
+      if (res.ok) setBase64Output(res.encoded || res.text || "");
     } catch (e) {
       pushToast(String(e));
     } finally {
@@ -139,7 +122,7 @@ export function ComputeModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-md p-3 sm:p-4 anim-fade"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-overlay backdrop-blur-md p-3 sm:p-4 anim-fade"
       role="dialog"
       aria-modal="true"
       aria-label="Compute & Dev Workbench"
@@ -147,27 +130,33 @@ export function ComputeModal({
         if (e.target === e.currentTarget) setOpen(false);
       }}
     >
-      <div className="relative flex flex-col w-full max-w-2xl max-h-[90vh] rounded-2xl border border-teal-500/35 bg-[#0b101c] text-slate-100 shadow-2xl overflow-hidden">
+      <div className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-[26px] glass glass-card text-frost shadow-2xl anim-sheet outline-none">
         {/* Header */}
-        <header className="flex h-12 shrink-0 items-center justify-between border-b border-white/10 bg-[#0d1424] px-4">
-          <div className="flex items-center gap-2">
-            <span className="text-base">⚡</span>
-            <h2 className="text-sm font-semibold text-white">Compute & Dev Workbench</h2>
-            <span className="rounded-full bg-teal-500/20 px-2 py-0.5 text-[10px] font-mono text-teal-300">
-              Rust Engine
+        <header className="flex shrink-0 items-center justify-between gap-3 border-b border-line bg-panel-soft/40 px-6 py-4">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-[13px] bg-violet-frost/12 text-[18px] text-violet-frost">
+              ⚡
+            </span>
+            <div className="min-w-0">
+              <h2 className="text-[15px] font-semibold tracking-[-0.02em] text-frost">Compute & Dev Workbench</h2>
+              <p className="mt-0.5 text-[10.5px] font-medium uppercase tracking-[0.12em] text-frost-faint">Rust Engine</p>
+            </div>
+            <span className="rounded-full bg-teal-bright/10 px-2.5 py-1 font-mono text-[9.5px] uppercase tracking-[0.08em] text-teal-bright">
+              local · sub-ms
             </span>
           </div>
           <button
             type="button"
             onClick={() => setOpen(false)}
-            className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/10 text-slate-400 hover:text-white transition"
+            aria-label="Close compute workbench"
+            className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-panel-soft text-frost-dim transition hover:bg-panel-hover hover:text-frost"
           >
             ✕
           </button>
         </header>
 
         {/* Tab switcher */}
-        <div className="flex border-b border-white/10 bg-white/[0.02] px-3 py-1.5 gap-1 overflow-x-auto shrink-0">
+        <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-line bg-surface-inset px-4 py-2.5" role="tablist" aria-label="Compute tools">
           {[
             { id: "text", label: "📊 Text & Hashing" },
             { id: "complexity", label: "🔍 Code Complexity" },
@@ -178,11 +167,13 @@ export function ComputeModal({
             <button
               key={tab.id}
               type="button"
+              role="tab"
+              aria-selected={activeTab === tab.id}
               onClick={() => setActiveTab(tab.id as typeof activeTab)}
-              className={`rounded-lg px-2.5 py-1 text-xs font-medium transition whitespace-nowrap ${
+              className={`spring-press shrink-0 rounded-[10px] px-3 py-1.5 text-[12px] font-medium whitespace-nowrap transition ${
                 activeTab === tab.id
-                  ? "bg-teal-core text-white shadow-sm"
-                  : "text-slate-400 hover:text-white hover:bg-white/[0.04]"
+                  ? "bg-teal-bright/15 text-teal-bright shadow-sm ring-1 ring-teal-bright/25"
+                  : "text-frost-dim hover:bg-panel-soft hover:text-frost"
               }`}
             >
               {tab.label}
@@ -191,151 +182,114 @@ export function ComputeModal({
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-4 text-xs">
-          {/* Tab 1: Text */}
+        <div className="flex-1 space-y-4 overflow-y-auto p-5 sm:p-6 sm:space-y-5 text-[12.5px]">
+          {/* Tab 1: Text & Hashing */}
           {activeTab === "text" && (
             <div className="space-y-3">
-              <label className="block text-slate-300 font-medium">Input Text</label>
+              <label className="block text-[12.5px] font-semibold text-frost">Input Text</label>
               <textarea
                 value={textInput}
                 onChange={(e) => setTextInput(e.target.value)}
-                placeholder="Paste text, log, or prompt to inspect stats and checksums..."
+                placeholder="Paste text, log, or prompt to inspect stats and checksums…"
                 rows={5}
-                className="w-full rounded-xl border border-white/15 bg-white/[0.04] p-3 font-mono text-xs text-white placeholder-slate-500 focus:border-teal-400 focus:outline-none"
+                className="w-full rounded-[12px] border border-line bg-surface-inset p-3 font-mono text-[12px] text-frost outline-none transition focus:border-teal-bright/60 focus:ring-1 focus:ring-teal-bright/20"
               />
               <button
                 type="button"
                 onClick={handleAnalyzeText}
                 disabled={busy || !textInput.trim()}
-                className="rounded-xl bg-teal-core px-4 py-2 font-semibold text-white shadow-sm hover:brightness-110 disabled:opacity-50"
+                className="spring-press rounded-[12px] bg-teal-bright px-4 py-2 text-[12.5px] font-semibold text-white shadow-send transition hover:brightness-110 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40"
               >
                 Analyze Text
               </button>
 
               {textStats && (
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2">
-                  <div className="rounded-xl border border-white/10 bg-white/[0.03] p-2.5">
-                    <div className="text-[10px] text-slate-400 uppercase">Characters</div>
-                    <div className="text-base font-bold text-teal-300">{textStats.char_count}</div>
-                  </div>
-                  <div className="rounded-xl border border-white/10 bg-white/[0.03] p-2.5">
-                    <div className="text-[10px] text-slate-400 uppercase">Words</div>
-                    <div className="text-base font-bold text-teal-300">{textStats.word_count}</div>
-                  </div>
-                  <div className="rounded-xl border border-white/10 bg-white/[0.03] p-2.5">
-                    <div className="text-[10px] text-slate-400 uppercase">Lines (Non-Empty)</div>
-                    <div className="text-base font-bold text-teal-300">{textStats.line_count} ({textStats.non_empty_lines})</div>
-                  </div>
-                  <div className="rounded-xl border border-white/10 bg-white/[0.03] p-2.5">
-                    <div className="text-[10px] text-slate-400 uppercase">Bytes</div>
-                    <div className="text-base font-bold text-teal-300">{textStats.byte_count}</div>
-                  </div>
-                  <div className="col-span-2 rounded-xl border border-white/10 bg-white/[0.03] p-2.5">
-                    <div className="text-[10px] text-slate-400 uppercase">FNV-1a Checksum</div>
-                    <div className="font-mono text-xs text-teal-300">0x{textStats.checksum.toString(16)}</div>
-                  </div>
-                  <div className="col-span-2 rounded-xl border border-white/10 bg-white/[0.03] p-2.5">
-                    <div className="text-[10px] text-slate-400 uppercase">CRC32 Digest</div>
-                    <div className="font-mono text-xs text-teal-300">0x{textStats.crc32}</div>
-                  </div>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  <StatCard label="Characters" value={String(textStats.char_count)} />
+                  <StatCard label="Words" value={String(textStats.word_count)} />
+                  <StatCard label="Lines" value={`${textStats.line_count} (${textStats.non_empty_lines})`} />
+                  <StatCard label="Bytes" value={String(textStats.byte_count)} />
+                  <StatCard
+                    className="col-span-2"
+                    label="FNV-1a Checksum"
+                    mono
+                    value={`0x${textStats.checksum.toString(16)}`}
+                  />
+                  <StatCard className="col-span-2" label="CRC32 Digest" mono value={`0x${textStats.crc32}`} />
                 </div>
               )}
             </div>
           )}
 
-          {/* Tab 2: Complexity */}
+          {/* Tab 2: Code Complexity */}
           {activeTab === "complexity" && (
             <div className="space-y-3">
-              <label className="block text-slate-300 font-medium">Source Code Snippet</label>
+              <label className="block text-[12.5px] font-semibold text-frost">Source Code Snippet</label>
               <textarea
                 value={codeInput}
                 onChange={(e) => setCodeInput(e.target.value)}
-                placeholder="Paste function, module, or snippet in TypeScript, Rust, Python, Go..."
+                placeholder="Paste function, module, or snippet in TypeScript, Rust, Python, Go…"
                 rows={6}
-                className="w-full rounded-xl border border-white/15 bg-white/[0.04] p-3 font-mono text-xs text-white placeholder-slate-500 focus:border-teal-400 focus:outline-none"
+                className="w-full rounded-[12px] border border-line bg-surface-inset p-3 font-mono text-[12px] text-frost outline-none transition focus:border-teal-bright/60 focus:ring-1 focus:ring-teal-bright/20"
               />
               <button
                 type="button"
                 onClick={handleAnalyzeComplexity}
                 disabled={busy || !codeInput.trim()}
-                className="rounded-xl bg-teal-core px-4 py-2 font-semibold text-white shadow-sm hover:brightness-110 disabled:opacity-50"
+                className="spring-press rounded-[12px] bg-teal-bright px-4 py-2 text-[12.5px] font-semibold text-white shadow-send transition hover:brightness-110 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40"
               >
                 Compute Complexity
               </button>
 
               {complexityReport && (
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-2">
-                  <div className="rounded-xl border border-white/10 bg-white/[0.03] p-2.5">
-                    <div className="text-[10px] text-slate-400 uppercase">Lines of Code</div>
-                    <div className="text-base font-bold text-teal-300">{complexityReport.code_lines} <span className="text-[10px] text-slate-400">/ {complexityReport.total_lines} total</span></div>
-                  </div>
-                  <div className="rounded-xl border border-white/10 bg-white/[0.03] p-2.5">
-                    <div className="text-[10px] text-slate-400 uppercase">Estimated Cyclomatic</div>
-                    <div className="text-base font-bold text-amber-300">{complexityReport.estimated_cyclomatic}</div>
-                  </div>
-                  <div className="rounded-xl border border-white/10 bg-white/[0.03] p-2.5">
-                    <div className="text-[10px] text-slate-400 uppercase">Maintainability Index</div>
-                    <div className="text-base font-bold text-emerald-300">{complexityReport.maintainability_score} / 100</div>
-                  </div>
-                  <div className="rounded-xl border border-white/10 bg-white/[0.03] p-2.5">
-                    <div className="text-[10px] text-slate-400 uppercase">Comment Lines</div>
-                    <div className="text-base font-bold text-slate-300">{complexityReport.comment_lines}</div>
-                  </div>
-                  <div className="rounded-xl border border-white/10 bg-white/[0.03] p-2.5">
-                    <div className="text-[10px] text-slate-400 uppercase">Blank Lines</div>
-                    <div className="text-base font-bold text-slate-300">{complexityReport.blank_lines}</div>
-                  </div>
-                  <div className="rounded-xl border border-white/10 bg-white/[0.03] p-2.5">
-                    <div className="text-[10px] text-slate-400 uppercase">Branch Decision Points</div>
-                    <div className="text-base font-bold text-teal-300">{complexityReport.branch_count}</div>
-                  </div>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                  <StatCard label="Lines of Code" value={`${complexityReport.code_lines} of ${complexityReport.total_lines}`} />
+                  <StatCard label="Estimated Cyclomatic" tone="amber" value={String(complexityReport.estimated_cyclomatic)} />
+                  <StatCard label="Maintainability" tone="mint" value={`${complexityReport.maintainability_score}/100`} />
+                  <StatCard label="Comment Lines" value={String(complexityReport.comment_lines)} />
+                  <StatCard label="Blank Lines" value={String(complexityReport.blank_lines)} />
+                  <StatCard label="Branch Points" value={String(complexityReport.branch_count)} />
                 </div>
               )}
             </div>
           )}
 
-          {/* Tab 3: Diff */}
+          {/* Tab 3: Diff & Distance */}
           {activeTab === "diff" && (
             <div className="space-y-3">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <div>
-                  <label className="block text-slate-300 font-medium mb-1">Text A</label>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="block">
+                  <span className="mb-1.5 block text-[12.5px] font-semibold text-frost">Text A</span>
                   <textarea
                     value={diffA}
                     onChange={(e) => setDiffA(e.target.value)}
                     rows={4}
-                    className="w-full rounded-xl border border-white/15 bg-white/[0.04] p-2.5 font-mono text-xs text-white focus:border-teal-400 focus:outline-none"
+                    className="w-full rounded-[12px] border border-line bg-surface-inset p-2.5 font-mono text-[12px] text-frost outline-none transition focus:border-teal-bright/60 focus:ring-1 focus:ring-teal-bright/20"
                   />
-                </div>
-                <div>
-                  <label className="block text-slate-300 font-medium mb-1">Text B</label>
+                </label>
+                <label className="block">
+                  <span className="mb-1.5 block text-[12.5px] font-semibold text-frost">Text B</span>
                   <textarea
                     value={diffB}
                     onChange={(e) => setDiffB(e.target.value)}
                     rows={4}
-                    className="w-full rounded-xl border border-white/15 bg-white/[0.04] p-2.5 font-mono text-xs text-white focus:border-teal-400 focus:outline-none"
+                    className="w-full rounded-[12px] border border-line bg-surface-inset p-2.5 font-mono text-[12px] text-frost outline-none transition focus:border-teal-bright/60 focus:ring-1 focus:ring-teal-bright/20"
                   />
-                </div>
+                </label>
               </div>
               <button
                 type="button"
                 onClick={handleComputeDiff}
                 disabled={busy}
-                className="rounded-xl bg-teal-core px-4 py-2 font-semibold text-white shadow-sm hover:brightness-110 disabled:opacity-50"
+                className="spring-press rounded-[12px] bg-teal-bright px-4 py-2 text-[12.5px] font-semibold text-white shadow-send transition hover:brightness-110 active:scale-[0.98] disabled:opacity-40"
               >
-                Compute Distance & Similarity
+                Compute Distance &amp; Similarity
               </button>
 
               {diffResult && (
-                <div className="grid grid-cols-2 gap-2 pt-2">
-                  <div className="rounded-xl border border-white/10 bg-white/[0.03] p-3">
-                    <div className="text-[10px] text-slate-400 uppercase">Levenshtein Edit Distance</div>
-                    <div className="text-xl font-bold text-teal-300">{diffResult.distance} edits</div>
-                  </div>
-                  <div className="rounded-xl border border-white/10 bg-white/[0.03] p-3">
-                    <div className="text-[10px] text-slate-400 uppercase">Similarity Ratio</div>
-                    <div className="text-xl font-bold text-emerald-300">{(diffResult.similarity * 100).toFixed(1)}%</div>
-                  </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <StatCard label="Edit Distance" value={`${diffResult.distance} edits`} tone="teal" />
+                  <StatCard label="Similarity Ratio" tone="mint" value={`${(diffResult.similarity * 100).toFixed(1)}%`} />
                 </div>
               )}
             </div>
@@ -344,38 +298,40 @@ export function ComputeModal({
           {/* Tab 4: CSV to Markdown */}
           {activeTab === "csv" && (
             <div className="space-y-3">
-              <label className="block text-slate-300 font-medium">CSV Input</label>
-              <textarea
-                value={csvInput}
-                onChange={(e) => setCsvInput(e.target.value)}
-                rows={5}
-                className="w-full rounded-xl border border-white/15 bg-white/[0.04] p-3 font-mono text-xs text-white focus:border-teal-400 focus:outline-none"
-              />
+              <label className="block">
+                <span className="mb-1.5 block text-[12.5px] font-semibold text-frost">CSV Input</span>
+                <textarea
+                  value={csvInput}
+                  onChange={(e) => setCsvInput(e.target.value)}
+                  rows={6}
+                  className="w-full rounded-[12px] border border-line bg-surface-inset p-3 font-mono text-[12px] text-frost outline-none transition focus:border-teal-bright/60 focus:ring-1 focus:ring-teal-bright/20"
+                />
+              </label>
               <button
                 type="button"
                 onClick={handleConvertCsv}
                 disabled={busy || !csvInput.trim()}
-                className="rounded-xl bg-teal-core px-4 py-2 font-semibold text-white shadow-sm hover:brightness-110 disabled:opacity-50"
+                className="spring-press rounded-[12px] bg-teal-bright px-4 py-2 text-[12.5px] font-semibold text-white shadow-send transition hover:brightness-110 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40"
               >
                 Convert to Markdown Table
               </button>
 
               {markdownOutput && (
-                <div className="space-y-2 pt-2">
-                  <div className="flex items-center justify-between text-slate-300 font-medium">
-                    <span>Markdown Result</span>
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[12.5px] font-semibold text-frost">Markdown Result</span>
                     <button
                       type="button"
                       onClick={() => {
                         void navigator.clipboard.writeText(markdownOutput);
                         pushToast("✓ Copied markdown table");
                       }}
-                      className="text-[11px] text-teal-300 hover:underline"
+                      className="spring-press rounded-full border border-line bg-panel-soft px-2.5 py-1 text-[10.5px] font-medium text-teal-bright transition hover:bg-panel-hover"
                     >
                       Copy Markdown
                     </button>
                   </div>
-                  <pre className="rounded-xl border border-white/10 bg-black/40 p-3 font-mono text-xs text-teal-200 overflow-x-auto">
+                  <pre className="max-h-56 overflow-auto whitespace-pre-wrap rounded-[12px] border border-line bg-surface-inset p-3 font-mono text-[11px] leading-relaxed text-frost-dim">
                     {markdownOutput}
                   </pre>
                 </div>
@@ -386,12 +342,15 @@ export function ComputeModal({
           {/* Tab 5: Base64 */}
           {activeTab === "base64" && (
             <div className="space-y-3">
-              <div className="flex items-center gap-2">
+              <div className="flex gap-1.5">
                 <button
                   type="button"
                   onClick={() => setBase64Mode("encode")}
-                  className={`rounded-lg px-3 py-1 font-medium transition ${
-                    base64Mode === "encode" ? "bg-teal-core text-white" : "border border-white/10 text-slate-300"
+                  aria-pressed={base64Mode === "encode"}
+                  className={`spring-press rounded-[10px] px-3 py-1.5 text-[12.5px] font-medium transition ${
+                    base64Mode === "encode"
+                      ? "bg-teal-bright/15 text-teal-bright shadow-sm ring-1 ring-teal-bright/25"
+                      : "border border-line text-frost-dim hover:text-frost"
                   }`}
                 >
                   Encode
@@ -399,8 +358,11 @@ export function ComputeModal({
                 <button
                   type="button"
                   onClick={() => setBase64Mode("decode")}
-                  className={`rounded-lg px-3 py-1 font-medium transition ${
-                    base64Mode === "decode" ? "bg-teal-core text-white" : "border border-white/10 text-slate-300"
+                  aria-pressed={base64Mode === "decode"}
+                  className={`spring-press rounded-[10px] px-3 py-1.5 text-[12.5px] font-medium transition ${
+                    base64Mode === "decode"
+                      ? "bg-teal-bright/15 text-teal-bright shadow-sm ring-1 ring-teal-bright/25"
+                      : "border border-line text-frost-dim hover:text-frost"
                   }`}
                 >
                   Decode
@@ -410,36 +372,36 @@ export function ComputeModal({
               <textarea
                 value={base64Input}
                 onChange={(e) => setBase64Input(e.target.value)}
-                placeholder={base64Mode === "encode" ? "Enter raw text to encode..." : "Enter Base64 string to decode..."}
+                placeholder={base64Mode === "encode" ? "Enter raw text to encode…" : "Enter Base64 string to decode…"}
                 rows={4}
-                className="w-full rounded-xl border border-white/15 bg-white/[0.04] p-3 font-mono text-xs text-white focus:border-teal-400 focus:outline-none"
+                className="w-full rounded-[12px] border border-line bg-surface-inset p-3 font-mono text-[12px] text-frost outline-none transition focus:border-teal-bright/60 focus:ring-1 focus:ring-teal-bright/20"
               />
 
               <button
                 type="button"
                 onClick={handleComputeBase64}
                 disabled={busy || !base64Input.trim()}
-                className="rounded-xl bg-teal-core px-4 py-2 font-semibold text-white shadow-sm hover:brightness-110 disabled:opacity-50"
+                className="spring-press rounded-[12px] bg-teal-bright px-4 py-2 text-[12.5px] font-semibold text-white shadow-send transition hover:brightness-110 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40"
               >
                 Execute {base64Mode === "encode" ? "Encoding" : "Decoding"}
               </button>
 
               {base64Output && (
-                <div className="space-y-1 pt-2">
-                  <div className="flex items-center justify-between text-slate-300 font-medium">
-                    <span>Output</span>
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[12.5px] font-semibold text-frost">Output</span>
                     <button
                       type="button"
                       onClick={() => {
                         void navigator.clipboard.writeText(base64Output);
                         pushToast("✓ Copied to clipboard");
                       }}
-                      className="text-[11px] text-teal-300 hover:underline"
+                      className="spring-press rounded-full border border-line bg-panel-soft px-2.5 py-1 text-[10.5px] font-medium text-teal-bright transition hover:bg-panel-hover"
                     >
                       Copy
                     </button>
                   </div>
-                  <pre className="rounded-xl border border-white/10 bg-black/40 p-3 font-mono text-xs text-teal-200 overflow-x-auto break-all">
+                  <pre className="max-h-56 overflow-auto whitespace-pre-wrap rounded-[12px] border border-line bg-surface-inset p-3 font-mono text-[11.5px] leading-relaxed text-frost-dim break-all">
                     {base64Output}
                   </pre>
                 </div>
@@ -447,7 +409,52 @@ export function ComputeModal({
             </div>
           )}
         </div>
+
+        {/* Footer */}
+        <footer className="flex shrink-0 items-center justify-between gap-2 border-t border-line bg-panel-soft/40 px-6 py-3">
+          <span className="truncate text-[11px] text-frost-faint">
+            All computations run locally — no data leaves your machine.
+          </span>
+          <button
+            type="button"
+            onClick={() => setOpen(false)}
+            className="spring-press rounded-[12px] bg-panel-soft px-4 py-2 text-[12.5px] font-medium text-frost-dim transition hover:bg-panel-hover hover:text-frost"
+          >
+            Done
+          </button>
+        </footer>
       </div>
+    </div>
+  );
+}
+
+function StatCard({
+  label,
+  value,
+  tone = "teal",
+  mono = false,
+  className = "",
+}: {
+  label: string;
+  value: string;
+  tone?: "teal" | "amber" | "mint" | "violet";
+  mono?: boolean;
+  className?: string;
+}) {
+  const toneClass =
+    tone === "amber"
+      ? "text-amber-hint"
+      : tone === "mint"
+        ? "text-mint"
+        : tone === "violet"
+          ? "text-violet-frost"
+          : "text-teal-bright";
+  const tintClass =
+    tone === "amber" ? "bg-amber-hint/10" : tone === "mint" ? "bg-mint/10" : tone === "violet" ? "bg-violet-frost/10" : "bg-teal-bright/10";
+  return (
+    <div className={`glass-soft rounded-[14px] border border-line p-3 ${className}`}>
+      <div className={`mb-2.5 text-[10px] font-semibold uppercase tracking-[0.1em] text-frost-faint`}>{label}</div>
+      <div className={`font-display text-[21px] font-semibold tracking-tight ${toneClass} ${mono ? "font-mono" : ""}`}>{value}</div>
     </div>
   );
 }

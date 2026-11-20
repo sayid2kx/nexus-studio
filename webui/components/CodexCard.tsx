@@ -97,9 +97,9 @@ export const CodexCard = memo(function CodexCard({
   };
 
   return (
-    <div className="group relative my-4 overflow-hidden rounded-[20px] border border-line bg-panel-soft shadow-[0_8px_30px_rgba(0,0,0,0.08)] backdrop-blur-md">
+    <div className="group glass relative my-4 overflow-hidden rounded-[20px] border border-line bg-glass-card shadow-lift transition-all hover:shadow-send">
       {/* Canvas Card Header */}
-      <div className="flex min-h-11 items-center justify-between gap-2.5 border-b border-line bg-panel-hover px-4 py-2">
+      <div className="flex min-h-12 items-center justify-between gap-3 border-b border-line bg-panel-soft/40 px-4.5 py-2.5">
         {/* Left: Window Dots & Title */}
         <div className="flex min-w-0 items-center gap-2.5">
           <div className="flex items-center gap-1.5" aria-hidden="true">
@@ -110,7 +110,7 @@ export const CodexCard = memo(function CodexCard({
 
           <div className="flex items-center gap-1.5">
             <span className="text-teal-bright text-xs">{isHtml ? "🎨" : "💻"}</span>
-            <span className="truncate text-[12.5px] font-semibold text-frost" title={title}>
+            <span className="truncate text-[13px] font-semibold text-frost" title={title}>
               {title}
             </span>
           </div>
@@ -136,7 +136,7 @@ export const CodexCard = memo(function CodexCard({
           <button
             type="button"
             onClick={openInModal}
-            className={`spring-press flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold transition ${
+            className={`spring-press flex items-center gap-1.5 rounded-full px-4 py-2 text-[11.5px] font-semibold transition ${
               isCurrentlyActiveInPanel
                 ? "bg-teal-core/25 border border-teal-core text-teal-bright"
                 : "bg-teal-core text-white shadow-send hover:brightness-110 active:scale-95"
@@ -194,7 +194,7 @@ export const CodexCard = memo(function CodexCard({
 
       {/* Inline Preview (if toggled, HTML only) */}
       {isHtml && previewInline && (
-        <div className="relative h-[480px] w-full border-b border-line bg-surface-inset/50 p-2 anim-sheet">
+        <div className="relative h-[480px] w-full border-b border-line bg-surface-inset/50 p-3 anim-sheet">
           <div className="flex justify-end pb-1.5 px-1">
             <button
               type="button"
@@ -237,7 +237,7 @@ export const CodexCard = memo(function CodexCard({
             </div>
             <div>
               <div className="font-medium text-frost text-[13px]">{title}</div>
-              <div className="text-frost-faint text-[11px] mt-0.5">
+              <div className="text-frost-faint text-[11.5px] mt-0.5">
                 {isHtml
                   ? "Complete interactive HTML web page. Click to expand in Canvas."
                   : `Complete production-grade ${langName} module ready to inspect, copy, or download.`}

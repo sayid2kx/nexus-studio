@@ -1,9 +1,9 @@
 "use client";
 
-// Interactive Apple Liquid sheets driven by store: permission gate, ask_user
-// question sheet, plan approval card. Keyboard-first (1/2/3, ⎋ Esc, ↵ Enter).
+// Interactive glass sheets driven by store: permission gate, ask_user
+// question sheet, plan approval card. Keyboard-first (1/2/3, ⇧Tab, ⎋ Esc, ↵).
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { useNexus } from "@/lib/store";
 import { useModalFocus } from "@/lib/use-modal-focus";
@@ -56,46 +56,20 @@ export default function Modals() {
       <QuestionModal key={question?.id ?? "closed"} request={question} />
       <PermissionModal req={permission} />
 
-      <ExportModal
-        open={exportModalOpen}
-        onClose={() => setExportModalOpen(false)}
-      />
-      <StatsModal
-        open={statsModalOpen}
-        onClose={() => setStatsModalOpen(false)}
-      />
-      <FileExplorer
-        open={fileExplorerOpen}
-        onClose={() => setFileExplorerOpen(false)}
-        onAttachFile={(path) => handleInsertText(`@${path} `)}
-      />
-      <TemplatesModal
-        open={templatesModalOpen}
-        onClose={() => setTemplatesModalOpen(false)}
-        onSelectTemplate={(tmpl) => handleInsertText(tmpl)}
-      />
-      <ShortcutsModal
-        open={shortcutsModalOpen}
-        onClose={() => setShortcutsModalOpen(false)}
-      />
-      <Scratchpad
-        open={scratchpadOpen}
-        onClose={() => setScratchpadOpen(false)}
-      />
-      <GitDiffModal
-        open={gitModalOpen}
-        onClose={() => setGitModalOpen(false)}
-      />
+      <ExportModal open={exportModalOpen} onClose={() => setExportModalOpen(false)} />
+      <StatsModal open={statsModalOpen} onClose={() => setStatsModalOpen(false)} />
+      <FileExplorer open={fileExplorerOpen} onClose={() => setFileExplorerOpen(false)} onAttachFile={(path) => handleInsertText(`@${path} `)} />
+      <TemplatesModal open={templatesModalOpen} onClose={() => setTemplatesModalOpen(false)} onSelectTemplate={(tmpl) => handleInsertText(tmpl)} />
+      <ShortcutsModal open={shortcutsModalOpen} onClose={() => setShortcutsModalOpen(false)} />
+      <Scratchpad open={scratchpadOpen} onClose={() => setScratchpadOpen(false)} />
+      <GitDiffModal open={gitModalOpen} onClose={() => setGitModalOpen(false)} />
       <CodexModal />
-      <ComputeModal
-        open={computeModalOpen}
-        onClose={() => setComputeModalOpen(false)}
-      />
+      <ComputeModal open={computeModalOpen} onClose={() => setComputeModalOpen(false)} />
     </>
   );
 }
 
-// ═══════════════ permission ═══════════════
+/* ═══════════════ permission gate ═══════════════ */
 
 const PERMISSION_TITLE: Record<string, string> = {
   "write file": "Write this file?",
@@ -104,21 +78,9 @@ const PERMISSION_TITLE: Record<string, string> = {
 };
 
 const ACCENTS = {
-  ember: {
-    kicker: "text-ember",
-    icon: "bg-ember/15 text-ember",
-    ring: "ring-ember/25",
-  },
-  amber: {
-    kicker: "text-amber-hint",
-    icon: "bg-amber-hint/15 text-amber-hint",
-    ring: "ring-amber-hint/25",
-  },
-  frost: {
-    kicker: "text-violet-frost",
-    icon: "bg-violet-frost/15 text-violet-frost",
-    ring: "ring-violet-frost/20",
-  },
+  ember: { kicker: "text-ember", icon: "bg-ember/12 text-ember", ring: "ring-ember/35", choice: "bg-ember/14 text-ember", choiceHover: "bg-ember/20" },
+  amber: { kicker: "text-amber-hint", icon: "bg-amber-hint/12 text-amber-hint", ring: "ring-amber-hint/35", choice: "bg-amber-hint/12 text-amber-hint", choiceHover: "bg-amber-hint/20" },
+  frost: { kicker: "text-violet-frost", icon: "bg-violet-frost/12 text-violet-frost", ring: "ring-violet-frost/30", choice: "bg-violet-frost/12 text-violet-frost", choiceHover: "bg-violet-frost/20" },
 } as const;
 
 function PermissionModal({ req }: { req: ReturnType<typeof useNexus.getState>["permission"] }) {
@@ -159,9 +121,7 @@ function PermissionModal({ req }: { req: ReturnType<typeof useNexus.getState>["p
     : req.tool === "edit_file"
       ? "Text being replaced"
       : "Preview";
-  const rememberStatement = isCommand
-    ? "this exact command"
-    : "this file (reads and edits)";
+  const rememberStatement = isCommand ? "this exact command" : "this file (reads and edits)";
 
   const copyTarget = async () => {
     try {
@@ -182,61 +142,82 @@ function PermissionModal({ req }: { req: ReturnType<typeof useNexus.getState>["p
         aria-modal="true"
         aria-labelledby="permission-title"
         aria-describedby="permission-detail"
-        className={`glass w-full max-w-md rounded-[26px] p-6 shadow-2xl anim-sheet outline-none ring-1 ${accent.ring}`}
+        className={`glass glass-card w-full max-w-md rounded-[26px] p-7 shadow-2xl anim-sheet outline-none ring-1 ${accent.ring}`}
       >
-        <div className="flex items-center gap-2.5">
-          <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-[8px] ${accent.icon}`}>
+        {/* Action-first headline */}
+        <div className="flex items-start gap-3">
+          <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-[13px] ${accent.icon}`}>
             <ToolKindGlyph tool={req.tool} />
           </span>
-          <span className={`truncate text-[10px] font-semibold uppercase tracking-[0.14em] ${accent.kicker}`}>
-            Permission · {riskLabel(req.tool)}
-          </span>
-        </div>
-
-        <h2 id="permission-title" className="mt-3 text-[18px] font-semibold leading-snug tracking-[-0.015em] text-frost">
-          {headline}
-        </h2>
-
-        <div
-          id="permission-detail"
-          className="group/target mt-3 flex items-start gap-2 rounded-[14px] border border-line bg-surface-inset px-3 py-2.5"
-        >
-          {isCommand && (
-            <span className="select-none pt-px font-mono text-[12px] text-frost-faint" aria-hidden="true">$</span>
-          )}
-          <code className="max-h-32 min-w-0 flex-1 overflow-y-auto whitespace-pre-wrap break-all font-mono text-[12px] leading-relaxed text-frost">
-            {req.target}
-          </code>
-          <button
-            type="button"
-            onClick={() => void copyTarget()}
-            aria-label={copied ? "Target copied" : "Copy target"}
-            className="spring-press shrink-0 rounded-full border border-line bg-panel-soft px-2 py-1 pointer-fine:py-0.5 min-h-8 pointer-fine:min-h-0 text-[10px] font-medium text-frost-dim opacity-60 transition hover:text-frost focus-visible:opacity-100 sm:opacity-0 sm:group-hover/target:opacity-100 pointer-coarse:opacity-100"
-          >
-            {copied ? "copied" : "copy"}
-          </button>
-        </div>
-
-        {req.preview && (
-          <div className="mt-3">
-            <div className="mb-1 text-[10px] font-medium uppercase tracking-[0.08em] text-frost-faint">
-              {previewLabel} <span className="normal-case tracking-normal opacity-70">· first 4 lines</span>
+          <div className="min-w-0 flex-1">
+            <div className={`text-[10px] font-semibold uppercase tracking-[0.16em] ${accent.kicker}`}>
+              Approval Required · {riskLabel(req.tool)}
             </div>
-            <pre className="max-h-36 overflow-auto whitespace-pre-wrap break-words rounded-[12px] border border-line bg-surface-inset px-3 py-2 font-mono text-[11px] leading-relaxed text-frost-dim">
-              {req.preview}
-            </pre>
+            <h2 id="permission-title" className="mt-1.5 text-[18px] font-semibold leading-snug tracking-[-0.02em] text-frost">
+              {headline}
+            </h2>
+            <div id="permission-detail" className="group/target mt-4 flex items-start gap-2.5 rounded-[14px] border border-line bg-surface-inset px-3.5 py-3">
+              {isCommand && (
+                <span className="select-none pt-px font-mono text-[12px] text-frost-faint" aria-hidden="true">$</span>
+              )}
+              <code className="max-h-32 min-w-0 flex-1 overflow-y-auto whitespace-pre-wrap break-all font-mono text-[12px] leading-relaxed text-frost">
+                {req.target}
+              </code>
+              <button
+                type="button"
+                onClick={() => void copyTarget()}
+                aria-label={copied ? "Target copied" : "Copy target"}
+                className="spring-press shrink-0 rounded-full border border-line bg-panel-soft px-2.5 py-1 text-[10.5px] font-medium text-frost-dim transition hover:text-frost focus-visible:opacity-100"
+              >
+                {copied ? <span className="text-mint font-semibold">✓</span> : "Copy"}
+              </button>
+            </div>
+            {req.preview && (
+              <div className="mt-4">
+                <div className="mb-2 text-[10.5px] font-medium uppercase tracking-[0.1em] text-frost-faint">
+                  {previewLabel} <span className="normal-case tracking-normal opacity-70">· first 4 lines</span>
+                </div>
+                <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-[12px] border border-line bg-surface-inset px-3.5 py-2.5 font-mono text-[11.5px] leading-relaxed text-frost-dim">
+                  {req.preview}
+                </pre>
+              </div>
+            )}
           </div>
-        )}
-
-        <div className="mt-5 flex items-stretch gap-2">
-          <Choice label="Allow Once" hint="1" tone="teal" primary onClick={() => decide("once")} />
-          <Choice label="Always" hint="2" tone="mint" onClick={() => decide("always")} />
-          <Choice label="Deny" hint="3" tone="ember" onClick={() => decide("no")} />
         </div>
-        <p className="mt-3 text-[11px] leading-relaxed text-frost-faint">
+
+        {/* Divider */}
+        <div className="my-5 h-px w-full bg-gradient-to-r from-transparent via-line to-transparent" />
+
+        {/* Choices — three elevated buttons with risk icons */}
+        <div className="grid gap-2">
+          <Choice
+            label="Allow Once"
+            hint="1"
+            primary
+            tone="teal"
+            icon={<TerminalGlyph />}
+            onClick={() => decide("once")}
+          />
+          <Choice
+            label="Always Allow"
+            hint="2"
+            tone="mint"
+            icon={<KeyholeGlyph />}
+            onClick={() => decide("always")}
+          />
+          <Choice
+            label="Deny"
+            hint="3"
+            tone="ember"
+            icon={<StopGlyph />}
+            onClick={() => decide("no")}
+          />
+        </div>
+
+        {/* Footer */}
+        <p className="mt-4 text-[11.5px] leading-relaxed text-frost-faint">
           Nothing runs until you choose — ⎋ Esc denies. &ldquo;Always&rdquo; is remembered for{" "}
-          {rememberStatement} in{" "}
-          <code className="font-mono text-[10.5px]">~/.nexus-cli/permissions.json</code>.
+          {rememberStatement} in <code className="font-mono text-[10.5px]">~/.nexus-cli/permissions.json</code>.
         </p>
       </div>
     </Overlay>
@@ -246,14 +227,14 @@ function PermissionModal({ req }: { req: ReturnType<typeof useNexus.getState>["p
 function ToolKindGlyph({ tool }: { tool: string }) {
   if (tool === "run_command") {
     return (
-      <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
         <path d="M4.5 5 7 7.5 4.5 10M8.5 10.5h3" />
         <rect x="1.8" y="2.4" width="12.4" height="11.2" rx="1.8" />
       </svg>
     );
   }
   return (
-    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="M4.6 2.2h4.4l2.6 2.6v8.3a1.7 1.7 0 0 1-1.7 1.7H4.6a1.7 1.7 0 0 1-1.7-1.7V3.9a1.7 1.7 0 0 1 1.7-1.7Z" />
       <path d="M8.9 2.3v2.7H11.6" />
       <path d="M5.2 8h5.6M5.2 11h3.4" />
@@ -265,47 +246,81 @@ function Choice({
   label,
   hint,
   tone,
-  onClick,
+  icon,
   primary = false,
+  onClick,
 }: {
   label: string;
   hint: string;
   tone: "teal" | "mint" | "ember";
-  onClick: () => void;
+  icon: React.ReactNode;
   primary?: boolean;
+  onClick: () => void;
 }) {
-  const tones = primary
-    ? "bg-teal-core text-white shadow-send hover:brightness-110 active:scale-[0.98] flex-[1.4]"
+  const bg = primary
+    ? "bg-teal-bright text-white shadow-send hover:brightness-110"
     : tone === "mint"
-      ? "bg-mint/14 text-mint hover:bg-mint/22 active:scale-[0.98] flex-1"
-      : "bg-ember/14 text-ember hover:bg-ember/22 active:scale-[0.98] flex-1";
+      ? "bg-mint/12 text-mint hover:bg-mint/22"
+      : "bg-ember/12 text-ember hover:bg-ember/20";
   return (
     <button
       type="button"
       onClick={onClick}
-      className={`spring-press flex items-center justify-center gap-1.5 rounded-[12px] px-3 py-2.5 text-[12.5px] font-medium transition ${tones}`}
+      className={`spring-press flex h-10 items-center gap-2.5 rounded-[13px] text-[13px] font-medium transition active:scale-[0.98] ${bg}`}
     >
-      <span>{label}</span>
+      <span className="grid h-6 w-6 shrink-0 place-items-center rounded-[8px] bg-white/10">{icon}</span>
+      <span className="min-w-0 flex-1 text-left">{label}</span>
       <span className={`kbd ${primary ? "kbd-on-solid" : ""}`}>{hint}</span>
     </button>
   );
 }
 
-// ═══════════════ ask_user ═══════════════
+function TerminalGlyph() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M4.5 5 7 7.5 4.5 10M8.5 10.5h3" />
+    </svg>
+  );
+}
+
+function KeyholeGlyph() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="4.5" y="3.5" width="7" height="9" rx="3" />
+      <circle cx="8" cy="8" r="1.3" fill="currentColor" />
+    </svg>
+  );
+}
+
+function StopGlyph() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="3" y="3" width="10" height="10" rx="2" />
+    </svg>
+  );
+}
+
+/* ═══════════════ ask_user question sheet ═══════════════ */
 
 function QuestionModal({ request }: { request: ReturnType<typeof useNexus.getState>["question"] }) {
   const panelRef = useModalFocus<HTMLDivElement>(request?.id ?? null, { restoreFocus: false });
   const [answers, setAnswers] = useState<string[]>([]);
   const [sel, setSel] = useState<number[]>([]);
   const [other, setOther] = useState("");
+  const [focused, setFocused] = useState(0);
+
   const q = request?.questions[Math.min(answers.length, request.questions.length - 1)];
   const multi = Boolean(q?.multiSelect);
+  const currentAnswers = [...answers];
 
   const commit = (answer: string) => {
     if (!request) return;
     const next = [...answers, answer];
     if (next.length < request.questions.length) {
       setAnswers(next);
+      setFocused(0);
+      setSel([]);
+      setOther("");
       return;
     }
     useNexus.setState({ question: null });
@@ -352,8 +367,6 @@ function QuestionModal({ request }: { request: ReturnType<typeof useNexus.getSta
 
   if (!request || !q) return null;
 
-  const idx = Math.min(answers.length, request.questions.length - 1);
-
   const multiTranslate = () => {
     const labels = sel.map((i) => q.options[i]?.label).filter(Boolean) as string[];
     const free = other.trim();
@@ -368,79 +381,76 @@ function QuestionModal({ request }: { request: ReturnType<typeof useNexus.getSta
         role="dialog"
         aria-modal="true"
         aria-labelledby="question-title"
-        className="glass w-full max-w-lg rounded-[26px] p-6 shadow-2xl anim-sheet outline-none"
+        className="glass-card w-full max-w-2xl rounded-[28px] p-7 shadow-2xl anim-sheet outline-none"
       >
-        {/* Step indicator header */}
-        <div className="flex items-center gap-2.5">
-          <span className="text-[10.5px] font-semibold uppercase tracking-[0.14em] text-violet-frost">
-            Question {idx + 1} of {request.questions.length}
+        {/* Question header */}
+        <div className="mb-5">
+          <div className="flex items-center gap-2.5 text-[10.5px] font-semibold uppercase tracking-[0.18em] text-violet-frost">
+            Question {answers.length + 1} of {request.questions.length}
+            {multi && (
+              <>
+                <span className="text-frost-faint">·</span>
+                <span className="text-[10.5px] font-medium text-frost-faint">Multi-select</span>
+              </>
+            )}
+            <span className="ml-auto flex gap-1.5" aria-hidden="true">
+              {request.questions.map((_, i) => (
+                <span key={i} className={`h-2 w-6 rounded-full transition-all duration-300 ${i < answers.length ? "bg-teal-bright" : i === answers.length ? "bg-violet-frost animate-pulse" : "bg-frost-faint/25"}`} />
+              ))}
+            </span>
+          </div>
+          <span className="mt-3 inline-block rounded-full bg-violet-frost/14 px-3 py-1 text-[11px] font-medium text-violet-frost">
+            {q.header}
           </span>
-          {multi && (
-            <span className="text-[11px] font-medium text-frost-faint">· Multiple Choice</span>
-          )}
-          <span className="ml-auto flex items-center gap-1.5" aria-hidden="true">
-            {request.questions.map((_, i) => (
-              <span
-                key={i}
-                className={`h-1.5 rounded-full transition-all duration-300 ${
-                  i < answers.length
-                    ? "w-4 bg-teal-bright"
-                    : i === answers.length
-                      ? "w-4 bg-violet-frost animate-pulse"
-                      : "w-1.5 bg-frost-faint/30"
-                }`}
-              />
-            ))}
-          </span>
+          <h2 id="question-title" className="mt-2 text-[22px] font-semibold leading-tight tracking-[-0.02em] text-frost">
+            {q.question}
+          </h2>
         </div>
 
-        <span className="mt-3 inline-block rounded-full bg-violet-frost/15 px-2.5 py-0.5 text-[11px] font-medium text-violet-frost">
-          {q.header}
-        </span>
-        <h2 id="question-title" className="mt-2 text-[17px] font-semibold leading-snug tracking-[-0.015em] text-frost">
-          {q.question}
-        </h2>
-
-        {/* Options grid */}
-        <div
-          role={multi ? "group" : "radiogroup"}
-          aria-label={q.question}
-          className={`mt-4 grid gap-2 ${multi ? "grid-cols-1" : "grid-cols-2"}`}
-        >
+        {/* Options grid — rich selectable cards */}
+        <div role={multi ? "group" : "radiogroup"} aria-label={q.question} className="grid gap-2">
           {q.options.map((o, i) => {
             const checked = sel.includes(i);
+            const focusedOpt = i === focused;
             return (
               <button
                 key={i}
                 type="button"
                 role={multi ? "checkbox" : "radio"}
-                aria-checked={multi ? checked : undefined}
+                aria-checked={multi ? checked : false}
+                aria-label={o.label}
                 onClick={() =>
                   multi
                     ? setSel((cur) => (checked ? cur.filter((x) => x !== i) : [...cur, i]))
                     : commit(o.label)
                 }
-                className={`spring-press flex items-start gap-3 rounded-[14px] border px-3.5 py-3 text-left text-[13px] transition active:scale-[0.985] ${
-                  checked
-                    ? "border-violet-frost/50 bg-violet-frost/15 text-frost font-medium"
-                    : "border-line/70 bg-panel-soft text-frost-dim hover:border-line hover:bg-panel-hover hover:text-frost"
+                className={`group flex flex-1 items-center gap-3 rounded-[16px] border px-4 py-3.5 text-left transition-all active:scale-[0.982] ${
+                  focusedOpt
+                    ? "border-teal-bright/70 bg-teal-bright/10 shadow-sm"
+                    : checked
+                      ? "border-violet-frost/50 bg-violet-frost/10 text-frost font-medium"
+                      : "border-line/70 bg-panel-soft text-frost-dim hover:border-line hover:bg-panel-hover hover:text-frost"
                 }`}
               >
                 <span
-                  className={`mt-[1px] grid h-5 w-5 shrink-0 place-items-center border text-[10.5px] font-semibold leading-none transition ${
-                    multi ? "rounded-[6px]" : "rounded-full"
+                  className={`grid h-7 w-7 shrink-0 place-items-center rounded-full border text-[12px] font-semibold transition ${
+                    multi ? "rounded-[7px]" : "border-frost-faint/60 text-frost-faint"
                   } ${
-                    checked
-                      ? "border-teal-core bg-teal-core text-white"
-                      : "border-frost-faint/60 text-frost-faint"
+                    checked && multi
+                      ? "border-violet-frost/70 bg-violet-frost text-white"
+                      : checked && !multi
+                        ? "border-violet-frost/70 bg-violet-frost text-white"
+                        : checked
+                          ? "border-violet-frost/70 bg-violet-frost text-white"
+                          : "bg-transparent"
                   }`}
                 >
-                  {multi ? (checked ? "✓" : "") : i + 1}
+                  {multi ? (checked ? <CheckGlyph /> : null) : <DotGlyph />}
                 </span>
-                <span className="min-w-0">
-                  <span className="block leading-snug">{o.label}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[13.5px] font-medium leading-snug">{o.label}</span>
                   {o.description && (
-                    <span className="mt-1 block text-[11.5px] leading-snug text-frost-faint">{o.description}</span>
+                    <span className="mt-0.5 block text-[11.5px] leading-snug text-frost-faint">{o.description}</span>
                   )}
                 </span>
               </button>
@@ -448,9 +458,9 @@ function QuestionModal({ request }: { request: ReturnType<typeof useNexus.getSta
           })}
         </div>
 
-        {/* Custom Input */}
-        <div className="mt-4 flex items-center gap-2">
-          <label className="flex min-w-0 flex-1 items-center gap-2 rounded-[12px] border border-line bg-surface-inset px-3 py-2 transition focus-within:border-teal-bright/60">
+        {/* Free-text input */}
+        <div className="mt-5">
+          <label className="flex min-w-0 items-center gap-2.5 rounded-[13px] border border-line bg-surface-inset px-3.5 py-2.5 transition focus-within:border-teal-bright/60">
             <PencilGlyph />
             <input
               value={other}
@@ -470,17 +480,17 @@ function QuestionModal({ request }: { request: ReturnType<typeof useNexus.getSta
           {multi && (
             <button
               type="button"
-              className="spring-press rounded-full bg-teal-core px-4 py-2 text-[12px] font-medium text-white shadow-send transition hover:brightness-110 active:scale-95 disabled:opacity-40"
-              disabled={!sel.length && !other.trim()}
               onClick={() => commit(multiTranslate())}
+              disabled={!sel.length && !other.trim()}
+              className="mt-2.5 spring-press rounded-full bg-teal-bright px-4 py-1.5 text-[12px] font-medium text-white shadow-send transition hover:brightness-110 active:scale-95 disabled:opacity-40"
             >
               {sel.length ? `Answer (${sel.length})` : "Submit"}
             </button>
           )}
         </div>
 
-        {/* Shortcuts Footer */}
-        <div className="mt-4 flex items-center gap-3 border-t border-line/70 pt-3 text-[10.5px] text-frost-faint">
+        {/* Shortcuts footer */}
+        <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-line/70 pt-3.5 text-[10.5px] text-frost-faint">
           <span className="flex items-center gap-1.5">
             <span className="kbd">1–{q.options.length}</span> select
           </span>
@@ -494,38 +504,51 @@ function QuestionModal({ request }: { request: ReturnType<typeof useNexus.getSta
           </span>
           <button
             type="button"
-            className="spring-press ml-auto rounded-full border border-line bg-panel-soft px-3 py-1.5 text-[11px] font-medium text-frost-dim transition hover:bg-panel-hover hover:text-frost"
             onClick={() => commit("")}
             title="Skip this question (Esc)"
+            className="spring-press rounded-full border border-line bg-panel-soft px-3 py-1.5 text-[11.5px] font-medium text-frost-dim transition hover:bg-panel-hover hover:text-frost"
           >
             Skip Question
           </button>
+          {currentAnswers.length > 0 && (
+            <span className="ml-auto flex flex-wrap gap-1.5">
+              <span className="uppercase tracking-[0.1em] text-frost-faint text-[10px] font-semibold">Recorded:</span>
+              {currentAnswers.map((a, i) => (
+                <span key={i} className="max-w-full truncate rounded-full bg-mint/12 px-3 py-1 font-medium text-mint">
+                  {a || "skipped"}
+                </span>
+              ))}
+            </span>
+          )}
         </div>
-
-        {answers.length > 0 && (
-          <div className="mt-3 flex flex-wrap items-center gap-1.5 text-[11px]">
-            <span className="uppercase tracking-[0.1em] text-frost-faint text-[10px] font-semibold">Recorded:</span>
-            {answers.map((a, i) => (
-              <span key={i} className="max-w-full truncate rounded-full bg-mint/12 px-2.5 py-0.5 font-medium text-mint">
-                {a || "skipped"}
-              </span>
-            ))}
-          </div>
-        )}
       </div>
     </Overlay>
   );
 }
 
-// ═══════════════ plan card ═══════════════
+function CheckGlyph() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="m3.5 7.5 3 3 6-6" />
+    </svg>
+  );
+}
 
-function PlanCard({
-  plan,
-  busy,
-}: {
-  plan?: { objective: string; planText: string } | null;
-  busy?: boolean;
-}) {
+function DotGlyph() {
+  return <span className="h-2 w-2 rounded-full" />;
+}
+
+function PencilGlyph() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="shrink-0 text-frost-faint" aria-hidden="true">
+      <path d="m11.3 2.9 1.8 1.8-7.8 7.8-2.4.6.6-2.4 7.8-7.8Z" />
+    </svg>
+  );
+}
+
+/* ═══════════════ plan card ═══════════════ */
+
+function PlanCard({ plan, busy }: { plan?: { objective: string; planText: string } | null; busy?: boolean }) {
   const [open, setOpen] = useState(false);
   if (!plan) return null;
 
@@ -538,44 +561,45 @@ function PlanCard({
 
   return (
     <div className="pointer-events-none fixed inset-x-0 bottom-24 z-40 flex justify-center px-4" role="region" aria-label="Plan ready for review">
-      <div className="glass pointer-events-auto w-full max-w-xl rounded-[24px] p-4.5 shadow-2xl anim-rise">
+      <div className="glass glass-card pointer-events-auto w-full max-w-xl rounded-[24px] p-5 shadow-2xl anim-rise">
         <div className="flex items-center gap-3">
-          <span className="grid h-7 w-7 shrink-0 place-items-center rounded-[10px] bg-violet-frost/15 text-violet-frost">
+          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-[12px] bg-violet-frost/15 text-violet-frost">
             <GlyphCompass />
           </span>
-          <span className="shrink-0 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-violet-frost">
-            Plan Ready
-          </span>
-          <span className="min-w-0 flex-1 truncate text-[14px] font-medium text-frost">{plan.objective}</span>
+          <div className="min-w-0 flex-1">
+            <div className="text-[10.5px] font-semibold uppercase tracking-[0.14em] text-violet-frost">
+              Plan Ready
+            </div>
+            <div className="truncate text-[15px] font-medium text-frost" title={plan.objective}>{plan.objective}</div>
+          </div>
           <button
+            type="button"
             onClick={() => setOpen((v) => !v)}
-            className="spring-press shrink-0 rounded-full bg-panel-soft px-3 py-1 text-[11.5px] font-medium text-frost-dim transition hover:bg-panel-hover hover:text-frost"
+            className="spring-press shrink-0 rounded-full bg-panel-soft px-3.5 py-1.5 text-[11.5px] font-medium text-frost-dim transition hover:bg-panel-hover hover:text-frost"
           >
             {open ? "Hide" : "Review"}
           </button>
         </div>
         {open && (
-          <pre className="mt-3 max-h-64 overflow-auto whitespace-pre-wrap rounded-[14px] border border-line bg-surface-inset px-3.5 py-2.5 font-mono text-[12px] leading-relaxed text-frost-dim">
+          <pre className="mt-3 max-h-64 overflow-auto whitespace-pre-wrap rounded-[14px] border border-line bg-surface-inset px-3.5 py-2.5 font-mono text-[12.5px] leading-relaxed text-frost-dim">
             {plan.planText}
           </pre>
         )}
-        <div className="mt-3.5 flex items-center gap-2">
+        <div className="mt-4 flex items-center gap-2">
           <button
             disabled={busy}
             onClick={() => go("execute")}
-            className="spring-press rounded-[12px] bg-teal-core px-4 py-2 text-[13px] font-medium text-white shadow-send transition hover:brightness-110 active:scale-[0.98] disabled:opacity-40"
+            className="spring-press rounded-[13px] bg-teal-bright px-5 py-2 text-[13px] font-medium text-white shadow-send transition hover:brightness-110 active:scale-[0.98] disabled:opacity-40"
           >
             🚀 Execute Plan
           </button>
           <button
             onClick={() => go("discard")}
-            className="spring-press rounded-[12px] border border-line bg-panel-soft px-4 py-2 text-[13px] font-medium text-frost-dim transition hover:bg-panel-hover hover:text-frost active:scale-[0.98]"
+            className="spring-press rounded-[13px] border border-line bg-panel-soft px-4 py-2 text-[13px] font-medium text-frost-dim transition hover:bg-panel-hover hover:text-frost active:scale-[0.98]"
           >
             Discard
           </button>
-          <span className="ml-auto text-[11px] text-frost-faint">
-            Runs autonomous rounds
-          </span>
+          <span className="ml-auto text-[11px] text-frost-faint">Runs autonomous rounds</span>
         </div>
       </div>
     </div>
@@ -584,28 +608,19 @@ function PlanCard({
 
 function GlyphCompass() {
   return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <circle cx="8" cy="8" r="6.2" />
       <path d="m10.4 5.6-1.5 3.3-3.3 1.5 1.5-3.3 3.3-1.5Z" />
     </svg>
   );
 }
 
-function PencilGlyph() {
-  return (
-    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="shrink-0 text-frost-faint" aria-hidden="true">
-      <path d="m11.3 2.9 1.8 1.8-7.8 7.8-2.4.6.6-2.4 7.8-7.8Z" />
-    </svg>
-  );
-}
-
 function Overlay({ children }: { children: React.ReactNode }) {
   return (
-    <div
-      className="fixed inset-0 z-50 grid place-items-center bg-overlay p-4 anim-fade"
-      style={{ backdropFilter: "blur(12px)", WebkitBackdropFilter: "blur(12px)" }}
-    >
-      {children}
+    <div className="fixed inset-0 z-50 grid place-items-center bg-overlay p-4 anim-fade" role="presentation">
+      <div style={{ backdropFilter: "blur(14px)", WebkitBackdropFilter: "blur(14px)" }}>
+        {children}
+      </div>
     </div>
   );
 }

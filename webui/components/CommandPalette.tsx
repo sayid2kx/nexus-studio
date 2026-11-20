@@ -318,21 +318,21 @@ export function CommandPalette() {
       role="dialog"
       aria-modal="true"
       aria-label="Command Palette"
-      className="fixed inset-0 z-50 flex items-start justify-center pt-[12vh] px-4 bg-black/60 backdrop-blur-md transition-opacity duration-150 animate-in fade-in"
+      className="fixed inset-0 z-50 flex items-start justify-center pt-[12vh] px-4 bg-overlay backdrop-blur-md transition-opacity duration-150 animate-in fade-in"
       onClick={handleClose}
     >
       <div
-        className="w-full max-w-xl overflow-hidden rounded-2xl border border-line bg-panel-base/95 shadow-2xl backdrop-blur-2xl transition-all"
+        className="glass-card w-full max-w-xl overflow-hidden rounded-[26px] shadow-2xl anim-sheet"
         onClick={(e) => e.stopPropagation()}
         onKeyDown={handleKeyDown}
       >
         {/* Search Input Bar */}
-        <div className="flex items-center gap-3 border-b border-line px-4 py-3.5">
-          <span className="text-frost-dim text-lg select-none">⌘</span>
+        <div className="flex items-center gap-3.5 border-b border-line bg-panel-soft/40 px-5 py-4">
+          <span className="text-teal-bright text-[15px] select-none">⌘</span>
           <input
             ref={inputRef}
             type="text"
-            className="flex-1 bg-transparent text-sm text-frost placeholder:text-frost-faint focus:outline-none"
+            className="flex-1 bg-transparent text-[13.5px] text-frost placeholder:text-frost-faint focus:outline-none"
             placeholder="Type a command, tool, or mode (e.g. /goal, git, code)..."
             value={query}
             onChange={(e) => {
@@ -340,7 +340,7 @@ export function CommandPalette() {
               setSelectedIndex(0);
             }}
           />
-          <kbd className="hidden sm:inline-flex items-center gap-1 rounded bg-panel-soft px-1.5 py-0.5 text-[10px] font-mono text-frost-dim border border-line">
+          <kbd className="hidden sm:inline-flex items-center gap-1 rounded-[7px] bg-panel-soft px-1.5 py-0.5 text-[10px] font-mono text-frost-faint shadow-sm border border-line/60">
             ESC
           </kbd>
         </div>
@@ -358,27 +358,27 @@ export function CommandPalette() {
                 <button
                   key={item.id}
                   type="button"
-                  className={`w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl text-left transition-colors ${
+                  className={`w-full flex items-center justify-between gap-3 rounded-[12px] px-3.5 py-3 text-left transition-colors ${
                     isSelected
-                      ? "bg-teal-core/15 text-frost border border-teal-core/30"
-                      : "text-frost-dim hover:bg-panel-soft hover:text-frost border border-transparent"
+                      ? "bg-teal-bright/12 text-frost font-medium shadow-sm ring-1 ring-teal-bright/25"
+                      : "text-frost-dim hover:bg-panel-soft/70 hover:text-frost"
                   }`}
                   onClick={() => handleSelect(item)}
                   onMouseEnter={() => setSelectedIndex(idx)}
                 >
                   <div className="flex items-center gap-3 min-w-0">
-                    <span className="text-base shrink-0">{item.icon}</span>
+                    <span className="text-[17px] shrink-0 leading-none">{item.icon}</span>
                     <div className="min-w-0">
-                      <div className="text-xs font-medium text-frost truncate">
+                      <div className="text-[12.5px] font-medium text-frost truncate">
                         {item.title}
                       </div>
-                      <div className="text-[11px] text-frost-dim truncate">
+                      <div className="text-[11.5px] leading-snug text-frost-faint truncate">
                         {item.description}
                       </div>
                     </div>
                   </div>
                   {item.shortcut && (
-                    <kbd className="shrink-0 rounded bg-panel-soft px-1.5 py-0.5 text-[10px] font-mono text-frost-dim border border-line">
+                    <kbd className="shrink-0 rounded-[7px] bg-panel-soft px-1.5 py-0.5 text-[10px] font-mono text-frost-faint border border-line/60 shadow-sm">
                       {item.shortcut}
                     </kbd>
                   )}
@@ -389,16 +389,16 @@ export function CommandPalette() {
         </div>
 
         {/* Footer Navigation Bar */}
-        <div className="flex items-center justify-between border-t border-line px-4 py-2 text-[11px] text-frost-dim bg-panel-soft/40">
+        <div className="flex items-center justify-between border-t border-line bg-panel-soft/40 px-5 py-3 text-[11px] text-frost-faint">
           <div className="flex items-center gap-3">
             <span>
-              <kbd className="font-mono text-[10px]">↑↓</kbd> navigate
+              <kbd className="font-mono text-[10px] text-teal-bright">↑↓</kbd> navigate
             </span>
             <span>
-              <kbd className="font-mono text-[10px]">↵</kbd> select
+              <kbd className="font-mono text-[10px] text-teal-bright">↵</kbd> select
             </span>
           </div>
-          <span>Nexus Command Palette</span>
+          <span>Nexus Studio Command Palette</span>
         </div>
       </div>
     </div>

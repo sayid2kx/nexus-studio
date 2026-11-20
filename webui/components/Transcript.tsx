@@ -145,7 +145,7 @@ export default function Transcript() {
       )}
 
       <div ref={scrollRef} id="transcript-scroll" className="h-full overflow-y-auto px-4 [overflow-anchor:none]">
-        <div key={reuseKey} className="mx-auto flex w-full max-w-[50rem] flex-col gap-8 px-1 pb-10 pt-6 sm:px-2 sm:pt-8">
+        <div key={reuseKey} className="mx-auto flex w-full max-w-[58rem] flex-col gap-6 px-1 pb-10 pt-5 sm:px-2 sm:pt-6">
           {s?.historyHasMore && (
             <div className="py-2 text-center text-[11px] font-medium text-frost-faint" aria-live="polite">
               {loadingOlder ? "Loading earlier messages…" : "Scroll to load earlier messages"}

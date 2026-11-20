@@ -1,12 +1,18 @@
 "use client";
 
-// Left rail — Apple macOS Sequoia translucent sidebar vantage.
-// Every stored chat is a keystroke away (/sessions, Chats button, ⌘K).
+// Left rail — the vertical system dock: brand, primary actions, workspace,
+// panels, tools. Every dock item is a one-gesture, keyboard-reachable control.
 
 import { api } from "@/lib/api";
 import { resyncState } from "@/lib/sse";
-import { useNexus } from "@/lib/store";
+import { pushToast, useNexus } from "@/lib/store";
 import type { StoredSessionSummary } from "@/types/wire";
+
+export function fmtTokens(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1000) return `${(n / 1000).toFixed(1)}k`;
+  return String(n);
+}
 
 export default function Rail() {
   const s = useNexus((x) => x.session);
@@ -16,119 +22,294 @@ export default function Rail() {
   const setCodexOpen = useNexus((x) => x.setCodexOpen);
   const gitModalOpen = useNexus((x) => x.gitModalOpen);
   const setGitModalOpen = useNexus((x) => x.setGitModalOpen);
+  const setVault = useNexus((x) => x.setVault);
+  const setPaletteOpen = useNexus((x) => x.setPaletteOpen);
+  const setScratchpadOpen = useNexus((x) => x.setScratchpadOpen);
+  const setShortcutsModalOpen = useNexus((x) => x.setShortcutsModalOpen);
+  const setExportModalOpen = useNexus((x) => x.setExportModalOpen);
+  const setStatsModalOpen = useNexus((x) => x.setStatsModalOpen);
+  const setTemplatesModalOpen = useNexus((x) => x.setTemplatesModalOpen);
+  const setFileExplorerOpen = useNexus((x) => x.setFileExplorerOpen);
+  const setComputeModalOpen = useNexus((x) => x.setComputeModalOpen);
+  const setSearchBarOpen = useNexus((x) => x.setSearchBarOpen);
+  const setWorkspacePanelOpen = useNexus((x) => x.setWorkspacePanelOpen);
+  const busy = useNexus((x) => x.session?.busy);
 
   const refresh = () => void resyncState().catch(() => undefined);
-  const busy = s?.busy ?? false;
   const count = s?.sessions?.length ?? 0;
+  const workspaceOpen = useNexus((x) => x.workspacePanelOpen);
 
   return (
-    <aside className="hidden w-[260px] shrink-0 flex-col border-r border-line bg-ink-950/65 backdrop-blur-3xl transition-colors md:flex">
-      {/* Brand Header */}
-      <div className="flex items-center gap-3 px-5 pt-5 pb-1">
-        <BrandMark />
-        <div className="min-w-0 leading-tight">
-          <div className="font-display text-[19px] font-semibold tracking-[-0.025em] text-apple-intelligence">
-            nexus studio
-          </div>
-          <div className="mt-0.5 truncate text-[11px] font-medium text-frost-faint">
-            {s?.cwd ? s.cwd.split("/").pop() || s.cwd : "workspace"}
+    <aside className="hidden w-[280px] shrink-0 flex-flex-col border-r border-line bg-ink-950/60 backdrop-blur-2xl transition-colors md:flex">
+      <nav className="flex flex-col gap-1" aria-label="Primary actions">
+        {/* Brand */}
+        <div className="px-5 pb-3 pt-5">
+          <div className="flex items-center gap-2.5">
+            <BrandMark />
+            <div className="min-w-0 leading-tight">
+              <div className="font-display text-[19px] font-semibold tracking-[-0.025em] text-apple-intelligence">
+                nexus studio
+              </div>
+              <div className="mt-0.5 truncate text-[11.5px] font-medium text-frost-faint">
+                your workspace co-driver
+              </div>
+            </div>
           </div>
         </div>
-      </div>
 
-      {/* Primary Actions */}
-      <div className="mt-5 flex flex-col gap-2 px-3.5">
-        <button
-          onClick={() => void api.newSession().then(refresh).catch(() => undefined)}
-          disabled={busy}
-          className="spring-press flex items-center justify-center gap-2 rounded-[12px] bg-teal-core px-4 py-2.5 text-[13px] font-medium text-white shadow-send transition hover:brightness-105 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40"
-        >
-          <GlyphPlus /> New Chat
-        </button>
-        <button
-          onClick={() => useNexus.getState().setVault(!vaultOpen)}
-          className="spring-press flex items-center justify-between rounded-[12px] border border-line bg-panel-soft px-3.5 py-2 text-[13px] font-medium text-frost-dim transition hover:bg-panel-hover hover:text-frost active:scale-[0.98]"
-          title="Chats (⌘K)"
-        >
-          <span className="flex items-center gap-2.5">
-            <GlyphChat />
-            <span>Chats</span>
-          </span>
-          <span className="flex items-center gap-1.5">
-            <span className="rounded-full bg-panel-hover px-2 py-0.5 text-[10.5px] font-semibold tabular-nums text-frost-dim">
-              {count}
-            </span>
-            <kbd className="hidden font-mono text-[9.5px] text-frost-faint xl:inline">⌘K</kbd>
-          </span>
-        </button>
-      </div>
-
-      {/* Workspace Vantage Section */}
-      <div className="mt-6 px-3">
-        <RailLabel>Workspace</RailLabel>
-        <div className="mt-1 space-y-0.5">
-          <button
-            type="button"
-            onClick={() => setGitModalOpen(!gitModalOpen)}
-            className="w-full text-left"
-            title="Inspect Git Working Tree Changes & Diffs (⌘G)"
-          >
-            <Row
-              glyph={<GlyphGit />}
-              label={s?.gitBranch ?? "No git branch"}
-              dim={!s?.gitBranch}
-            />
-          </button>
-          {s?.contextFile && (
-            <Row glyph={<GlyphBrain />} label={s.contextFile} />
-          )}
-          <Row
-            glyph={<GlyphModel />}
-            label={shortModel(s?.modelName ?? s?.model ?? "")}
-            mono
+        {/* Primary: New Chat, Search, Chats */}
+        <DockGroup title="Chat">
+          <DockButton
+            icon={<GlyphPlus />}
+            label="New Chat"
+            kbd="⌘N"
+            badge={busy ? "busy" : undefined}
+            onClick={() => { void api.newSession().then(refresh).catch(() => undefined); }}
+            disabled={busy}
+            primary
           />
+          <DockButton
+            icon={<GlyphSearch />}
+            label="Chats"
+            kbd="⌘L"
+            trailing={<span className="rounded-full bg-panel-hover px-2 py-0.5 text-[10.5px] font-semibold tabular-nums text-frost-dim">{count}</span>}
+            onClick={() => setVault(!vaultOpen)}
+          />
+        </DockGroup>
+
+        {/* Workspace */}
+        <DockGroup title="Workspace">
+          <DockRow
+            icon={<GlyphGit />}
+            label={s?.gitBranch ?? "No git branch"}
+            tone="teal"
+            mono
+            onClick={() => setGitModalOpen(!gitModalOpen)}
+          />
+          {s?.contextFile && <DockRow icon={<GlyphBrain />} label={s.contextFile} onClick={() => undefined} />}
+          <DockRow icon={<GlyphModel />} label={shortModel(s?.modelName ?? s?.model ?? "")} mono />
           {s?.sessionId && (
-            <Row
-              glyph={<GlyphBolt />}
-              label={s.mode || "code"}
-              tone={MODE_DOT[s?.mode ?? ""] ?? "var(--color-teal-bright)"}
-            />
+            <DockRow icon={<GlyphBolt />} label={s.mode || "code"} mono tone={s.mode ? MODE_TONE[s.mode] : undefined} onClick={() => setWorkspacePanelOpen(true)} />
           )}
           {codexCode && (
-            <button
-              type="button"
+            <DockButton
+              icon={<span className="text-[12px]">🎨</span>}
+              label={codexOpen ? "Canvas (active)" : "Canvas"}
+              tone="cyan"
               onClick={() => setCodexOpen(!codexOpen)}
-              className="w-full text-left"
-              title={codexOpen ? "Hide Codex Canvas" : "Open Codex Canvas"}
-            >
-              <Row
-                glyph={<span className="text-[12px]">🎨</span>}
-                label={codexOpen ? "Canvas (Active)" : "Canvas (Open)"}
-                tone="var(--color-teal-bright)"
-              />
-            </button>
+            />
           )}
-        </div>
-      </div>
+        </DockGroup>
 
-      {/* Spacer */}
-      <div className="min-h-0 flex-1" />
+        {/* Panels */}
+        <DockGroup title="Panels">
+          <DockButton
+            icon={<GlyphWorkspace />}
+            label={workspaceOpen ? "Workspace panel (open)" : "Workspace"}
+            kbd="⌘W"
+            active={workspaceOpen}
+            tone="teal"
+            onClick={() => setWorkspacePanelOpen(!workspaceOpen)}
+          />
+          <TodoDockRow />
+          <GoalDockRow />
+        </DockGroup>
 
-      {/* Token Context Pressure Gauge */}
-      {s && <Pressure used={s.tokensUsed} window={s.contextWindow} />}
+        {/* Tools */}
+        <DockGroup title="Tools">
+          <DockButton icon={<GlyphScratchpad />} label="Scratchpad" kbd="⌘\" tone="amber" onClick={() => setScratchpadOpen(!useNexus.getState().scratchpadOpen)} />
+          <DockButton icon={<GlyphCompute />} label="Compute" tone="violet" onClick={() => setComputeModalOpen(true)} />
+          <DockButton icon={<GlyphStats />} label="Stats" tone="teal" onClick={() => setStatsModalOpen(true)} />
+          <DockButton icon={<GlyphExport />} label="Export" tone="teal" onClick={() => setExportModalOpen(true)} />
+          <DockButton icon={<GlyphTemplates />} label="Templates" tone="violet" onClick={() => setTemplatesModalOpen(true)} />
+        </DockGroup>
+      </nav>
+
+      {/* Footer */}
+      <footer className="mt-auto flex flex-col gap-1 border-t border-line px-4 py-3">
+        <DockButton icon={<GlyphHelp />} label="Help" tone="teal" onClick={() => setPaletteOpen(true)} />
+        <DockButton icon={<GlyphKeyboard />} label="Shortcuts" tone="frost-dim" onClick={() => setShortcutsModalOpen(true)} />
+        <ThemeDockButton />
+        <DockButton icon={<GlyphExit />} label="Exit workspace" tone="ember" onClick={() => void api.newSession().then(refresh).catch(() => undefined)} />
+      </footer>
     </aside>
   );
 }
 
-const MODE_DOT: Record<string, string> = {
-  code: "var(--color-mode-code)",
-  architect: "var(--color-mode-architect)",
-  debug: "var(--color-mode-debug)",
-  general: "var(--color-mode-general)",
-  creative: "var(--color-mode-creative)",
-  medical: "var(--color-mode-medical)",
-  tutor: "var(--color-mode-tutor)",
+const MODE_TONE: Record<string, string> = {
+  code: "text-teal-bright bg-teal-bright/12",
+  architect: "text-violet-frost bg-violet-frost/12",
+  debug: "text-ember bg-ember/12",
+  general: "text-teal-bright bg-teal-bright/12",
+  creative: "text-violet-frost bg-violet-frost/12",
+  medical: "text-teal-bright bg-teal-bright/12",
+  tutor: "text-amber-hint bg-amber-hint/12",
 };
+
+/* ── Dock primitives �─────────────────────────────────────────────────── */
+
+type DockTone = "teal" | "amber" | "violet" | "cyan" | "ember" | "frost-dim" | "green" | "blue";
+
+const TONE_CLASS: Record<DockTone, string> = {
+  teal: "text-teal-bright bg-teal-bright/12",
+  amber: "text-amber-hint bg-amber-hint/12",
+  violet: "text-violet-frost bg-violet-frost/12",
+  cyan: "text-teal-bright bg-teal-bright/12",
+  ember: "text-ember bg-ember/12",
+  "frost-dim": "text-frost-dim bg-panel-soft",
+  green: "text-mint bg-mint/12",
+  blue: "text-teal-bright bg-teal-bright/12",
+};
+
+function DockGroup({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <div className="mt-2 px-3">
+      <div className="px-2 pb-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-frost-faint">{title}</div>
+      <div className="flex flex-col gap-0.5">{children}</div>
+    </div>
+  );
+}
+
+function DockButton({
+  icon,
+  label,
+  kbd,
+  tone = "teal",
+  active,
+  primary,
+  disabled,
+  badge,
+  trailing,
+  onClick,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  kbd?: string;
+  tone?: DockTone;
+  active?: boolean;
+  primary?: boolean;
+  disabled?: boolean;
+  badge?: string;
+  trailing?: React.ReactNode;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      aria-label={label}
+      aria-current={active ? "page" : undefined}
+      className={`spring-press flex h-9 items-center gap-2.5 rounded-[12px] px-2.5 text-[13px] font-medium transition ${
+        active
+          ? "bg-teal-bright/12 text-teal-bright shadow-sm"
+          : "text-frost-dim hover:bg-panel-soft hover:text-frost"
+      } ${primary ? "bg-teal-core text-white shadow-send hover:brightness-110" : ""} ${disabled ? "cursor-not-allowed opacity-50" : ""}`}
+    >
+      <span className={`grid h-6 w-6 place-items-center rounded-[8px] ${TONE_CLASS[tone]}`}>{icon}</span>
+      <span className="min-w-0 flex-1 truncate">{label}</span>
+      {badge && <span className="rounded-full bg-panel-hover px-2 py-0.5 text-[10.5px] font-semibold tabular-nums text-frost-dim">{badge}</span>}
+      {kbd && <span className="hidden text-[10px] text-frost-faint lg:inline">{kbd}</span>}
+      {trailing}
+    </button>
+  );
+}
+
+function DockRow({
+  icon,
+  label,
+  tone,
+  mono,
+  title,
+  onClick,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  tone?: DockTone | string;
+  mono?: boolean;
+  title?: string;
+  onClick?: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title={title ?? label}
+      aria-label={title ?? label}
+      className="group flex h-9 items-center gap-2.5 rounded-[12px] px-2.5 text-[12.5px] text-frost-dim transition hover:bg-panel-soft hover:text-frost"
+    >
+      <span className={`grid h-6 w-6 place-items-center rounded-[8px] ${typeof tone === "string" ? tone : TONE_CLASS[tone ?? "frost-dim"]}`}>{icon}</span>
+      <span className={`min-w-0 flex-1 truncate ${mono ? "font-mono text-[11.5px]" : ""}`}>{label}</span>
+    </button>
+  );
+}
+
+function TodoDockRow() {
+  const todos = useNexus((x) => x.session?.todos);
+  const done = todos?.filter((t) => t.status === "completed").length ?? 0;
+  const total = todos?.length ?? 0;
+  const remaining = total - done;
+  const visible = todos
+    ? [...todos.filter((t) => t.status === "in_progress"), ...todos.filter((t) => t.status === "pending")].slice(0, 2)
+    : [];
+  return (
+    <button
+      type="button"
+      onClick={() => useNexus.getState().setWorkspacePanelOpen(true)}
+      aria-label={`Workspace panel — ${done}/${total} tasks done`}
+      className="flex h-9 items-center gap-2.5 rounded-[12px] px-2.5 text-[12.5px] text-frost-dim transition hover:bg-panel-soft hover:text-frost"
+    >
+      <span className="grid h-6 w-6 place-items-center rounded-[8px] bg-panel-soft text-teal-bright">
+        <GlyphChecklist />
+      </span>
+      <span className="min-w-0 flex-1 truncate">{total ? `Tasks ${done}/${total}` : "Tasks"}</span>
+      {remaining > 0 && <span className="rounded-full bg-teal-bright/15 px-2 py-0.5 font-medium tabular-nums text-teal-bright">{remaining}</span>}
+      {visible.length > 0 && (
+        <span className="text-[11px] text-frost-faint truncate">{visible[0].status === "in_progress" ? visible[0].activeForm : visible[0].content}</span>
+      )}
+    </button>
+  );
+}
+
+function GoalDockRow() {
+  const goal = useNexus((x) => x.session?.goal ?? null);
+  const live = goal && ["planning", "running", "verifying"].includes(goal.status);
+  if (!goal) return null;
+  const progress = goal.steps.length ? goal.steps.filter((s) => s.status === "completed").length / goal.steps.length : 0;
+  return (
+    <button
+      type="button"
+      onClick={() => undefined}
+      aria-label={`Goal progress — ${goal.objective.slice(0, 40)}`}
+      className={`flex h-9 items-center gap-2.5 rounded-[12px] px-2.5 text-[12.5px] transition ${live ? "bg-violet-frost/10 text-frost-dim" : "text-frost-dim"}`}
+    >
+      <span className="grid h-6 w-6 place-items-center rounded-[8px] bg-violet-frost/15 text-violet-frost">
+        <GlyphCompass />
+      </span>
+      <span className="min-w-0 flex-1 truncate" title={goal.objective}>
+        {goal.objective}
+      </span>
+      <span className="rounded-full bg-teal-bright/15 px-2 py-0.5 font-medium tabular-nums text-teal-bright">
+        {Math.round(progress * 100)}%
+      </span>
+      {live && <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-violet-frost" />}
+    </button>
+  );
+}
+
+function ThemeDockButton() {
+  const root = typeof document !== "undefined" ? document.documentElement.getAttribute("data-theme") : "light";
+  const toggle = () => {
+    const next = root === "dark" ? "light" : "dark";
+    const r = document.documentElement;
+    r.dataset.theme = next;
+    r.style.colorScheme = next;
+    try { localStorage.setItem("nexus-theme", next); } catch {}
+  };
+  return (
+    <DockButton icon={root === "dark" ? <GlyphSun /> : <GlyphMoon />} label={root === "dark" ? "Light mode" : "Dark mode"} tone="frost-dim" onClick={toggle} />
+  );
+}
 
 function shortModel(name: string): string {
   if (!name) return "…";
@@ -136,105 +317,15 @@ function shortModel(name: string): string {
   return name.replace(/^Gemini\s*/i, "").trim() || name;
 }
 
-function RailLabel({ children }: { children: React.ReactNode }) {
-  return (
-    <div className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-frost-faint">
-      {children}
-    </div>
-  );
-}
-
-function Row({
-  glyph,
-  label,
-  dim,
-  mono,
-  tone,
-}: {
-  glyph: React.ReactNode;
-  label: string;
-  dim?: boolean;
-  mono?: boolean;
-  tone?: string;
-}) {
-  return (
-    <div
-      className={`group flex items-center gap-2.5 rounded-[10px] px-3 py-1.5 text-[12.5px] transition-colors hover:bg-panel-soft ${
-        dim ? "text-frost-faint" : "text-frost-dim hover:text-frost"
-      }`}
-      title={label}
-    >
-      <span className="shrink-0 text-frost-faint transition-colors group-hover:text-frost-dim">
-        {glyph}
-      </span>
-      {tone && (
-        <span
-          className="h-[6.5px] w-[6.5px] shrink-0 rounded-full shadow-[0_0_6px_rgba(0,122,255,0.4)]"
-          style={{ background: tone }}
-        />
-      )}
-      <span
-        className={`min-w-0 flex-1 truncate ${
-          mono ? "font-mono text-[11.5px]" : "font-medium"
-        }`}
-      >
-        {label}
-      </span>
-    </div>
-  );
-}
-
-function Pressure({ used, window: win }: { used: number; window: number }) {
-  const pct = Math.min(100, (used / win) * 100);
-  const tone =
-    pct >= 90
-      ? "text-ember font-semibold"
-      : pct >= 75
-        ? "text-amber-hint font-medium"
-        : "text-frost-faint";
-
-  return (
-    <div className="border-t border-line px-4 py-3.5">
-      <div className="flex items-center justify-between text-[11.5px]">
-        <span className="font-medium text-frost-dim">Context Memory</span>
-        <span className={`tabular-nums text-[11px] ${tone}`}>
-          {fmtTokens(used)} <span className="opacity-60">/ {fmtTokens(win)}</span>
-        </span>
-      </div>
-      <div className="mt-2 h-[5px] overflow-hidden rounded-full bg-ink-700/60 p-[0.5px]">
-        <div
-          className="h-full rounded-full bg-gradient-to-r from-teal-bright via-violet-frost to-pink-frost transition-all duration-500"
-          style={{ width: `${Math.max(2, pct)}%` }}
-        />
-      </div>
-    </div>
-  );
-}
-
-export function fmtTokens(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1000) return `${(n / 1000).toFixed(1)}k`;
-  return String(n);
-}
-
-export function Chip({ icon, label }: { icon: string; label: string }) {
-  return (
-    <span className="inline-flex max-w-full items-center gap-1.5 truncate rounded-full border border-line bg-panel-soft/80 px-2.5 py-1 text-[11px] font-medium text-frost-dim backdrop-blur-md transition-colors hover:bg-panel-hover hover:text-frost">
-      <span className="shrink-0 text-teal-bright">{icon}</span>
-      <span className="truncate">{label}</span>
-    </span>
-  );
-}
+/* ── Glyphs ────────────────────────────────────────────────────────────── */
 
 function BrandMark() {
   return (
-    <div className="grid h-8 w-8 shrink-0 place-items-center rounded-[10px] bg-gradient-to-br from-[#007aff] via-[#5856d6] to-[#af52de] text-white shadow-[0_4px_12px_rgba(0,122,255,0.35)]">
+    <div className="grid h-8 w-8 shrink-0 place-items-center rounded-[10px] bg-gradient-to-br from-[#004080] via-[#003366] to-[#000000] text-white shadow-[0_2px_8px_rgba(0,0,0,0.3)]">
       <GlyphNexus />
     </div>
   );
 }
-
-/* ── SF Symbols Inspired Glyphs ── */
 
 function GlyphNexus() {
   return (
@@ -258,10 +349,11 @@ function GlyphPlus() {
   );
 }
 
-function GlyphChat() {
+function GlyphSearch() {
   return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M8 2.5c-3.3 0-6 2.2-6 5 0 1.4.7 2.7 1.8 3.7v2.8l2.4-1.3c.6.2 1.2.3 1.8.3 3.3 0 6-2.2 6-5s-2.7-5.5-6-5.5Z" />
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="7" cy="7" r="4.5" />
+      <path d="m10.5 10.5 3 3" />
     </svg>
   );
 }
@@ -302,5 +394,126 @@ function GlyphBolt() {
   );
 }
 
-/** Kept for type compatibility with the session store snapshot. */
+function GlyphWorkspace() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M8 2 2.5 8 8 14l5.5-6H8Z" />
+    </svg>
+  );
+}
+
+function GlyphChecklist() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M4 2h7a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1Z" />
+      <path d="m5 7 1.4 1.4L9 5" />
+    </svg>
+  );
+}
+
+function GlyphCompass() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="8" cy="8" r="6.2" />
+      <path d="m10.4 5.6-1.5 3.3-3.3 1.5 1.5-3.3 3.3-1.5Z" />
+    </svg>
+  );
+}
+
+function GlyphScratchpad() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M3 5.5V3a1 1 0 0 1 1-1h8a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-3" />
+    </svg>
+  );
+}
+
+function GlyphCompute() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="2.5" y="2.5" width="11" height="11" rx="2" />
+      <path d="M5.5 6.5h1M7 6.5h1M8.5 10h3" />
+    </svg>
+  );
+}
+
+function GlyphStats() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M3 14V10M8 14V6M13 14v-3" />
+    </svg>
+  );
+}
+
+function GlyphExport() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M8 10.5V3m0 0 3 3M8 3 5 6" />
+      <path d="M3 10v2.5A1 1 0 0 0 4 14h8a1 1 0 0 0 1-1V10" />
+    </svg>
+  );
+}
+
+function GlyphTemplates() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M4.5 4h7a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Z" />
+      <path d="M7 2h5a1 1 0 0 1 1 1v1H7V2Z" />
+    </svg>
+  );
+}
+
+function GlyphHelp() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M8 2.5c-3 0-5.5 2.2-5.5 4.8 0 1.5.8 2.9 2 3.8v1.3l2.4-1.4c.5.2 1 .3 1.5.3 3 0 5.5-2.2 5.5-4.8S11 4.5 8 4.5Z" />
+    </svg>
+  );
+}
+
+function GlyphKeyboard() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="2" y="3.5" width="12" height="9" rx="2" />
+      <path d="M4.5 6.5h.01M7 6.5h.01M9.5 6.5h.01M12 6.5h.01M5 9.5h6" />
+    </svg>
+  );
+}
+
+function GlyphSun() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="8" cy="8" r="3.5" />
+      <path d="M8 2v1.2M8 12.8v1.2M2 8h1.2M12.8 8h1.2M4.2 4.2l.85-.85M10.95 10.95l.85.85M4.2 11.8l-.85.85M10.95 4.2l-.85-.85" />
+    </svg>
+  );
+}
+
+function GlyphMoon() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M11.5 5.2a5 5 0 0 1-4.5 4.7 6.5 6.5 0 1 0 4.5-4.7Z" />
+    </svg>
+  );
+}
+
+function GlyphExit() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M6 2h6v12H6V2ZM2 8l3-3m-3 3 3 3" />
+    </svg>
+  );
+}
+
 export type { StoredSessionSummary };
+
+/* ── Exported badge chip (used by Turns) ────────────────────────────────── */
+
+export function Chip({ icon, label }: { icon: string; label: string }) {
+  return (
+    <span className="inline-flex max-w-full items-center gap-1.5 truncate rounded-full border border-line bg-panel-soft/80 px-2.5 py-1 text-[11px] font-medium text-frost-dim backdrop-blur-md transition-colors hover:bg-panel-hover hover:text-frost">
+      <span className="shrink-0 text-teal-bright">{icon}</span>
+      <span className="truncate">{label}</span>
+    </span>
+  );
+}
