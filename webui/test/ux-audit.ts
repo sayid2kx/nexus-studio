@@ -217,6 +217,7 @@ async function seed(page: Page) {
       session: { ...base, history: seed.history },
       welcome: seed.welcome,
       conn: "live",
+      authRequired: false,
       todos: [
         { content: "Merge history by id", activeForm: "Merging history by id", status: "completed" },
         { content: "Add ordering check", activeForm: "Adding ordering check", status: "completed" },
@@ -468,6 +469,27 @@ const AUDIT_IN_PAGE = () => {
     if (r.left < 0 || r.top < 0 || r.right > doc.clientWidth || r.bottom > doc.clientHeight) continue;
     const cx = Math.round(r.left + r.width / 2);
     const cy = Math.round(r.top + r.height / 2);
+
+    // Skip if the control is inside a scroll container and its centre point
+    // lies outside that scroll container's visible bounds (clipped by overflow).
+    let scrollParent = el.parentElement;
+    let clipped = false;
+    while (scrollParent && scrollParent !== document.body) {
+      const cs = getComputedStyle(scrollParent);
+      if (
+        cs.overflowY === "auto" || cs.overflowY === "scroll" || cs.overflowY === "hidden" ||
+        cs.overflowX === "auto" || cs.overflowX === "scroll" || cs.overflowX === "hidden"
+      ) {
+        const pr = scrollParent.getBoundingClientRect();
+        if (cx < pr.left || cx > pr.right || cy < pr.top || cy > pr.bottom) {
+          clipped = true;
+          break;
+        }
+      }
+      scrollParent = scrollParent.parentElement;
+    }
+    if (clipped) continue;
+
     const hit = document.elementFromPoint(cx, cy);
     if (!hit) continue;
     if (el.contains(hit) || hit.contains(el)) continue;

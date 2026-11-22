@@ -58,10 +58,14 @@ export function openNexusStream() {
       source?.close();
       source = null;
       if (!wantOpen) return;
+      if (useNexus.getState().authRequired) {
+        // Paused while waiting for user authentication
+        return;
+      }
       useNexus.getState().setConn("reconnecting");
       const wait = Math.min(4000, 500 * 2 ** retry++);
       setTimeout(() => {
-        if (!wantOpen) return;
+        if (!wantOpen || useNexus.getState().authRequired) return;
         // Resync first so nothing from the gap is silently lost — the bare
         // snapshot is wrapped as a `state` envelope by resyncState.
         resyncState()

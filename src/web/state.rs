@@ -52,6 +52,8 @@ pub struct AppState {
     pub goal_cancel: parking_lot::Mutex<Option<CancellationToken>>,
     /// Optional bearer auth token required to access the API.
     pub auth_token: Option<String>,
+    /// Active authenticated session tokens.
+    pub session_tokens: Arc<parking_lot::RwLock<std::collections::HashSet<String>>>,
 }
 
 impl AppState {
@@ -70,6 +72,13 @@ impl AppState {
         cwd: PathBuf,
         auth_token: Option<String>,
     ) -> Arc<Self> {
+        let mut initial_tokens = std::collections::HashSet::new();
+        if let Some(ref tok) = auth_token {
+            let trimmed = tok.trim();
+            if !trimmed.is_empty() {
+                initial_tokens.insert(trimmed.to_string());
+            }
+        }
         Arc::new(Self {
             engine,
             bus,
@@ -78,7 +87,38 @@ impl AppState {
             goal: parking_lot::RwLock::new(None),
             goal_cancel: parking_lot::Mutex::new(None),
             auth_token,
+            session_tokens: Arc::new(parking_lot::RwLock::new(initial_tokens)),
         })
+    }
+
+    /// Checks if a given auth token matches either the static token or an active session token.
+    pub fn is_token_valid(&self, token: &str) -> bool {
+        let trimmed = token.trim();
+        if trimmed.is_empty() {
+            return false;
+        }
+        if self.session_tokens.read().contains(trimmed) {
+            return true;
+        }
+        if let Some(ref root_tok) = self.auth_token {
+            if root_tok.trim() == trimmed {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Adds a newly authenticated session token.
+    pub fn add_session_token(&self, token: String) {
+        let trimmed = token.trim().to_string();
+        if !trimmed.is_empty() {
+            self.session_tokens.write().insert(trimmed);
+        }
+    }
+
+    /// Removes/revokes a session token.
+    pub fn remove_session_token(&self, token: &str) {
+        self.session_tokens.write().remove(token.trim());
     }
 
     /// Publish one already-serialized envelope to every subscriber.

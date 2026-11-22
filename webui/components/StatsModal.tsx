@@ -3,6 +3,9 @@
 import { api } from "@/lib/api";
 import { useEffect, useState } from "react";
 import { pushToast } from "@/lib/store";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Card } from "@/components/ui/card";
 
 interface StatsModalProps {
   open: boolean;
@@ -85,14 +88,16 @@ export function StatsModal({ open, onClose }: StatsModalProps) {
               {stats?.model || "—"}
             </p>
           </div>
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="icon-sm"
             onClick={onClose}
             aria-label="Close stats"
-            className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-frost-dim transition hover:bg-panel-soft hover:text-frost"
+            className="rounded-full text-frost-dim hover:text-frost"
           >
             ✕
-          </button>
+          </Button>
         </div>
 
         {/* Content */}
@@ -157,17 +162,22 @@ export function StatsModal({ open, onClose }: StatsModalProps) {
                             : "bg-teal-bright"
                       }`}
                     />
-                    <span className="text-[10.5px] font-medium uppercase tracking-[0.08em] text-frost-faint">
+                    <Badge
+                      variant={usagePct >= 90 ? "destructive" : usagePct >= 60 ? "amber" : "teal"}
+                      className="text-[10.5px] font-semibold uppercase tracking-[0.08em]"
+                    >
                       {usagePct >= 90 ? "dense" : usagePct >= 60 ? "warm" : "roomy"}
-                    </span>
+                    </Badge>
                     {usagePct >= 85 && (
-                      <button
+                      <Button
                         type="button"
+                        variant="destructive"
+                        size="sm"
                         onClick={() => { void api.message("/compact").catch((e) => pushToast(String(e))); onClose(); }}
-                        className="spring-press rounded-full border border-ember/30 bg-ember/10 px-3 py-1 text-[10.5px] font-semibold text-ember"
+                        className="h-6 rounded-full px-2.5 text-[10.5px] font-semibold"
                       >
                         Compact context
-                      </button>
+                      </Button>
                     )}
                   </div>
                 </div>
@@ -216,13 +226,15 @@ export function StatsModal({ open, onClose }: StatsModalProps) {
         </div>
 
         <div className="flex items-center justify-end border-t border-line bg-panel-soft/40 px-6 py-3">
-          <button
+          <Button
             type="button"
+            variant="teal"
+            size="sm"
             onClick={onClose}
-            className="spring-press rounded-[12px] bg-teal-bright px-4 py-2 text-[12.5px] font-medium text-white shadow-send transition hover:brightness-110 active:scale-[0.98]"
+            className="rounded-[12px] px-4 font-medium"
           >
             Done
-          </button>
+          </Button>
         </div>
       </div>
     </div>
@@ -235,12 +247,12 @@ function MetricCard({ value, label, hint, tone, icon }: { value: string; label: 
   const tintClass =
     tone === "teal" ? "bg-teal-bright/10" : tone === "violet" ? "bg-violet-frost/10" : "bg-amber-hint/10";
   return (
-    <div className="glass-soft rounded-[16px] border border-line p-3.5 shadow-sm">
+    <Card className="glass-soft rounded-[16px] border border-line p-3.5 shadow-sm">
       <div className={`grid h-7 w-7 place-items-center rounded-[10px] ${tintClass} ${toneClass}`}>{icon}</div>
       <div className="mt-2.5 text-[13.5px] font-semibold tabular-nums text-frost">{value}</div>
       <div className="mt-0.5 text-[10.5px] uppercase tracking-[0.1em] text-frost-faint">{label}</div>
       <div className="mt-0.5 text-[10.5px] text-frost-faint">{hint}</div>
-    </div>
+    </Card>
   );
 }
 

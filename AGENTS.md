@@ -390,6 +390,26 @@ The visual probe now covers eight surfaces × two themes — including the
 permission gate, the question sheet and the shortcuts modal, which the
 first pass never opened.
 
+### Layout & UI Playwright Audit Pass & Deep ShadCN Adoption (2026-11-22)
+
+A comprehensive automated Playwright and Google Chrome audit pass across all 8 device viewports (`desktop-1920` to `mobile-360`) and 6 interaction flows, paired with deep ShadCN UI adoption:
+
+- **Layout Repairs (Findings: 24 → 0)**:
+  - Fixed dock flexbox typo (`flex-flex-col` → `flex-col h-full min-h-0`), proportioning padding (`px-2.5`, `py-1.5`, `h-8`) and setting `overflow-y-auto` on `<nav>` to eliminate horizontal overflow and vertical clipping on 768px laptop viewports.
+  - Hardened mobile composer layout: added `shortModel()` helper, hid desktop shortcut `⌥M` below `lg`, and assigned `shrink-0` to model/mode/router chips to eliminate horizontal overlap with the Send button on mobile (360px/390px).
+  - Restored reading `~/.nexus-cli/auth_token` in `/api/auth-token/route.ts` to ensure seamless local authentication without blocking auth modals.
+- **Deep ShadCN Adoption**:
+  - Configured `components.json` with canonical `cn()` utility (`clsx` + `tailwind-merge`).
+  - Added full suite of accessible, theme-integrated ShadCN primitives in `webui/components/ui/`: `Button` (with CVA variants & Radix Slot), `Badge`, `Card`, `Dialog`, `Tabs`, `Tooltip`, `Separator`, `Input`, `DropdownMenu`, and `Skeleton`.
+  - Migrated interactive components across the app to ShadCN primitives: `Modals` (PermissionGate, QuestionSheet, PlanCard), `CodexModal` (view switcher, revisions, CDN injector), `CodexCard`, `ShortcutsModal`, `ExportModal`, `StatsModal`, `TemplatesModal`, `Turns` (tool cards, header actions, status badges), `TranscriptSearch`, `Rail`, `WorkspacePanel`, `TodoPanel`, `GoalPanel`, `MetricCards`, and `AuthModal`.
+- **Harness & Verification Results**:
+  - `bun run audit:ux`: **0 findings** across all 8 viewports and 6 interaction flows.
+  - `bun run audit:visual`: **0 contrast issues** across 16 surface-and-theme combinations (light + dark).
+  - `bun run audit:connecting` & `bun run audit:markdown`: **PASS**.
+  - `bun run test:canvas`: **51 passed, 0 failed** in real Google Chrome.
+  - `bun test`: **67 passed, 0 failed**.
+  - `cargo test`: **438 passed, 0 failed**.
+
 ## Benchmarks
 
 `cargo bench --bench hot_paths` (dependency-free, `harness = false`; also

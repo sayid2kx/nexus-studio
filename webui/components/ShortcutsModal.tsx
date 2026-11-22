@@ -1,6 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { Input } from "@/components/ui/input";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 
 interface ShortcutsModalProps {
   open: boolean;
@@ -116,33 +119,44 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
             <h2 className="text-[15px] font-semibold tracking-[-0.02em] text-frost">Keyboard Shortcuts</h2>
             <p className="mt-0.5 text-[11.5px] text-frost-dim">Full keyboard control across Nexus Studio</p>
           </div>
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="icon-sm"
             onClick={onClose}
             aria-label="Close shortcuts"
-            className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-frost-dim transition hover:bg-panel-soft hover:text-frost"
+            className="rounded-full text-frost-dim hover:text-frost"
           >
             ✕
-          </button>
+          </Button>
         </div>
 
         {/* Search */}
-        <div className="flex items-center gap-2 border-b border-line bg-surface-inset px-5 py-3">
+        <div className="flex items-center gap-2.5 border-b border-line bg-surface-inset px-5 py-2.5">
           <GlyphSearch />
-          <input
+          <Input
             type="text"
             value={filterQuery}
             onChange={(e) => setFilterQuery(e.target.value)}
             placeholder="Type to filter shortcuts…"
-            className="min-w-0 flex-1 bg-transparent text-[13px] text-frost outline-none placeholder:text-frost-faint"
+            className="h-8 border-0 bg-transparent px-0 text-[13px] shadow-none focus-visible:ring-0 placeholder:text-frost-faint"
             autoFocus
           />
           {filterQuery && (
-            <button type="button" onClick={() => setFilterQuery("")} aria-label="Clear filter" className="text-[11px] font-medium text-frost-faint transition hover:text-frost">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => setFilterQuery("")}
+              aria-label="Clear filter"
+              className="h-6 px-2 text-[11px] font-medium text-frost-faint hover:text-frost"
+            >
               Clear
-            </button>
+            </Button>
           )}
-          <span className="text-[10.5px] font-medium uppercase tracking-[0.08em] text-frost-faint">{total} shortcuts</span>
+          <Badge variant="secondary" className="text-[10px] uppercase tracking-[0.08em] font-medium">
+            {total} shortcuts
+          </Badge>
         </div>
 
         {/* Groups */}
@@ -180,13 +194,15 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
           <span className="text-[11px] text-frost-faint">
             Press <KbdInline>⎋</KbdInline> to close
           </span>
-          <button
+          <Button
             type="button"
+            variant="teal"
+            size="sm"
             onClick={onClose}
-            className="spring-press rounded-[12px] bg-teal-bright px-4 py-2 text-[12.5px] font-medium text-white shadow-send transition hover:brightness-110 active:scale-[0.98]"
+            className="rounded-[12px] px-4 font-medium"
           >
             Done
-          </button>
+          </Button>
         </div>
       </div>
     </div>

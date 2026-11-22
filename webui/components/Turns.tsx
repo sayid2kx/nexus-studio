@@ -7,6 +7,9 @@ import type { MessageItem, ToolCallEntry, WelcomeInfo } from "@/types/wire";
 import { useNexus } from "@/lib/store";
 import { api } from "@/lib/api";
 import { RISK } from "@/lib/risk";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Card } from "@/components/ui/card";
 import { CodeCard, languageFromPath, Markdown } from "./Markdown";
 import { Chip } from "./Rail";
 
@@ -407,38 +410,43 @@ export const Header = memo(function Header({
       )}
       {model && <span className="font-mono text-[10px] text-frost-faint/75">{model}</span>}
       {isPinned && (
-        <span
-          className="inline-flex items-center gap-1 rounded-full border border-amber-hint/40 bg-amber-hint/15 px-2.5 py-0.5 text-[10.5px] font-medium text-amber-hint shadow-sm"
+        <Badge
+          variant="amber"
+          className="inline-flex items-center gap-1 text-[10.5px] font-medium shadow-sm"
           title="Pinned Ground Truth — protected from context pruning and compaction"
         >
           <span>📌</span>
           <span>Pinned</span>
-        </span>
+        </Badge>
       )}
       <span className="flex-1" />
       <div className="flex items-center gap-1">
-        <button
+        <Button
           type="button"
+          variant="ghost"
+          size="sm"
           onClick={togglePin}
           title={isPinned ? "Unpin turn (enable context pruning)" : "Pin turn as Ground Truth (prevent pruning & compaction)"}
           aria-label={isPinned ? "Unpin this turn" : "Pin this turn as ground truth"}
-          className={`spring-press rounded-full px-2.5 py-1 pointer-fine:py-0.5 text-[10.5px] transition flex items-center gap-1 pointer-coarse:opacity-100 ${
+          className={`h-7 rounded-full px-2.5 pointer-fine:h-6 pointer-fine:px-2 text-[10.5px] transition flex items-center gap-1 pointer-coarse:opacity-100 ${
             isPinned
               ? "text-amber-hint font-medium hover:brightness-110"
               : "text-frost-dim hover:text-frost hover:bg-panel-soft opacity-75 pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100"
           }`}
         >
           <span>{isPinned ? "📌 Pinned" : "📌 Pin"}</span>
-        </button>
+        </Button>
         {m.content.trim() && (
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="sm"
             onClick={copy}
             aria-label={copied ? "Answer copied" : "Copy markdown"}
-            className="spring-press rounded-full px-2.5 py-1 pointer-fine:py-0.5 text-[10.5px] text-frost-dim transition pointer-coarse:opacity-100 hover:text-frost hover:bg-panel-soft pointer-fine:opacity-75 pointer-fine:group-hover:opacity-100"
+            className="h-7 rounded-full px-2.5 pointer-fine:h-6 pointer-fine:px-2 text-[10.5px] text-frost-dim transition pointer-coarse:opacity-100 hover:text-frost hover:bg-panel-soft pointer-fine:opacity-75 pointer-fine:group-hover:opacity-100"
           >
             {copied ? "✓ Copied" : "Copy"}
-          </button>
+          </Button>
         )}
       </div>
     </div>
@@ -504,9 +512,9 @@ export const ToolGroup = memo(function ToolGroup({
         <span className="text-[12.5px] font-semibold tracking-[-0.01em] text-frost-dim transition group-hover/tg:text-frost">
           Tool Activity
         </span>
-        <span className="rounded-full bg-panel-soft px-2 py-0.5 text-[10px] font-medium tabular-nums text-frost-faint">
+        <Badge variant="secondary" className="px-2 py-0 text-[10px] font-medium tabular-nums">
           {calls.length}
-        </span>
+        </Badge>
         <span className="ml-auto flex items-center gap-2.5 text-[10.5px] tabular-nums text-frost-faint">
           {active > 0 && (
             <span className="flex items-center gap-1.5 font-medium text-teal-bright">
@@ -517,9 +525,9 @@ export const ToolGroup = memo(function ToolGroup({
           {active === 0 && totalMs > 0 && <span>{(totalMs / 1000).toFixed(1)}s</span>}
           {completed > 0 && <span>{completed} done</span>}
           {failed > 0 && (
-            <span className="rounded-full bg-ember/14 px-1.5 py-px font-semibold text-ember">
+            <Badge variant="destructive" className="px-1.5 py-0 text-[9.5px] font-semibold">
               {failed} failed
-            </span>
+            </Badge>
           )}
           <ChevronGlyph className="group-chevron" open={open} />
         </span>
@@ -688,18 +696,18 @@ function StatusPip({ status, live }: { status: ToolCallEntry["status"]; live: bo
 }
 
 function StatusPill({ status }: { status: ToolCallEntry["status"] }) {
-  const tone =
+  const variant =
     status === "error"
-      ? "bg-ember/14 text-ember"
+      ? "destructive"
       : status === "done"
-        ? "bg-mint/12 text-mint"
+        ? "mint"
         : status === "awaiting"
-          ? "bg-amber-hint/15 text-amber-hint"
-          : "bg-teal-bright/12 text-teal-bright";
+          ? "amber"
+          : "teal";
   return (
-    <span className={`shrink-0 rounded-full px-2 py-0.5 text-[9.5px] font-semibold ${tone}`}>
+    <Badge variant={variant} className="shrink-0 px-2 py-0.5 text-[9.5px] font-semibold">
       {statusLabel(status)}
-    </span>
+    </Badge>
   );
 }
 

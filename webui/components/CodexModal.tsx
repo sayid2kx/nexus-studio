@@ -19,6 +19,17 @@ import {
   type CdnLibrary,
 } from "@/lib/codex";
 import Spinner from "@/components/Spinner";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+} from "@/components/ui/dropdown-menu";
 
 export function CodexModal() {
   const codexOpen = useNexus((s) => s.codexOpen);
@@ -400,8 +411,9 @@ export function CodexModal() {
             </div>
 
             {/* Language / Project Badge */}
-            <span
-              className="hidden sm:inline-flex shrink-0 items-center rounded-full border px-2 py-0.5 text-[10px] font-mono font-medium whitespace-nowrap"
+            <Badge
+              variant="outline"
+              className="hidden sm:inline-flex shrink-0 font-mono text-[10px] font-medium whitespace-nowrap"
               style={{
                 color: langColor,
                 borderColor: `${langColor}50`,
@@ -409,131 +421,111 @@ export function CodexModal() {
               }}
             >
               {isDjango ? "Django REST Project" : isNextjs ? "Next.js App Project" : langName}
-            </span>
+            </Badge>
 
             {/* Version Selector Dropdown */}
             {codexVersions.length > 0 && (
-              <div className="relative shrink-0" ref={versionsDropdownRef}>
-                <button
-                  type="button"
-                  onClick={() => setVersionsMenuOpen(!versionsMenuOpen)}
-                  className="spring-press flex items-center gap-1 rounded-full border border-teal-core/50 bg-teal-core/20 px-2.5 py-0.5 text-[10.5px] font-mono font-medium text-teal-bright hover:bg-teal-core/30 transition whitespace-nowrap"
-                  title="Switch revision"
-                >
-                  <span>v{activeVersion ? activeVersion.version : codexVersions.length}</span>
-                  <span className="text-[9px] opacity-75">▾</span>
-                </button>
-
-                {versionsMenuOpen && (
-                  <div className="anim-scale absolute left-0 top-full mt-1.5 w-64 rounded-xl border border-line bg-[#0f172a] p-1 shadow-2xl z-30">
-                    <div className="px-2.5 py-1 text-[10px] font-semibold text-frost-faint uppercase tracking-wider">
-                      Revision History
-                    </div>
-                    <div className="max-h-56 overflow-y-auto space-y-0.5">
-                      {codexVersions.map((v, i) => (
-                        <button
-                          key={v.id}
-                          type="button"
-                          onClick={() => {
-                            setCodexVersionIndex(i);
-                            setVersionsMenuOpen(false);
-                          }}
-                          className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs transition ${
-                            i === codexVersionIndex
-                              ? "bg-teal-core/25 text-teal-bright font-medium border border-teal-bright/40"
-                              : "text-frost-dim hover:bg-panel-soft hover:text-white"
-                          }`}
-                        >
-                          <span className="truncate">
-                            <span className="font-mono text-teal-bright">v{v.version}</span> · {v.title || "Revision"}
-                          </span>
-                          <span className="text-[10px] text-frost-faint shrink-0 ml-2">
-                            {new Date(v.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
+              <DropdownMenu modal={false}>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-6 rounded-full border border-teal-core/50 bg-teal-core/20 px-2.5 py-0 text-[10.5px] font-mono font-medium text-teal-bright hover:bg-teal-core/30 transition whitespace-nowrap gap-1"
+                    title="Switch revision"
+                  >
+                    <span>v{activeVersion ? activeVersion.version : codexVersions.length}</span>
+                    <span className="text-[9px] opacity-75">▾</span>
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start" className="w-64 max-h-60 overflow-y-auto">
+                  <DropdownMenuLabel>Revision History</DropdownMenuLabel>
+                  <DropdownMenuSeparator />
+                  {codexVersions.map((v, i) => (
+                    <DropdownMenuItem
+                      key={v.id}
+                      onClick={() => setCodexVersionIndex(i)}
+                      className={i === codexVersionIndex ? "bg-teal-core/25 text-teal-bright font-medium" : ""}
+                    >
+                      <span className="truncate flex-1">
+                        <span className="font-mono text-teal-bright">v{v.version}</span> · {v.title || "Revision"}
+                      </span>
+                      <span className="text-[10px] text-frost-faint shrink-0 ml-2">
+                        {new Date(v.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                      </span>
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
             )}
           </div>
 
           {/* Center: View Switcher (Preview vs Code) */}
-          <div className="hidden md:flex shrink-0 items-center rounded-xl border border-line bg-panel-hover p-1 shadow-sm">
-            {canPreview && (
-              <button
-                type="button"
-                onClick={() => setCodexView("preview")}
-                className={`spring-press flex h-8 items-center gap-2 rounded-lg px-4 text-xs font-semibold whitespace-nowrap transition ${
-                  codexView === "preview"
-                    ? "bg-teal-core text-white shadow-send"
-                    : "text-frost-dim hover:text-white hover:bg-panel-soft"
-                }`}
-              >
-                <EyeGlyph />
-                <span className="whitespace-nowrap">Live Preview</span>
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setCodexView("code")}
-              className={`spring-press flex h-8 items-center gap-2 rounded-lg px-4 text-xs font-semibold whitespace-nowrap transition ${
-                codexView === "code" || !canPreview
-                  ? "bg-teal-core text-white shadow-send"
-                  : "text-frost-dim hover:text-white hover:bg-panel-soft"
-              }`}
+          <div className="hidden md:flex shrink-0 items-center">
+            <Tabs
+              value={codexView === "preview" && canPreview ? "preview" : "code"}
+              onValueChange={(val) => setCodexView(val as "preview" | "code")}
             >
-              <CodeGlyph />
-              <span className="whitespace-nowrap">Code & Files {files.length > 1 ? `(${files.length})` : ""}</span>
-            </button>
+              <TabsList className="h-10 p-1 bg-panel-hover border border-line">
+                {canPreview && (
+                  <TabsTrigger
+                    value="preview"
+                    className="h-8 gap-2 px-4 text-xs font-semibold data-[state=active]:bg-teal-core data-[state=active]:text-white data-[state=active]:shadow-send"
+                  >
+                    <EyeGlyph />
+                    <span className="whitespace-nowrap">Live Preview</span>
+                  </TabsTrigger>
+                )}
+                <TabsTrigger
+                  value="code"
+                  className="h-8 gap-2 px-4 text-xs font-semibold data-[state=active]:bg-teal-core data-[state=active]:text-white data-[state=active]:shadow-send"
+                >
+                  <CodeGlyph />
+                  <span className="whitespace-nowrap">Code & Files {files.length > 1 ? `(${files.length})` : ""}</span>
+                </TabsTrigger>
+              </TabsList>
+            </Tabs>
           </div>
 
           {/* Right: Actions & Tools */}
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             {/* CDN Library Injector Dropdown (HTML only) */}
             {isHtml && (
-              <div className="relative" ref={cdnDropdownRef}>
-                <button
-                  type="button"
-                  onClick={() => setCdnMenuOpen(!cdnMenuOpen)}
-                  title="Inject CDN library (Tailwind, Lucide, Charts, etc.)"
-                  className="spring-press hidden sm:flex h-9 px-3 items-center gap-1.5 rounded-xl border border-line bg-panel-soft text-frost-dim hover:text-white hover:bg-white/[0.1] transition text-xs font-medium whitespace-nowrap"
-                >
-                  <span>📦</span>
-                  <span className="hidden md:inline">CDN</span>
-                  <span className="text-[10px] opacity-75">▾</span>
-                </button>
-
-                {cdnMenuOpen && (
-                  <div className="anim-scale absolute right-0 top-full mt-1.5 w-64 rounded-xl border border-line bg-[#0f172a] p-1.5 shadow-2xl z-40">
-                    <div className="px-2 py-1 text-[10px] font-semibold text-frost-faint uppercase tracking-wider">
-                      Add CDN Library
-                    </div>
-                    <div className="space-y-1">
-                      {POPULAR_CDN_LIBRARIES.map((lib) => (
-                        <button
-                          key={lib.name}
-                          type="button"
-                          onClick={() => handleInjectCdn(lib)}
-                          className="flex w-full items-start gap-2 rounded-lg p-2 text-left hover:bg-white/[0.08] transition"
-                        >
-                          <span className="text-sm">📌</span>
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center justify-between text-xs font-semibold text-white">
-                              <span>{lib.name}</span>
-                              <span className="rounded bg-teal-bright/15 px-1 text-[9px] font-mono text-teal-bright">
-                                {lib.category}
-                              </span>
-                            </div>
-                            <div className="text-[10.5px] text-frost-faint truncate">{lib.description}</div>
-                          </div>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
+              <DropdownMenu modal={false}>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    title="Inject CDN library (Tailwind, Lucide, Charts, etc.)"
+                    className="hidden sm:flex h-9 px-3 gap-1.5 text-xs font-medium whitespace-nowrap"
+                  >
+                    <span>📦</span>
+                    <span className="hidden md:inline">CDN</span>
+                    <span className="text-[10px] opacity-75">▾</span>
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-72 max-h-80 overflow-y-auto">
+                  <DropdownMenuLabel>Add CDN Library</DropdownMenuLabel>
+                  <DropdownMenuSeparator />
+                  {POPULAR_CDN_LIBRARIES.map((lib) => (
+                    <DropdownMenuItem
+                      key={lib.name}
+                      onClick={() => handleInjectCdn(lib)}
+                      className="flex items-start gap-2 p-2"
+                    >
+                      <span className="text-sm">📌</span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between text-xs font-semibold text-frost">
+                          <span>{lib.name}</span>
+                          <Badge variant="teal" className="px-1 py-0 text-[9px] font-mono">
+                            {lib.category}
+                          </Badge>
+                        </div>
+                        <div className="text-[10.5px] text-frost-faint truncate">{lib.description}</div>
+                      </div>
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
             )}
 
             {/* Standalone Bundle Download (HTML only) */}

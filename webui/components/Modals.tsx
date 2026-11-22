@@ -9,6 +9,10 @@ import { useNexus } from "@/lib/store";
 import { useModalFocus } from "@/lib/use-modal-focus";
 import { resyncState } from "@/lib/sse";
 import { riskAccent, riskLabel } from "@/lib/risk";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
+import { Separator } from "@/components/ui/separator";
 import { ExportModal } from "./ExportModal";
 import { StatsModal } from "./StatsModal";
 import { FileExplorer } from "./FileExplorer";
@@ -163,14 +167,16 @@ function PermissionModal({ req }: { req: ReturnType<typeof useNexus.getState>["p
               <code className="max-h-32 min-w-0 flex-1 overflow-y-auto whitespace-pre-wrap break-all font-mono text-[12px] leading-relaxed text-frost">
                 {req.target}
               </code>
-              <button
+              <Button
                 type="button"
+                variant="secondary"
+                size="sm"
                 onClick={() => void copyTarget()}
                 aria-label={copied ? "Target copied" : "Copy target"}
-                className="spring-press shrink-0 rounded-full border border-line bg-panel-soft px-2.5 py-1 text-[10.5px] font-medium text-frost-dim transition hover:text-frost focus-visible:opacity-100"
+                className="h-7 shrink-0 rounded-full border border-line px-2.5 py-0 text-[10.5px] font-medium text-frost-dim transition hover:text-frost focus-visible:opacity-100"
               >
                 {copied ? <span className="text-mint font-semibold">✓</span> : "Copy"}
-              </button>
+              </Button>
             </div>
             {req.preview && (
               <div className="mt-4">
@@ -186,7 +192,7 @@ function PermissionModal({ req }: { req: ReturnType<typeof useNexus.getState>["p
         </div>
 
         {/* Divider */}
-        <div className="my-5 h-px w-full bg-gradient-to-r from-transparent via-line to-transparent" />
+        <Separator className="my-5" />
 
         {/* Choices — three elevated buttons with risk icons */}
         <div className="grid gap-2">
@@ -263,15 +269,16 @@ function Choice({
       ? "bg-mint/12 text-mint hover:bg-mint/22"
       : "bg-ember/12 text-ember hover:bg-ember/20";
   return (
-    <button
+    <Button
       type="button"
+      variant="ghost"
       onClick={onClick}
-      className={`spring-press flex h-10 items-center gap-2.5 rounded-[13px] text-[13px] font-medium transition active:scale-[0.98] ${bg}`}
+      className={`spring-press flex h-10 w-full items-center justify-start gap-2.5 rounded-[13px] px-3 text-[13px] font-medium transition active:scale-[0.98] ${bg}`}
     >
       <span className="grid h-6 w-6 shrink-0 place-items-center rounded-[8px] bg-white/10">{icon}</span>
       <span className="min-w-0 flex-1 text-left">{label}</span>
       <span className={`kbd ${primary ? "kbd-on-solid" : ""}`}>{hint}</span>
-    </button>
+    </Button>
   );
 }
 
@@ -399,9 +406,9 @@ function QuestionModal({ request }: { request: ReturnType<typeof useNexus.getSta
               ))}
             </span>
           </div>
-          <span className="mt-3 inline-block rounded-full bg-violet-frost/14 px-3 py-1 text-[11px] font-medium text-violet-frost">
+          <Badge variant="violet" className="mt-3 px-3 py-1 text-[11px] font-medium">
             {q.header}
-          </span>
+          </Badge>
           <h2 id="question-title" className="mt-2 text-[22px] font-semibold leading-tight tracking-[-0.02em] text-frost">
             {q.question}
           </h2>
@@ -460,15 +467,15 @@ function QuestionModal({ request }: { request: ReturnType<typeof useNexus.getSta
 
         {/* Free-text input */}
         <div className="mt-5">
-          <label className="flex min-w-0 items-center gap-2.5 rounded-[13px] border border-line bg-surface-inset px-3.5 py-2.5 transition focus-within:border-teal-bright/60">
+          <label className="flex min-w-0 items-center gap-2.5 rounded-[13px] border border-line bg-surface-inset px-3.5 py-1.5 transition focus-within:border-teal-bright/60">
             <PencilGlyph />
-            <input
+            <Input
               value={other}
               onChange={(e) => setOther(e.target.value)}
               placeholder={
                 multi ? "Other answer (submits with checked)…" : "Type custom answer and press Enter…"
               }
-              className="min-w-0 flex-1 bg-transparent text-[13px] outline-none placeholder:text-frost-faint/60"
+              className="h-8 border-0 bg-transparent px-0 text-[13px] shadow-none focus-visible:ring-0 placeholder:text-frost-faint/60"
               onKeyDown={(e) => {
                 if (e.key === "Enter" && e.currentTarget.value.trim() && !multi) {
                   e.stopPropagation();
@@ -478,14 +485,16 @@ function QuestionModal({ request }: { request: ReturnType<typeof useNexus.getSta
             />
           </label>
           {multi && (
-            <button
+            <Button
               type="button"
+              variant="teal"
+              size="sm"
               onClick={() => commit(multiTranslate())}
               disabled={!sel.length && !other.trim()}
-              className="mt-2.5 spring-press rounded-full bg-teal-bright px-4 py-1.5 text-[12px] font-medium text-white shadow-send transition hover:brightness-110 active:scale-95 disabled:opacity-40"
+              className="mt-2.5 rounded-full"
             >
               {sel.length ? `Answer (${sel.length})` : "Submit"}
-            </button>
+            </Button>
           )}
         </div>
 
@@ -502,21 +511,23 @@ function QuestionModal({ request }: { request: ReturnType<typeof useNexus.getSta
           <span className="flex items-center gap-1.5">
             <span className="kbd">⎋</span> skip
           </span>
-          <button
+          <Button
             type="button"
+            variant="secondary"
+            size="sm"
             onClick={() => commit("")}
             title="Skip this question (Esc)"
-            className="spring-press rounded-full border border-line bg-panel-soft px-3 py-1.5 text-[11.5px] font-medium text-frost-dim transition hover:bg-panel-hover hover:text-frost"
+            className="h-7 rounded-full border border-line px-3 text-[11.5px] font-medium text-frost-dim"
           >
             Skip Question
-          </button>
+          </Button>
           {currentAnswers.length > 0 && (
-            <span className="ml-auto flex flex-wrap gap-1.5">
+            <span className="ml-auto flex flex-wrap gap-1.5 items-center">
               <span className="uppercase tracking-[0.1em] text-frost-faint text-[10px] font-semibold">Recorded:</span>
               {currentAnswers.map((a, i) => (
-                <span key={i} className="max-w-full truncate rounded-full bg-mint/12 px-3 py-1 font-medium text-mint">
+                <Badge key={i} variant="mint" className="max-w-full truncate px-2.5 py-0.5 font-medium">
                   {a || "skipped"}
-                </span>
+                </Badge>
               ))}
             </span>
           )}
@@ -567,18 +578,20 @@ function PlanCard({ plan, busy }: { plan?: { objective: string; planText: string
             <GlyphCompass />
           </span>
           <div className="min-w-0 flex-1">
-            <div className="text-[10.5px] font-semibold uppercase tracking-[0.14em] text-violet-frost">
+            <Badge variant="violet" className="text-[10px] font-semibold uppercase tracking-[0.14em]">
               Plan Ready
-            </div>
-            <div className="truncate text-[15px] font-medium text-frost" title={plan.objective}>{plan.objective}</div>
+            </Badge>
+            <div className="truncate text-[15px] font-medium text-frost mt-0.5" title={plan.objective}>{plan.objective}</div>
           </div>
-          <button
+          <Button
             type="button"
+            variant="secondary"
+            size="sm"
             onClick={() => setOpen((v) => !v)}
-            className="spring-press shrink-0 rounded-full bg-panel-soft px-3.5 py-1.5 text-[11.5px] font-medium text-frost-dim transition hover:bg-panel-hover hover:text-frost"
+            className="rounded-full text-[11.5px]"
           >
             {open ? "Hide" : "Review"}
-          </button>
+          </Button>
         </div>
         {open && (
           <pre className="mt-3 max-h-64 overflow-auto whitespace-pre-wrap rounded-[14px] border border-line bg-surface-inset px-3.5 py-2.5 font-mono text-[12.5px] leading-relaxed text-frost-dim">
@@ -586,19 +599,21 @@ function PlanCard({ plan, busy }: { plan?: { objective: string; planText: string
           </pre>
         )}
         <div className="mt-4 flex items-center gap-2">
-          <button
+          <Button
             disabled={busy}
             onClick={() => go("execute")}
-            className="spring-press rounded-[13px] bg-teal-bright px-5 py-2 text-[13px] font-medium text-white shadow-send transition hover:brightness-110 active:scale-[0.98] disabled:opacity-40"
+            variant="teal"
+            className="rounded-[13px] px-5 py-2 text-[13px]"
           >
             🚀 Execute Plan
-          </button>
-          <button
+          </Button>
+          <Button
             onClick={() => go("discard")}
-            className="spring-press rounded-[13px] border border-line bg-panel-soft px-4 py-2 text-[13px] font-medium text-frost-dim transition hover:bg-panel-hover hover:text-frost active:scale-[0.98]"
+            variant="secondary"
+            className="rounded-[13px] px-4 py-2 text-[13px]"
           >
             Discard
-          </button>
+          </Button>
           <span className="ml-auto text-[11px] text-frost-faint">Runs autonomous rounds</span>
         </div>
       </div>

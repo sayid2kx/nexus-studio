@@ -1,6 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { Input } from "@/components/ui/input";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 
 interface TranscriptSearchProps {
   onSearchChange: (query: string) => void;
@@ -28,7 +31,7 @@ export function TranscriptSearch({
   return (
     <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-panel border border-line shadow-lg backdrop-blur-md animate-in fade-in slide-in-from-top-2">
       <span className="text-xs text-frost-dim">🔍</span>
-      <input
+      <Input
         type="text"
         autoFocus
         placeholder="Search conversation..."
@@ -42,42 +45,48 @@ export function TranscriptSearch({
             onClose();
           }
         }}
-        className="w-44 sm:w-56 bg-transparent text-xs text-frost placeholder-frost-faint focus:outline-none"
+        className="h-7 w-44 sm:w-56 border-0 bg-transparent px-0 text-xs shadow-none focus-visible:ring-0 placeholder:text-frost-faint"
       />
 
       {query && (
-        <span className="text-[11px] font-mono text-frost-dim whitespace-nowrap px-1">
+        <Badge variant="secondary" className="text-[10px] font-mono whitespace-nowrap px-1.5 py-0">
           {matchesCount > 0 ? `${currentMatchIndex + 1} of ${matchesCount}` : "0 matches"}
-        </span>
+        </Badge>
       )}
 
       <div className="flex items-center gap-1 border-l border-line pl-1.5">
-        <button
+        <Button
           type="button"
+          variant="ghost"
+          size="icon-sm"
           title="Previous match (Shift+Enter)"
           onClick={onPrevMatch}
           disabled={matchesCount === 0}
-          className="w-7 h-7 rounded flex items-center justify-center text-xs text-frost-dim hover:text-frost hover:bg-panel-hover disabled:opacity-30 disabled:hover:bg-transparent"
+          className="h-7 w-7 text-xs text-frost-dim hover:text-frost"
         >
           ▲
-        </button>
-        <button
+        </Button>
+        <Button
           type="button"
+          variant="ghost"
+          size="icon-sm"
           title="Next match (Enter)"
           onClick={onNextMatch}
           disabled={matchesCount === 0}
-          className="w-7 h-7 rounded flex items-center justify-center text-xs text-frost-dim hover:text-frost hover:bg-panel-hover disabled:opacity-30 disabled:hover:bg-transparent"
+          className="h-7 w-7 text-xs text-frost-dim hover:text-frost"
         >
           ▼
-        </button>
-        <button
+        </Button>
+        <Button
           type="button"
+          variant="ghost"
+          size="icon-sm"
           title="Close search (Esc)"
           onClick={onClose}
-          className="w-7 h-7 rounded flex items-center justify-center text-xs text-frost-dim hover:text-frost hover:bg-panel-hover"
+          className="h-7 w-7 text-xs text-frost-dim hover:text-frost"
         >
           ✕
-        </button>
+        </Button>
       </div>
     </div>
   );

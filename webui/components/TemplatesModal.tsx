@@ -1,6 +1,9 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
 
 interface PromptTemplate {
   id: string;
@@ -89,55 +92,57 @@ export function TemplatesModal({ open, onClose, onSelectTemplate }: TemplatesMod
               Curated frameworks for Software, Content, Clinical Medicine & Education
             </p>
           </div>
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="icon-sm"
             onClick={onClose}
             aria-label="Close templates"
-            className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-frost-dim transition hover:bg-panel-soft hover:text-frost"
+            className="rounded-full text-frost-dim hover:text-frost"
           >
             ✕
-          </button>
+          </Button>
         </div>
 
         {/* Filter bar */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-panel-soft/30 px-6 py-3">
           <div className="flex items-center gap-1 rounded-[12px] border border-line bg-surface-inset p-1 text-[12px] overflow-x-auto no-scrollbar">
             {["all", "coding", "content", "medical", "education"].map((cat) => (
-              <button
+              <Button
                 key={cat}
                 type="button"
+                variant={category === cat ? "teal" : "ghost"}
+                size="sm"
                 onClick={() => setCategory(cat)}
                 aria-pressed={category === cat}
-                className={`spring-press shrink-0 rounded-[9px] px-3 py-1.5 font-medium capitalize transition ${
-                  category === cat
-                    ? "bg-teal-bright/15 text-teal-bright shadow-sm ring-1 ring-teal-bright/25"
-                    : "text-frost-dim hover:bg-panel-soft hover:text-frost"
-                }`}
+                className="h-7 shrink-0 rounded-[9px] px-3 font-medium capitalize"
               >
                 {cat === "all" ? "All Templates" : cat}
-              </button>
+              </Button>
             ))}
           </div>
 
           <div className="relative w-full sm:w-56">
             <GlyphSearch className="pointer-events-none absolute left-2.5 top-2.5 text-frost-faint" />
-            <input
+            <Input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search templates…"
-              className="w-full rounded-[12px] border border-line bg-surface-inset py-2 pl-8 pr-7 text-[12.5px] text-frost outline-none transition focus:border-teal-bright/60"
+              className="h-8 rounded-[12px] bg-surface-inset pl-8 pr-7 text-[12.5px]"
               aria-label="Search templates"
             />
             {search && (
-              <button
+              <Button
                 type="button"
+                variant="ghost"
+                size="icon-sm"
                 onClick={() => setSearch("")}
-                className="absolute right-2 top-2 text-frost-faint hover:text-frost"
+                className="absolute right-1 top-1 h-6 w-6 text-frost-faint hover:text-frost"
                 aria-label="Clear search"
               >
                 ✕
-              </button>
+              </Button>
             )}
           </div>
         </div>
@@ -200,9 +205,9 @@ export function TemplatesModal({ open, onClose, onSelectTemplate }: TemplatesMod
                           <span className="text-[14px]">{t.icon}</span>
                           <span className="truncate text-[12.5px] font-medium text-frost">{t.title}</span>
                         </span>
-                        <span className="hidden sm:inline shrink-0 rounded-full border border-line bg-panel-soft px-2 py-0.5 font-mono text-[9.5px] uppercase text-frost-faint">
+                        <Badge variant="secondary" className="hidden sm:inline-flex font-mono text-[9.5px] uppercase">
                           {t.category}
-                        </span>
+                        </Badge>
                       </div>
                       <p className="text-[11px] leading-relaxed text-frost-dim line-clamp-2">{t.description}</p>
                     </button>
@@ -224,26 +229,30 @@ export function TemplatesModal({ open, onClose, onSelectTemplate }: TemplatesMod
                   <div className="min-w-0 flex-1">
                     <h3 className="truncate text-[14px] font-semibold text-frost">{selectedPreview.title}</h3>
                     <p className="mt-0.5 truncate text-[11.5px] text-frost-faint">{selectedPreview.description}</p>
-                    <span className="mt-2 inline-block rounded-full border border-line bg-panel-soft px-2.5 py-0.5 font-mono text-[9.5px] uppercase text-frost-faint">
+                    <Badge variant="secondary" className="mt-2 font-mono text-[9.5px] uppercase">
                       {selectedPreview.category}
-                    </span>
+                    </Badge>
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
-                    <button
+                    <Button
                       type="button"
+                      variant="teal"
+                      size="sm"
                       onClick={useTemplate}
-                      className="spring-press flex items-center gap-1.5 rounded-full bg-teal-bright px-4 py-2 text-[12.5px] font-medium text-white shadow-send transition hover:brightness-110 active:scale-95"
+                      className="rounded-full gap-1.5"
                     >
                       <span>🚀 Use Template</span>
-                    </button>
-                    <button
+                    </Button>
+                    <Button
                       type="button"
+                      variant="ghost"
+                      size="icon-sm"
                       onClick={() => setMobileView("list")}
-                      className="grid h-8 w-8 place-items-center rounded-full bg-panel-soft text-frost-dim transition hover:bg-panel-hover hover:text-frost md:hidden"
+                      className="rounded-full text-frost-dim hover:text-frost md:hidden"
                       aria-label="Back to list"
                     >
                       ✕
-                    </button>
+                    </Button>
                   </div>
                 </div>
                 <div className="flex-1 overflow-auto p-5 font-mono text-[12.5px] leading-relaxed text-frost whitespace-pre-wrap select-all">

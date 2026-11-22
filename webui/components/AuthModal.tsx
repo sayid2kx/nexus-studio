@@ -2,42 +2,51 @@
 
 import React, { useState, useEffect, useRef } from "react";
 import { useNexus, pushToast } from "@/lib/store";
-import { setAuthToken, getAuthToken } from "@/lib/api";
-import { resyncState } from "@/lib/sse";
+import { api } from "@/lib/api";
+import { resyncState, openNexusStream } from "@/lib/sse";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 
 export function AuthModal() {
   const authRequired = useNexus((s) => s.authRequired);
   const setAuthRequired = useNexus((s) => s.setAuthRequired);
-  const [token, setToken] = useState(() => getAuthToken() ?? "");
-  const [showToken, setShowToken] = useState(false);
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const userInputRef = useRef<HTMLInputElement>(null);
+  const passInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (authRequired) {
-      inputRef.current?.focus();
+      if (!username) {
+        userInputRef.current?.focus();
+      } else {
+        passInputRef.current?.focus();
+      }
       setError(null);
     }
-  }, [authRequired]);
+  }, [authRequired, username]);
 
   if (!authRequired) return null;
 
-  const handleSave = async (e?: React.FormEvent) => {
+  const handleLogin = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    const trimmed = token.trim();
-    if (!trimmed) {
-      setError("Please enter a valid authentication token.");
+    const u = username.trim();
+    if (!u || !password) {
+      setError("Please enter both username and password.");
       return;
     }
     setError(null);
     setLoading(true);
 
     try {
-      setAuthToken(trimmed);
+      await api.login(u, password);
       setAuthRequired(false);
+      pushToast("Signed in successfully");
       await resyncState();
-      window.location.reload();
+      openNexusStream();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
       setAuthRequired(true);
@@ -56,77 +65,95 @@ export function AuthModal() {
       <div className="glass-card w-full max-w-md overflow-hidden rounded-[26px] text-frost shadow-2xl anim-sheet">
         <div className="flex items-center gap-3 border-b border-line bg-panel-soft/40 px-6 py-4.5">
           <div className="grid h-10 w-10 shrink-0 place-items-center rounded-[12px] bg-teal-bright/12 text-[18px] text-teal-bright">
-            🔒
+            🔐
           </div>
           <div className="min-w-0">
             <h2 id="auth-modal-title" className="text-[15px] font-semibold text-frost">
               Authentication Required
             </h2>
             <p className="mt-0.5 text-[11.5px] text-frost-dim">
-              The backend server requires a valid Bearer token.
+              Sign in with your database credentials to access the workspace.
             </p>
           </div>
         </div>
 
-        <form onSubmit={handleSave} className="flex flex-col gap-4 px-6 py-5">
+        <form onSubmit={handleLogin} className="flex flex-col gap-4 px-6 py-5">
+          {error && (
+            <div
+              className="flex items-start gap-2.5 rounded-[12px] border border-ember/20 bg-ember/10 px-3.5 py-2.5 text-[12px] text-ember"
+              role="alert"
+            >
+              <span className="shrink-0 text-[14px]">⚠️</span>
+              <span className="font-medium leading-relaxed">{error}</span>
+            </div>
+          )}
+
           <label className="flex flex-col gap-1.5">
-            <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-frost-faint">Bearer Token</span>
+            <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-frost-faint">
+              Username
+            </span>
+            <Input
+              ref={userInputRef}
+              type="text"
+              autoComplete="username"
+              value={username}
+              onChange={(e) => {
+                setUsername(e.target.value);
+                setError(null);
+              }}
+              placeholder="Enter username"
+              className="bg-surface-inset"
+              aria-label="Username"
+            />
+          </label>
+
+          <label className="flex flex-col gap-1.5">
+            <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-frost-faint">
+              Password
+            </span>
             <div className="relative">
-              <input
-                ref={inputRef}
-                type={showToken ? "text" : "password"}
-                value={token}
+              <Input
+                ref={passInputRef}
+                type={showPassword ? "text" : "password"}
+                autoComplete="current-password"
+                value={password}
                 onChange={(e) => {
-                  setToken(e.target.value);
+                  setPassword(e.target.value);
                   setError(null);
                 }}
-                placeholder="Paste token here…"
-                className="glass-soft w-full rounded-[12px] border border-line bg-surface-inset px-3.5 py-2.5 pr-11 font-mono text-[12.5px] text-frost outline-none transition focus:border-teal-bright/60 focus:ring-1 focus:ring-teal-bright/15"
-                aria-label="Bearer token"
+                placeholder="Enter password"
+                className="bg-surface-inset pr-11"
+                aria-label="Password"
               />
               <button
                 type="button"
-                onClick={() => setShowToken((v) => !v)}
+                onClick={() => setShowPassword((v) => !v)}
                 className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full px-1.5 py-1 text-[11px] text-frost-faint transition hover:text-frost"
-                title={showToken ? "Hide token" : "Show token"}
-                aria-label={showToken ? "Hide token" : "Show token"}
+                title={showPassword ? "Hide password" : "Show password"}
+                aria-label={showPassword ? "Hide password" : "Show password"}
               >
-                {showToken ? "Hide" : "Show"}
+                {showPassword ? "Hide" : "Show"}
               </button>
             </div>
-            {error && (
-              <p className="text-[11.5px] font-medium text-ember" role="alert">{error}</p>
-            )}
           </label>
 
-          <p className="rounded-[12px] border border-line/70 bg-surface-inset px-3.5 py-2.5 text-[11px] leading-relaxed text-frost-dim">
-            A security token is saved on your machine at:
-            <code className="mt-1.5 inline-block select-all rounded border border-line bg-panel-soft px-2 py-1 font-mono text-[10.5px] text-teal-bright">
-              ~/.nexus-cli/auth_token
-            </code>
-          </p>
-
-          <div className="flex items-center justify-between gap-2">
-            <span className="hidden text-[10.5px] text-frost-faint">Entered once, stored locally.</span>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setAuthRequired(false);
-                  pushToast("Auth skipped — workspace disabled in this tab");
-                }}
-                className="spring-press rounded-[11px] bg-panel-soft px-3.5 py-2 text-[12px] font-medium text-frost-dim transition hover:bg-panel-hover hover:text-frost active:scale-95"
-              >
-                Skip
-              </button>
-              <button
-                type="submit"
-                disabled={loading}
-                className="spring-press rounded-[11px] bg-teal-bright px-4 py-2 text-[12.5px] font-medium text-white shadow-send transition hover:brightness-110 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                {loading ? "Connecting…" : "Save & Authenticate"}
-              </button>
-            </div>
+          <div className="mt-1 flex items-center justify-end gap-2">
+            <Button
+              type="submit"
+              disabled={loading}
+              variant="teal"
+              size="default"
+              className="min-w-[100px]"
+            >
+              {loading ? (
+                <>
+                  <span className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-white/30 border-t-white" />
+                  <span>Signing In…</span>
+                </>
+              ) : (
+                "Sign In"
+              )}
+            </Button>
           </div>
         </form>
       </div>

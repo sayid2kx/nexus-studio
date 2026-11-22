@@ -6,6 +6,8 @@
 
 import { memo, useState } from "react";
 import { useNexus, pushToast } from "@/lib/store";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
 import {
   extractTitle,
   extractCodeTitle,
@@ -125,70 +127,74 @@ export const CodexCard = memo(function CodexCard({
           >
             {langName}
           </span>
-          <span className="hidden sm:inline text-[10.5px] text-frost-faint">
+          <Badge variant="secondary" className="hidden sm:inline-flex text-[10.5px]">
             {lineCount} lines
-          </span>
+          </Badge>
         </div>
 
         {/* Right: Actions */}
         <div className="flex items-center gap-1.5">
           {/* Main "Expand Canvas" Button */}
-          <button
+          <Button
             type="button"
+            variant={isCurrentlyActiveInPanel ? "subtle" : "default"}
+            size="sm"
             onClick={openInModal}
-            className={`spring-press flex items-center gap-1.5 rounded-full px-4 py-2 text-[11.5px] font-semibold transition ${
-              isCurrentlyActiveInPanel
-                ? "bg-teal-core/25 border border-teal-core text-teal-bright"
-                : "bg-teal-core text-white shadow-send hover:brightness-110 active:scale-95"
-            }`}
+            className="rounded-full px-4 text-[11.5px] font-semibold gap-1.5"
           >
             <CanvasIcon />
             <span>{isCurrentlyActiveInPanel ? "Active in Canvas ↗" : "🎨 Expand Canvas"}</span>
-          </button>
+          </Button>
 
           {/* Quick inline preview toggle - only shown when canvas preview is already expanded */}
           {isHtml && previewInline && (
-            <button
+            <Button
               type="button"
+              variant="subtle"
+              size="sm"
               onClick={() => setPreviewInline(false)}
               title="Collapse preview"
-              className="spring-press flex items-center gap-1 rounded-full border border-teal-core/40 bg-teal-core/20 text-teal-bright px-2.5 py-1 text-[10.5px] font-medium transition"
+              className="h-7 rounded-full px-2.5 text-[10.5px] font-medium"
             >
               <span>Hide Preview</span>
-            </button>
+            </Button>
           )}
 
           {/* View code toggle */}
-          <button
+          <Button
             type="button"
+            variant={showCode ? "subtle" : "secondary"}
+            size="sm"
             onClick={() => setShowCode(!showCode)}
             title={showCode ? "Hide source code" : "View source code"}
-            className={`spring-press hidden md:flex items-center gap-1 rounded-full border border-line px-2.5 py-1 text-[10.5px] transition ${
-              showCode ? "bg-teal-core/20 text-teal-bright border-teal-core/40" : "bg-panel-soft text-frost-dim hover:text-frost"
-            }`}
+            className="hidden md:flex h-7 rounded-full border border-line px-2.5 text-[10.5px]"
           >
             <span>{showCode ? "Hide Code" : "Code"}</span>
-          </button>
+          </Button>
 
           {/* Copy button */}
-          <button
+          <Button
             type="button"
+            variant="secondary"
+            size="icon-sm"
             onClick={copyCode}
             title={`Copy ${langName} code`}
-            className="spring-press flex h-7 w-7 items-center justify-center rounded-full border border-line bg-panel-soft text-frost-dim hover:text-frost transition"
+            className="h-7 w-7 rounded-full border border-line text-frost-dim hover:text-frost"
           >
             {copied ? <span className="text-mint text-xs font-bold">✓</span> : <CopyIcon />}
-          </button>
+          </Button>
 
           {/* Download button */}
-          <button
+          <Button
             type="button"
+            variant="secondary"
+            size="icon-sm"
             onClick={downloadFile}
             title={`Download ${getFileExtension(normLang)}`}
-            className="spring-press hidden sm:flex h-6 w-6 items-center justify-center rounded-full border border-line bg-panel-soft text-frost-dim hover:text-frost transition"
+            className="hidden sm:flex h-7 w-7 rounded-full border border-line text-frost-dim hover:text-frost"
           >
             <DownloadIcon />
-          </button>
+          </Button>
         </div>
       </div>
 

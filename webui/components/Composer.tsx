@@ -503,8 +503,8 @@ export default function Composer() {
               onPick={(id) => { void api.setMode(id).then(() => useNexus.getState().patchSession({ mode: id, modeName: MODES.find((m) => m.id === id)?.label ?? id })).catch((e) => pushToast(e instanceof Error ? e.message : String(e))); closePickers(); }} />
             <RouterChip routerMode={routerMode} open={routerOpen} onToggle={() => { setRouterOpen((v) => !v); setModelOpen(false); setModeOpen(false); }}
               onPick={(id: RouterMode) => { setRouterMode(id); pushToast(`🧭 Router: ${ROUTER_ROUTES.find((r) => r.id === id)?.label} Route Activated`); closePickers(); }} />
-            <span className="flex shrink-0 items-center gap-1 text-[10.5px] text-frost-faint pointer-events-none select-none lg:pointer-events-auto">
-              <kbd className="kbd">⌥M</kbd><span className="hidden lg:inline">mode</span>
+            <span className="hidden lg:flex shrink-0 items-center gap-1 text-[10.5px] text-frost-faint select-none">
+              <kbd className="kbd">⌥M</kbd><span>mode</span>
             </span>
           </div>
 
@@ -727,6 +727,13 @@ export default function Composer() {
 
 /* ── Chip components (rendered after main island) ─────────────────────── */
 
+function shortModel(name: string): string {
+  if (!name) return "Model";
+  if (/lite/i.test(name)) return "Flash Lite";
+  if (/flash/i.test(name)) return "Flash";
+  return name.replace(/^Gemini\s*/i, "").trim() || name;
+}
+
 function ModelChip({
   session,
   open,
@@ -738,20 +745,21 @@ function ModelChip({
   onToggle: () => void;
   onPick: (id: string) => void;
 }) {
+  const modelText = shortModel(session?.modelName ?? session?.model ?? "");
   return (
-    <div className="relative">
+    <div className="relative shrink-0">
       <button
         type="button"
         aria-label={`Choose model, current: ${session?.modelName ?? "Model"}`}
         aria-expanded={open}
         title="Choose model (Alt+L)"
         onClick={onToggle}
-        className={`spring-press flex h-8 items-center gap-2 rounded-full border px-2.5 text-[11.5px] font-medium transition ${
+        className={`spring-press flex h-8 items-center gap-1.5 sm:gap-2 rounded-full border px-2 sm:px-2.5 text-[11.5px] font-medium transition ${
           open ? "border-teal-bright/50 bg-teal-bright/12 text-frost" : "border-line bg-panel-soft/80 text-frost-dim hover:bg-panel-hover hover:text-frost"
         }`}
       >
         <span className="text-[10.5px] text-teal-bright">⚙</span>
-        <span className="max-w-[9rem] truncate">{session?.modelName ?? (session?.model ? "Model" : "Model")}</span>
+        <span className="max-w-[4.8rem] sm:max-w-[9rem] truncate">{modelText}</span>
         {open && <span className="text-[10px]">▾</span>}
       </button>
       {open && (
@@ -791,7 +799,7 @@ function ModeChip({
   onPick: (id: string) => void;
 }) {
   return (
-    <div className="relative">
+    <div className="relative shrink-0">
       <button
         type="button"
         aria-label={`Choose mode, current mode ${mode.label}`}
@@ -799,12 +807,12 @@ function ModeChip({
         title="Choose mode (Alt+M)"
         onClick={onToggle}
         style={{ color: mode.color, background: `color-mix(in srgb, ${mode.color} 10%, transparent)` }}
-        className={`spring-press flex h-8 items-center gap-2 rounded-full border px-2.5 text-[11.5px] font-medium transition ${
+        className={`spring-press flex h-8 items-center gap-1.5 sm:gap-2 rounded-full border px-2 sm:px-2.5 text-[11.5px] font-medium transition ${
           open ? "ring-1 ring-current/40" : "hover:brightness-105"
         }`}
       >
         <span className="h-2 w-2 rounded-full" style={{ background: mode.color }} />
-        <span className="max-w-[8rem] truncate">{mode.label}</span>
+        <span className="max-w-[4.8rem] sm:max-w-[8rem] truncate">{mode.label}</span>
         {open && <span className="text-[10px]">▾</span>}
       </button>
       {open && (
@@ -848,14 +856,14 @@ function RouterChip({
 }) {
   const active = ROUTER_ROUTES.find((r) => r.id === routerMode) ?? ROUTER_ROUTES[0];
   return (
-    <div className="relative">
+    <div className="relative shrink-0">
       <button
         type="button"
         aria-label={`Cognitive Router path: ${active.label}`}
         aria-expanded={open}
         title="Choose cognitive router path (Alt+R)"
         onClick={onToggle}
-        className={`spring-press flex h-8 items-center gap-2 rounded-full border px-2.5 text-[11.5px] font-medium transition ${
+        className={`spring-press flex h-8 items-center gap-1.5 sm:gap-2 rounded-full border px-2 sm:px-2.5 text-[11.5px] font-medium transition ${
           open || routerMode !== "auto"
             ? "border-teal-bright/50 bg-teal-bright/12 text-teal-bright shadow-sm"
             : "border-line bg-panel-soft/80 text-frost-dim hover:bg-panel-hover hover:text-frost"

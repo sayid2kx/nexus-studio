@@ -6,6 +6,7 @@
 import { api } from "@/lib/api";
 import { resyncState } from "@/lib/sse";
 import { pushToast, useNexus } from "@/lib/store";
+import { Badge } from "@/components/ui/badge";
 import type { StoredSessionSummary } from "@/types/wire";
 
 export function fmtTokens(n: number): string {
@@ -40,17 +41,17 @@ export default function Rail() {
   const workspaceOpen = useNexus((x) => x.workspacePanelOpen);
 
   return (
-    <aside className="hidden w-[280px] shrink-0 flex-flex-col border-r border-line bg-ink-950/60 backdrop-blur-2xl transition-colors md:flex">
-      <nav className="flex flex-col gap-1" aria-label="Primary actions">
+    <aside className="hidden h-full min-h-0 w-[280px] shrink-0 flex-col border-r border-line bg-ink-950/60 backdrop-blur-2xl transition-colors md:flex">
+      <nav className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto no-scrollbar" aria-label="Primary actions">
         {/* Brand */}
-        <div className="px-5 pb-3 pt-5">
+        <div className="px-4 pb-2.5 pt-4">
           <div className="flex items-center gap-2.5">
             <BrandMark />
             <div className="min-w-0 leading-tight">
-              <div className="font-display text-[19px] font-semibold tracking-[-0.025em] text-apple-intelligence">
+              <div className="font-display text-[18px] font-semibold tracking-[-0.025em] text-apple-intelligence">
                 nexus studio
               </div>
-              <div className="mt-0.5 truncate text-[11.5px] font-medium text-frost-faint">
+              <div className="mt-0.5 truncate text-[11px] font-medium text-frost-faint">
                 your workspace co-driver
               </div>
             </div>
@@ -71,8 +72,10 @@ export default function Rail() {
           <DockButton
             icon={<GlyphSearch />}
             label="Chats"
+            ariaLabel="Open command palette and chats"
+            title="Chats & Command Palette (⌘L, ⌘K)"
             kbd="⌘L"
-            trailing={<span className="rounded-full bg-panel-hover px-2 py-0.5 text-[10.5px] font-semibold tabular-nums text-frost-dim">{count}</span>}
+            trailing={<Badge variant="secondary" className="px-1.5 py-0 text-[10.5px] font-semibold tabular-nums">{count}</Badge>}
             onClick={() => setVault(!vaultOpen)}
           />
         </DockGroup>
@@ -117,7 +120,7 @@ export default function Rail() {
 
         {/* Tools */}
         <DockGroup title="Tools">
-          <DockButton icon={<GlyphScratchpad />} label="Scratchpad" kbd="⌘\" tone="amber" onClick={() => setScratchpadOpen(!useNexus.getState().scratchpadOpen)} />
+          <DockButton icon={<GlyphScratchpad />} label="Scratchpad" title="Toggle Scratchpad (⌘\)" kbd="⌘\" tone="amber" onClick={() => setScratchpadOpen(!useNexus.getState().scratchpadOpen)} />
           <DockButton icon={<GlyphCompute />} label="Compute" tone="violet" onClick={() => setComputeModalOpen(true)} />
           <DockButton icon={<GlyphStats />} label="Stats" tone="teal" onClick={() => setStatsModalOpen(true)} />
           <DockButton icon={<GlyphExport />} label="Export" tone="teal" onClick={() => setExportModalOpen(true)} />
@@ -126,11 +129,18 @@ export default function Rail() {
       </nav>
 
       {/* Footer */}
-      <footer className="mt-auto flex flex-col gap-1 border-t border-line px-4 py-3">
-        <DockButton icon={<GlyphHelp />} label="Help" tone="teal" onClick={() => setPaletteOpen(true)} />
-        <DockButton icon={<GlyphKeyboard />} label="Shortcuts" tone="frost-dim" onClick={() => setShortcutsModalOpen(true)} />
+      <footer className="mt-auto shrink-0 flex flex-col gap-1 border-t border-line px-4 py-3">
+        <DockButton icon={<GlyphHelp />} label="Help" title="Help & Palette (⌘K)" tone="teal" onClick={() => setPaletteOpen(true)} />
+        <DockButton icon={<GlyphKeyboard />} label="Shortcuts" title="Keyboard Shortcuts (?)" kbd="?" tone="frost-dim" onClick={() => setShortcutsModalOpen(true)} />
         <ThemeDockButton />
-        <DockButton icon={<GlyphExit />} label="Exit workspace" tone="ember" onClick={() => void api.newSession().then(refresh).catch(() => undefined)} />
+        <DockButton
+          icon={<GlyphExit />}
+          label="Sign Out"
+          tone="ember"
+          onClick={() => {
+            void api.logout();
+          }}
+        />
       </footer>
     </aside>
   );
@@ -163,8 +173,8 @@ const TONE_CLASS: Record<DockTone, string> = {
 
 function DockGroup({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <div className="mt-2 px-3">
-      <div className="px-2 pb-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-frost-faint">{title}</div>
+    <div className="mt-1 px-3">
+      <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-frost-faint">{title}</div>
       <div className="flex flex-col gap-0.5">{children}</div>
     </div>
   );
@@ -180,6 +190,8 @@ function DockButton({
   disabled,
   badge,
   trailing,
+  title,
+  ariaLabel,
   onClick,
 }: {
   icon: React.ReactNode;
@@ -191,6 +203,8 @@ function DockButton({
   disabled?: boolean;
   badge?: string;
   trailing?: React.ReactNode;
+  title?: string;
+  ariaLabel?: string;
   onClick: () => void;
 }) {
   return (
@@ -198,17 +212,18 @@ function DockButton({
       type="button"
       onClick={onClick}
       disabled={disabled}
-      aria-label={label}
+      title={title ?? label}
+      aria-label={ariaLabel ?? label}
       aria-current={active ? "page" : undefined}
-      className={`spring-press flex h-9 items-center gap-2.5 rounded-[12px] px-2.5 text-[13px] font-medium transition ${
+      className={`spring-press flex h-8 items-center gap-2 rounded-[10px] px-2.5 text-[12.5px] font-medium transition ${
         active
           ? "bg-teal-bright/12 text-teal-bright shadow-sm"
           : "text-frost-dim hover:bg-panel-soft hover:text-frost"
       } ${primary ? "bg-teal-core text-white shadow-send hover:brightness-110" : ""} ${disabled ? "cursor-not-allowed opacity-50" : ""}`}
     >
-      <span className={`grid h-6 w-6 place-items-center rounded-[8px] ${TONE_CLASS[tone]}`}>{icon}</span>
+      <span className={`grid h-5.5 w-5.5 place-items-center rounded-[7px] ${TONE_CLASS[tone]}`}>{icon}</span>
       <span className="min-w-0 flex-1 truncate">{label}</span>
-      {badge && <span className="rounded-full bg-panel-hover px-2 py-0.5 text-[10.5px] font-semibold tabular-nums text-frost-dim">{badge}</span>}
+      {badge && <span className="rounded-full bg-panel-hover px-2 py-0.5 text-[10px] font-semibold tabular-nums text-frost-dim">{badge}</span>}
       {kbd && <span className="hidden text-[10px] text-frost-faint lg:inline">{kbd}</span>}
       {trailing}
     </button>
@@ -236,10 +251,10 @@ function DockRow({
       onClick={onClick}
       title={title ?? label}
       aria-label={title ?? label}
-      className="group flex h-9 items-center gap-2.5 rounded-[12px] px-2.5 text-[12.5px] text-frost-dim transition hover:bg-panel-soft hover:text-frost"
+      className="group flex h-8 items-center gap-2 rounded-[10px] px-2.5 text-[12px] text-frost-dim transition hover:bg-panel-soft hover:text-frost"
     >
-      <span className={`grid h-6 w-6 place-items-center rounded-[8px] ${typeof tone === "string" ? tone : TONE_CLASS[tone ?? "frost-dim"]}`}>{icon}</span>
-      <span className={`min-w-0 flex-1 truncate ${mono ? "font-mono text-[11.5px]" : ""}`}>{label}</span>
+      <span className={`grid h-5.5 w-5.5 place-items-center rounded-[7px] ${typeof tone === "string" ? tone : TONE_CLASS[tone ?? "frost-dim"]}`}>{icon}</span>
+      <span className={`min-w-0 flex-1 truncate ${mono ? "font-mono text-[11px]" : ""}`}>{label}</span>
     </button>
   );
 }
@@ -257,15 +272,15 @@ function TodoDockRow() {
       type="button"
       onClick={() => useNexus.getState().setWorkspacePanelOpen(true)}
       aria-label={`Workspace panel — ${done}/${total} tasks done`}
-      className="flex h-9 items-center gap-2.5 rounded-[12px] px-2.5 text-[12.5px] text-frost-dim transition hover:bg-panel-soft hover:text-frost"
+      className="flex h-8 items-center gap-2 rounded-[10px] px-2.5 text-[12px] text-frost-dim transition hover:bg-panel-soft hover:text-frost"
     >
-      <span className="grid h-6 w-6 place-items-center rounded-[8px] bg-panel-soft text-teal-bright">
+      <span className="grid h-5.5 w-5.5 place-items-center rounded-[7px] bg-panel-soft text-teal-bright">
         <GlyphChecklist />
       </span>
       <span className="min-w-0 flex-1 truncate">{total ? `Tasks ${done}/${total}` : "Tasks"}</span>
       {remaining > 0 && <span className="rounded-full bg-teal-bright/15 px-2 py-0.5 font-medium tabular-nums text-teal-bright">{remaining}</span>}
       {visible.length > 0 && (
-        <span className="text-[11px] text-frost-faint truncate">{visible[0].status === "in_progress" ? visible[0].activeForm : visible[0].content}</span>
+        <span className="text-[10.5px] text-frost-faint truncate">{visible[0].status === "in_progress" ? visible[0].activeForm : visible[0].content}</span>
       )}
     </button>
   );
@@ -281,9 +296,9 @@ function GoalDockRow() {
       type="button"
       onClick={() => undefined}
       aria-label={`Goal progress — ${goal.objective.slice(0, 40)}`}
-      className={`flex h-9 items-center gap-2.5 rounded-[12px] px-2.5 text-[12.5px] transition ${live ? "bg-violet-frost/10 text-frost-dim" : "text-frost-dim"}`}
+      className={`flex h-8 items-center gap-2 rounded-[10px] px-2.5 text-[12px] transition ${live ? "bg-violet-frost/10 text-frost-dim" : "text-frost-dim"}`}
     >
-      <span className="grid h-6 w-6 place-items-center rounded-[8px] bg-violet-frost/15 text-violet-frost">
+      <span className="grid h-5.5 w-5.5 place-items-center rounded-[7px] bg-violet-frost/15 text-violet-frost">
         <GlyphCompass />
       </span>
       <span className="min-w-0 flex-1 truncate" title={goal.objective}>
@@ -305,9 +320,22 @@ function ThemeDockButton() {
     r.dataset.theme = next;
     r.style.colorScheme = next;
     try { localStorage.setItem("nexus-theme", next); } catch {}
+    const themeColor = next === "dark" ? "#0a0a0c" : "#fbfbfd";
+    document
+      .querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')
+      .forEach((meta) => {
+        meta.content = themeColor;
+      });
   };
   return (
-    <DockButton icon={root === "dark" ? <GlyphSun /> : <GlyphMoon />} label={root === "dark" ? "Light mode" : "Dark mode"} tone="frost-dim" onClick={toggle} />
+    <DockButton
+      icon={root === "dark" ? <GlyphSun /> : <GlyphMoon />}
+      label={root === "dark" ? "Light mode" : "Dark mode"}
+      title="Toggle light and dark appearance"
+      ariaLabel="Toggle light and dark appearance"
+      tone="frost-dim"
+      onClick={toggle}
+    />
   );
 }
 
@@ -511,9 +539,9 @@ export type { StoredSessionSummary };
 
 export function Chip({ icon, label }: { icon: string; label: string }) {
   return (
-    <span className="inline-flex max-w-full items-center gap-1.5 truncate rounded-full border border-line bg-panel-soft/80 px-2.5 py-1 text-[11px] font-medium text-frost-dim backdrop-blur-md transition-colors hover:bg-panel-hover hover:text-frost">
+    <Badge variant="secondary" className="inline-flex max-w-full items-center gap-1.5 truncate border border-line bg-panel-soft/80 px-2.5 py-1 text-[11px] font-medium text-frost-dim backdrop-blur-md transition-colors hover:bg-panel-hover hover:text-frost">
       <span className="shrink-0 text-teal-bright">{icon}</span>
       <span className="truncate">{label}</span>
-    </span>
+    </Badge>
   );
 }

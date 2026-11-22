@@ -3,6 +3,7 @@
 // Apple Reminders-style task list — compact glass card for the workspace dock.
 
 import type { TodoItem } from "@/types/wire";
+import { Badge } from "@/components/ui/badge";
 
 export function TodoList({ todos }: { todos: TodoItem[] }) {
   if (todos.length === 0) return null;
@@ -30,7 +31,9 @@ export function TodoList({ todos }: { todos: TodoItem[] }) {
             {done} of {total}
           </span>
         </div>
-        <span className="font-mono text-[10px] text-frost-faint">{progressPct}%</span>
+        <Badge variant={progressPct === 100 ? "mint" : "teal"} className="text-[10px] py-0 px-1.5 font-mono">
+          {progressPct}%
+        </Badge>
       </div>
 
       <div className="mt-2 h-[3px] overflow-hidden rounded-full bg-ink-700/50">

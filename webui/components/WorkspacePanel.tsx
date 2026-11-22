@@ -6,6 +6,7 @@
 import { useNexus } from "@/lib/store";
 import { TodoList } from "./TodoPanel";
 import { GoalCard } from "./GoalPanel";
+import { Button } from "@/components/ui/button";
 
 export default function WorkspacePanel() {
   const open = useNexus((x) => x.workspacePanelOpen);
@@ -25,15 +26,17 @@ export default function WorkspacePanel() {
       {/* Header */}
       <div className="flex items-center justify-between border-b border-line px-4 py-3">
         <span className="text-[11.5px] font-semibold uppercase tracking-[0.14em] text-frost-faint">Workspace</span>
-        <button
+        <Button
           type="button"
+          variant="ghost"
+          size="icon-sm"
           onClick={() => setOpen(false)}
-          className="grid h-7 w-7 place-items-center rounded-full bg-panel-soft text-frost-dim transition hover:bg-panel-hover hover:text-frost"
+          className="rounded-full text-frost-dim hover:bg-panel-hover hover:text-frost"
           title="Close workspace (⌘W)"
           aria-label="Close workspace"
         >
           <GlyphClose />
-        </button>
+        </Button>
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-4">

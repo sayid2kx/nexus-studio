@@ -64,6 +64,12 @@ export function setAuthToken(token: string) {
   }
 }
 
+export function removeAuthToken() {
+  if (typeof window !== "undefined") {
+    localStorage.removeItem("nexus_auth_token");
+  }
+}
+
 async function request<T = unknown>(
   path: string,
   init: RequestInit = {},
@@ -104,6 +110,47 @@ async function request<T = unknown>(
 }
 
 export const api = {
+  login: async (username: string, password: string) => {
+    const res = await fetch(`${BASE}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username, password }),
+    });
+    const body = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      token?: string;
+      error?: string;
+      user?: { username: string; role: string };
+    };
+    if (!res.ok || !body.ok || !body.token) {
+      throw new Error(body.error ?? "Invalid username or password");
+    }
+    setAuthToken(body.token);
+    return body;
+  },
+
+  logout: async () => {
+    const token = getAuthToken();
+    try {
+      if (token) {
+        await fetch(`${BASE}/api/auth/logout`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+        });
+      }
+    } catch {}
+    removeAuthToken();
+    if (typeof window !== "undefined") {
+      useNexus.getState().setAuthRequired(true);
+    }
+  },
+
+  authStatus: () =>
+    request<{ ok: boolean; authenticated: boolean; user?: { username: string; role: string } }>("/api/auth/status"),
+
   state: () => request<Record<string, unknown>>("/api/state"),
   health: () => request<{ ok: boolean }>("/api/health"),
   history: (sessionId: string, before: number, limit = 100) => {

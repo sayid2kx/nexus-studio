@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { pushToast } from "@/lib/store";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
 
 interface ExportModalProps {
   open: boolean;
@@ -104,14 +106,16 @@ export function ExportModal({ open, onClose }: ExportModalProps) {
             <h2 className="text-[15px] font-semibold tracking-[-0.02em] text-frost">Export Session Transcript</h2>
             <p className="mt-0.5 text-[11.5px] text-frost-dim">Save your conversation as Markdown, styled Web, or JSON</p>
           </div>
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="icon-sm"
             onClick={onClose}
             aria-label="Close export"
-            className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-frost-dim transition hover:bg-panel-soft hover:text-frost"
+            className="rounded-full text-frost-dim hover:text-frost"
           >
             ✕
-          </button>
+          </Button>
         </div>
 
         {/* Format cards */}
@@ -153,34 +157,39 @@ export function ExportModal({ open, onClose }: ExportModalProps) {
 
         {/* Footer */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line bg-panel-soft/40 px-6 py-3">
-          <span className="text-[11.5px] text-frost-faint tabular-nums">
+          <Badge variant="secondary" className="text-[11px] font-mono tabular-nums">
             {content.length.toLocaleString()} characters · {content.split("\n").length} lines
-          </span>
+          </Badge>
           <div className="flex items-center gap-2">
-            <button
+            <Button
               type="button"
+              variant="secondary"
+              size="sm"
               onClick={handleCopy}
-              className="spring-press flex items-center gap-1.5 rounded-[12px] border border-line bg-panel-soft px-4 py-2 text-[12px] font-medium text-frost-dim transition hover:bg-panel-hover hover:text-frost"
+              className="gap-1.5"
             >
               <CopyGlyph />
               {copied ? <span className="text-mint font-semibold">✓ Copied</span> : "Copy"}
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
+              variant="teal"
+              size="sm"
               onClick={handleDownload}
               disabled={!content}
-              className="spring-press flex items-center gap-1.5 rounded-[12px] bg-teal-bright px-4 py-2 text-[12px] font-semibold text-white shadow-send transition hover:brightness-110 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40"
+              className="gap-1.5 font-semibold"
             >
               <DownloadGlyph />
               Download
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
+              variant="outline"
+              size="sm"
               onClick={onClose}
-              className="spring-press rounded-[12px] border border-line bg-panel-soft px-4 py-2 text-[12px] font-medium text-frost-dim transition hover:bg-panel-hover hover:text-frost"
             >
               Close
-            </button>
+            </Button>
           </div>
         </div>
       </div>

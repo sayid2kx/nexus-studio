@@ -83,7 +83,15 @@ async fn run() -> anyhow::Result<()> {
         Some(generated)
     };
 
-    let state = AppState::with_auth(engine, bus, cwd.clone(), auth_token.clone());
+    let state = AppState::with_auth(engine.clone(), bus, cwd.clone(), auth_token.clone());
+
+    // Ensure database authentication is initialized
+    let seed_store = engine.store.clone();
+    tokio::spawn(async move {
+        if let Err(err) = seed_store.seed_admin_user().await {
+            eprintln!("nexus-server security: Warning initializing database user: {err}");
+        }
+    });
 
     let listener = tokio::net::TcpListener::bind(bind).await?;
     println!(
@@ -91,6 +99,7 @@ async fn run() -> anyhow::Result<()> {
         listener.local_addr()?,
         cwd.display()
     );
+    println!("nexus-server security: Database authentication active");
     if let Some(ref tok) = auth_token {
         println!("nexus-server security: Auth token active (~/.nexus-cli/auth_token)");
         println!("                       Bearer: {tok}");

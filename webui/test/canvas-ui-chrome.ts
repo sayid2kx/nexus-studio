@@ -67,7 +67,7 @@ async function isServerRunning(url: string, timeoutMs = 1500): Promise<boolean> 
   }
 }
 
-async function waitForServer(url: string, timeoutMs = 30000): Promise<void> {
+async function waitForServer(url: string, timeoutMs = 60000): Promise<void> {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
     if (await isServerRunning(url, 1000)) return;
@@ -114,11 +114,12 @@ async function main() {
 
     if (!webReady) {
       console.log(`Starting Next.js frontend on port ${uiPort}...`);
-      webProc = spawn("bun", ["run", "next", "dev", "-p", String(uiPort)], {
+      webProc = spawn("bun", ["run", "next", "start", "-p", String(uiPort)], {
         cwd: path.resolve(__dirname, ".."),
-        stdio: "pipe",
+        stdio: ["ignore", "pipe", "pipe"],
         env,
       });
+      webProc.stderr?.on("data", (d) => process.stderr.write(`[next err] ${d}`));
       await waitForServer(baseUrl);
     } else {
       console.log(`✓ Reusing active frontend at ${baseUrl}`);

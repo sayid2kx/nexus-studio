@@ -51,6 +51,10 @@ The Rust server only accepts browser calls from loopback origins unless
 | `bun run lint` | ESLint (next/core-web-vitals + TS) |
 | `bun run typecheck` | `tsc --noEmit` |
 | `bun run test` | Unit tests (bun:test) |
+| `bun run audit:ux` | Playwright Google Chrome UX audit (8 viewports) |
+| `bun run audit:visual` | Visual theme contrast probe (light + dark) |
+| `bun run audit:connecting` | Connecting hero resilience probe |
+| `bun run audit:markdown` | GFM table parsing audit |
 
 ## Layout
 
@@ -63,14 +67,18 @@ app/
   not-found.tsx     404
   globals.css       design tokens (sage paper / moss night) + prose styles
 components/
-  Rail / WorkspaceHeader / Sessions   workspace chrome + chats vault
-  Transcript / Turns                  transcript, live zone, tool cards
-  Markdown                            GFM + lazy shiki code cards
-  Composer                            input, slash palette, model/mode/review/
-                                      plan/goal/clear/compact surfaces
-  Modals                              permission, question, plan card
-  TodoPanel / GoalPanel               live harness surfaces
+  Rail / Sessions / WorkspacePanel  workspace dock chrome + chats vault
+  Transcript / Turns                transcript, live zone, tool cards
+  Markdown                          GFM + lazy shiki code cards
+  Composer                          input, slash palette, model/mode/router
+  Modals                            permission, question, plan card
+  TodoPanel / GoalPanel             live harness surfaces
+  ui/                               ShadCN UI design system primitives:
+                                    Button, Badge, Card, Dialog, Tabs,
+                                    Tooltip, Separator, Input, DropdownMenu,
+                                    Skeleton
 lib/
+  utils.ts          canonical `cn()` utility (clsx + tailwind-merge)
   store.ts          zustand store, envelope reducer, delta batching
   sse.ts            EventSource lifecycle + reconnect
   api.ts            REST client (15s timeout, typed)
@@ -80,7 +88,8 @@ lib/
   risk.ts           tool-risk classification shared by cards + modals
   use-modal-focus.ts dialog focus management
 types/wire.ts       exact mirror of the Rust wire protocol
-test/               bun:test suites for the pure logic
+test/               bun:test suites for pure logic + Playwright audit harnesses
+components.json     ShadCN configuration
 ```
 
 ## Behavior notes

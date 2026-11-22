@@ -1,6 +1,7 @@
 "use client";
 
 import { memo, useMemo } from "react";
+import { Badge } from "@/components/ui/badge";
 
 export interface MetricItem {
   label: string;
@@ -49,15 +50,12 @@ export const MetricCards = memo(function MetricCards({ code }: MetricCardsProps)
                 {item.label}
               </span>
               {item.change && (
-                <span
-                  className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold tabular-nums ${
-                    isPos
-                      ? "bg-mint/14 text-mint"
-                      : "bg-ember/14 text-ember"
-                  }`}
+                <Badge
+                  variant={isPos ? "mint" : "destructive"}
+                  className="px-2 py-0.5 text-[10px] tabular-nums"
                 >
                   {item.change}
-                </span>
+                </Badge>
               )}
             </div>
 

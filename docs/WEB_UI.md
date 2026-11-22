@@ -7,11 +7,10 @@
 > **Owner mandate:** premium + unique design language — *not* a ChatGPT or
 > Claude.ai clone. Browser is now the primary (and only) surface.
 >
-> Last updated: 2026-11-03 · Rust: **339 unit + 5 integration passed, 5
-> MongoDB tests ignored** · web: `bun test` **30 passed** · `bun run check`,
-> lint, production build clean · frontend hardening pass landed (perf,
-> a11y, slash-palette semantics, tool/permission/question redesign — see
-> §7.7).
+> Last updated: 2026-11-22 · Rust: **438 unit + 5 integration passed** · web:
+> `bun test` **67 passed** · Playwright UX audit: **0 findings across 8 viewports** ·
+> Visual probe: **0 contrast issues** in light/dark · ShadCN UI foundation
+> integrated (`@/components/ui/`).
 
 ---
 
@@ -531,6 +530,50 @@ headless-Chromium (Playwright) runs against the real stack.
 | `/undo` | notice `not wired in web v1` | checkpoint UI pending |
 | `/model`, `/mode`, `/review`, `/goal`, `/clear`, `/compact` | Web UI picker, objective form, or confirmation before dispatch | Web UI owns command interaction and progress |
 | picker pagination colors etc. | n/a — web has no picker | — |
+
+---
+
+### 7.8 Layout & UI Playwright Audit Pass & ShadCN Adoption (2026-11-22)
+
+Comprehensive automated audit with Playwright driving real Google Chrome (`/usr/bin/google-chrome`) across 8 device viewports (`desktop-1920` to `mobile-360`). Findings: **24 → 0**.
+
+1. **Rail dock flex-direction bug:**
+   - `<aside>` had `flex-flex-col` typo in class declaration, defaulting to `flex-row`. `<nav>` and `<footer>` laid out horizontally, overflowing the 280px sidebar and overlapping the main section.
+   - Fixed to `flex-col h-full min-h-0`, with `min-h-0 flex-1 overflow-y-auto no-scrollbar` on `<nav>` and `shrink-0` on `<footer>`.
+2. **Composer chips mobile layout:**
+   - On narrow mobile viewports (360px and 390px), model/mode labels were too long and the desktop keyboard shortcut (`⌥M`) was unhidden (`flex shrink-0`), pushing the `RouterChip` under the send button's hit box.
+   - Fixed by adding `shortModel()` helper (`max-w-[4.8rem] sm:max-w-[9rem]`), hiding `⌥M` on viewports below `lg` (`hidden lg:flex`), and adding `shrink-0` to chip containers.
+3. **Automated flow triggers & attributes:**
+   - Added `aria-label="Open command palette and chats"` and `title="Toggle Scratchpad..."` triggers to the Chats and Scratchpad dock buttons to support keyboard/palette automation.
+   - Added `aria-label="Toggle light and dark appearance"` to `ThemeDockButton` for automated theme testing.
+4. **Local auth discovery:**
+   - Restored reading `~/.nexus-cli/auth_token` in `/api/auth-token/route.ts` so local frontend startups auto-authenticate without triggering modal backdrops.
+5. **ShadCN UI Deep Adoption:**
+   - Configured `components.json` with `@/components`, `@/components/ui`, and `@/lib/utils`.
+   - Added canonical `cn()` helper (`clsx` + `tailwind-merge`).
+   - Implemented foundational ShadCN primitives in `webui/components/ui/`:
+     - `Button` (`components/ui/button.tsx`): CVA variants (`default`, `teal`, `destructive`, `outline`, `secondary`, `ghost`, `link`, `subtle`) and sizes (`default`, `sm`, `lg`, `icon`, `icon-sm`) with Radix Slot support.
+     - `Badge` (`components/ui/badge.tsx`): Variants for statuses and tiers (`default`, `secondary`, `destructive`, `outline`, `teal`, `amber`, `violet`, `mint`).
+     - `Card` (`components/ui/card.tsx`): `Card`, `CardHeader`, `CardTitle`, `CardDescription`, `CardContent`, `CardFooter`.
+     - `Dialog` (`components/ui/dialog.tsx`): Accessible `@radix-ui/react-dialog` modal overlay and content.
+     - `Tabs` (`components/ui/tabs.tsx`): `@radix-ui/react-tabs` view switchers.
+     - `Tooltip` (`components/ui/tooltip.tsx`): `@radix-ui/react-tooltip` helper tags.
+     - `Separator` (`components/ui/separator.tsx`): Accessible `@radix-ui/react-separator`.
+     - `Input` (`components/ui/input.tsx`): Styled, accessible input field with focus ring tokens.
+     - `DropdownMenu` (`components/ui/dropdown-menu.tsx`): Full Radix UI dropdown suite (Trigger, Content, Item, Label, Separator, etc.).
+     - `Skeleton` (`components/ui/skeleton.tsx`): Accessible pulse-animated placeholder loading primitive.
+   - Deeply migrated interactive components across the frontend:
+     - `Modals.tsx`: PermissionGate choice buttons and target copy (`Button`, `Badge`, `Separator`), QuestionSheet option flow (`Badge`, `Input`, `Button`), PlanCard actions (`Badge`, `Button`).
+     - `CodexModal.tsx`: Canvas desktop view switcher (`Tabs`, `TabsList`, `TabsTrigger`), revision selector and CDN injector (`DropdownMenu`), language/project badge (`Badge`), control actions (`Button`).
+     - `CodexCard.tsx`: Inline artifact action buttons (`Button`, `Badge`).
+     - `ShortcutsModal.tsx`: Filter search (`Input`), total badge (`Badge`), close/clear/done actions (`Button`).
+     - `ExportModal.tsx`: Header and copy/download/close actions (`Button`), character/line count telemetry (`Badge`).
+     - `StatsModal.tsx`: Telemetry cards (`Card`), compact context actions (`Button`), usage status tags (`Badge`).
+     - `TemplatesModal.tsx`: Framework filter categories (`Button`), prompt search (`Input`), category badges (`Badge`), action triggers (`Button`).
+     - `Turns.tsx`: Assistant header pin and copy (`Button`), Ground Truth badge (`Badge`), Tool activity and status pills (`Badge`).
+     - `TranscriptSearch.tsx`: Search query input (`Input`), matches badge (`Badge`), navigation actions (`Button`).
+     - `Rail.tsx`: Chat count indicator and session chip (`Badge`).
+     - `WorkspacePanel.tsx`, `AuthModal.tsx`, `TodoPanel.tsx`, `GoalPanel.tsx`, `MetricCards.tsx`: Deeply powered by ShadCN `Button`, `Input`, `Badge`, `Card`.
 
 ---
 

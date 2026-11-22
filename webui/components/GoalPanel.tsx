@@ -4,6 +4,7 @@
 // workspace dock (phase, iteration, milestones).
 
 import type { GoalStatusWire, GoalStateWire } from "@/types/wire";
+import { Badge } from "@/components/ui/badge";
 
 const STATUS: Record<GoalStatusWire, { label: string; tone: string; dot: string }> = {
   idle: { label: "Ready", tone: "text-frost-faint", dot: "bg-frost-faint/60" },
@@ -30,7 +31,9 @@ export function GoalCard({ goal }: { goal: GoalStateWire | null }) {
         <span className="text-[10.5px] font-semibold uppercase tracking-[0.14em] text-violet-frost">
           Autonomous Goal
         </span>
-        <span className={`text-[10.5px] font-semibold ${status.tone}`}>{status.label}</span>
+        <Badge variant={live ? "violet" : "secondary"} className="text-[10px] py-0 px-2">
+          {status.label}
+        </Badge>
         {live && (
           <span className="text-[10.5px] tabular-nums text-frost-faint">
             iter {goal.iteration}/{goal.maxIterations}
