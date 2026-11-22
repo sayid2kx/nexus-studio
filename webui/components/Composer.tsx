@@ -10,6 +10,14 @@ import { useNexus, pushToast } from "@/lib/store";
 import { suggest, type CommandHint } from "@/lib/commands";
 import { isHtmlPrompt, isCodingPrompt } from "@/lib/codex";
 import type { SymbolItem } from "@/types/wire";
+import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+} from "@/components/ui/dropdown-menu";
 
 type RouterMode = "auto" | "fast" | "deep" | "codex" | "chart";
 
@@ -52,7 +60,7 @@ export default function Composer() {
   const [objective, setObjective] = useState("");
   const [reviewTarget, setReviewTarget] = useState("");
   const [selection, setSelection] = useState({ query: "", index: 0 });
-  const [dismissedQuery, setDismissedQuery] = useState<string | null>(null);
+  const [dismissedSlash, setDismissedSlash] = useState(false);
   const [symbolResults, setSymbolResults] = useState<SymbolItem[]>([]);
   const [symbolIndex, setSymbolIndex] = useState(0);
   const [dismissedSymbolQuery, setDismissedSymbolQuery] = useState<string | null>(null);
@@ -60,8 +68,17 @@ export default function Composer() {
   const pickerRef = useRef<HTMLDivElement>(null);
   const suggestionsRef = useRef<HTMLDivElement>(null);
   const symbolListRef = useRef<HTMLDivElement>(null);
+  const prevValueRef = useRef(value);
 
   const busy = s?.busy ?? false;
+
+  // reset dismissed states on input change
+  useEffect(() => {
+    if (prevValueRef.current !== value) {
+      prevValueRef.current = value;
+      setDismissedSlash(false);
+    }
+  }, [value]);
 
   // autogrow
   useEffect(() => {
@@ -90,14 +107,15 @@ export default function Composer() {
     : null;
   const hints: CommandHint[] = commandQuery === null ? [] : suggest(commandQuery);
   const sel = selection.query === value ? selection.index : 0;
-  const slashOpen = hints.length > 0 && dismissedQuery !== value;
+  const safeSel = sel < hints.length ? sel : 0;
+  const slashOpen = hints.length > 0 && !dismissedSlash;
 
   useEffect(() => {
     if (!slashOpen) return;
     suggestionsRef.current
-      ?.querySelector<HTMLElement>(`[data-command-index="${sel}"]`)
+      ?.querySelector<HTMLElement>(`[data-command-index="${safeSel}"]`)
       ?.scrollIntoView({ block: "nearest" });
-  }, [slashOpen, sel, value]);
+  }, [slashOpen, safeSel, value]);
 
   // # symbol quick-inject suggestions
   const symbolMatch = value.match(/(?:^|\s)#([a-zA-Z0-9_]*)$/);
@@ -146,7 +164,7 @@ export default function Composer() {
 
   const submitCommand = (content: string) => {
     setValue("");
-    setDismissedQuery(null);
+    setDismissedSlash(false);
     void api
       .message(content)
       .catch((e) => pushToast(e instanceof Error ? e.message : String(e)));
@@ -185,7 +203,7 @@ export default function Composer() {
     if (!content || busy) return;
     if (openComposerSurface(content)) {
       setValue("");
-      setDismissedQuery(null);
+      setDismissedSlash(false);
       return;
     }
     const currentRoute = useNexus.getState().routerMode;
@@ -219,8 +237,8 @@ export default function Composer() {
     }
     const filled = `/${id} `;
     setValue(filled);
-    setDismissedQuery(filled);
-    taRef.current?.focus();
+    setDismissedSlash(false);
+    setTimeout(() => taRef.current?.focus(), 10);
   };
 
   const closePickers = () => {
@@ -312,20 +330,21 @@ export default function Composer() {
     }
     if (e.altKey && e.key.toLowerCase() === "l") {
       e.preventDefault();
-      toggleModel();
+      setModelOpen((v) => !v);
+      setModeOpen(false);
+      setRouterOpen(false);
       return;
     }
 
     if (slashOpen && hints.length) {
-      if (e.key === "ArrowDown") { e.preventDefault(); setSelection({ query: value, index: (sel + 1) % hints.length }); return; }
-      if (e.key === "ArrowUp") { e.preventDefault(); setSelection({ query: value, index: (sel + hints.length - 1) % hints.length }); return; }
-      if (e.key === "Tab") { e.preventDefault(); selectCommand(hints[sel].id); return; }
-      if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); selectCommand(hints[sel].id); return; }
+      if (e.key === "ArrowDown") { e.preventDefault(); setSelection({ query: value, index: (safeSel + 1) % hints.length }); return; }
+      if (e.key === "ArrowUp") { e.preventDefault(); setSelection({ query: value, index: (safeSel + hints.length - 1) % hints.length }); return; }
+      if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) { e.preventDefault(); selectCommand(hints[safeSel].id); return; }
       if (e.key === "Escape") {
         if (busy) return;
         e.preventDefault();
         e.stopPropagation();
-        setDismissedQuery(value);
+        setDismissedSlash(true);
         return;
       }
     }
@@ -355,10 +374,10 @@ export default function Composer() {
   const mode = MODES.find((m) => m.id === s?.mode) ?? MODES[0];
 
   return (
-    <div className="mx-auto w-full max-w-[62rem] px-4 pb-5 pt-3">
+    <div className="relative mx-auto w-full max-w-[62rem] px-4 pb-5 pt-3">
       {/* Symbol Quick-Inject Suggestions */}
       {isSymbolOpen && symbolResults.length > 0 && (
-        <div className="glass absolute bottom-[calc(100%+10px)] left-0 z-30 w-full max-w-lg overflow-hidden rounded-[20px] shadow-2xl anim-rise border border-line">
+        <div className="glass absolute bottom-[calc(100%+8px)] left-4 right-4 sm:left-4 sm:right-auto sm:w-[28rem] z-40 overflow-hidden rounded-[20px] shadow-2xl anim-rise border border-line">
           <div className="flex items-center justify-between border-b border-line px-3.5 py-2 text-[11px] font-semibold text-frost-dim">
             <span className="flex items-center gap-1.5 text-teal-bright">
               <span className="font-mono text-sm">#</span>
@@ -370,7 +389,7 @@ export default function Composer() {
             ref={symbolListRef}
             role="listbox"
             aria-label="Workspace symbols"
-            className="max-h-[18rem] overflow-y-auto p-1.5"
+            className="max-h-[18rem] overflow-y-auto p-1.5 no-scrollbar"
           >
             {symbolResults.map((item, i) => (
               <button
@@ -415,38 +434,45 @@ export default function Composer() {
 
       {/* Slash Command Suggestions */}
       {slashOpen && hints.length > 0 && (
-        <div className="glass absolute bottom-[calc(100%+10px)] left-0 z-30 w-full max-w-md overflow-hidden rounded-[20px] shadow-2xl anim-rise">
+        <div className="glass absolute bottom-[calc(100%+8px)] left-4 right-4 sm:left-4 sm:right-auto sm:w-[28rem] z-40 overflow-hidden rounded-[20px] shadow-2xl anim-rise border border-line">
+          <div className="flex items-center justify-between border-b border-line px-3.5 py-2 text-[11px] font-semibold text-frost-dim">
+            <span className="flex items-center gap-1.5 text-teal-bright">
+              <span className="font-mono text-sm">/</span>
+              <span>Commands</span>
+            </span>
+            <span className="text-[10px] text-frost-faint">{hints.length} available</span>
+          </div>
           <div
             ref={suggestionsRef}
             id="slash-command-options"
             role="listbox"
             aria-label="Slash commands"
-            className="max-h-[20rem] overflow-y-auto p-1.5"
+            className="max-h-[18rem] overflow-y-auto p-1.5 no-scrollbar"
           >
             {hints.map((hi, i) => (
               <button
                 key={hi.id}
                 type="button"
                 role="option"
-                aria-selected={i === sel}
+                aria-selected={i === safeSel}
                 data-command-index={i}
                 onClick={() => selectCommand(hi.id)}
-                className={`flex w-full items-center gap-3 rounded-[12px] px-3 py-2.5 text-left text-[13px] transition ${
-                  i === sel
-                    ? "bg-teal-bright/12 text-frost font-medium"
+                className={`flex w-full items-center gap-3 rounded-[12px] px-3 py-2 text-left text-[13px] transition ${
+                  i === safeSel
+                    ? "bg-teal-bright/15 text-frost font-medium"
                     : "text-frost-dim hover:bg-panel-soft hover:text-frost"
                 }`}
               >
-                <span className="w-5 text-center leading-none text-teal-bright">{hi.icon}</span>
-                <span className="font-mono text-frost/95">{hi.syntax.replace(/ \(.*/, "")}</span>
-                <span className="min-w-0 flex-1 truncate text-[11.5px] text-frost-faint">{hi.description}</span>
+                <span className="w-5 text-center leading-none text-teal-bright text-[13px]">{hi.icon}</span>
+                <span className="font-mono text-frost/95 text-[12px]">{hi.syntax.replace(/ \(.*/, "")}</span>
+                <span className="min-w-0 flex-1 truncate text-[11px] text-frost-faint">{hi.description}</span>
               </button>
             ))}
           </div>
           {hints.length > 1 && (
             <div className="flex items-center justify-between border-t border-line px-3.5 py-1.5 text-[10.5px] text-frost-faint">
               <span>↑↓ navigate</span>
-              <span>↵ insert</span>
+              <span>↵ or ⇥ insert</span>
               <span>⎋ dismiss</span>
             </div>
           )}
@@ -497,12 +523,41 @@ export default function Composer() {
         {/* Bottom chip row */}
         <div className="flex items-center justify-between gap-2 border-t border-line/60 px-3 py-2 sm:px-3.5">
           <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5 sm:gap-2">
-            <ModelChip session={s} open={modelOpen} onToggle={() => { setModelOpen((v) => !v); setModeOpen(false); }}
-              onPick={(id) => { void api.setModel(id).then(() => useNexus.getState().patchSession({ model: id, modelName: MODELS.find((m) => m.id === id)?.full ?? id })).catch((e) => pushToast(e instanceof Error ? e.message : String(e))); closePickers(); }} />
-            <ModeChip session={s} mode={mode} open={modeOpen} onToggle={() => { setModeOpen((v) => !v); setModelOpen(false); }}
-              onPick={(id) => { void api.setMode(id).then(() => useNexus.getState().patchSession({ mode: id, modeName: MODES.find((m) => m.id === id)?.label ?? id })).catch((e) => pushToast(e instanceof Error ? e.message : String(e))); closePickers(); }} />
-            <RouterChip routerMode={routerMode} open={routerOpen} onToggle={() => { setRouterOpen((v) => !v); setModelOpen(false); setModeOpen(false); }}
-              onPick={(id: RouterMode) => { setRouterMode(id); pushToast(`🧭 Router: ${ROUTER_ROUTES.find((r) => r.id === id)?.label} Route Activated`); closePickers(); }} />
+            <ModelChip
+              session={s}
+              open={modelOpen}
+              onOpenChange={setModelOpen}
+              onPick={(id) => {
+                void api
+                  .setModel(id)
+                  .then(() => useNexus.getState().patchSession({ model: id, modelName: MODELS.find((m) => m.id === id)?.full ?? id }))
+                  .catch((e) => pushToast(e instanceof Error ? e.message : String(e)));
+                closePickers();
+              }}
+            />
+            <ModeChip
+              session={s}
+              mode={mode}
+              open={modeOpen}
+              onOpenChange={setModeOpen}
+              onPick={(id) => {
+                void api
+                  .setMode(id)
+                  .then(() => useNexus.getState().patchSession({ mode: id, modeName: MODES.find((m) => m.id === id)?.label ?? id }))
+                  .catch((e) => pushToast(e instanceof Error ? e.message : String(e)));
+                closePickers();
+              }}
+            />
+            <RouterChip
+              routerMode={routerMode}
+              open={routerOpen}
+              onOpenChange={setRouterOpen}
+              onPick={(id: RouterMode) => {
+                setRouterMode(id);
+                pushToast(`🧭 Router: ${ROUTER_ROUTES.find((r) => r.id === id)?.label} Route Activated`);
+                closePickers();
+              }}
+            />
             <span className="hidden lg:flex shrink-0 items-center gap-1 text-[10.5px] text-frost-faint select-none">
               <kbd className="kbd">⌥M</kbd><span>mode</span>
             </span>
@@ -546,83 +601,18 @@ export default function Composer() {
         </div>
       </div>
 
-      {/* Popovers */}
-      {(modelOpen || modeOpen || routerOpen || reviewOpen || clearOpen || compactOpen || objectiveKind) && (
+      {/* Backdrop to dismiss interactive surfaces on click outside */}
+      {(reviewOpen || clearOpen || compactOpen || objectiveKind) && (
+        <div
+          className="fixed inset-0 z-30"
+          onClick={closePickers}
+          aria-hidden="true"
+        />
+      )}
+
+      {/* Popovers for Review, Clear, Compact, Plan/Goal */}
+      {(reviewOpen || clearOpen || compactOpen || objectiveKind) && (
         <div ref={pickerRef} className="contents" onKeyDown={onPickerKeyDown}>
-          {routerOpen && (
-            <Popover title="Cognitive Router Strategy (Alt+R)">
-              {ROUTER_ROUTES.map((r) => (
-                <Row
-                  key={r.id}
-                  active={r.id === routerMode}
-                  onClick={() => {
-                    setRouterMode(r.id);
-                    pushToast(`🧭 Router: ${r.label} Route Activated`);
-                    closePickers();
-                  }}
-                >
-                  <div className="flex flex-col text-left py-0.5">
-                    <div className="flex items-center gap-2 text-[12.5px] font-medium text-frost">
-                      <span>{r.icon}</span>
-                      <span>{r.label}</span>
-                      {r.id === "auto" && (
-                        <span className="rounded bg-teal-bright/20 px-1.5 py-0.2 font-mono text-[9px] text-teal-bright">
-                          Adaptive
-                        </span>
-                      )}
-                    </div>
-                    <span className="text-[10.5px] text-frost-faint leading-normal mt-0.5">{r.desc}</span>
-                  </div>
-                </Row>
-              ))}
-            </Popover>
-          )}
-
-          {modelOpen && (
-            <Popover title="Model Architecture">
-              {MODELS.map((m) => (
-                <Row
-                  key={m.id}
-                  active={m.id === s?.model}
-                  onClick={() => {
-                    void api
-                      .setModel(m.id)
-                      .then(() => useNexus.getState().patchSession({ model: m.id, modelName: m.full }))
-                      .catch((e) => pushToast(e instanceof Error ? e.message : String(e)));
-                    closePickers();
-                  }}
-                >
-                  <span className="font-medium text-[12.5px]">{m.label}</span>
-                </Row>
-              ))}
-            </Popover>
-          )}
-
-          {modeOpen && (
-            <Popover title="Agent Mode (press 1-7)">
-              {MODES.map((m, idx) => (
-                <Row
-                  key={m.id}
-                  active={m.id === s?.mode}
-                  onClick={() => {
-                    void api
-                      .setMode(m.id)
-                      .then(() => useNexus.getState().patchSession({ mode: m.id, modeName: m.label }))
-                      .catch((e) => pushToast(e instanceof Error ? e.message : String(e)));
-                    closePickers();
-                  }}
-                >
-                  <span className="flex items-center gap-2.5 text-[12.5px] font-medium">
-                    <span className="h-2 w-2 rounded-full" style={{ background: m.color }} />
-                    {m.label}
-                  </span>
-                  <kbd className="rounded bg-panel-soft px-1.5 py-0.5 font-mono text-[10px] text-frost-faint border border-line">
-                    {idx + 1}
-                  </kbd>
-                </Row>
-              ))}
-            </Popover>
-          )}
 
           {reviewOpen && (
             <Popover title="Code Review Scope">
@@ -737,50 +727,60 @@ function shortModel(name: string): string {
 function ModelChip({
   session,
   open,
-  onToggle,
+  onOpenChange,
   onPick,
 }: {
   session: ReturnType<typeof useNexus.getState>["session"];
   open: boolean;
-  onToggle: () => void;
+  onOpenChange: (open: boolean) => void;
   onPick: (id: string) => void;
 }) {
   const modelText = shortModel(session?.modelName ?? session?.model ?? "");
   return (
     <div className="relative shrink-0">
-      <button
-        type="button"
-        aria-label={`Choose model, current: ${session?.modelName ?? "Model"}`}
-        aria-expanded={open}
-        title="Choose model (Alt+L)"
-        onClick={onToggle}
-        className={`spring-press flex h-8 items-center gap-1.5 sm:gap-2 rounded-full border px-2 sm:px-2.5 text-[11.5px] font-medium transition ${
-          open ? "border-teal-bright/50 bg-teal-bright/12 text-frost" : "border-line bg-panel-soft/80 text-frost-dim hover:bg-panel-hover hover:text-frost"
-        }`}
-      >
-        <span className="text-[10.5px] text-teal-bright">⚙</span>
-        <span className="max-w-[4.8rem] sm:max-w-[9rem] truncate">{modelText}</span>
-        {open && <span className="text-[10px]">▾</span>}
-      </button>
-      {open && (
-        <div role="menu" aria-label="Model" className="glass absolute bottom-full left-0 z-30 mb-1.5 min-w-[16rem] rounded-[16px] border border-line p-1 shadow-2xl anim-rise">
-          {MODELS.map((m) => (
-            <button
-              key={m.id}
-              type="button"
-              role="menuitemradio"
-              aria-checked={m.id === session?.model}
-              onClick={() => onPick(m.id)}
-              className={`flex w-full items-center justify-between rounded-[10px] px-3 py-2 text-left text-[12.5px] transition ${
-                m.id === session?.model ? "bg-teal-bright/12 text-frost font-medium" : "text-frost-dim hover:bg-panel-soft hover:text-frost"
-              }`}
-            >
-              <span>{m.full}</span>
-              {m.id === session?.model && <span className="text-[13px] text-teal-bright" aria-hidden="true">✓</span>}
-            </button>
-          ))}
-        </div>
-      )}
+      <DropdownMenu open={open} onOpenChange={onOpenChange} modal={false}>
+        <DropdownMenuTrigger asChild>
+          <button
+            type="button"
+            aria-label={`Choose model, current: ${session?.modelName ?? "Model"}`}
+            aria-expanded={open}
+            title="Choose model (Alt+L)"
+            className={`spring-press flex h-8 items-center gap-1.5 sm:gap-2 rounded-full border px-2 sm:px-2.5 text-[11.5px] font-medium transition ${
+              open ? "border-teal-bright/50 bg-teal-bright/12 text-frost" : "border-line bg-panel-soft/80 text-frost-dim hover:bg-panel-hover hover:text-frost"
+            }`}
+          >
+            <span className="text-[10.5px] text-teal-bright">⚙</span>
+            <span className="max-w-[4.8rem] sm:max-w-[9rem] truncate">{modelText}</span>
+            <span className="text-[10px] text-frost-faint">▾</span>
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          side="top"
+          align="start"
+          sideOffset={8}
+          className="w-64 glass border border-line p-1 shadow-2xl rounded-[16px] z-50 anim-rise"
+        >
+          <DropdownMenuLabel className="px-2.5 py-1.5 text-[10.5px] font-semibold uppercase tracking-[0.1em] text-frost-faint">
+            Model Architecture
+          </DropdownMenuLabel>
+          <DropdownMenuSeparator className="bg-line" />
+          {MODELS.map((m) => {
+            const active = m.id === session?.model;
+            return (
+              <DropdownMenuItem
+                key={m.id}
+                onClick={() => onPick(m.id)}
+                className={`flex items-center justify-between rounded-[10px] px-3 py-2 text-[12.5px] cursor-pointer transition ${
+                  active ? "bg-teal-bright/15 text-frost font-medium" : "text-frost-dim hover:bg-panel-soft hover:text-frost"
+                }`}
+              >
+                <span>{m.full}</span>
+                {active && <span className="text-[13px] text-teal-bright font-bold">✓</span>}
+              </DropdownMenuItem>
+            );
+          })}
+        </DropdownMenuContent>
+      </DropdownMenu>
     </div>
   );
 }
@@ -789,56 +789,66 @@ function ModeChip({
   session,
   mode,
   open,
-  onToggle,
+  onOpenChange,
   onPick,
 }: {
   session: ReturnType<typeof useNexus.getState>["session"];
   mode: (typeof MODES)[number];
   open: boolean;
-  onToggle: () => void;
+  onOpenChange: (open: boolean) => void;
   onPick: (id: string) => void;
 }) {
   return (
     <div className="relative shrink-0">
-      <button
-        type="button"
-        aria-label={`Choose mode, current mode ${mode.label}`}
-        aria-expanded={open}
-        title="Choose mode (Alt+M)"
-        onClick={onToggle}
-        style={{ color: mode.color, background: `color-mix(in srgb, ${mode.color} 10%, transparent)` }}
-        className={`spring-press flex h-8 items-center gap-1.5 sm:gap-2 rounded-full border px-2 sm:px-2.5 text-[11.5px] font-medium transition ${
-          open ? "ring-1 ring-current/40" : "hover:brightness-105"
-        }`}
-      >
-        <span className="h-2 w-2 rounded-full" style={{ background: mode.color }} />
-        <span className="max-w-[4.8rem] sm:max-w-[8rem] truncate">{mode.label}</span>
-        {open && <span className="text-[10px]">▾</span>}
-      </button>
-      {open && (
-        <div role="menu" aria-label="Agent mode" className="glass absolute bottom-full left-0 z-30 mb-1.5 min-w-[14rem] rounded-[16px] border border-line p-1 shadow-2xl anim-rise">
-          {MODES.map((m, idx) => (
-            <button
-              key={m.id}
-              type="button"
-              role="menuitemradio"
-              aria-checked={m.id === session?.mode}
-              onClick={() => onPick(m.id)}
-              className={`flex w-full items-center justify-between gap-2.5 rounded-[10px] px-3 py-2 text-left text-[12.5px] transition ${
-                m.id === session?.mode ? "bg-teal-bright/12 text-frost font-medium" : "text-frost-dim hover:bg-panel-soft hover:text-frost"
-              }`}
-            >
-              <span className="flex items-center gap-2.5">
-                <span className="h-2 w-2 rounded-full" style={{ background: m.color }} />
-                {m.label}
-              </span>
-              <kbd className="rounded bg-panel-soft px-1.5 py-0.5 font-mono text-[10px] text-frost-faint border border-line">
-                {idx + 1}
-              </kbd>
-            </button>
-          ))}
-        </div>
-      )}
+      <DropdownMenu open={open} onOpenChange={onOpenChange} modal={false}>
+        <DropdownMenuTrigger asChild>
+          <button
+            type="button"
+            aria-label={`Choose mode, current mode ${mode.label}`}
+            aria-expanded={open}
+            title="Choose mode (Alt+M)"
+            style={{ color: mode.color, background: `color-mix(in srgb, ${mode.color} 10%, transparent)` }}
+            className={`spring-press flex h-8 items-center gap-1.5 sm:gap-2 rounded-full border px-2 sm:px-2.5 text-[11.5px] font-medium transition ${
+              open ? "ring-1 ring-current/40" : "hover:brightness-105"
+            }`}
+          >
+            <span className="h-2 w-2 rounded-full" style={{ background: mode.color }} />
+            <span className="max-w-[4.8rem] sm:max-w-[8rem] truncate">{mode.label}</span>
+            <span className="text-[10px]">▾</span>
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          side="top"
+          align="start"
+          sideOffset={8}
+          className="w-56 glass border border-line p-1 shadow-2xl rounded-[16px] z-50 anim-rise"
+        >
+          <DropdownMenuLabel className="px-2.5 py-1.5 text-[10.5px] font-semibold uppercase tracking-[0.1em] text-frost-faint">
+            Agent Mode (1-7)
+          </DropdownMenuLabel>
+          <DropdownMenuSeparator className="bg-line" />
+          {MODES.map((m, idx) => {
+            const active = m.id === session?.mode;
+            return (
+              <DropdownMenuItem
+                key={m.id}
+                onClick={() => onPick(m.id)}
+                className={`flex items-center justify-between gap-2.5 rounded-[10px] px-3 py-2 text-[12.5px] cursor-pointer transition ${
+                  active ? "bg-teal-bright/15 text-frost font-medium" : "text-frost-dim hover:bg-panel-soft hover:text-frost"
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <span className="h-2 w-2 rounded-full" style={{ background: m.color }} />
+                  <span>{m.label}</span>
+                </span>
+                <kbd className="rounded bg-panel-soft px-1.5 py-0.5 font-mono text-[10px] text-frost-faint border border-line">
+                  {idx + 1}
+                </kbd>
+              </DropdownMenuItem>
+            );
+          })}
+        </DropdownMenuContent>
+      </DropdownMenu>
     </div>
   );
 }
@@ -846,58 +856,73 @@ function ModeChip({
 function RouterChip({
   routerMode,
   open,
-  onToggle,
+  onOpenChange,
   onPick,
 }: {
   routerMode: RouterMode;
   open: boolean;
-  onToggle: () => void;
+  onOpenChange: (open: boolean) => void;
   onPick: (id: RouterMode) => void;
 }) {
   const active = ROUTER_ROUTES.find((r) => r.id === routerMode) ?? ROUTER_ROUTES[0];
   return (
     <div className="relative shrink-0">
-      <button
-        type="button"
-        aria-label={`Cognitive Router path: ${active.label}`}
-        aria-expanded={open}
-        title="Choose cognitive router path (Alt+R)"
-        onClick={onToggle}
-        className={`spring-press flex h-8 items-center gap-1.5 sm:gap-2 rounded-full border px-2 sm:px-2.5 text-[11.5px] font-medium transition ${
-          open || routerMode !== "auto"
-            ? "border-teal-bright/50 bg-teal-bright/12 text-teal-bright shadow-sm"
-            : "border-line bg-panel-soft/80 text-frost-dim hover:bg-panel-hover hover:text-frost"
-        }`}
-      >
-        <span className="text-[11px]">{active.icon}</span>
-        <span className="hidden sm:inline text-frost-dim">{active.label}</span>
-      </button>
-      {open && (
-        <div role="menu" aria-label="Cognitive Router strategy" className="glass absolute bottom-full right-0 z-30 mb-1.5 min-w-[15rem] rounded-[16px] border border-line p-1 shadow-2xl anim-rise">
-          {ROUTER_ROUTES.map((r) => (
-            <button
-              key={r.id}
-              type="button"
-              role="menuitemradio"
-              aria-checked={r.id === routerMode}
-              onClick={() => onPick(r.id)}
-              className={`flex w-full items-center gap-3 rounded-[10px] px-3 py-2.5 text-left transition ${
-                r.id === routerMode ? "bg-teal-bright/12 text-frost font-medium" : "text-frost-dim hover:bg-panel-soft hover:text-frost"
-              }`}
-            >
-              <span className="text-[13px]">{r.icon}</span>
-              <span className="min-w-0 flex-1">
-                <span className="block text-[12.5px] font-medium">{r.label}</span>
-                <span className="block text-[10.5px] leading-normal text-frost-faint">{r.desc}</span>
-              </span>
-              {r.id === "auto" && (
-                <span className="rounded bg-teal-bright/20 px-1.5 py-0.2 font-mono text-[9px] text-teal-bright">Adaptive</span>
-              )}
-              {r.id === routerMode && <span className="text-[13px] text-teal-bright" aria-hidden="true">✓</span>}
-            </button>
-          ))}
-        </div>
-      )}
+      <DropdownMenu open={open} onOpenChange={onOpenChange} modal={false}>
+        <DropdownMenuTrigger asChild>
+          <button
+            type="button"
+            aria-label={`Cognitive Router path: ${active.label}`}
+            aria-expanded={open}
+            title="Choose cognitive router path (Alt+R)"
+            className={`spring-press flex h-8 items-center gap-1.5 sm:gap-2 rounded-full border px-2 sm:px-2.5 text-[11.5px] font-medium transition ${
+              open || routerMode !== "auto"
+                ? "border-teal-bright/50 bg-teal-bright/12 text-teal-bright shadow-sm"
+                : "border-line bg-panel-soft/80 text-frost-dim hover:bg-panel-hover hover:text-frost"
+            }`}
+          >
+            <span className="text-[11px]">{active.icon}</span>
+            <span className="hidden sm:inline text-frost-dim">{active.label}</span>
+            <span className="text-[10px] text-frost-faint">▾</span>
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          side="top"
+          align="start"
+          sideOffset={8}
+          className="w-64 glass border border-line p-1 shadow-2xl rounded-[16px] z-50 anim-rise"
+        >
+          <DropdownMenuLabel className="px-2.5 py-1.5 text-[10.5px] font-semibold uppercase tracking-[0.1em] text-frost-faint">
+            Cognitive Router Strategy (Alt+R)
+          </DropdownMenuLabel>
+          <DropdownMenuSeparator className="bg-line" />
+          {ROUTER_ROUTES.map((r) => {
+            const isSelected = r.id === routerMode;
+            return (
+              <DropdownMenuItem
+                key={r.id}
+                onClick={() => onPick(r.id)}
+                className={`flex items-center gap-3 rounded-[10px] px-3 py-2 text-left cursor-pointer transition ${
+                  isSelected ? "bg-teal-bright/15 text-frost font-medium" : "text-frost-dim hover:bg-panel-soft hover:text-frost"
+                }`}
+              >
+                <span className="text-[13px]">{r.icon}</span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[12.5px] font-medium">{r.label}</span>
+                    {r.id === "auto" && (
+                      <span className="rounded bg-teal-bright/20 px-1 py-0.2 font-mono text-[9px] text-teal-bright">
+                        Adaptive
+                      </span>
+                    )}
+                  </div>
+                  <span className="block text-[10.5px] leading-normal text-frost-faint truncate">{r.desc}</span>
+                </div>
+                {isSelected && <span className="text-[13px] text-teal-bright font-bold">✓</span>}
+              </DropdownMenuItem>
+            );
+          })}
+        </DropdownMenuContent>
+      </DropdownMenu>
     </div>
   );
 }
@@ -907,7 +932,7 @@ function Popover({ title, children }: { title: string; children: React.ReactNode
     <div
       role="menu"
       aria-label={title}
-      className="glass absolute bottom-[calc(100%+10px)] left-0 z-30 w-60 overflow-hidden rounded-[20px] shadow-2xl anim-rise border border-line"
+      className="glass absolute bottom-[calc(100%+10px)] left-4 z-40 w-72 overflow-hidden rounded-[20px] shadow-2xl anim-rise border border-line"
     >
       <div className="border-b border-line bg-panel-soft/60 px-3.5 py-2 text-[10.5px] font-semibold uppercase tracking-[0.1em] text-frost-faint">
         {title}

@@ -7,6 +7,12 @@ import { api } from "@/lib/api";
 import { resyncState } from "@/lib/sse";
 import { pushToast, useNexus } from "@/lib/store";
 import { Badge } from "@/components/ui/badge";
+import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+} from "@/components/ui/dropdown-menu";
 import type { StoredSessionSummary } from "@/types/wire";
 
 export function fmtTokens(n: number): string {
@@ -30,19 +36,37 @@ export default function Rail() {
   const setExportModalOpen = useNexus((x) => x.setExportModalOpen);
   const setStatsModalOpen = useNexus((x) => x.setStatsModalOpen);
   const setTemplatesModalOpen = useNexus((x) => x.setTemplatesModalOpen);
-  const setFileExplorerOpen = useNexus((x) => x.setFileExplorerOpen);
   const setComputeModalOpen = useNexus((x) => x.setComputeModalOpen);
-  const setSearchBarOpen = useNexus((x) => x.setSearchBarOpen);
   const setWorkspacePanelOpen = useNexus((x) => x.setWorkspacePanelOpen);
   const busy = useNexus((x) => x.session?.busy);
 
   const refresh = () => void resyncState().catch(() => undefined);
-  const count = s?.sessions?.length ?? 0;
+  const sessions = s?.sessions ?? [];
+  const count = sessions.length;
   const workspaceOpen = useNexus((x) => x.workspacePanelOpen);
+
+  const loadSession = (id: string) => {
+    if (busy) {
+      pushToast("Nexus is busy — please stop the turn first");
+      return;
+    }
+    void api
+      .loadSession(id)
+      .then(refresh)
+      .catch((e) => pushToast(e instanceof Error ? e.message : String(e)));
+  };
+
+  const deleteSession = (id: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    void api
+      .deleteSession(id)
+      .then(refresh)
+      .catch((e) => pushToast(e instanceof Error ? e.message : String(e)));
+  };
 
   return (
     <aside className="hidden h-full min-h-0 w-[280px] shrink-0 flex-col border-r border-line bg-ink-950/60 backdrop-blur-2xl transition-colors md:flex">
-      <nav className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto no-scrollbar" aria-label="Primary actions">
+      <nav className="flex min-h-0 flex-1 flex-col overflow-hidden" aria-label="Primary actions">
         {/* Brand */}
         <div className="px-4 pb-2.5 pt-4">
           <div className="flex items-center gap-2.5">
@@ -58,8 +82,8 @@ export default function Rail() {
           </div>
         </div>
 
-        {/* Primary: New Chat, Search, Chats */}
-        <DockGroup title="Chat">
+        {/* Primary Actions: New Chat & Search/Vault */}
+        <div className="px-3 pb-2 flex flex-col gap-1">
           <DockButton
             icon={<GlyphPlus />}
             label="New Chat"
@@ -71,76 +95,205 @@ export default function Rail() {
           />
           <DockButton
             icon={<GlyphSearch />}
-            label="Chats"
+            label="Chats Vault"
             ariaLabel="Open command palette and chats"
             title="Chats & Command Palette (⌘L, ⌘K)"
             kbd="⌘L"
             trailing={<Badge variant="secondary" className="px-1.5 py-0 text-[10.5px] font-semibold tabular-nums">{count}</Badge>}
             onClick={() => setVault(!vaultOpen)}
           />
-        </DockGroup>
+        </div>
 
-        {/* Workspace */}
-        <DockGroup title="Workspace">
-          <DockRow
-            icon={<GlyphGit />}
-            label={s?.gitBranch ?? "No git branch"}
-            tone="teal"
-            mono
-            onClick={() => setGitModalOpen(!gitModalOpen)}
-          />
-          {s?.contextFile && <DockRow icon={<GlyphBrain />} label={s.contextFile} onClick={() => undefined} />}
-          <DockRow icon={<GlyphModel />} label={shortModel(s?.modelName ?? s?.model ?? "")} mono />
-          {s?.sessionId && (
-            <DockRow icon={<GlyphBolt />} label={s.mode || "code"} mono tone={s.mode ? MODE_TONE[s.mode] : undefined} onClick={() => setWorkspacePanelOpen(true)} />
-          )}
-          {codexCode && (
+        {/* Recent Chats — Direct Inline List */}
+        <div className="flex min-h-0 flex-1 flex-col border-t border-line/60 px-3 py-1">
+          <div className="flex items-center justify-between px-2 pb-1.5 pt-2">
+            <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-frost-faint">
+              Recent Chats
+            </span>
+            {sessions.length > 0 && (
+              <span className="text-[10px] font-mono tabular-nums text-frost-faint">
+                {sessions.length}
+              </span>
+            )}
+          </div>
+
+          <div className="min-h-0 flex-1 overflow-y-auto no-scrollbar space-y-0.5 pr-0.5">
+            {sessions.length === 0 ? (
+              <div className="flex flex-col items-center justify-center py-8 text-center px-2">
+                <span className="grid h-8 w-8 place-items-center rounded-full bg-panel-soft text-frost-faint mb-2">
+                  <GlyphNexus />
+                </span>
+                <span className="text-[12px] font-medium text-frost-dim">No conversations yet</span>
+                <span className="text-[10.5px] text-frost-faint mt-0.5">Start chatting to see history here</span>
+              </div>
+            ) : (
+              sessions.map((it) => {
+                const active = it.id === s?.sessionId;
+                return (
+                  <div
+                    key={it.id}
+                    className={`group relative flex items-center justify-between rounded-[10px] px-2.5 py-1.5 text-left transition ${
+                      active
+                        ? "bg-teal-bright/12 border border-teal-bright/25 text-frost shadow-sm"
+                        : "text-frost-dim hover:bg-panel-soft hover:text-frost border border-transparent"
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => !active && loadSession(it.id)}
+                      className="min-w-0 flex-1 text-left outline-none cursor-pointer"
+                      aria-current={active ? "true" : undefined}
+                      title={it.title}
+                    >
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                            active ? "bg-teal-bright ring-2 ring-teal-bright/30" : "bg-frost-faint/40"
+                          }`}
+                          aria-hidden="true"
+                        />
+                        <span className="truncate text-[12px] font-medium text-frost">
+                          {it.title || "Untitled Session"}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-frost-faint pl-3.5">
+                        <span>{timeAgo(it.updatedAt)}</span>
+                        <span className="text-[6px]">●</span>
+                        <span className="font-mono">{it.mode || "code"}</span>
+                        <span className="text-[6px]">●</span>
+                        <span>{it.messageCount} turns</span>
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => deleteSession(it.id, e)}
+                      aria-label={`Delete chat "${it.title.slice(0, 20)}"`}
+                      title="Delete chat"
+                      className="shrink-0 p-1 text-frost-faint opacity-0 transition hover:text-ember group-hover:opacity-100 focus-visible:opacity-100 rounded-md hover:bg-panel-hover"
+                    >
+                      <GlyphTrash />
+                    </button>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+
+        {/* Simplified Workspace & Tools */}
+        <div className="border-t border-line/60 pt-1 pb-1">
+          <DockGroup title="Workspace">
             <DockButton
-              icon={<span className="text-[12px]">🎨</span>}
-              label={codexOpen ? "Canvas (active)" : "Canvas"}
-              tone="cyan"
-              onClick={() => setCodexOpen(!codexOpen)}
+              icon={<GlyphWorkspace />}
+              label={workspaceOpen ? "Workspace (open)" : "Workspace"}
+              kbd="⌘W"
+              active={workspaceOpen}
+              tone="teal"
+              onClick={() => setWorkspacePanelOpen(!workspaceOpen)}
             />
-          )}
-        </DockGroup>
-
-        {/* Panels */}
-        <DockGroup title="Panels">
-          <DockButton
-            icon={<GlyphWorkspace />}
-            label={workspaceOpen ? "Workspace panel (open)" : "Workspace"}
-            kbd="⌘W"
-            active={workspaceOpen}
-            tone="teal"
-            onClick={() => setWorkspacePanelOpen(!workspaceOpen)}
-          />
-          <TodoDockRow />
-          <GoalDockRow />
-        </DockGroup>
-
-        {/* Tools */}
-        <DockGroup title="Tools">
-          <DockButton icon={<GlyphScratchpad />} label="Scratchpad" title="Toggle Scratchpad (⌘\)" kbd="⌘\" tone="amber" onClick={() => setScratchpadOpen(!useNexus.getState().scratchpadOpen)} />
-          <DockButton icon={<GlyphCompute />} label="Compute" tone="violet" onClick={() => setComputeModalOpen(true)} />
-          <DockButton icon={<GlyphStats />} label="Stats" tone="teal" onClick={() => setStatsModalOpen(true)} />
-          <DockButton icon={<GlyphExport />} label="Export" tone="teal" onClick={() => setExportModalOpen(true)} />
-          <DockButton icon={<GlyphTemplates />} label="Templates" tone="violet" onClick={() => setTemplatesModalOpen(true)} />
-        </DockGroup>
+            <DockButton
+              icon={<GlyphScratchpad />}
+              label="Scratchpad"
+              title="Toggle Scratchpad (⌘\)"
+              kbd="⌘\"
+              tone="amber"
+              onClick={() => setScratchpadOpen(!useNexus.getState().scratchpadOpen)}
+            />
+            <DockRow
+              icon={<GlyphGit />}
+              label={s?.gitBranch ?? "No git branch"}
+              tone="teal"
+              mono
+              onClick={() => setGitModalOpen(!gitModalOpen)}
+            />
+            {codexCode && (
+              <DockButton
+                icon={<span className="text-[12px]">🎨</span>}
+                label={codexOpen ? "Canvas (active)" : "Canvas"}
+                tone="cyan"
+                onClick={() => setCodexOpen(!codexOpen)}
+              />
+            )}
+            <TodoDockRow />
+            <GoalDockRow />
+            {/* More Tools Dropdown using ShadCN */}
+            <div className="pt-0.5 px-0.5">
+              <DropdownMenu modal={false}>
+                <DropdownMenuTrigger asChild>
+                  <button
+                    type="button"
+                    className="spring-press flex h-7 w-full items-center justify-between rounded-[8px] px-2 text-[11.5px] text-frost-faint hover:bg-panel-soft hover:text-frost transition"
+                  >
+                    <span className="flex items-center gap-1.5">
+                      <span className="text-[11px]">🛠️</span>
+                      <span>More Tools</span>
+                    </span>
+                    <span className="text-[9px]">▾</span>
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent
+                  side="right"
+                  align="end"
+                  sideOffset={8}
+                  className="w-48 glass border border-line p-1 shadow-xl z-50 rounded-[14px]"
+                >
+                  <DropdownMenuItem
+                    onClick={() => setComputeModalOpen(true)}
+                    className="flex items-center gap-2 cursor-pointer text-[12px] rounded-[8px] px-2.5 py-1.5"
+                  >
+                    <GlyphCompute />
+                    <span>Compute Workbench</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onClick={() => setStatsModalOpen(true)}
+                    className="flex items-center gap-2 cursor-pointer text-[12px] rounded-[8px] px-2.5 py-1.5"
+                  >
+                    <GlyphStats />
+                    <span>Session Stats</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onClick={() => setExportModalOpen(true)}
+                    className="flex items-center gap-2 cursor-pointer text-[12px] rounded-[8px] px-2.5 py-1.5"
+                  >
+                    <GlyphExport />
+                    <span>Export Transcript</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onClick={() => setTemplatesModalOpen(true)}
+                    className="flex items-center gap-2 cursor-pointer text-[12px] rounded-[8px] px-2.5 py-1.5"
+                  >
+                    <GlyphTemplates />
+                    <span>Domain Templates</span>
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
+          </DockGroup>
+        </div>
       </nav>
 
       {/* Footer */}
-      <footer className="mt-auto shrink-0 flex flex-col gap-1 border-t border-line px-4 py-3">
-        <DockButton icon={<GlyphHelp />} label="Help" title="Help & Palette (⌘K)" tone="teal" onClick={() => setPaletteOpen(true)} />
-        <DockButton icon={<GlyphKeyboard />} label="Shortcuts" title="Keyboard Shortcuts (?)" kbd="?" tone="frost-dim" onClick={() => setShortcutsModalOpen(true)} />
-        <ThemeDockButton />
-        <DockButton
-          icon={<GlyphExit />}
-          label="Sign Out"
-          tone="ember"
-          onClick={() => {
-            void api.logout();
-          }}
-        />
+      <footer className="mt-auto shrink-0 flex flex-col gap-1 border-t border-line px-3 py-2.5">
+        <div className="flex items-center justify-between gap-1">
+          <ThemeDockButton />
+          <DockButton
+            icon={<GlyphKeyboard />}
+            label="Shortcuts"
+            title="Keyboard Shortcuts (?)"
+            kbd="?"
+            tone="frost-dim"
+            onClick={() => setShortcutsModalOpen(true)}
+          />
+          <DockButton
+            icon={<GlyphExit />}
+            label="Sign Out"
+            title="Sign Out"
+            tone="ember"
+            onClick={() => {
+              void api.logout();
+            }}
+          />
+        </div>
       </footer>
     </aside>
   );
@@ -531,6 +684,27 @@ function GlyphExit() {
       <path d="M6 2h6v12H6V2ZM2 8l3-3m-3 3 3 3" />
     </svg>
   );
+}
+
+function GlyphTrash() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true">
+      <path d="M2.5 4h11M5.5 4V2.8c0-.4.4-.8.8-.8h3.4c.4 0 .8.4.8.8V4M4 4l.6 8.4c0 .9.7 1.6 1.6 1.6h3.6c.9 0 1.6-.7 1.6-1.6L12 4" />
+    </svg>
+  );
+}
+
+function timeAgo(iso: string): string {
+  if (!iso) return "";
+  const age = Date.now() - new Date(iso).getTime();
+  const min = Math.floor(age / 60_000);
+  if (min < 1) return "just now";
+  if (min < 60) return `${min}m ago`;
+  const h = Math.floor(min / 60);
+  if (h < 24) return `${h}h ago`;
+  const d = Math.floor(h / 24);
+  if (d <= 3) return `${d}d ago`;
+  return new Date(iso).toLocaleDateString([], { month: "short", day: "numeric" });
 }
 
 export type { StoredSessionSummary };

@@ -8,9 +8,8 @@
 > Claude.ai clone. Browser is now the primary (and only) surface.
 >
 > Last updated: 2026-11-22 · Rust: **438 unit + 5 integration passed** · web:
-> `bun test` **67 passed** · Playwright UX audit: **0 findings across 8 viewports** ·
-> Visual probe: **0 contrast issues** in light/dark · ShadCN UI foundation
-> integrated (`@/components/ui/`).
+> `bun test` **67 passed** · Playwright audit: **17 passed, 0 failed** (`test/composer-sidebar-audit.ts`) ·
+> Slash suggestions repaired · ShadCN Dropdowns for Model/Mode/Router · Inline Recent Chats sidebar.
 
 ---
 
@@ -574,6 +573,35 @@ Comprehensive automated audit with Playwright driving real Google Chrome (`/usr/
      - `TranscriptSearch.tsx`: Search query input (`Input`), matches badge (`Badge`), navigation actions (`Button`).
      - `Rail.tsx`: Chat count indicator and session chip (`Badge`).
      - `WorkspacePanel.tsx`, `AuthModal.tsx`, `TodoPanel.tsx`, `GoalPanel.tsx`, `MetricCards.tsx`: Deeply powered by ShadCN `Button`, `Input`, `Badge`, `Card`.
+
+---
+
+### 7.9 Slash Suggestions Repair, ShadCN Dropdowns, and Inline Chats Sidebar (2026-11-22)
+
+UI repair and feature pass focused on composer usability and sidebar simplicity:
+
+1. **Slash Command Suggestions Restored (`webui/components/Composer.tsx`):**
+   - **Root Cause 1 (Positioning Anchor):** The outer composer container `<div className="mx-auto w-full max-w-[62rem]...">` lacked the `relative` CSS positioning rule. As a result, the suggestions list with `absolute bottom-[calc(100%+10px)] left-0` positioned itself relative to the chat `<section>` container with `overflow-hidden`, placing the menu above the entire viewport where it was clipped and completely invisible.
+   - **Root Cause 2 (Stale Escape Suppression):** `dismissedQuery !== value` caused suggestions to remain permanently suppressed after an initial Escape keypress on `/`.
+   - **Fix:** Added `relative` to the composer container (`relative mx-auto w-full max-w-[62rem]`), positioned the suggestions with `bottom-[calc(100%+8px)] left-4 right-4 sm:left-4 sm:right-auto sm:w-[28rem] z-40 border border-line`, and replaced rigid string matching with a clean `dismissedSlash` state that automatically resets whenever `value` changes.
+2. **Model, Mode, and Router ShadCN Dropdown Migration (`webui/components/Composer.tsx`):**
+   - **Root Cause (Conflicting Menus & No Outside-Click):** Clicking `ModelChip`, `ModeChip`, or `RouterChip` simultaneously opened two uncoordinated menus (an inline dropdown with `bottom-full` inside the chip and a duplicate `<Popover>` on the bottom-left of the composer), neither of which possessed click-outside dismissal handlers.
+   - **Fix:** Replaced both implementations with ShadCN `DropdownMenu` (`@/components/ui/dropdown-menu`). Used `modal={false}`, `side="top"`, `align="start"`, and `sideOffset={8}`. This provides automatic Popper positioning, smooth keyboard navigation, item selection, and instant outside-click/Escape dismissal without locking pointer events. Removed the duplicate `<Popover>` blocks from the composer.
+   - Added backdrop outside-click dismissal to the remaining modal surfaces (`/review`, `/plan`, `/goal`, `/clear`, `/compact`).
+3. **Simplified Sidebar with Inline Recent Chats (`webui/components/Rail.tsx`):**
+   - Restructured the left navigation rail into a clean, modern layout:
+     - **Header & Actions:** Brand mark + prominent `New Chat` (`+ New Chat`, `⌘N`) and `Chats Vault` (`⌘L`/`⌘K`).
+     - **Inline Recent Chats:** Displays the session list (`s?.sessions`) directly in the sidebar with active conversation highlighting (`bg-teal-bright/12 border-teal-bright/25`), glowing indicator dot, mode pill, turn counts, relative timestamps (`timeAgo`), one-click instant loading, and quick-delete on hover.
+     - **Simplified Workspace:** Retains essential tools (`Workspace`, `Scratchpad`, `Git Branch`, `Canvas`, active `Tasks`/`Goal`) while consolidating secondary tools (`Compute`, `Stats`, `Export`, `Templates`) into a clean ShadCN `DropdownMenu` (`More Tools`).
+     - **Footer:** Compact actions for Theme toggle (`aria-label="Toggle light and dark appearance"`), Keyboard Shortcuts (`?`), and Sign Out.
+4. **Automated Verification (`webui/test/composer-sidebar-audit.ts`):**
+   - Added automated Playwright test suite running in Google Chrome asserting:
+     - Slash command suggestions appear upon typing `/` (35 commands populated, positioned above composer).
+     - Escape key dismisses suggestions.
+     - Model, Mode, and Router chips open ShadCN DropdownMenus and close on outside click.
+     - Recent chats render inline in the rail sidebar with metadata and delete actions.
+     - Secondary tools dropdown functions properly.
+   - **Result:** 17 passed, 0 failed. All 67 web unit tests and 443 Rust engine tests remain 100% green.
 
 ---
 
