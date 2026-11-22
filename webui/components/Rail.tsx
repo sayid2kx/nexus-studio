@@ -192,12 +192,12 @@ export default function Rail() {
     <aside className="hidden h-full min-h-0 w-[280px] shrink-0 flex-col border-r border-line bg-ink-950/60 backdrop-blur-2xl transition-colors md:flex">
       <nav className="flex min-h-0 flex-1 flex-col overflow-hidden" aria-label="Primary actions">
         {/* Brand Header */}
-        <div className="px-4 pb-3 pt-4">
+        <div className="px-3.5 pb-2.5 pt-3.5">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2.5">
               <BrandMark />
               <div className="min-w-0 leading-tight">
-                <div className="font-display text-[17px] font-semibold tracking-[-0.025em] text-apple-intelligence">
+                <div className="font-display text-[16.5px] font-semibold tracking-[-0.025em] text-apple-intelligence">
                   nexus studio
                 </div>
                 <div className="mt-0.5 truncate text-[11px] font-medium text-frost-faint">
@@ -205,18 +205,15 @@ export default function Rail() {
                 </div>
               </div>
             </div>
-            <div className="flex items-center gap-1.5">
-              <span className="flex h-2 w-2 rounded-full bg-mint animate-pulse" title="Engine connected" />
-              <button
-                type="button"
-                onClick={() => setSidebarOpen(false)}
-                aria-label="Close sidebar"
-                title="Close sidebar (⌘B)"
-                className="grid h-7 w-7 place-items-center rounded-[8px] text-frost-faint hover:bg-panel-soft hover:text-frost transition cursor-pointer"
-              >
-                <GlyphSidebarClose />
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => setSidebarOpen(false)}
+              aria-label="Close sidebar"
+              title="Close sidebar (⌘B)"
+              className="flex h-8 w-8 items-center justify-center rounded-[10px] border border-transparent text-frost-faint transition hover:border-line hover:bg-panel-soft hover:text-frost cursor-pointer"
+            >
+              <GlyphSidebarClose />
+            </button>
           </div>
         </div>
 
@@ -287,56 +284,59 @@ export default function Rail() {
 
         {/* Recent Chats — Direct Inline List with Grouping */}
         <div className="flex min-h-0 flex-1 flex-col border-t border-line/60 px-3 py-1">
-          <div className="flex items-center justify-between px-2 pb-1 pt-2">
-            <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-frost-faint">
-              {searchQuery.trim() ? "Search Results" : "Recent Chats"}
-            </span>
-            <div className="flex items-center gap-2">
-              {sessions.length > 0 && !selectionMode && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectionMode(true);
-                      setSelectedIds(new Set());
-                    }}
-                    aria-label="Select chats"
-                    title="Select chats to delete"
-                    className="text-[10.5px] font-medium text-frost-faint hover:text-teal-bright transition cursor-pointer"
-                  >
-                    Select
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmClearAll(true)}
-                    aria-label="Clear whole history"
-                    title="Clear entire chat history"
-                    className="rounded p-0.5 text-frost-faint hover:text-ember transition cursor-pointer"
-                  >
-                    <GlyphTrash />
-                  </button>
-                </>
-              )}
+          <div className="flex items-center justify-between px-1.5 pb-1 pt-2">
+            <div className="flex items-center gap-1.5">
+              <span className="text-[10.5px] font-semibold uppercase tracking-[0.14em] text-frost-faint">
+                {searchQuery.trim() ? "Search Results" : "Recent Chats"}
+              </span>
               {sessions.length > 0 && (
-                <span className="text-[10px] font-mono tabular-nums text-frost-faint">
+                <span className="rounded-full bg-panel-soft px-1.5 py-0.5 font-mono text-[9.5px] font-medium tabular-nums text-frost-faint">
                   {searchQuery.trim() ? filteredSessions.length : sessions.length}
                 </span>
               )}
             </div>
+            {sessions.length > 0 && !selectionMode && (
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectionMode(true);
+                    setSelectedIds(new Set());
+                  }}
+                  aria-label="Select chats"
+                  title="Select chats to delete"
+                  className="flex h-6 items-center rounded-[6px] px-2 text-[11px] font-medium text-frost-faint hover:bg-panel-soft hover:text-frost transition cursor-pointer"
+                >
+                  Select
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmClearAll(true)}
+                  aria-label="Clear whole history"
+                  title="Clear entire chat history"
+                  className="flex h-6 w-6 items-center justify-center rounded-[6px] text-frost-faint hover:bg-ember/15 hover:text-ember transition cursor-pointer"
+                >
+                  <GlyphTrash />
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Inline Clear All Confirmation */}
           {confirmClearAll && (
             <div className="mx-1 my-1.5 rounded-[10px] border border-ember/30 bg-ember/10 p-2.5 text-left anim-fade">
-              <div className="text-[11.5px] font-semibold text-ember">Clear entire chat history?</div>
-              <div className="mt-0.5 text-[10.5px] text-frost-dim leading-snug">
-                This will delete all {sessions.length} chats permanently.
+              <div className="flex items-center gap-1.5 text-[12px] font-semibold text-ember">
+                <GlyphTrash />
+                <span>Clear entire chat history?</span>
               </div>
-              <div className="mt-2 flex items-center gap-1.5">
+              <div className="mt-1 text-[11px] leading-relaxed text-frost-dim">
+                This will delete all {sessions.length} chats permanently. This action cannot be undone.
+              </div>
+              <div className="mt-2.5 flex items-center gap-1.5">
                 <button
                   type="button"
                   onClick={handleClearAll}
-                  className="rounded-[6px] bg-ember px-2.5 py-1 text-[11px] font-semibold text-white transition hover:brightness-110 active:scale-95 cursor-pointer"
+                  className="rounded-[6px] bg-ember px-2.5 py-1 text-[11px] font-semibold text-white transition hover:brightness-110 active:scale-95 cursor-pointer shadow-sm"
                 >
                   Clear All
                 </button>
@@ -353,15 +353,15 @@ export default function Rail() {
 
           {/* Selection Mode Toolbar */}
           {selectionMode && (
-            <div className="mx-1 my-1 rounded-[10px] border border-teal-bright/25 bg-teal-bright/10 p-2 text-left anim-fade">
+            <div className="mx-1 my-1.5 rounded-[10px] border border-teal-bright/25 bg-teal-bright/8 p-2.5 text-left anim-fade">
               <div className="flex items-center justify-between">
-                <label className="flex items-center gap-1.5 text-[11px] font-medium text-frost cursor-pointer">
+                <label className="flex items-center gap-2 text-[11.5px] font-medium text-frost cursor-pointer select-none">
                   <input
                     type="checkbox"
                     checked={filteredSessions.length > 0 && selectedIds.size === filteredSessions.length}
                     onChange={handleToggleSelectAll}
                     aria-label="Select all chats"
-                    className="h-3.5 w-3.5 rounded border-line accent-teal-core cursor-pointer"
+                    className="h-4 w-4 rounded border-line accent-teal-core cursor-pointer"
                   />
                   <span>Select All ({filteredSessions.length})</span>
                 </label>
@@ -372,42 +372,44 @@ export default function Rail() {
                     setSelectedIds(new Set());
                     setConfirmBatchDelete(false);
                   }}
-                  className="text-[10.5px] text-frost-faint hover:text-frost font-medium cursor-pointer"
+                  className="rounded px-2 py-0.5 text-[11px] font-medium text-frost-faint hover:bg-panel-soft hover:text-frost transition cursor-pointer"
                 >
                   Cancel
                 </button>
               </div>
 
               {confirmBatchDelete ? (
-                <div className="mt-2 flex items-center justify-between gap-1 pt-1.5 border-t border-teal-bright/20">
-                  <span className="text-[11px] font-medium text-ember">Delete {selectedIds.size} chats?</span>
-                  <div className="flex items-center gap-1">
+                <div className="mt-2.5 flex items-center justify-between gap-1.5 border-t border-teal-bright/20 pt-2">
+                  <span className="text-[11.5px] font-medium text-ember">
+                    Delete {selectedIds.size} chat{selectedIds.size === 1 ? "" : "s"}?
+                  </span>
+                  <div className="flex items-center gap-1.5">
                     <button
                       type="button"
                       onClick={handleBatchDelete}
-                      className="rounded-[6px] bg-ember px-2 py-0.5 text-[10.5px] font-semibold text-white transition hover:brightness-110 active:scale-95 cursor-pointer"
+                      className="rounded-[6px] bg-ember px-2.5 py-1 text-[11px] font-semibold text-white transition hover:brightness-110 active:scale-95 cursor-pointer shadow-sm"
                     >
                       Delete
                     </button>
                     <button
                       type="button"
                       onClick={() => setConfirmBatchDelete(false)}
-                      className="rounded-[6px] bg-panel-soft px-2 py-0.5 text-[10.5px] text-frost-dim transition hover:bg-panel-hover hover:text-frost active:scale-95 cursor-pointer"
+                      className="rounded-[6px] bg-panel-soft px-2.5 py-1 text-[11px] text-frost-dim transition hover:bg-panel-hover hover:text-frost active:scale-95 cursor-pointer"
                     >
                       Cancel
                     </button>
                   </div>
                 </div>
               ) : (
-                <div className="mt-1.5 flex items-center justify-between gap-1">
-                  <span className="text-[10.5px] text-frost-faint tabular-nums font-mono">
+                <div className="mt-2 flex items-center justify-between gap-1.5 border-t border-teal-bright/15 pt-1.5">
+                  <span className="text-[11px] font-medium text-frost-faint tabular-nums">
                     {selectedIds.size} of {filteredSessions.length} selected
                   </span>
                   <button
                     type="button"
                     disabled={selectedIds.size === 0}
                     onClick={() => setConfirmBatchDelete(true)}
-                    className={`rounded-[6px] px-2 py-0.5 text-[11px] font-semibold transition ${
+                    className={`rounded-[6px] px-2.5 py-1 text-[11px] font-semibold transition ${
                       selectedIds.size === 0
                         ? "bg-panel-soft text-frost-faint cursor-not-allowed opacity-50"
                         : "bg-ember text-white hover:brightness-110 active:scale-95 cursor-pointer shadow-sm"
@@ -460,23 +462,24 @@ export default function Rail() {
                           }`}
                         >
                           {selectionMode ? (
-                            <div className="flex w-full items-center gap-2">
+                            <div className="flex w-full items-center gap-2.5 py-0.5">
                               <input
                                 type="checkbox"
                                 checked={isSelected}
                                 onChange={() => toggleSelectItem(it.id)}
                                 onClick={(e) => e.stopPropagation()}
                                 aria-label={`Select chat "${it.title}"`}
-                                className="h-3.5 w-3.5 rounded border-line accent-teal-core cursor-pointer shrink-0"
+                                className="h-4 w-4 rounded border-line accent-teal-core cursor-pointer shrink-0"
                               />
                               <div className="min-w-0 flex-1">
-                                <span className="truncate text-[12.5px] font-medium text-frost block">
+                                <span className={`truncate text-[12.5px] block ${isSelected ? "font-semibold text-frost" : "font-medium text-frost/90"}`}>
                                   {it.title || "Untitled Session"}
                                 </span>
-                                <div className="flex items-center gap-1.5 text-[9.5px] text-frost-faint">
-                                  <span className="font-mono uppercase">{it.mode || "code"}</span>
-                                  <span>●</span>
+                                <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-frost-faint">
+                                  <span className="font-mono text-[9.5px] uppercase tracking-wide opacity-80">{it.mode || "code"}</span>
+                                  <span className="text-[6px]">●</span>
                                   <span>{it.messageCount} turns</span>
+                                  <span className="ml-auto text-[10px] opacity-75">{timeAgo(it.updatedAt)}</span>
                                 </div>
                               </div>
                             </div>
@@ -536,7 +539,7 @@ export default function Rail() {
                                   </span>
                                 </div>
                                 <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-frost-faint pl-3">
-                                  <span className="font-mono text-[9px] uppercase tracking-wide opacity-80">{it.mode || "code"}</span>
+                                  <span className="font-mono text-[9.5px] uppercase tracking-wide opacity-80">{it.mode || "code"}</span>
                                   <span className="text-[6px]">●</span>
                                   <span>{it.messageCount} turns</span>
                                   <span className="ml-auto text-[10px] opacity-75">{timeAgo(it.updatedAt)}</span>
@@ -611,89 +614,87 @@ export default function Rail() {
             <TodoDockRow />
             <GoalDockRow />
             {/* More Tools Dropdown using ShadCN */}
-            <div className="pt-0.5 px-0.5">
-              <DropdownMenu modal={false}>
-                <DropdownMenuTrigger asChild>
-                  <button
-                    type="button"
-                    className="spring-press flex h-7.5 w-full items-center justify-between rounded-[8px] px-2 text-[11.5px] text-frost-faint hover:bg-panel-soft hover:text-frost transition"
-                  >
-                    <span className="flex items-center gap-1.5">
-                      <span className="text-[11px]">🛠️</span>
-                      <span className="font-medium">More Tools</span>
-                    </span>
-                    <span className="text-[9px] text-frost-faint">▾</span>
-                  </button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent
-                  side="right"
-                  align="end"
-                  sideOffset={8}
-                  className="w-52 glass border border-line p-1 shadow-xl z-50 rounded-[14px]"
+            <DropdownMenu modal={false}>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  className="spring-press flex h-8 w-full items-center gap-2 rounded-[10px] px-2.5 text-[12px] font-medium text-frost-dim transition hover:bg-panel-soft hover:text-frost cursor-pointer"
                 >
-                  <DropdownMenuItem
-                    onClick={() => setComputeModalOpen(true)}
-                    className="flex items-center justify-between gap-2 cursor-pointer text-[12px] rounded-[8px] px-2.5 py-1.5"
-                  >
-                    <span className="flex items-center gap-2">
-                      <GlyphCompute />
-                      <span>Compute Workbench</span>
-                    </span>
-                    <kbd className="rounded bg-panel-soft px-1 py-0.2 font-mono text-[9px] text-frost-faint border border-line">⌘U</kbd>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={() => setStatsModalOpen(true)}
-                    className="flex items-center justify-between gap-2 cursor-pointer text-[12px] rounded-[8px] px-2.5 py-1.5"
-                  >
-                    <span className="flex items-center gap-2">
-                      <GlyphStats />
-                      <span>Session Stats</span>
-                    </span>
-                    <kbd className="rounded bg-panel-soft px-1 py-0.2 font-mono text-[9px] text-frost-faint border border-line">⌘S</kbd>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={() => setExportModalOpen(true)}
-                    className="flex items-center justify-between gap-2 cursor-pointer text-[12px] rounded-[8px] px-2.5 py-1.5"
-                  >
-                    <span className="flex items-center gap-2">
-                      <GlyphExport />
-                      <span>Export Transcript</span>
-                    </span>
-                    <kbd className="rounded bg-panel-soft px-1 py-0.2 font-mono text-[9px] text-frost-faint border border-line">⌘E</kbd>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={() => setTemplatesModalOpen(true)}
-                    className="flex items-center justify-between gap-2 cursor-pointer text-[12px] rounded-[8px] px-2.5 py-1.5"
-                  >
-                    <span className="flex items-center gap-2">
-                      <GlyphTemplates />
-                      <span>Domain Templates</span>
-                    </span>
-                    <kbd className="rounded bg-panel-soft px-1 py-0.2 font-mono text-[9px] text-frost-faint border border-line">⌘T</kbd>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={toggleTheme}
-                    aria-label="Toggle light and dark appearance"
-                    className="flex items-center justify-between gap-2 cursor-pointer text-[12px] rounded-[8px] px-2.5 py-1.5"
-                  >
-                    <span className="flex items-center gap-2">
-                      {isDark ? <GlyphSun /> : <GlyphMoon />}
-                      <span>{isDark ? "Light Appearance" : "Dark Appearance"}</span>
-                    </span>
-                    <kbd className="rounded bg-panel-soft px-1 py-0.2 font-mono text-[9px] text-frost-faint border border-line">⇧⌘D</kbd>
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </div>
+                  <span className="grid h-5.5 w-5.5 place-items-center rounded-[7px] bg-panel-soft text-frost-dim">
+                    <GlyphTools />
+                  </span>
+                  <span className="min-w-0 flex-1 truncate text-left">More Tools</span>
+                  <span className="text-[10px] text-frost-faint">▾</span>
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                side="right"
+                align="end"
+                sideOffset={8}
+                className="w-56 glass border border-line p-1.5 shadow-xl z-50 rounded-[14px]"
+              >
+                <DropdownMenuItem
+                  onClick={() => setComputeModalOpen(true)}
+                  className="flex items-center justify-between gap-2 cursor-pointer text-[12px] rounded-[8px] px-2.5 py-1.5"
+                >
+                  <span className="flex items-center gap-2">
+                    <GlyphCompute />
+                    <span>Compute Workbench</span>
+                  </span>
+                  <kbd className="rounded bg-panel-soft px-1.5 py-0.5 font-mono text-[9.5px] text-frost-faint border border-line">⌘U</kbd>
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={() => setStatsModalOpen(true)}
+                  className="flex items-center justify-between gap-2 cursor-pointer text-[12px] rounded-[8px] px-2.5 py-1.5"
+                >
+                  <span className="flex items-center gap-2">
+                    <GlyphStats />
+                    <span>Session Stats</span>
+                  </span>
+                  <kbd className="rounded bg-panel-soft px-1.5 py-0.5 font-mono text-[9.5px] text-frost-faint border border-line">⌘S</kbd>
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={() => setExportModalOpen(true)}
+                  className="flex items-center justify-between gap-2 cursor-pointer text-[12px] rounded-[8px] px-2.5 py-1.5"
+                >
+                  <span className="flex items-center gap-2">
+                    <GlyphExport />
+                    <span>Export Transcript</span>
+                  </span>
+                  <kbd className="rounded bg-panel-soft px-1.5 py-0.5 font-mono text-[9.5px] text-frost-faint border border-line">⌘E</kbd>
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={() => setTemplatesModalOpen(true)}
+                  className="flex items-center justify-between gap-2 cursor-pointer text-[12px] rounded-[8px] px-2.5 py-1.5"
+                >
+                  <span className="flex items-center gap-2">
+                    <GlyphTemplates />
+                    <span>Domain Templates</span>
+                  </span>
+                  <kbd className="rounded bg-panel-soft px-1.5 py-0.5 font-mono text-[9.5px] text-frost-faint border border-line">⌘T</kbd>
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={toggleTheme}
+                  aria-label="Toggle light and dark appearance"
+                  className="flex items-center justify-between gap-2 cursor-pointer text-[12px] rounded-[8px] px-2.5 py-1.5"
+                >
+                  <span className="flex items-center gap-2">
+                    {isDark ? <GlyphSun /> : <GlyphMoon />}
+                    <span>{isDark ? "Light Appearance" : "Dark Appearance"}</span>
+                  </span>
+                  <kbd className="rounded bg-panel-soft px-1.5 py-0.5 font-mono text-[9.5px] text-frost-faint border border-line">⇧⌘D</kbd>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </DockGroup>
         </div>
       </nav>
 
       {/* Footer */}
-      <footer className="mt-auto shrink-0 flex items-center justify-between border-t border-line px-3 py-2 bg-ink-950/40">
-        <div className="flex items-center gap-1.5 pl-1">
+      <footer className="mt-auto shrink-0 flex items-center justify-between border-t border-line px-3.5 py-2.5 bg-ink-950/40">
+        <div className="flex items-center gap-2 pl-0.5">
           <span className="h-2 w-2 rounded-full bg-mint animate-pulse" />
-          <span className="text-[11px] font-medium text-frost-faint select-none">Ready</span>
+          <span className="text-[11.5px] font-medium text-frost-faint select-none">Ready</span>
         </div>
         <div className="flex items-center gap-1">
           <DockButton
@@ -1071,6 +1072,14 @@ function GlyphTemplates() {
     <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
       <path d="M4.5 4h7a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Z" />
       <path d="M7 2h5a1 1 0 0 1 1 1v1H7V2Z" />
+    </svg>
+  );
+}
+
+function GlyphTools() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M10.5 2.5a3.5 3.5 0 0 0-4.3 4.3L1.5 11.5a1.4 1.4 0 0 0 2 2l4.7-4.7a3.5 3.5 0 0 0 4.3-4.3l-2.2 2.2-1.6-1.6 2.2-2.2Z" />
     </svg>
   );
 }

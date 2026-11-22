@@ -684,6 +684,30 @@ Comprehensive UX and interaction polish for the left Rail sidebar (`webui/compon
 
 ---
 
+### 7.13 Typography, Sizing, and Alignment Polish (2026-11-23)
+
+1. **Brand Header & Controls Alignment (`webui/components/Rail.tsx`, `webui/app/page.tsx`):**
+   - Sized the brand header close button to `h-8 w-8 rounded-[10px]` matching `BrandMark`'s `h-8 w-8 rounded-[10px]` for exact optical symmetry.
+   - Polished the Expand Sidebar button in `webui/app/page.tsx` to `left-4 top-3.5 h-8 gap-2 rounded-[10px] bg-panel-soft/90 px-2.5 text-[12px] font-medium backdrop-blur-xl shadow-sm`, matching the sidebar header's `px-3.5 pt-3.5` geometry.
+2. **Recent Chats Header & Action Buttons (`webui/components/Rail.tsx`):**
+   - Sized Select pill button (`h-6 px-2 text-[11px] font-medium`) and Clear History button (`h-6 w-6 rounded-[6px]`) to align with the section title (`text-[10.5px] uppercase tracking-[0.14em]`) and count pill (`text-[9.5px] font-mono`).
+3. **Selection Toolbar & Item Row Geometry (`webui/components/Rail.tsx`):**
+   - Standardized selection mode checkboxes to `h-4 w-4 rounded border-line accent-teal-core` across both the toolbar Select All row and individual conversation item rows.
+   - Standardized chat title typography to `text-[12.5px] font-medium` in both normal mode and selection mode.
+   - Standardized mode pill typography to `font-mono text-[9.5px] uppercase tracking-wide opacity-80` and turns/time metadata to `text-[10px]`.
+4. **More Tools Trigger & Keyboard Shortcut Badges (`webui/components/Rail.tsx`):**
+   - Replaced custom wrapper with a standardized dock row trigger: `h-8 w-full gap-2 rounded-[10px] px-2.5 text-[12px] font-medium text-frost-dim hover:bg-panel-soft hover:text-frost` with a custom SVG `GlyphTools` icon inside a `grid h-5.5 w-5.5 rounded-[7px] bg-panel-soft` frame.
+   - Replaced invalid `py-0.2` in `kbd` badges with standard, crisp `px-1.5 py-0.5 font-mono text-[9.5px] text-frost-faint border border-line`.
+5. **Footer Metrics (`webui/components/Rail.tsx`):**
+   - Aligned footer padding to `px-3.5 py-2.5` to match header margins, with `text-[11.5px] font-medium` for the status indicator.
+6. **Verification:**
+   - Playwright headless Google Chrome suite: **46/46 passed**.
+   - Bun web unit tests: **67/67 passed**.
+   - Rust test suite: **444 passed (439 unit + 5 integration)**.
+   - Next.js production build: clean.
+
+---
+
 ## 8. Documentation habit
 
 Every session that touches the web build updates this file (status line at

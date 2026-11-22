@@ -242,7 +242,7 @@ export default function NexusRoot() {
             onClick={() => setSidebarOpen(true)}
             aria-label="Expand sidebar"
             title="Expand sidebar (⌘B)"
-            className="spring-press absolute left-3.5 top-3 z-30 flex h-8 items-center gap-1.5 rounded-[10px] border border-line bg-panel-soft/85 px-2.5 text-[12px] font-medium text-frost-dim backdrop-blur-xl transition hover:bg-panel-hover hover:text-frost shadow-md cursor-pointer"
+            className="spring-press absolute left-4 top-3.5 z-30 flex h-8 items-center gap-2 rounded-[10px] border border-line bg-panel-soft/90 px-2.5 text-[12px] font-medium text-frost-dim backdrop-blur-xl transition hover:border-teal-bright/30 hover:bg-panel-hover hover:text-frost shadow-sm cursor-pointer"
           >
             <GlyphSidebarExpand />
             <span className="hidden sm:inline">Chats</span>
