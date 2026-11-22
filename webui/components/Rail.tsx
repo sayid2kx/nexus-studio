@@ -3,6 +3,7 @@
 // Left rail — the vertical system dock: brand, primary actions, workspace,
 // panels, tools. Every dock item is a one-gesture, keyboard-reachable control.
 
+import { useMemo, useState } from "react";
 import { api } from "@/lib/api";
 import { resyncState } from "@/lib/sse";
 import { pushToast, useNexus } from "@/lib/store";
@@ -45,6 +46,11 @@ export default function Rail() {
   const count = sessions.length;
   const workspaceOpen = useNexus((x) => x.workspacePanelOpen);
 
+  const [searchQuery, setSearchQuery] = useState("");
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameTitle, setRenameTitle] = useState("");
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
   const loadSession = (id: string) => {
     if (busy) {
       pushToast("Nexus is busy — please stop the turn first");
@@ -56,126 +62,270 @@ export default function Rail() {
       .catch((e) => pushToast(e instanceof Error ? e.message : String(e)));
   };
 
-  const deleteSession = (id: string, e: React.MouseEvent) => {
+  const startRename = (it: StoredSessionSummary, e: React.MouseEvent) => {
+    e.stopPropagation();
+    setRenamingId(it.id);
+    setRenameTitle(it.title);
+    setConfirmDeleteId(null);
+  };
+
+  const commitRename = (id: string) => {
+    const title = renameTitle.trim();
+    if (title) {
+      void api
+        .renameSession(id, title)
+        .then(refresh)
+        .catch((e) => pushToast(e instanceof Error ? e.message : String(e)));
+    }
+    setRenamingId(null);
+  };
+
+  const confirmDelete = (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
     void api
       .deleteSession(id)
       .then(refresh)
       .catch((e) => pushToast(e instanceof Error ? e.message : String(e)));
+    setConfirmDeleteId(null);
   };
+
+  const filteredSessions = useMemo(() => {
+    if (!searchQuery.trim()) return sessions;
+    const q = searchQuery.toLowerCase().trim();
+    return sessions.filter(
+      (it) => it.title.toLowerCase().includes(q) || (it.mode && it.mode.toLowerCase().includes(q))
+    );
+  }, [sessions, searchQuery]);
+
+  const grouped = useMemo(() => {
+    if (searchQuery.trim()) {
+      return [["Search Results", filteredSessions]] as [string, StoredSessionSummary[]][];
+    }
+    return groupSessions(filteredSessions);
+  }, [filteredSessions, searchQuery]);
 
   return (
     <aside className="hidden h-full min-h-0 w-[280px] shrink-0 flex-col border-r border-line bg-ink-950/60 backdrop-blur-2xl transition-colors md:flex">
       <nav className="flex min-h-0 flex-1 flex-col overflow-hidden" aria-label="Primary actions">
-        {/* Brand */}
-        <div className="px-4 pb-2.5 pt-4">
-          <div className="flex items-center gap-2.5">
-            <BrandMark />
-            <div className="min-w-0 leading-tight">
-              <div className="font-display text-[18px] font-semibold tracking-[-0.025em] text-apple-intelligence">
-                nexus studio
+        {/* Brand Header */}
+        <div className="px-4 pb-3 pt-4">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2.5">
+              <BrandMark />
+              <div className="min-w-0 leading-tight">
+                <div className="font-display text-[17px] font-semibold tracking-[-0.025em] text-apple-intelligence">
+                  nexus studio
+                </div>
+                <div className="mt-0.5 truncate text-[11px] font-medium text-frost-faint">
+                  your workspace co-driver
+                </div>
               </div>
-              <div className="mt-0.5 truncate text-[11px] font-medium text-frost-faint">
-                your workspace co-driver
-              </div>
+            </div>
+            <span className="flex h-2 w-2 rounded-full bg-mint animate-pulse" title="Engine connected" />
+          </div>
+        </div>
+
+        {/* Primary Actions: New Chat & Instant Filter / Vault */}
+        <div className="px-3 pb-2.5 flex flex-col gap-1.5">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => { void api.newSession().then(refresh).catch(() => undefined); }}
+            className={`spring-press flex h-9 w-full items-center justify-between rounded-[12px] px-3.5 text-[13px] font-semibold transition-all shadow-send ${
+              busy
+                ? "bg-panel-soft text-frost-faint cursor-not-allowed opacity-60"
+                : "bg-teal-core text-white hover:brightness-110 active:scale-[0.98]"
+            }`}
+          >
+            <span className="flex items-center gap-2">
+              <GlyphPlus />
+              <span>New Chat</span>
+            </span>
+            <div className="flex items-center gap-1.5">
+              {busy && (
+                <span className="rounded-full bg-white/20 px-2 py-0.5 text-[10px] font-medium">
+                  busy
+                </span>
+              )}
+              <kbd className="hidden lg:inline rounded bg-white/20 px-1.5 py-0.5 font-mono text-[10px] text-white/90">
+                ⌘N
+              </kbd>
+            </div>
+          </button>
+
+          {/* Quick Filter Input + Vault Trigger */}
+          <div className="relative">
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Filter chats… (⌘L)"
+              className="h-8 w-full rounded-[10px] border border-line bg-panel-soft/60 pl-8 pr-12 text-[12px] text-frost placeholder:text-frost-faint/70 outline-none transition focus:border-teal-bright/40 focus:bg-panel-soft focus:ring-1 focus:ring-teal-bright/20"
+            />
+            <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-frost-faint">
+              <GlyphSearch />
+            </span>
+            <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
+              {searchQuery ? (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery("")}
+                  className="rounded p-0.5 text-frost-faint hover:text-frost text-[11px]"
+                  title="Clear filter"
+                >
+                  ✕
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setVault(true)}
+                  aria-label="Open command palette and chats"
+                  title="Chats & Command Palette (⌘L, ⌘K)"
+                  className="flex items-center gap-1 rounded bg-panel-hover px-1.5 py-0.5 text-[10px] font-medium text-frost-faint hover:text-frost transition cursor-pointer"
+                >
+                  <span className="tabular-nums font-mono">{count}</span>
+                </button>
+              )}
             </div>
           </div>
         </div>
 
-        {/* Primary Actions: New Chat & Search/Vault */}
-        <div className="px-3 pb-2 flex flex-col gap-1">
-          <DockButton
-            icon={<GlyphPlus />}
-            label="New Chat"
-            kbd="⌘N"
-            badge={busy ? "busy" : undefined}
-            onClick={() => { void api.newSession().then(refresh).catch(() => undefined); }}
-            disabled={busy}
-            primary
-          />
-          <DockButton
-            icon={<GlyphSearch />}
-            label="Chats Vault"
-            ariaLabel="Open command palette and chats"
-            title="Chats & Command Palette (⌘L, ⌘K)"
-            kbd="⌘L"
-            trailing={<Badge variant="secondary" className="px-1.5 py-0 text-[10.5px] font-semibold tabular-nums">{count}</Badge>}
-            onClick={() => setVault(!vaultOpen)}
-          />
-        </div>
-
-        {/* Recent Chats — Direct Inline List */}
+        {/* Recent Chats — Direct Inline List with Grouping */}
         <div className="flex min-h-0 flex-1 flex-col border-t border-line/60 px-3 py-1">
-          <div className="flex items-center justify-between px-2 pb-1.5 pt-2">
+          <div className="flex items-center justify-between px-2 pb-1 pt-2">
             <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-frost-faint">
-              Recent Chats
+              {searchQuery.trim() ? "Search Results" : "Recent Chats"}
             </span>
             {sessions.length > 0 && (
               <span className="text-[10px] font-mono tabular-nums text-frost-faint">
-                {sessions.length}
+                {searchQuery.trim() ? filteredSessions.length : sessions.length}
               </span>
             )}
           </div>
 
-          <div className="min-h-0 flex-1 overflow-y-auto no-scrollbar space-y-0.5 pr-0.5">
-            {sessions.length === 0 ? (
+          <div className="min-h-0 flex-1 overflow-y-auto no-scrollbar space-y-3 pr-0.5 pt-1">
+            {filteredSessions.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-8 text-center px-2">
                 <span className="grid h-8 w-8 place-items-center rounded-full bg-panel-soft text-frost-faint mb-2">
                   <GlyphNexus />
                 </span>
-                <span className="text-[12px] font-medium text-frost-dim">No conversations yet</span>
-                <span className="text-[10.5px] text-frost-faint mt-0.5">Start chatting to see history here</span>
+                <span className="text-[12px] font-medium text-frost-dim">
+                  {searchQuery ? "No matching chats" : "No conversations yet"}
+                </span>
+                <span className="text-[10.5px] text-frost-faint mt-0.5">
+                  {searchQuery ? "Try a different search query" : "Start chatting to see history here"}
+                </span>
               </div>
             ) : (
-              sessions.map((it) => {
-                const active = it.id === s?.sessionId;
-                return (
-                  <div
-                    key={it.id}
-                    className={`group relative flex items-center justify-between rounded-[10px] px-2.5 py-1.5 text-left transition ${
-                      active
-                        ? "bg-teal-bright/12 border border-teal-bright/25 text-frost shadow-sm"
-                        : "text-frost-dim hover:bg-panel-soft hover:text-frost border border-transparent"
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => !active && loadSession(it.id)}
-                      className="min-w-0 flex-1 text-left outline-none cursor-pointer"
-                      aria-current={active ? "true" : undefined}
-                      title={it.title}
-                    >
-                      <div className="flex items-center gap-2">
-                        <span
-                          className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                            active ? "bg-teal-bright ring-2 ring-teal-bright/30" : "bg-frost-faint/40"
+              grouped.map(([groupLabel, items]) => (
+                <div key={groupLabel} className="space-y-1">
+                  {!searchQuery.trim() && (
+                    <div className="px-2 pt-1 pb-0.5 text-[9.5px] font-semibold uppercase tracking-[0.12em] text-frost-faint/80">
+                      {groupLabel}
+                    </div>
+                  )}
+                  <div className="space-y-0.5">
+                    {items.map((it) => {
+                      const active = it.id === s?.sessionId;
+                      return (
+                        <div
+                          key={it.id}
+                          className={`group relative flex items-center justify-between rounded-[10px] px-2.5 py-1.5 text-left transition ${
+                            active
+                              ? "bg-teal-bright/12 border border-teal-bright/25 text-frost shadow-sm"
+                              : "text-frost-dim hover:bg-panel-soft hover:text-frost border border-transparent"
                           }`}
-                          aria-hidden="true"
-                        />
-                        <span className="truncate text-[12px] font-medium text-frost">
-                          {it.title || "Untitled Session"}
-                        </span>
-                      </div>
-                      <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-frost-faint pl-3.5">
-                        <span>{timeAgo(it.updatedAt)}</span>
-                        <span className="text-[6px]">●</span>
-                        <span className="font-mono">{it.mode || "code"}</span>
-                        <span className="text-[6px]">●</span>
-                        <span>{it.messageCount} turns</span>
-                      </div>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={(e) => deleteSession(it.id, e)}
-                      aria-label={`Delete chat "${it.title.slice(0, 20)}"`}
-                      title="Delete chat"
-                      className="shrink-0 p-1 text-frost-faint opacity-0 transition hover:text-ember group-hover:opacity-100 focus-visible:opacity-100 rounded-md hover:bg-panel-hover"
-                    >
-                      <GlyphTrash />
-                    </button>
+                        >
+                          {confirmDeleteId === it.id ? (
+                            <div className="flex w-full items-center justify-between gap-1.5 py-0.5">
+                              <span className="truncate text-[11px] font-medium text-ember">Delete chat?</span>
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={(e) => confirmDelete(it.id, e)}
+                                  className="rounded-[6px] bg-ember px-2 py-0.5 text-[10.5px] font-semibold text-white transition hover:brightness-110 active:scale-95"
+                                >
+                                  Delete
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={(e) => { e.stopPropagation(); setConfirmDeleteId(null); }}
+                                  className="rounded-[6px] bg-panel-soft px-2 py-0.5 text-[10.5px] text-frost-dim transition hover:bg-panel-hover hover:text-frost active:scale-95"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            </div>
+                          ) : renamingId === it.id ? (
+                            <form
+                              onSubmit={(e) => { e.preventDefault(); commitRename(it.id); }}
+                              className="flex w-full items-center gap-1 py-0.5"
+                            >
+                              <input
+                                type="text"
+                                autoFocus
+                                value={renameTitle}
+                                onChange={(e) => setRenameTitle(e.target.value)}
+                                onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); setRenamingId(null); } }}
+                                onBlur={() => commitRename(it.id)}
+                                className="min-w-0 flex-1 rounded-[6px] border border-teal-bright/60 bg-surface-inset px-2 py-0.5 text-[12px] text-frost outline-none focus:ring-1 focus:ring-teal-bright/40"
+                              />
+                            </form>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => !active && loadSession(it.id)}
+                                onDoubleClick={(e) => startRename(it, e)}
+                                className="min-w-0 flex-1 text-left outline-none cursor-pointer"
+                                aria-current={active ? "true" : undefined}
+                                title={it.title}
+                              >
+                                <div className="flex items-center gap-2">
+                                  {active ? (
+                                    <span className="h-3 w-1 rounded-full bg-teal-bright shrink-0" aria-hidden="true" />
+                                  ) : (
+                                    <span className="h-1.5 w-1.5 rounded-full bg-frost-faint/40 shrink-0" aria-hidden="true" />
+                                  )}
+                                  <span className={`truncate text-[12.5px] ${active ? "font-semibold text-frost" : "font-medium text-frost/90"}`}>
+                                    {it.title || "Untitled Session"}
+                                  </span>
+                                </div>
+                                <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-frost-faint pl-3">
+                                  <span className="font-mono text-[9px] uppercase tracking-wide opacity-80">{it.mode || "code"}</span>
+                                  <span className="text-[6px]">●</span>
+                                  <span>{it.messageCount} turns</span>
+                                  <span className="ml-auto text-[10px] opacity-75">{timeAgo(it.updatedAt)}</span>
+                                </div>
+                              </button>
+                              <div className="flex items-center gap-0.5 shrink-0 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                                <button
+                                  type="button"
+                                  onClick={(e) => startRename(it, e)}
+                                  aria-label={`Rename chat "${it.title.slice(0, 20)}"`}
+                                  title="Rename chat"
+                                  className="rounded-[6px] p-1 text-frost-faint hover:bg-panel-hover hover:text-frost transition"
+                                >
+                                  <GlyphEdit />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={(e) => { e.stopPropagation(); setConfirmDeleteId(it.id); }}
+                                  aria-label={`Delete chat "${it.title.slice(0, 20)}"`}
+                                  title="Delete chat"
+                                  className="rounded-[6px] p-1 text-frost-faint hover:bg-ember/15 hover:text-ember transition"
+                                >
+                                  <GlyphTrash />
+                                </button>
+                              </div>
+                            </>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
-                );
-              })
+                </div>
+              ))
             )}
           </div>
         </div>
@@ -222,48 +372,60 @@ export default function Rail() {
                 <DropdownMenuTrigger asChild>
                   <button
                     type="button"
-                    className="spring-press flex h-7 w-full items-center justify-between rounded-[8px] px-2 text-[11.5px] text-frost-faint hover:bg-panel-soft hover:text-frost transition"
+                    className="spring-press flex h-7.5 w-full items-center justify-between rounded-[8px] px-2 text-[11.5px] text-frost-faint hover:bg-panel-soft hover:text-frost transition"
                   >
                     <span className="flex items-center gap-1.5">
                       <span className="text-[11px]">🛠️</span>
-                      <span>More Tools</span>
+                      <span className="font-medium">More Tools</span>
                     </span>
-                    <span className="text-[9px]">▾</span>
+                    <span className="text-[9px] text-frost-faint">▾</span>
                   </button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent
                   side="right"
                   align="end"
                   sideOffset={8}
-                  className="w-48 glass border border-line p-1 shadow-xl z-50 rounded-[14px]"
+                  className="w-52 glass border border-line p-1 shadow-xl z-50 rounded-[14px]"
                 >
                   <DropdownMenuItem
                     onClick={() => setComputeModalOpen(true)}
-                    className="flex items-center gap-2 cursor-pointer text-[12px] rounded-[8px] px-2.5 py-1.5"
+                    className="flex items-center justify-between gap-2 cursor-pointer text-[12px] rounded-[8px] px-2.5 py-1.5"
                   >
-                    <GlyphCompute />
-                    <span>Compute Workbench</span>
+                    <span className="flex items-center gap-2">
+                      <GlyphCompute />
+                      <span>Compute Workbench</span>
+                    </span>
+                    <kbd className="rounded bg-panel-soft px-1 py-0.2 font-mono text-[9px] text-frost-faint border border-line">⌘U</kbd>
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     onClick={() => setStatsModalOpen(true)}
-                    className="flex items-center gap-2 cursor-pointer text-[12px] rounded-[8px] px-2.5 py-1.5"
+                    className="flex items-center justify-between gap-2 cursor-pointer text-[12px] rounded-[8px] px-2.5 py-1.5"
                   >
-                    <GlyphStats />
-                    <span>Session Stats</span>
+                    <span className="flex items-center gap-2">
+                      <GlyphStats />
+                      <span>Session Stats</span>
+                    </span>
+                    <kbd className="rounded bg-panel-soft px-1 py-0.2 font-mono text-[9px] text-frost-faint border border-line">⌘S</kbd>
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     onClick={() => setExportModalOpen(true)}
-                    className="flex items-center gap-2 cursor-pointer text-[12px] rounded-[8px] px-2.5 py-1.5"
+                    className="flex items-center justify-between gap-2 cursor-pointer text-[12px] rounded-[8px] px-2.5 py-1.5"
                   >
-                    <GlyphExport />
-                    <span>Export Transcript</span>
+                    <span className="flex items-center gap-2">
+                      <GlyphExport />
+                      <span>Export Transcript</span>
+                    </span>
+                    <kbd className="rounded bg-panel-soft px-1 py-0.2 font-mono text-[9px] text-frost-faint border border-line">⌘E</kbd>
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     onClick={() => setTemplatesModalOpen(true)}
-                    className="flex items-center gap-2 cursor-pointer text-[12px] rounded-[8px] px-2.5 py-1.5"
+                    className="flex items-center justify-between gap-2 cursor-pointer text-[12px] rounded-[8px] px-2.5 py-1.5"
                   >
-                    <GlyphTemplates />
-                    <span>Domain Templates</span>
+                    <span className="flex items-center gap-2">
+                      <GlyphTemplates />
+                      <span>Domain Templates</span>
+                    </span>
+                    <kbd className="rounded bg-panel-soft px-1 py-0.2 font-mono text-[9px] text-frost-faint border border-line">⌘T</kbd>
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
@@ -273,15 +435,20 @@ export default function Rail() {
       </nav>
 
       {/* Footer */}
-      <footer className="mt-auto shrink-0 flex flex-col gap-1 border-t border-line px-3 py-2.5">
-        <div className="flex items-center justify-between gap-1">
-          <ThemeDockButton />
+      <footer className="mt-auto shrink-0 flex items-center justify-between border-t border-line px-3 py-2 bg-ink-950/40">
+        <div className="flex items-center gap-1.5 pl-1">
+          <span className="h-2 w-2 rounded-full bg-mint animate-pulse" />
+          <span className="text-[11px] font-medium text-frost-faint select-none">Ready</span>
+        </div>
+        <div className="flex items-center gap-1">
+          <ThemeDockButton iconOnly />
           <DockButton
             icon={<GlyphKeyboard />}
             label="Shortcuts"
             title="Keyboard Shortcuts (?)"
             kbd="?"
             tone="frost-dim"
+            iconOnly
             onClick={() => setShortcutsModalOpen(true)}
           />
           <DockButton
@@ -289,6 +456,7 @@ export default function Rail() {
             label="Sign Out"
             title="Sign Out"
             tone="ember"
+            iconOnly
             onClick={() => {
               void api.logout();
             }}
@@ -345,6 +513,7 @@ function DockButton({
   trailing,
   title,
   ariaLabel,
+  iconOnly,
   onClick,
 }: {
   icon: React.ReactNode;
@@ -358,6 +527,7 @@ function DockButton({
   trailing?: React.ReactNode;
   title?: string;
   ariaLabel?: string;
+  iconOnly?: boolean;
   onClick: () => void;
 }) {
   return (
@@ -368,17 +538,23 @@ function DockButton({
       title={title ?? label}
       aria-label={ariaLabel ?? label}
       aria-current={active ? "page" : undefined}
-      className={`spring-press flex h-8 items-center gap-2 rounded-[10px] px-2.5 text-[12.5px] font-medium transition ${
+      className={`spring-press flex h-8 items-center ${
+        iconOnly ? "w-8 justify-center rounded-[8px]" : "w-full gap-2 rounded-[10px] px-2.5 text-[12.5px]"
+      } font-medium transition ${
         active
           ? "bg-teal-bright/12 text-teal-bright shadow-sm"
           : "text-frost-dim hover:bg-panel-soft hover:text-frost"
       } ${primary ? "bg-teal-core text-white shadow-send hover:brightness-110" : ""} ${disabled ? "cursor-not-allowed opacity-50" : ""}`}
     >
       <span className={`grid h-5.5 w-5.5 place-items-center rounded-[7px] ${TONE_CLASS[tone]}`}>{icon}</span>
-      <span className="min-w-0 flex-1 truncate">{label}</span>
-      {badge && <span className="rounded-full bg-panel-hover px-2 py-0.5 text-[10px] font-semibold tabular-nums text-frost-dim">{badge}</span>}
-      {kbd && <span className="hidden text-[10px] text-frost-faint lg:inline">{kbd}</span>}
-      {trailing}
+      {!iconOnly && (
+        <>
+          <span className="min-w-0 flex-1 truncate">{label}</span>
+          {badge && <span className="rounded-full bg-panel-hover px-2 py-0.5 text-[10px] font-semibold tabular-nums text-frost-dim">{badge}</span>}
+          {kbd && <span className="hidden text-[10px] text-frost-faint lg:inline">{kbd}</span>}
+          {trailing}
+        </>
+      )}
     </button>
   );
 }
@@ -465,7 +641,7 @@ function GoalDockRow() {
   );
 }
 
-function ThemeDockButton() {
+function ThemeDockButton({ iconOnly }: { iconOnly?: boolean } = {}) {
   const root = typeof document !== "undefined" ? document.documentElement.getAttribute("data-theme") : "light";
   const toggle = () => {
     const next = root === "dark" ? "light" : "dark";
@@ -487,6 +663,7 @@ function ThemeDockButton() {
       title="Toggle light and dark appearance"
       ariaLabel="Toggle light and dark appearance"
       tone="frost-dim"
+      iconOnly={iconOnly}
       onClick={toggle}
     />
   );
@@ -686,12 +863,50 @@ function GlyphExit() {
   );
 }
 
+function GlyphEdit() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M11.5 2.5a1.8 1.8 0 0 1 2.5 2.5L5.5 13.5 2 14.5l1-3.5 8.5-8.5Z" />
+    </svg>
+  );
+}
+
 function GlyphTrash() {
   return (
     <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true">
       <path d="M2.5 4h11M5.5 4V2.8c0-.4.4-.8.8-.8h3.4c.4 0 .8.4.8.8V4M4 4l.6 8.4c0 .9.7 1.6 1.6 1.6h3.6c.9 0 1.6-.7 1.6-1.6L12 4" />
     </svg>
   );
+}
+
+function groupSessions(sessions: StoredSessionSummary[]): [string, StoredSessionSummary[]][] {
+  const now = Date.now();
+  const dayMs = 86_400_000;
+  const today: StoredSessionSummary[] = [];
+  const yesterday: StoredSessionSummary[] = [];
+  const prev7Days: StoredSessionSummary[] = [];
+  const older: StoredSessionSummary[] = [];
+
+  for (const s of sessions) {
+    const time = new Date(s.updatedAt || 0).getTime();
+    const diff = now - time;
+    if (diff < dayMs) {
+      today.push(s);
+    } else if (diff < 2 * dayMs) {
+      yesterday.push(s);
+    } else if (diff < 7 * dayMs) {
+      prev7Days.push(s);
+    } else {
+      older.push(s);
+    }
+  }
+
+  const result: [string, StoredSessionSummary[]][] = [];
+  if (today.length > 0) result.push(["Today", today]);
+  if (yesterday.length > 0) result.push(["Yesterday", yesterday]);
+  if (prev7Days.length > 0) result.push(["Previous 7 Days", prev7Days]);
+  if (older.length > 0) result.push(["Older", older]);
+  return result;
 }
 
 function timeAgo(iso: string): string {

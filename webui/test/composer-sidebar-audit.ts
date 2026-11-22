@@ -276,6 +276,10 @@ async function main() {
     const hasRecentHeader = (await recentChatsHeader.count()) > 0;
     assert(hasRecentHeader, "Sidebar", "Recent Chats section header rendered");
 
+    const todayHeader = page.locator('text="Today"');
+    const hasTodayGroup = (await todayHeader.count()) > 0;
+    assert(hasTodayGroup, "Sidebar Temporal Grouping", "Temporal group header 'Today' rendered");
+
     const chatItems = page.locator('button[title="Refactor Rust Event Queue"]');
     const hasChat1 = (await chatItems.count()) > 0;
     assert(hasChat1, "Sidebar", "Chat 'Refactor Rust Event Queue' rendered inline in sidebar");
@@ -283,6 +287,80 @@ async function main() {
     const chatItem2 = page.locator('text="Next.js Tailwind v4 Redesign"');
     const hasChat2 = (await chatItem2.count()) > 0;
     assert(hasChat2, "Sidebar", "Chat 'Next.js Tailwind v4 Redesign' rendered with mode/turns metadata");
+
+    // Test Search / Instant Filter
+    console.log("\n► Testing Sidebar Instant Chat Filter...");
+    const filterInput = page.locator('input[placeholder*="Filter chats"]');
+    const hasFilter = (await filterInput.count()) > 0;
+    assert(hasFilter, "Sidebar Search", "Search filter input rendered in sidebar");
+
+    if (hasFilter) {
+      await filterInput.fill("Tailwind");
+      await page.waitForTimeout(200);
+
+      const filteredCount = await page.locator('text="Next.js Tailwind v4 Redesign"').count();
+      const hiddenCount = await page.locator('button[title="Refactor Rust Event Queue"]').count();
+      assert(filteredCount > 0 && hiddenCount === 0, "Sidebar Search", "Filter query narrows down chats in real-time");
+
+      // Clear filter
+      const clearBtn = page.locator('button[title="Clear filter"]');
+      if ((await clearBtn.count()) > 0) {
+        await clearBtn.click();
+        await page.waitForTimeout(200);
+        const restoredCount = await page.locator('button[title="Refactor Rust Event Queue"]').count();
+        assert(restoredCount > 0, "Sidebar Search", "Clear filter button restores full chat list");
+      }
+    }
+
+    // Test Inline Rename Interaction
+    console.log("\n► Testing Inline Rename Interaction...");
+    const renameBtn = page.locator('button[aria-label^="Rename chat"]').first();
+    const hasRenameBtn = (await renameBtn.count()) > 0;
+    assert(hasRenameBtn, "Sidebar Rename", "Rename action button available on chat item");
+
+    if (hasRenameBtn) {
+      await renameBtn.click();
+      await page.waitForTimeout(200);
+      const renameInput = page.locator('aside form input[type="text"]');
+      const isInputActive = (await renameInput.count()) > 0;
+      assert(isInputActive, "Sidebar Rename", "Clicking rename replaces label with inline input");
+
+      // Press Escape to cancel rename
+      await page.keyboard.press("Escape");
+      await page.waitForTimeout(200);
+      const isInputDismissed = (await page.locator('aside form input[type="text"]').count()) === 0;
+      assert(isInputDismissed, "Sidebar Rename", "Escape cancels rename without losing state");
+    }
+
+    // Test Safe Delete Confirmation
+    console.log("\n► Testing Safe Delete Confirmation...");
+    const deleteBtn = page.locator('button[aria-label^="Delete chat"]').first();
+    const hasDeleteBtn = (await deleteBtn.count()) > 0;
+    assert(hasDeleteBtn, "Sidebar Delete", "Delete button available on chat item");
+
+    if (hasDeleteBtn) {
+      await deleteBtn.click();
+      await page.waitForTimeout(200);
+      const confirmNotice = page.locator('text="Delete chat?"');
+      const hasConfirm = (await confirmNotice.count()) > 0;
+      assert(hasConfirm, "Sidebar Delete", "Clicking delete shows inline two-step confirmation");
+
+      const cancelBtn = page.locator('aside button:has-text("Cancel")');
+      if ((await cancelBtn.count()) > 0) {
+        await cancelBtn.click();
+        await page.waitForTimeout(200);
+        const confirmGone = (await page.locator('text="Delete chat?"').count()) === 0;
+        assert(confirmGone, "Sidebar Delete", "Cancel dismisses confirmation without deleting");
+      }
+    }
+
+    // Check Footer Bar & Controls
+    console.log("\n► Testing Sidebar Footer & Controls...");
+    const readyPill = page.locator('footer:has-text("Ready")');
+    assert((await readyPill.count()) > 0, "Sidebar Footer", "Status indicator 'Ready' present in footer");
+
+    const themeToggle = page.locator('footer button[aria-label="Toggle light and dark appearance"]');
+    assert((await themeToggle.count()) > 0, "Sidebar Footer", "Theme toggle present with accessible label");
 
     // Check More Tools dropdown in simplified Workspace
     const moreToolsBtn = page.locator('button:has-text("More Tools")');

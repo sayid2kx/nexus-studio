@@ -8,8 +8,8 @@
 > Claude.ai clone. Browser is now the primary (and only) surface.
 >
 > Last updated: 2026-11-22 · Rust: **438 unit + 5 integration passed** · web:
-> `bun test` **67 passed** · Playwright audit: **17 passed, 0 failed** (`test/composer-sidebar-audit.ts`) ·
-> Slash suggestions repaired · ShadCN Dropdowns for Model/Mode/Router · Inline Recent Chats sidebar.
+> `bun test` **67 passed** · Playwright audit: **29 passed, 0 failed** (`test/composer-sidebar-audit.ts`) ·
+> Slash suggestions repaired · ShadCN Dropdowns · Sidebar temporal grouping, search filter, and rename/delete safety.
 
 ---
 
@@ -602,6 +602,41 @@ UI repair and feature pass focused on composer usability and sidebar simplicity:
      - Recent chats render inline in the rail sidebar with metadata and delete actions.
      - Secondary tools dropdown functions properly.
    - **Result:** 17 passed, 0 failed. All 67 web unit tests and 443 Rust engine tests remain 100% green.
+
+### 7.10 Sidebar UI & UX Overhaul: Temporal Grouping, Filter Search, and Inline Safety (2026-11-22)
+
+Comprehensive UX and interaction polish for the left Rail sidebar (`webui/components/Rail.tsx`):
+
+1. **Temporal Chat Grouping (`groupSessions`):**
+   - Automatically categorizes conversation history into temporal buckets: **Today** (< 24h), **Yesterday** (24h–48h), **Previous 7 Days** (2d–7d), and **Older** (> 7d).
+   - Provides clean section dividers with uppercase tracking, matching industry-standard navigation patterns (Cursor, Claude, ChatGPT).
+2. **Instant Search & Real-Time Filter:**
+   - Dedicated filter input (`Filter chats… (⌘L)`) directly in the sidebar with magnifying glass glyph and live match count indicator.
+   - Filters conversations dynamically across both chat title and mode identity.
+   - Seamless one-click clear button (`✕`) to quickly reset to the full chronological list.
+   - Displays friendly empty states when no chats match the filter query.
+3. **Inline Chat Renaming:**
+   - Users can rename conversations inline either by double-clicking the title or clicking the dedicated edit action button on hover.
+   - Renders a focused inline text input with teal ring styling:
+     - `Enter` submits and commits the rename via `api.renameSession(id, title)`.
+     - `Escape` or blur immediately cancels without losing state or causing unwanted page reloads.
+4. **Two-Step Safe Delete Confirmation:**
+   - Accidental single-click deletion on hover eliminated.
+   - Clicking the trash icon switches the item row to an inline confirmation prompt: `Delete chat? [Delete] [Cancel]`.
+   - Prevents accidental data loss while avoiding disruptive full-screen modal alerts.
+5. **Proportional Status Footer & Refined Dock Buttons:**
+   - Added `iconOnly?: boolean` support to `DockButton` and `ThemeDockButton`.
+   - Replaced crowded full-width text buttons in the 280px sidebar footer with a clean layout:
+     - Live engine readiness status pill on the left (`● Ready` with pulsing mint indicator).
+     - Compact 32px square icon buttons on the right for Theme appearance toggle (`aria-label="Toggle light and dark appearance"`), Keyboard Shortcuts (`?`), and Sign Out.
+6. **Automated Verification (`webui/test/composer-sidebar-audit.ts`):**
+   - Expanded Google Chrome Playwright harness to assert:
+     - Temporal grouping ("Today") rendering.
+     - Real-time search query filtering and clear button behavior.
+     - Inline rename button, text input rendering, and Escape cancellation.
+     - Inline two-step safe delete confirmation and cancel dismissal.
+     - Footer readiness indicator and accessible theme toggle button.
+   - **Result:** **29/29 tests passed** with 0 failures. All 67 web unit tests and 443 Rust engine tests remain 100% green.
 
 ---
 
