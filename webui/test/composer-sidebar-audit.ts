@@ -359,10 +359,14 @@ async function main() {
     const readyPill = page.locator('footer:has-text("Ready")');
     assert((await readyPill.count()) > 0, "Sidebar Footer", "Status indicator 'Ready' present in footer");
 
-    const themeToggle = page.locator('footer button[aria-label="Toggle light and dark appearance"]');
-    assert((await themeToggle.count()) > 0, "Sidebar Footer", "Theme toggle present with accessible label");
+    const shortcutsBtn = page.locator('footer button[aria-label="Shortcuts"]');
+    assert((await shortcutsBtn.count()) > 0, "Sidebar Footer", "Keyboard shortcuts button present in footer");
 
-    // Check More Tools dropdown in simplified Workspace
+    const signOutBtn = page.locator('footer button[aria-label="Sign Out"]');
+    assert((await signOutBtn.count()) > 0, "Sidebar Footer", "Sign out button present in footer");
+
+    // Check More Tools dropdown in simplified Workspace (contains Dark Mode toggle)
+    console.log("\n► Testing More Tools Dropdown & Dark Mode Toggle...");
     const moreToolsBtn = page.locator('button:has-text("More Tools")');
     const hasMoreTools = (await moreToolsBtn.count()) > 0;
     assert(hasMoreTools, "Sidebar", "Simplified Workspace has 'More Tools' ShadCN dropdown menu");
@@ -372,7 +376,56 @@ async function main() {
       await page.waitForTimeout(250);
       const hasComputeItem = (await page.locator('[role="menuitem"]:has-text("Compute Workbench")').count()) > 0;
       assert(hasComputeItem, "Sidebar Tools", "More Tools dropdown contains Compute, Stats, Export, Templates");
-      await page.mouse.click(500, 300);
+
+      const themeMenuItem = page.locator('[role="menuitem"][aria-label="Toggle light and dark appearance"]');
+      const hasThemeInMenu = (await themeMenuItem.count()) > 0;
+      assert(hasThemeInMenu, "Sidebar Tools", "Dark mode toggle placed inside More Tools dropdown menu");
+
+      if (hasThemeInMenu) {
+        const initialTheme = await page.evaluate(() => document.documentElement.getAttribute("data-theme"));
+        await themeMenuItem.click();
+        await page.waitForTimeout(250);
+        const nextTheme = await page.evaluate(() => document.documentElement.getAttribute("data-theme"));
+        assert(initialTheme !== nextTheme, "Sidebar Tools", `Clicking theme toggle in More Tools switched theme (${initialTheme} → ${nextTheme})`);
+      } else {
+        await page.mouse.click(500, 300);
+      }
+    }
+
+    // ── TEST 6: Expand & Close Sidebar ─────────────────────────────────────
+    console.log("\n► Testing Expand and Close Sidebar...");
+    const closeSidebarBtn = page.locator('button[aria-label="Close sidebar"]');
+    const hasCloseBtn = (await closeSidebarBtn.count()) > 0;
+    assert(hasCloseBtn, "Sidebar Expand/Close", "Close sidebar button rendered in sidebar header");
+
+    if (hasCloseBtn) {
+      // Click close sidebar
+      await closeSidebarBtn.click();
+      await page.waitForTimeout(300);
+      const isRailHidden = !(await page.locator("aside nav").isVisible());
+      assert(isRailHidden, "Sidebar Expand/Close", "Clicking close sidebar hides the sidebar");
+
+      // Verify expand button appeared
+      const expandBtn = page.locator('button[aria-label="Expand sidebar"]');
+      const hasExpandBtn = await expandBtn.isVisible();
+      assert(hasExpandBtn, "Sidebar Expand/Close", "Expand sidebar button visible when sidebar is closed");
+
+      // Click expand sidebar
+      await expandBtn.click();
+      await page.waitForTimeout(300);
+      const isRailRestored = await page.locator("aside nav").isVisible();
+      assert(isRailRestored, "Sidebar Expand/Close", "Clicking expand sidebar restores the sidebar");
+
+      // Test ⌘B toggle
+      await page.keyboard.press("Meta+b");
+      await page.waitForTimeout(300);
+      const isClosedViaKbd = !(await page.locator("aside nav").isVisible());
+      assert(isClosedViaKbd, "Sidebar Expand/Close", "Pressing ⌘B toggles sidebar closed");
+
+      await page.keyboard.press("Meta+b");
+      await page.waitForTimeout(300);
+      const isOpenedViaKbd = await page.locator("aside nav").isVisible();
+      assert(isOpenedViaKbd, "Sidebar Expand/Close", "Pressing ⌘B again toggles sidebar open");
     }
 
     await page.screenshot({ path: path.join(SHOT_DIR, "05-sidebar-recent-chats.png") });

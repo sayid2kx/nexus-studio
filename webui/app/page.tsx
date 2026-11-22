@@ -20,6 +20,8 @@ export default function NexusRoot() {
   const [connectionError, setConnectionError] = useState("");
   const conn = useNexus((s) => s.conn);
   const toast = useNexus((s) => s.toast);
+  const sidebarOpen = useNexus((s) => s.sidebarOpen);
+  const setSidebarOpen = useNexus((s) => s.setSidebarOpen);
 
   useEffect(() => {
     if (phase !== "boot") return;
@@ -102,7 +104,7 @@ export default function NexusRoot() {
       }
       if (isCmd && e.key.toLowerCase() === "b") {
         e.preventDefault();
-        state.setFileExplorerOpen(!state.fileExplorerOpen);
+        state.toggleSidebar();
         return;
       }
       if (isCmd && e.key.toLowerCase() === "f") {
@@ -234,6 +236,18 @@ export default function NexusRoot() {
     <main className="relative flex h-dvh w-full overflow-hidden">
       <Rail />
       <section className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        {!sidebarOpen && (
+          <button
+            type="button"
+            onClick={() => setSidebarOpen(true)}
+            aria-label="Expand sidebar"
+            title="Expand sidebar (⌘B)"
+            className="spring-press absolute left-3.5 top-3 z-30 flex h-8 items-center gap-1.5 rounded-[10px] border border-line bg-panel-soft/85 px-2.5 text-[12px] font-medium text-frost-dim backdrop-blur-xl transition hover:bg-panel-hover hover:text-frost shadow-md cursor-pointer"
+          >
+            <GlyphSidebarExpand />
+            <span className="hidden sm:inline">Chats</span>
+          </button>
+        )}
         <Transcript />
         <Composer />
       </section>
@@ -320,5 +334,14 @@ function ConnectionError({ message, onRetry }: { message: string; onRetry: () =>
         </button>
       </section>
     </main>
+  );
+}
+
+function GlyphSidebarExpand() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="2" y="2.5" width="12" height="11" rx="2" />
+      <path d="M6 2.5v11M8 6l2 2-2 2" />
+    </svg>
   );
 }

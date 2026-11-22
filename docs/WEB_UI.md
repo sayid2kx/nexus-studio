@@ -8,8 +8,8 @@
 > Claude.ai clone. Browser is now the primary (and only) surface.
 >
 > Last updated: 2026-11-22 · Rust: **438 unit + 5 integration passed** · web:
-> `bun test` **67 passed** · Playwright audit: **29 passed, 0 failed** (`test/composer-sidebar-audit.ts`) ·
-> Slash suggestions repaired · ShadCN Dropdowns · Sidebar temporal grouping, search filter, and rename/delete safety.
+> `bun test` **67 passed** · Playwright audit: **38 passed, 0 failed** (`test/composer-sidebar-audit.ts`) ·
+> Slash suggestions repaired · ShadCN Dropdowns · Sidebar temporal grouping · Dark mode in More Tools · Sidebar expand/collapse (⌘B).
 
 ---
 
@@ -637,6 +637,27 @@ Comprehensive UX and interaction polish for the left Rail sidebar (`webui/compon
      - Inline two-step safe delete confirmation and cancel dismissal.
      - Footer readiness indicator and accessible theme toggle button.
    - **Result:** **29/29 tests passed** with 0 failures. All 67 web unit tests and 443 Rust engine tests remain 100% green.
+
+---
+
+### 7.11 Dark Mode in More Tools & Sidebar Expand/Collapse (2026-11-22)
+
+1. **Dark Mode Toggle Placed in "More Tools" Dropdown (`webui/components/Rail.tsx`):**
+   - Relocated the light/dark appearance toggle from the bottom footer bar into the simplified **More Tools** ShadCN `DropdownMenu`.
+   - Displays dynamic Sun (`GlyphSun`) / Moon (`GlyphMoon`) icon with contextual label (`"Light Appearance"` or `"Dark Appearance"`), accessible `aria-label="Toggle light and dark appearance"`, and keyboard badge (`⇧⌘D`).
+   - Powered by a reactive `MutationObserver` on `document.documentElement` (`data-theme`) to stay synchronized across all toggling mechanisms (menu clicks, shortcuts, system events).
+   - Cleaned up the rail footer to display solely the live engine readiness status (`● Ready`), Keyboard Shortcuts (`?`), and Sign Out.
+2. **Sidebar Expand & Close Functionality (`webui/app/page.tsx`, `webui/lib/store.ts`, `webui/components/Rail.tsx`):**
+   - Added `sidebarOpen: boolean` (default: `true`), `setSidebarOpen(open: boolean)`, and `toggleSidebar()` to `NexusStore`.
+   - **Close Sidebar Control:** Placed a clean 28px close button (`<GlyphSidebarClose />`, `aria-label="Close sidebar"`, tooltip `"Close sidebar (⌘B)"`) directly in the sidebar brand header next to the connection indicator.
+   - **Expand Sidebar Control:** When the sidebar is collapsed, an accessible expand button (`<GlyphSidebarExpand />`, `aria-label="Expand sidebar"`, tooltip `"Expand sidebar (⌘B)"`) mounts at `top-3.5 left-3.5` in the main transcript canvas to allow one-click reopening.
+   - **Keyboard Shortcut (`⌘B` / `Ctrl+B`):** Bound the universal sidebar shortcut `⌘B` in `webui/app/page.tsx` to toggle sidebar visibility instantly from anywhere in the application.
+3. **Automated Verification (`webui/test/composer-sidebar-audit.ts`):**
+   - Tested dark mode toggle in More Tools dropdown, verifying theme switching between dark and light appearance.
+   - Tested close sidebar action, verifying rail unmounting and expand button appearance.
+   - Tested expand sidebar action, verifying rail restoration.
+   - Tested `⌘B` keyboard toggle round-trip (close and reopen).
+   - **Result:** **38/38 tests passed** with 0 failures.
 
 ---
 

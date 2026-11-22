@@ -3,7 +3,7 @@
 // Left rail — the vertical system dock: brand, primary actions, workspace,
 // panels, tools. Every dock item is a one-gesture, keyboard-reachable control.
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api";
 import { resyncState } from "@/lib/sse";
 import { pushToast, useNexus } from "@/lib/store";
@@ -39,6 +39,8 @@ export default function Rail() {
   const setTemplatesModalOpen = useNexus((x) => x.setTemplatesModalOpen);
   const setComputeModalOpen = useNexus((x) => x.setComputeModalOpen);
   const setWorkspacePanelOpen = useNexus((x) => x.setWorkspacePanelOpen);
+  const sidebarOpen = useNexus((x) => x.sidebarOpen);
+  const setSidebarOpen = useNexus((x) => x.setSidebarOpen);
   const busy = useNexus((x) => x.session?.busy);
 
   const refresh = () => void resyncState().catch(() => undefined);
@@ -50,6 +52,38 @@ export default function Rail() {
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameTitle, setRenameTitle] = useState("");
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  const [isDark, setIsDark] = useState(() => {
+    if (typeof document !== "undefined") {
+      return document.documentElement.getAttribute("data-theme") === "dark";
+    }
+    return false;
+  });
+
+  useEffect(() => {
+    const updateTheme = () => {
+      setIsDark(document.documentElement.getAttribute("data-theme") === "dark");
+    };
+    updateTheme();
+    const observer = new MutationObserver(updateTheme);
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    return () => observer.disconnect();
+  }, []);
+
+  const toggleTheme = () => {
+    const root = document.documentElement;
+    const next = root.dataset.theme === "dark" ? "light" : "dark";
+    root.dataset.theme = next;
+    root.style.colorScheme = next;
+    setIsDark(next === "dark");
+    try { localStorage.setItem("nexus-theme", next); } catch {}
+    const themeColor = next === "dark" ? "#0a0a0c" : "#fbfbfd";
+    document
+      .querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')
+      .forEach((meta) => {
+        meta.content = themeColor;
+      });
+  };
 
   const loadSession = (id: string) => {
     if (busy) {
@@ -104,6 +138,8 @@ export default function Rail() {
     return groupSessions(filteredSessions);
   }, [filteredSessions, searchQuery]);
 
+  if (!sidebarOpen) return null;
+
   return (
     <aside className="hidden h-full min-h-0 w-[280px] shrink-0 flex-col border-r border-line bg-ink-950/60 backdrop-blur-2xl transition-colors md:flex">
       <nav className="flex min-h-0 flex-1 flex-col overflow-hidden" aria-label="Primary actions">
@@ -121,7 +157,18 @@ export default function Rail() {
                 </div>
               </div>
             </div>
-            <span className="flex h-2 w-2 rounded-full bg-mint animate-pulse" title="Engine connected" />
+            <div className="flex items-center gap-1.5">
+              <span className="flex h-2 w-2 rounded-full bg-mint animate-pulse" title="Engine connected" />
+              <button
+                type="button"
+                onClick={() => setSidebarOpen(false)}
+                aria-label="Close sidebar"
+                title="Close sidebar (⌘B)"
+                className="grid h-7 w-7 place-items-center rounded-[8px] text-frost-faint hover:bg-panel-soft hover:text-frost transition cursor-pointer"
+              >
+                <GlyphSidebarClose />
+              </button>
+            </div>
           </div>
         </div>
 
@@ -427,6 +474,17 @@ export default function Rail() {
                     </span>
                     <kbd className="rounded bg-panel-soft px-1 py-0.2 font-mono text-[9px] text-frost-faint border border-line">⌘T</kbd>
                   </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onClick={toggleTheme}
+                    aria-label="Toggle light and dark appearance"
+                    className="flex items-center justify-between gap-2 cursor-pointer text-[12px] rounded-[8px] px-2.5 py-1.5"
+                  >
+                    <span className="flex items-center gap-2">
+                      {isDark ? <GlyphSun /> : <GlyphMoon />}
+                      <span>{isDark ? "Light Appearance" : "Dark Appearance"}</span>
+                    </span>
+                    <kbd className="rounded bg-panel-soft px-1 py-0.2 font-mono text-[9px] text-frost-faint border border-line">⇧⌘D</kbd>
+                  </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
             </div>
@@ -441,7 +499,6 @@ export default function Rail() {
           <span className="text-[11px] font-medium text-frost-faint select-none">Ready</span>
         </div>
         <div className="flex items-center gap-1">
-          <ThemeDockButton iconOnly />
           <DockButton
             icon={<GlyphKeyboard />}
             label="Shortcuts"
@@ -859,6 +916,15 @@ function GlyphExit() {
   return (
     <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
       <path d="M6 2h6v12H6V2ZM2 8l3-3m-3 3 3 3" />
+    </svg>
+  );
+}
+
+function GlyphSidebarClose() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="2" y="2.5" width="12" height="11" rx="2" />
+      <path d="M6 2.5v11M10 6l-2 2 2 2" />
     </svg>
   );
 }
