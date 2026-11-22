@@ -7,9 +7,9 @@
 > **Owner mandate:** premium + unique design language — *not* a ChatGPT or
 > Claude.ai clone. Browser is now the primary (and only) surface.
 >
-> Last updated: 2026-11-22 · Rust: **438 unit + 5 integration passed** · web:
-> `bun test` **67 passed** · Playwright audit: **38 passed, 0 failed** (`test/composer-sidebar-audit.ts`) ·
-> Slash suggestions repaired · ShadCN Dropdowns · Sidebar temporal grouping · Dark mode in More Tools · Sidebar expand/collapse (⌘B).
+> Last updated: 2026-11-23 · Rust: **439 unit + 5 integration passed** · web:
+> `bun test` **67 passed** · Playwright audit: **46 passed, 0 failed** (`test/composer-sidebar-audit.ts`) ·
+> Slash suggestions repaired · ShadCN Dropdowns · Sidebar temporal grouping · Dark mode in More Tools · Sidebar expand/collapse (⌘B) · Multi-select batch deletion & Clear whole history.
 
 ---
 
@@ -658,6 +658,29 @@ Comprehensive UX and interaction polish for the left Rail sidebar (`webui/compon
    - Tested expand sidebar action, verifying rail restoration.
    - Tested `⌘B` keyboard toggle round-trip (close and reopen).
    - **Result:** **38/38 tests passed** with 0 failures.
+
+---
+
+### 7.12 Batch Selection Deletion & One-Click History Clearing (2026-11-23)
+
+1. **Backend Endpoints (`src/web/routes.rs`):**
+   - Added `POST /api/sessions/batch-delete`: Accepts `{ ids: string[] }`, safely initiates a fresh session if the batch contains the active session, deletes each session document and its corresponding file checkpoints, returning `{ deleted: number, ok: true }`.
+   - Added `POST /api/sessions/clear`: Invokes `SessionStore::clear_all_sessions`, resets the engine to a clean new chat session via `new_session_flow`, returning `{ deleted: number, ok: true }`.
+   - Covered by Rust unit tests (`web::routes::tests::batch_delete_and_clear_sessions`).
+2. **Frontend Client API (`webui/lib/api.ts`):**
+   - Added `api.batchDeleteSessions(ids: string[])` and `api.clearAllSessions()`.
+3. **Multi-Selection Mode (`webui/components/Rail.tsx`):**
+   - "Select" action button in the Recent Chats header enters selection mode.
+   - Shows top selection toolbar with "Select All" checkbox (dynamically scoped to filtered search results or all chats), selected item counter, and "Cancel" action.
+   - Each conversation row displays a selectable checkbox; rows are highlighted on selection (`bg-teal-bright/18 border-teal-bright/40`).
+   - "Delete Selected (N)" button prompts with safe inline confirmation `Delete N chats? [Delete] [Cancel]` before committing.
+4. **One-Click Clear Whole History (`webui/components/Rail.tsx`):**
+   - Trash glyph in the Recent Chats header triggers an immediate, safe inline confirmation card: `Clear entire chat history? This will permanently delete all N chats.`
+   - One click on `[Clear All]` wipes history atomically, resets the canvas to a clean new chat, and displays a confirmation toast.
+5. **Automated Verification (`webui/test/composer-sidebar-audit.ts`):**
+   - Tested entering selection mode, toggling individual and Select All checkboxes, counter updates, and cancellation.
+   - Tested triggering Clear Whole History, displaying inline confirmation card, and cancelling safely.
+   - **Result:** **46/46 tests passed** with 0 failures. All 67 web unit tests and 444 Rust engine tests remain 100% green.
 
 ---
 

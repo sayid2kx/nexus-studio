@@ -170,6 +170,15 @@ export const api = {
     }),
   deleteSession: (id: string) =>
     request(`/api/session/${id}`, { method: "DELETE" }),
+  batchDeleteSessions: (ids: string[]) =>
+    request<{ deleted: number; ok: boolean }>("/api/sessions/batch-delete", {
+      method: "POST",
+      body: JSON.stringify({ ids }),
+    }),
+  clearAllSessions: () =>
+    request<{ deleted: number; ok: boolean }>("/api/sessions/clear", {
+      method: "POST",
+    }),
 
   message: (content: string, opts: { model?: string; mode?: string; planObjective?: string } = {}) =>
     request("/api/message", {

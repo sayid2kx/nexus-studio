@@ -53,6 +53,54 @@ export default function Rail() {
   const [renameTitle, setRenameTitle] = useState("");
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [confirmBatchDelete, setConfirmBatchDelete] = useState(false);
+  const [confirmClearAll, setConfirmClearAll] = useState(false);
+
+  const toggleSelectItem = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const handleToggleSelectAll = () => {
+    if (selectedIds.size === filteredSessions.length) {
+      setSelectedIds(new Set());
+    } else {
+      setSelectedIds(new Set(filteredSessions.map((x) => x.id)));
+    }
+  };
+
+  const handleBatchDelete = () => {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) return;
+    void api
+      .batchDeleteSessions(ids)
+      .then((res) => {
+        pushToast(`✓ Deleted ${res.deleted ?? ids.length} chats`);
+        setSelectionMode(false);
+        setSelectedIds(new Set());
+        setConfirmBatchDelete(false);
+        refresh();
+      })
+      .catch((e) => pushToast(e instanceof Error ? e.message : String(e)));
+  };
+
+  const handleClearAll = () => {
+    void api
+      .clearAllSessions()
+      .then((res) => {
+        pushToast(`✓ Cleared all chat history (${res.deleted ?? 0} chats)`);
+        setConfirmClearAll(false);
+        refresh();
+      })
+      .catch((e) => pushToast(e instanceof Error ? e.message : String(e)));
+  };
+
   const [isDark, setIsDark] = useState(() => {
     if (typeof document !== "undefined") {
       return document.documentElement.getAttribute("data-theme") === "dark";
@@ -243,12 +291,134 @@ export default function Rail() {
             <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-frost-faint">
               {searchQuery.trim() ? "Search Results" : "Recent Chats"}
             </span>
-            {sessions.length > 0 && (
-              <span className="text-[10px] font-mono tabular-nums text-frost-faint">
-                {searchQuery.trim() ? filteredSessions.length : sessions.length}
-              </span>
-            )}
+            <div className="flex items-center gap-2">
+              {sessions.length > 0 && !selectionMode && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectionMode(true);
+                      setSelectedIds(new Set());
+                    }}
+                    aria-label="Select chats"
+                    title="Select chats to delete"
+                    className="text-[10.5px] font-medium text-frost-faint hover:text-teal-bright transition cursor-pointer"
+                  >
+                    Select
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClearAll(true)}
+                    aria-label="Clear whole history"
+                    title="Clear entire chat history"
+                    className="rounded p-0.5 text-frost-faint hover:text-ember transition cursor-pointer"
+                  >
+                    <GlyphTrash />
+                  </button>
+                </>
+              )}
+              {sessions.length > 0 && (
+                <span className="text-[10px] font-mono tabular-nums text-frost-faint">
+                  {searchQuery.trim() ? filteredSessions.length : sessions.length}
+                </span>
+              )}
+            </div>
           </div>
+
+          {/* Inline Clear All Confirmation */}
+          {confirmClearAll && (
+            <div className="mx-1 my-1.5 rounded-[10px] border border-ember/30 bg-ember/10 p-2.5 text-left anim-fade">
+              <div className="text-[11.5px] font-semibold text-ember">Clear entire chat history?</div>
+              <div className="mt-0.5 text-[10.5px] text-frost-dim leading-snug">
+                This will delete all {sessions.length} chats permanently.
+              </div>
+              <div className="mt-2 flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleClearAll}
+                  className="rounded-[6px] bg-ember px-2.5 py-1 text-[11px] font-semibold text-white transition hover:brightness-110 active:scale-95 cursor-pointer"
+                >
+                  Clear All
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmClearAll(false)}
+                  className="rounded-[6px] bg-panel-soft px-2.5 py-1 text-[11px] text-frost-dim transition hover:bg-panel-hover hover:text-frost active:scale-95 cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Selection Mode Toolbar */}
+          {selectionMode && (
+            <div className="mx-1 my-1 rounded-[10px] border border-teal-bright/25 bg-teal-bright/10 p-2 text-left anim-fade">
+              <div className="flex items-center justify-between">
+                <label className="flex items-center gap-1.5 text-[11px] font-medium text-frost cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={filteredSessions.length > 0 && selectedIds.size === filteredSessions.length}
+                    onChange={handleToggleSelectAll}
+                    aria-label="Select all chats"
+                    className="h-3.5 w-3.5 rounded border-line accent-teal-core cursor-pointer"
+                  />
+                  <span>Select All ({filteredSessions.length})</span>
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectionMode(false);
+                    setSelectedIds(new Set());
+                    setConfirmBatchDelete(false);
+                  }}
+                  className="text-[10.5px] text-frost-faint hover:text-frost font-medium cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+
+              {confirmBatchDelete ? (
+                <div className="mt-2 flex items-center justify-between gap-1 pt-1.5 border-t border-teal-bright/20">
+                  <span className="text-[11px] font-medium text-ember">Delete {selectedIds.size} chats?</span>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={handleBatchDelete}
+                      className="rounded-[6px] bg-ember px-2 py-0.5 text-[10.5px] font-semibold text-white transition hover:brightness-110 active:scale-95 cursor-pointer"
+                    >
+                      Delete
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmBatchDelete(false)}
+                      className="rounded-[6px] bg-panel-soft px-2 py-0.5 text-[10.5px] text-frost-dim transition hover:bg-panel-hover hover:text-frost active:scale-95 cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="mt-1.5 flex items-center justify-between gap-1">
+                  <span className="text-[10.5px] text-frost-faint tabular-nums font-mono">
+                    {selectedIds.size} of {filteredSessions.length} selected
+                  </span>
+                  <button
+                    type="button"
+                    disabled={selectedIds.size === 0}
+                    onClick={() => setConfirmBatchDelete(true)}
+                    className={`rounded-[6px] px-2 py-0.5 text-[11px] font-semibold transition ${
+                      selectedIds.size === 0
+                        ? "bg-panel-soft text-frost-faint cursor-not-allowed opacity-50"
+                        : "bg-ember text-white hover:brightness-110 active:scale-95 cursor-pointer shadow-sm"
+                    }`}
+                  >
+                    Delete Selected ({selectedIds.size})
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
 
           <div className="min-h-0 flex-1 overflow-y-auto no-scrollbar space-y-3 pr-0.5 pt-1">
             {filteredSessions.length === 0 ? (
@@ -274,16 +444,43 @@ export default function Rail() {
                   <div className="space-y-0.5">
                     {items.map((it) => {
                       const active = it.id === s?.sessionId;
+                      const isSelected = selectedIds.has(it.id);
                       return (
                         <div
                           key={it.id}
+                          onClick={selectionMode ? () => toggleSelectItem(it.id) : undefined}
                           className={`group relative flex items-center justify-between rounded-[10px] px-2.5 py-1.5 text-left transition ${
-                            active
-                              ? "bg-teal-bright/12 border border-teal-bright/25 text-frost shadow-sm"
-                              : "text-frost-dim hover:bg-panel-soft hover:text-frost border border-transparent"
+                            selectionMode
+                              ? isSelected
+                                ? "bg-teal-bright/18 border border-teal-bright/40 text-frost cursor-pointer"
+                                : "text-frost-dim hover:bg-panel-soft hover:text-frost border border-transparent cursor-pointer"
+                              : active
+                                ? "bg-teal-bright/12 border border-teal-bright/25 text-frost shadow-sm"
+                                : "text-frost-dim hover:bg-panel-soft hover:text-frost border border-transparent"
                           }`}
                         >
-                          {confirmDeleteId === it.id ? (
+                          {selectionMode ? (
+                            <div className="flex w-full items-center gap-2">
+                              <input
+                                type="checkbox"
+                                checked={isSelected}
+                                onChange={() => toggleSelectItem(it.id)}
+                                onClick={(e) => e.stopPropagation()}
+                                aria-label={`Select chat "${it.title}"`}
+                                className="h-3.5 w-3.5 rounded border-line accent-teal-core cursor-pointer shrink-0"
+                              />
+                              <div className="min-w-0 flex-1">
+                                <span className="truncate text-[12.5px] font-medium text-frost block">
+                                  {it.title || "Untitled Session"}
+                                </span>
+                                <div className="flex items-center gap-1.5 text-[9.5px] text-frost-faint">
+                                  <span className="font-mono uppercase">{it.mode || "code"}</span>
+                                  <span>●</span>
+                                  <span>{it.messageCount} turns</span>
+                                </div>
+                              </div>
+                            </div>
+                          ) : confirmDeleteId === it.id ? (
                             <div className="flex w-full items-center justify-between gap-1.5 py-0.5">
                               <span className="truncate text-[11px] font-medium text-ember">Delete chat?</span>
                               <div className="flex items-center gap-1 shrink-0">

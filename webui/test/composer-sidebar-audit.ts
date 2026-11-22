@@ -354,6 +354,61 @@ async function main() {
       }
     }
 
+    // ── TEST: Multi-Select Chats & Batch Deletion ─────────────────────────
+    console.log("\n► Testing Multi-Select Chats & Batch Deletion...");
+    const selectBtn = page.locator('button[aria-label="Select chats"]');
+    const hasSelectBtn = (await selectBtn.count()) > 0;
+    assert(hasSelectBtn, "Batch Selection", "Select action button present in Recent Chats header");
+
+    if (hasSelectBtn) {
+      await selectBtn.click();
+      await page.waitForTimeout(200);
+
+      const selectAllLabel = page.locator('label:has-text("Select All")');
+      const isSelectionActive = (await selectAllLabel.count()) > 0;
+      assert(isSelectionActive, "Batch Selection", "Selection toolbar rendered with Select All option");
+
+      const chatCheckbox = page.locator('input[type="checkbox"][aria-label^="Select chat"]').first();
+      if ((await chatCheckbox.count()) > 0) {
+        await chatCheckbox.click();
+        await page.waitForTimeout(200);
+        const hasSelectedCount = (await page.locator('text="1 of 2 selected"').count()) > 0;
+        assert(hasSelectedCount, "Batch Selection", "Selecting chat updates selection counter");
+
+        const deleteSelectedBtn = page.locator('button:has-text("Delete Selected (1)")');
+        const isDeleteEnabled = (await deleteSelectedBtn.count()) > 0;
+        assert(isDeleteEnabled, "Batch Selection", "Delete Selected button activates with count");
+      }
+
+      // Cancel selection mode
+      const cancelSelectBtn = page.locator('aside button:has-text("Cancel")').first();
+      await cancelSelectBtn.click();
+      await page.waitForTimeout(200);
+      const isSelectionClosed = (await page.locator('label:has-text("Select All")').count()) === 0;
+      assert(isSelectionClosed, "Batch Selection", "Cancel exits selection mode cleanly");
+    }
+
+    // ── TEST: Clear Whole History ──────────────────────────────────────────
+    console.log("\n► Testing Clear Whole History Action...");
+    const clearAllBtn = page.locator('button[aria-label="Clear whole history"]');
+    const hasClearAllBtn = (await clearAllBtn.count()) > 0;
+    assert(hasClearAllBtn, "Clear All History", "Clear whole history button present in header");
+
+    if (hasClearAllBtn) {
+      await clearAllBtn.click();
+      await page.waitForTimeout(200);
+
+      const confirmClearCard = page.locator('text="Clear entire chat history?"');
+      const hasClearConfirm = (await confirmClearCard.count()) > 0;
+      assert(hasClearConfirm, "Clear All History", "Clicking clear history shows inline confirmation card");
+
+      const cancelClearBtn = page.locator('aside button:has-text("Cancel")').first();
+      await cancelClearBtn.click();
+      await page.waitForTimeout(200);
+      const isClearDismissed = (await page.locator('text="Clear entire chat history?"').count()) === 0;
+      assert(isClearDismissed, "Clear All History", "Cancel dismisses clear whole history confirmation");
+    }
+
     // Check Footer Bar & Controls
     console.log("\n► Testing Sidebar Footer & Controls...");
     const readyPill = page.locator('footer:has-text("Ready")');

@@ -41,6 +41,8 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/events", get(get_events))
         .route("/api/history", get(get_history))
         .route("/api/sessions", get(list_sessions))
+        .route("/api/sessions/clear", post(sessions_clear_all))
+        .route("/api/sessions/batch-delete", post(sessions_batch_delete))
         .route("/api/session/new", post(session_new))
         .route("/api/session/load", post(session_load))
         .route("/api/session/rename", post(session_rename))
@@ -1680,6 +1682,52 @@ async fn session_delete(
     }
 }
 
+#[derive(serde::Deserialize)]
+struct BatchDeleteBody {
+    ids: Vec<String>,
+}
+
+async fn sessions_batch_delete(
+    State(st): State<Arc<AppState>>,
+    Json(body): Json<BatchDeleteBody>,
+) -> ConsoleResult {
+    if st.engine.plan_running() || st.busy.load(std::sync::atomic::Ordering::Acquire) {
+        return ConsoleResult::err_code(
+            StatusCode::CONFLICT,
+            "A turn is running — delete sessions after it finishes".into(),
+        );
+    }
+    let active_id = st.engine.session_id_snapshot();
+    let contains_active = body.ids.iter().any(|id| id == &active_id);
+    if contains_active {
+        let _ = new_session_flow(&st).await;
+    }
+    let mut deleted_count: u64 = 0;
+    for id in &body.ids {
+        if let Ok(true) = st.engine.store.delete_session(id).await {
+            crate::services::checkpoints::delete_all(id);
+            deleted_count += 1;
+        }
+    }
+    ConsoleResult::json(json!({ "deleted": deleted_count, "ok": true }))
+}
+
+async fn sessions_clear_all(State(st): State<Arc<AppState>>) -> ConsoleResult {
+    if st.engine.plan_running() || st.busy.load(std::sync::atomic::Ordering::Acquire) {
+        return ConsoleResult::err_code(
+            StatusCode::CONFLICT,
+            "A turn is running — clear history after it finishes".into(),
+        );
+    }
+    match st.engine.store.clear_all_sessions().await {
+        Ok(count) => {
+            let _ = new_session_flow(&st).await;
+            ConsoleResult::json(json!({ "deleted": count, "ok": true }))
+        }
+        Err(e) => ConsoleResult::err(format!("Clear history failed: {e}")),
+    }
+}
+
 // ─────────────────────────────────────────────
 // Response shim
 // ─────────────────────────────────────────────
@@ -2125,6 +2173,31 @@ mod tests {
             assert_eq!(v["ok"], true);
             let matches = v["matches"].as_array().unwrap();
             assert!(!matches.is_empty());
+        } else {
+            panic!("Expected Json result");
+        }
+    }
+
+    #[tokio::test]
+    async fn batch_delete_and_clear_sessions() {
+        let st = test_state();
+        let batch_res = super::sessions_batch_delete(
+            axum::extract::State(st.clone()),
+            axum::Json(super::BatchDeleteBody {
+                ids: vec!["non-existent-session-id".to_string()],
+            }),
+        )
+        .await;
+        if let super::ConsoleResult::Json(v) = batch_res {
+            assert_eq!(v["ok"], true);
+            assert_eq!(v["deleted"], 0);
+        } else {
+            panic!("Expected Json result");
+        }
+
+        let clear_res = super::sessions_clear_all(axum::extract::State(st)).await;
+        if let super::ConsoleResult::Json(v) = clear_res {
+            assert_eq!(v["ok"], true);
         } else {
             panic!("Expected Json result");
         }
