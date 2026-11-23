@@ -206,7 +206,7 @@ export const useNexus = create<NexusState>((set, get) => ({
   sidePanelTab: null,
   sidePanelWidth: 520,
   railPinned: false,
-  setRailPinned: (railPinned) => set({ railPinned }),
+  setRailPinned: (railPinned) => set({ railPinned, sidebarOpen: railPinned }),
   openSidePanel: (tab) =>
     set({
       sidePanelTab: tab,
@@ -266,8 +266,12 @@ export const useNexus = create<NexusState>((set, get) => ({
   setConn: (conn) => set({ conn }),
   setToast: (toast) => set({ toast }),
   setVault: (vault) => set((s) => ({ vault, sidePanelTab: vault ? "sessions" : s.sidePanelTab === "sessions" ? null : s.sidePanelTab })),
-  setSidebarOpen: (sidebarOpen) => set({ sidebarOpen }),
-  toggleSidebar: () => set((state) => ({ sidebarOpen: !state.sidebarOpen })),
+  setSidebarOpen: (sidebarOpen) => set({ sidebarOpen, railPinned: sidebarOpen }),
+  toggleSidebar: () =>
+    set((state) => {
+      const next = !state.railPinned;
+      return { railPinned: next, sidebarOpen: next };
+    }),
   setWorkspacePanelOpen: (open) => set((s) => ({ workspacePanelOpen: open, sidePanelTab: open ? "tasks" : s.sidePanelTab === "tasks" ? null : s.sidePanelTab })),
   setExportModalOpen: (exportModalOpen) => set({ exportModalOpen }),
   setStatsModalOpen: (statsModalOpen) => set((s) => ({ statsModalOpen, sidePanelTab: statsModalOpen ? "stats" : s.sidePanelTab === "stats" ? null : s.sidePanelTab })),

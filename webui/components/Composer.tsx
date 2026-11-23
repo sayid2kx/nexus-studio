@@ -29,6 +29,7 @@ import {
   ArrowUp,
   ChevronDown,
   Sparkles,
+  Database,
 } from "lucide-react";
 
 type RouterMode = "auto" | "fast" | "deep" | "codex" | "chart";
@@ -58,11 +59,13 @@ const MODELS = [
 
 export default function Composer() {
   const s = useNexus((x) => x.session);
+  const welcome = useNexus((x) => x.welcome);
   const routerMode = useNexus((x) => x.routerMode) as RouterMode;
   const setRouterMode = useNexus((x) => x.setRouterMode) as (m: RouterMode) => void;
   const [value, setValue] = useState("");
   const [routerOpen, setRouterOpen] = useState(false);
   const [modeOpen, setModeOpen] = useState(false);
+  const [contextOpen, setContextOpen] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [modelOpen, setModelOpen] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
@@ -208,6 +211,7 @@ export default function Composer() {
     if (/^\/clear\s*$/i.test(content)) { setClearOpen(true); return true; }
     if (/^\/compact\s*$/i.test(content)) { setCompactOpen(true); return true; }
     if (/^\/(?:router|route)\s*$/i.test(content)) { setRouterOpen(true); return true; }
+    if (/^\/context\s*$/i.test(content)) { setContextOpen(true); return true; }
     return false;
   };
 
@@ -258,6 +262,7 @@ export default function Composer() {
     setModelOpen(false);
     setModeOpen(false);
     setRouterOpen(false);
+    setContextOpen(false);
     setReviewOpen(false);
     setClearOpen(false);
     setCompactOpen(false);
@@ -339,6 +344,15 @@ export default function Composer() {
       setRouterOpen((v) => !v);
       setModelOpen(false);
       setModeOpen(false);
+      setContextOpen(false);
+      return;
+    }
+    if (e.altKey && e.key.toLowerCase() === "x") {
+      e.preventDefault();
+      setContextOpen((v) => !v);
+      setModelOpen(false);
+      setModeOpen(false);
+      setRouterOpen(false);
       return;
     }
     if (e.altKey && e.key.toLowerCase() === "l") {
@@ -346,6 +360,7 @@ export default function Composer() {
       setModelOpen((v) => !v);
       setModeOpen(false);
       setRouterOpen(false);
+      setContextOpen(false);
       return;
     }
 
@@ -387,7 +402,7 @@ export default function Composer() {
   const mode = MODES.find((m) => m.id === s?.mode) ?? MODES[0];
 
   return (
-    <div className="absolute bottom-16 md:bottom-11 left-0 right-0 z-30 mx-auto w-full max-w-[48rem] px-4 pointer-events-none">
+    <div className="absolute bottom-[calc(4rem+env(safe-area-inset-bottom,0px))] md:bottom-5 left-0 right-0 z-30 mx-auto w-full max-w-[48rem] px-3 sm:px-4 pointer-events-none">
       {/* Symbol Quick-Inject Suggestions */}
       {isSymbolOpen && symbolResults.length > 0 && (
         <div className="glass absolute bottom-[calc(100%+8px)] left-4 right-4 sm:left-4 sm:right-auto sm:w-[28rem] z-40 overflow-hidden rounded-[20px] shadow-2xl anim-rise border border-line">
@@ -556,7 +571,8 @@ export default function Composer() {
                 setTimeout(() => taRef.current?.focus(), 50);
               }}
               title="Slash commands (/)"
-              className="flex h-5 items-center justify-center rounded border border-line bg-surface-2/40 px-1.5 font-mono text-2xs text-fg-subtle hover:border-line-strong hover:text-fg transition"
+              aria-label="Insert slash command (/)"
+              className="flex h-6 min-w-6 sm:h-5 sm:min-w-5 pointer-coarse:h-8 pointer-coarse:min-w-8 items-center justify-center rounded border border-line bg-surface-2/40 px-1.5 font-mono text-xs sm:text-2xs text-fg-subtle hover:border-line-strong hover:text-fg transition"
             >
               /
             </button>
@@ -567,7 +583,8 @@ export default function Composer() {
                 setTimeout(() => taRef.current?.focus(), 50);
               }}
               title="Symbol reference (#)"
-              className="flex h-5 items-center justify-center rounded border border-line bg-surface-2/40 px-1.5 font-mono text-2xs text-fg-subtle hover:border-line-strong hover:text-fg transition"
+              aria-label="Insert symbol reference (#)"
+              className="flex h-6 min-w-6 sm:h-5 sm:min-w-5 pointer-coarse:h-8 pointer-coarse:min-w-8 items-center justify-center rounded border border-line bg-surface-2/40 px-1.5 font-mono text-xs sm:text-2xs text-fg-subtle hover:border-line-strong hover:text-fg transition"
             >
               #
             </button>
@@ -575,9 +592,10 @@ export default function Composer() {
               type="button"
               onClick={() => fileInputRef.current?.click()}
               title="Attach files"
-              className="flex h-5 w-5 items-center justify-center rounded border border-line bg-surface-2/40 text-fg-subtle hover:border-line-strong hover:text-fg transition"
+              aria-label="Attach files"
+              className="flex h-6 w-6 sm:h-5 sm:w-5 pointer-coarse:h-8 pointer-coarse:w-8 items-center justify-center rounded border border-line bg-surface-2/40 text-fg-subtle hover:border-line-strong hover:text-fg transition"
             >
-              <Paperclip size={11} strokeWidth={1.5} />
+              <Paperclip size={12} strokeWidth={1.5} />
             </button>
           </div>
         </div>
@@ -618,6 +636,27 @@ export default function Composer() {
                 setRouterMode(id);
                 pushToast(`Router: ${ROUTER_ROUTES.find((r) => r.id === id)?.label} activated`);
                 closePickers();
+              }}
+            />
+            <ContextChip
+              session={s}
+              welcome={welcome}
+              open={contextOpen}
+              onOpenChange={setContextOpen}
+              onCompact={() => {
+                closePickers();
+                void api
+                  .message("/compact")
+                  .then(() => pushToast("Compacting session history…"))
+                  .catch((e) => pushToast(e instanceof Error ? e.message : String(e)));
+              }}
+              onClear={() => {
+                closePickers();
+                setClearOpen(true);
+              }}
+              onOpenStats={() => {
+                closePickers();
+                useNexus.getState().setStatsModalOpen(true);
               }}
             />
           </div>
@@ -798,7 +837,7 @@ function ModelChip({
             aria-label={`Choose model, current: ${session?.modelName ?? "Model"}`}
             aria-expanded={open}
             title="Choose model (Alt+L)"
-            className={`flex h-7 items-center gap-1.5 rounded-md border px-2 text-xs font-medium transition ${
+            className={`flex h-7 pointer-coarse:h-8 items-center gap-1.5 rounded-md border px-2 pointer-coarse:px-2.5 text-xs font-medium transition ${
               open
                 ? "border-line-strong bg-surface-2 text-fg"
                 : "border-line bg-surface-1 text-fg-muted hover:bg-surface-2 hover:text-fg"
@@ -813,7 +852,7 @@ function ModelChip({
           side="top"
           align="start"
           sideOffset={8}
-          className="w-64 glass border border-line p-1 shadow-2xl rounded-xl z-50 anim-rise"
+          className="w-64 max-w-[calc(100vw-2rem)] glass border border-line p-1 shadow-2xl rounded-xl z-50 anim-rise"
         >
           <DropdownMenuLabel className="px-2.5 py-1.5 text-2xs font-semibold uppercase tracking-wider text-fg-subtle">
             Model Architecture
@@ -862,7 +901,7 @@ function ModeChip({
             aria-label={`Choose mode, current mode ${mode.label}`}
             aria-expanded={open}
             title="Choose mode (Alt+M)"
-            className={`flex h-7 items-center gap-1.5 rounded-md border px-2 text-xs font-medium transition ${
+            className={`flex h-7 pointer-coarse:h-8 items-center gap-1.5 rounded-md border px-2 pointer-coarse:px-2.5 text-xs font-medium transition ${
               open
                 ? "border-line-strong bg-surface-2 text-fg"
                 : "border-line bg-surface-1 text-fg-muted hover:bg-surface-2 hover:text-fg"
@@ -876,7 +915,7 @@ function ModeChip({
           side="top"
           align="start"
           sideOffset={8}
-          className="w-56 glass border border-line p-1 shadow-2xl rounded-xl z-50 anim-rise"
+          className="w-56 max-w-[calc(100vw-2rem)] glass border border-line p-1 shadow-2xl rounded-xl z-50 anim-rise"
         >
           <DropdownMenuLabel className="px-2.5 py-1.5 text-2xs font-semibold uppercase tracking-wider text-fg-subtle">
             Agent Mode (1-7)
@@ -930,7 +969,7 @@ function RouterChip({
             aria-label={`Cognitive Router path: ${active.label}`}
             aria-expanded={open}
             title="Choose cognitive router path (Alt+R)"
-            className={`flex h-7 items-center gap-1.5 rounded-md border px-2 text-xs font-medium transition ${
+            className={`flex h-7 pointer-coarse:h-8 items-center gap-1.5 rounded-md border px-2 pointer-coarse:px-2.5 text-xs font-medium transition ${
               open || routerMode !== "auto"
                 ? "border-line-strong bg-surface-2 text-fg"
                 : "border-line bg-surface-1 text-fg-muted hover:bg-surface-2 hover:text-fg"
@@ -945,7 +984,7 @@ function RouterChip({
           side="top"
           align="start"
           sideOffset={8}
-          className="w-64 glass border border-line p-1 shadow-2xl rounded-xl z-50 anim-rise"
+          className="w-64 max-w-[calc(100vw-2rem)] glass border border-line p-1 shadow-2xl rounded-xl z-50 anim-rise"
         >
           <DropdownMenuLabel className="px-2.5 py-1.5 text-2xs font-semibold uppercase tracking-wider text-fg-subtle">
             Cognitive Router Strategy (Alt+R)
@@ -978,6 +1017,182 @@ function RouterChip({
               </DropdownMenuItem>
             );
           })}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
+  );
+}
+
+function ContextChip({
+  session,
+  welcome,
+  open,
+  onOpenChange,
+  onCompact,
+  onClear,
+  onOpenStats,
+}: {
+  session: ReturnType<typeof useNexus.getState>["session"];
+  welcome: ReturnType<typeof useNexus.getState>["welcome"];
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onCompact: () => void;
+  onClear: () => void;
+  onOpenStats: () => void;
+}) {
+  const totalTokens = session?.tokensUsed ?? 0;
+  const maxTokens = session?.contextWindow || 1_000_000;
+  const contextRatio = Math.min(totalTokens / maxTokens, 1);
+  const contextPercent = Math.round(contextRatio * 100);
+  const contextFile = session?.contextFile ?? welcome?.contextFile;
+  const gitBranch = session?.gitBranch ?? welcome?.gitBranch;
+
+  const gaugeColor =
+    contextRatio >= 0.9 ? "bg-err" : contextRatio >= 0.7 ? "bg-attn" : "bg-fg-muted";
+
+  return (
+    <div className="relative shrink-0">
+      <DropdownMenu open={open} onOpenChange={onOpenChange} modal={false}>
+        <DropdownMenuTrigger asChild>
+          <button
+            type="button"
+            aria-label={`Context window usage: ${contextPercent}%, ${totalTokens.toLocaleString()} of ${maxTokens.toLocaleString()} tokens`}
+            aria-expanded={open}
+            title={`Context used: ${contextPercent}% (${totalTokens.toLocaleString()} / ${maxTokens.toLocaleString()} tokens). Click for details.`}
+            className={`flex h-7 pointer-coarse:h-8 items-center gap-1.5 rounded-md border px-1.5 sm:px-2 pointer-coarse:px-2.5 text-xs font-medium transition cursor-pointer ${
+              open
+                ? "border-line-strong bg-surface-2 text-fg"
+                : "border-line bg-surface-1 text-fg-muted hover:bg-surface-2 hover:text-fg"
+            }`}
+          >
+            <div className="flex items-center gap-1 text-xs text-fg-subtle">
+              <span>Context</span>
+              <span className="tabular-nums font-mono text-fg-muted">{contextPercent}%</span>
+            </div>
+            <div className="h-0.5 w-6 sm:w-8 rounded-full bg-surface-3 overflow-hidden shrink-0">
+              <div
+                className={`h-full ${gaugeColor} transition-all duration-300`}
+                style={{ width: `${Math.max(contextPercent, 2)}%` }}
+              />
+            </div>
+            {contextFile && (
+              <span
+                className="h-1.5 w-1.5 rounded-full bg-teal-bright shrink-0"
+                title={`Active project context: ${contextFile}`}
+              />
+            )}
+            <ChevronDown size={10} className="text-fg-subtle shrink-0" />
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          side="top"
+          align="start"
+          sideOffset={8}
+          className="w-64 max-w-[calc(100vw-2rem)] glass border border-line p-3 shadow-2xl rounded-xl z-50 anim-rise"
+        >
+          {/* Header */}
+          <div className="flex items-center justify-between pb-2 border-b border-line">
+            <div className="flex items-center gap-1.5">
+              <Database size={13} className="text-fg-subtle" />
+              <span className="text-xs font-semibold text-fg">Context Window</span>
+            </div>
+            <span className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[10px] text-fg-subtle border border-line">
+              {maxTokens >= 1_000_000 ? `${(maxTokens / 1_000_000).toFixed(0)}M max` : `${Math.round(maxTokens / 1000)}k max`}
+            </span>
+          </div>
+
+          {/* Progress Bar & Token Stats */}
+          <div className="py-2.5">
+            <div className="flex items-baseline justify-between text-xs mb-1.5">
+              <span className="font-mono font-medium text-fg">{totalTokens.toLocaleString()} tokens</span>
+              <span className="font-mono text-fg-subtle text-2xs">{contextPercent}% used</span>
+            </div>
+            <div className="h-1.5 w-full rounded-full bg-surface-3 overflow-hidden">
+              <div
+                className={`h-full ${gaugeColor} transition-all duration-300`}
+                style={{ width: `${Math.max(contextPercent, 2)}%` }}
+              />
+            </div>
+            <div className="mt-1.5 flex items-center justify-between text-[11px] text-fg-subtle">
+              <span>Remaining headroom</span>
+              <span className="font-mono tabular-nums">{Math.max(0, maxTokens - totalTokens).toLocaleString()} tok</span>
+            </div>
+          </div>
+
+          {/* Active Context Memory (NEXUS.md / AGENTS.md / Git Branch) */}
+          <div className="my-1 rounded-lg border border-line bg-surface-inset p-2 space-y-1.5 text-2xs">
+            {contextFile ? (
+              <div className="flex items-center justify-between text-fg-muted">
+                <span className="flex items-center gap-1.5 text-fg">
+                  <span className="text-ok">✓</span>
+                  <span className="font-medium">Project Memory</span>
+                </span>
+                <span className="font-mono text-fg-subtle truncate max-w-[130px]" title={contextFile}>
+                  {contextFile}
+                </span>
+              </div>
+            ) : (
+              <div className="flex items-center justify-between text-fg-subtle">
+                <span>Project Memory</span>
+                <span className="font-mono text-fg-faint">None (run /init)</span>
+              </div>
+            )}
+            {gitBranch && (
+              <div className="flex items-center justify-between text-fg-subtle">
+                <span>Git Branch</span>
+                <span className="font-mono text-fg-muted truncate max-w-[130px]">{gitBranch}</span>
+              </div>
+            )}
+          </div>
+
+          <DropdownMenuSeparator className="my-1.5 bg-line" />
+
+          {/* Actions */}
+          <div className="space-y-0.5 pt-0.5">
+            <button
+              type="button"
+              onClick={onCompact}
+              disabled={session?.busy || totalTokens === 0}
+              className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-xs text-fg-muted hover:bg-surface-2 hover:text-fg transition disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+            >
+              <div className="flex items-center gap-2">
+                <span className="text-teal-bright font-mono text-xs">⇥</span>
+                <div className="text-left">
+                  <div className="font-medium text-fg">Compact Context</div>
+                  <div className="text-[10px] text-fg-subtle">Condense history to free space (/compact)</div>
+                </div>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={onClear}
+              disabled={session?.busy}
+              className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-xs text-fg-muted hover:bg-surface-2 hover:text-fg transition disabled:opacity-40 cursor-pointer"
+            >
+              <div className="flex items-center gap-2">
+                <span className="text-ember font-mono text-xs">✕</span>
+                <div className="text-left">
+                  <div className="font-medium text-ember">Clear Session</div>
+                  <div className="text-[10px] text-fg-subtle">Start fresh with 0 tokens (/clear)</div>
+                </div>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenStats}
+              className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-xs text-fg-muted hover:bg-surface-2 hover:text-fg transition cursor-pointer"
+            >
+              <div className="flex items-center gap-2">
+                <BarChart2 size={13} className="text-fg-subtle" />
+                <div className="text-left">
+                  <div className="font-medium text-fg">Token Analytics</div>
+                  <div className="text-[10px] text-fg-subtle">View detailed usage stats (⌘S)</div>
+                </div>
+              </div>
+            </button>
+          </div>
         </DropdownMenuContent>
       </DropdownMenu>
     </div>

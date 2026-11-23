@@ -60,9 +60,9 @@ export default function WorkspaceHeader() {
 
   return (
     <header className="relative z-20 flex h-11 w-full shrink-0 flex-col bg-surface-1 border-b border-line select-none">
-      <div className="flex h-11 items-center justify-between px-4 sm:px-6">
+      <div className="flex h-11 items-center justify-between px-3 sm:px-6 gap-2">
         {/* Left: Session Title */}
-        <div className="flex min-w-0 max-w-[280px] sm:max-w-xs items-center gap-2">
+        <div className="flex min-w-0 max-w-[180px] xs:max-w-[220px] sm:max-w-xs items-center gap-2">
           {isEditingTitle ? (
             <input
               type="text"
@@ -128,7 +128,7 @@ export default function WorkspaceHeader() {
         </div>
 
         {/* Right: Run state & Palette hint (⌘K) */}
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2 sm:gap-3 shrink-0">
           {/* Run state indicator */}
           {busy ? (
             <div className="flex items-center gap-1.5 text-xs text-live font-medium">
@@ -151,12 +151,12 @@ export default function WorkspaceHeader() {
           <button
             type="button"
             onClick={() => setPaletteOpen(true)}
-            className="flex h-7 items-center gap-1.5 rounded-md border border-line bg-surface-2 px-2 text-xs text-fg-muted hover:bg-surface-3 hover:text-fg transition"
+            className="flex h-7 pointer-coarse:h-8 items-center gap-1.5 rounded-md border border-line bg-surface-2 px-2 pointer-coarse:px-2.5 text-xs text-fg-muted hover:bg-surface-3 hover:text-fg transition"
             title="Command palette (⌘K)"
             aria-label="Open command palette and chats"
           >
             <Command size={13} strokeWidth={1.5} />
-            <kbd className="kbd h-4 min-w-4 px-1 text-[9.5px]">⌘K</kbd>
+            <kbd className="hidden xs:inline-flex kbd h-4 min-w-4 px-1 text-[9.5px]">⌘K</kbd>
           </button>
         </div>
       </div>

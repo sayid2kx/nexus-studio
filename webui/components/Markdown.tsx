@@ -391,7 +391,7 @@ function CodeShell({
                 useNexus.getState().openSidePanel("canvas");
                 pushToast(isHtml ? "Opened Canvas preview" : "Opened in Codex");
               }}
-              className="text-2xs text-fg-subtle hover:text-fg transition"
+              className="flex min-h-[24px] pointer-coarse:min-h-[32px] items-center px-1.5 py-0.5 rounded text-2xs text-fg-subtle hover:text-fg hover:bg-surface-3 transition"
             >
               {isHtml ? "preview" : "open canvas"}
             </button>
@@ -401,7 +401,7 @@ function CodeShell({
             type="button"
             aria-label={copied ? "Code copied" : "Copy code"}
             onClick={() => void onCopy()}
-            className="flex items-center gap-1 text-2xs text-fg-subtle hover:text-fg transition"
+            className="flex min-h-[24px] pointer-coarse:min-h-[32px] items-center gap-1 px-1.5 py-0.5 rounded text-2xs text-fg-subtle hover:text-fg hover:bg-surface-3 transition"
           >
             {copied ? (
               <>

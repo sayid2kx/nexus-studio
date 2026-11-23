@@ -825,12 +825,24 @@ async function auditPerformance(page: Page) {
 async function main() {
   fs.mkdirSync(SHOT_DIR, { recursive: true });
 
-  console.log("🦀 starting rust backend…");
-  const backend: ChildProcess = spawn("cargo", ["run", "--quiet", "--bin", "nexus-server"], {
-    cwd: path.resolve(__dirname, "../.."),
-    stdio: "pipe",
-  });
-  backend.stderr?.on("data", (d) => process.stdout.write(`[backend] ${d}`));
+  let backend: ChildProcess | null = null;
+  const backendRunning = await (async () => {
+    try {
+      const res = await fetch(`${BACKEND_URL}/api/health`, { signal: AbortSignal.timeout(1000) });
+      return res.status < 500;
+    } catch { return false; }
+  })();
+
+  if (!backendRunning) {
+    console.log("🦀 starting rust backend…");
+    backend = spawn("cargo", ["run", "--quiet", "--bin", "nexus-server"], {
+      cwd: path.resolve(__dirname, "../.."),
+      stdio: "pipe",
+    });
+    backend.stderr?.on("data", (d) => process.stdout.write(`[backend] ${d}`));
+  } else {
+    console.log("✓ Reusing active backend");
+  }
 
   console.log("🚀 starting next.js…");
   const web: ChildProcess = spawn("bun", ["run", "next", "start", "-p", String(PORT)], {
@@ -855,6 +867,13 @@ async function main() {
     });
     console.log("✓ google chrome launched\n");
 
+    const tokenFile = path.join(process.env.HOME || "", ".nexus-cli/auth_token");
+    let token = "";
+    if (fs.existsSync(tokenFile)) {
+      token = fs.readFileSync(tokenFile, "utf-8").trim();
+    }
+    const pageUrl = token ? `${BASE_URL}?token=${token}` : BASE_URL;
+
     for (const vp of VIEWPORTS) {
       console.log(`▸ auditing ${vp.name} (${vp.width}×${vp.height})`);
       const ctx: BrowserContext = await browser.newContext({
@@ -870,7 +889,7 @@ async function main() {
       });
       page.on("pageerror", (e) => consoleErrors.push(`pageerror: ${String(e).slice(0, 200)}`));
 
-      await page.goto(BASE_URL, { waitUntil: "domcontentloaded" });
+      await page.goto(pageUrl, { waitUntil: "domcontentloaded" });
       await page.waitForFunction(() => typeof (window as any).__nexus !== "undefined", { timeout: 20000 });
       await seed(page);
 
@@ -899,7 +918,7 @@ async function main() {
   } finally {
     if (browser) await browser.close();
     web.kill("SIGTERM");
-    backend.kill("SIGTERM");
+    if (backend) backend.kill("SIGTERM");
   }
 
   const bySeverity: Record<string, number> = {};

@@ -160,9 +160,9 @@ export default function Transcript() {
       )}
 
       {/* Transcript Scroll Container */}
-      <div ref={scrollRef} id="transcript-scroll" className="h-full overflow-y-auto px-4 [overflow-anchor:none]">
+      <div ref={scrollRef} id="transcript-scroll" className="h-full overflow-y-auto px-3 sm:px-4 [overflow-anchor:none] scroll-pb-44 md:scroll-pb-36">
         {/* Left aligned column, max-width 46rem (~736px), 24px gaps between turns (Section 10) */}
-        <div key={reuseKey} className="mx-auto flex w-full max-w-[46rem] flex-col gap-6 px-1 pb-36 pt-6">
+        <div key={reuseKey} className="mx-auto flex w-full max-w-[46rem] flex-col gap-6 px-1 pb-[calc(10.5rem+env(safe-area-inset-bottom,0px))] md:pb-36 pt-6">
           {s?.historyHasMore && (
             <div className="py-2 text-center font-mono text-2xs text-fg-subtle" aria-live="polite">
               {loadingOlder ? "Loading earlier messages…" : "Scroll up to load earlier messages"}
@@ -280,7 +280,7 @@ export default function Transcript() {
             el?.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
             setPinned(true);
           }}
-          className="glass spring-press absolute bottom-28 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium text-fg-muted hover:text-fg shadow-float transition border border-line"
+          className="glass spring-press absolute bottom-40 md:bottom-28 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium text-fg-muted hover:text-fg shadow-float transition border border-line"
         >
           <ArrowDown size={13} strokeWidth={1.5} />
           <span>Jump to latest</span>

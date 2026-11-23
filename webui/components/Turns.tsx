@@ -283,7 +283,7 @@ export const TurnHeader = memo(function TurnHeader({
           type="button"
           onClick={togglePin}
           title={isPinned ? "Unpin turn" : "Pin turn as ground truth"}
-          className={`flex h-6 items-center gap-1 rounded px-2 text-2xs transition ${
+          className={`flex h-6 pointer-coarse:h-8 items-center gap-1 rounded px-2 pointer-coarse:px-2.5 text-2xs transition ${
             isPinned
               ? "bg-attn-soft text-attn font-medium border border-attn/30"
               : "text-fg-subtle hover:text-fg hover:bg-surface-2"
@@ -298,7 +298,7 @@ export const TurnHeader = memo(function TurnHeader({
             type="button"
             onClick={copy}
             title="Copy response markdown"
-            className="flex h-6 items-center gap-1 rounded px-2 text-2xs text-fg-subtle hover:text-fg hover:bg-surface-2 transition"
+            className="flex h-6 pointer-coarse:h-8 items-center gap-1 rounded px-2 pointer-coarse:px-2.5 text-2xs text-fg-subtle hover:text-fg hover:bg-surface-2 transition"
           >
             {copied ? <Check size={11} className="text-ok" /> : <Copy size={11} />}
             <span>{copied ? "Copied" : "Copy"}</span>

@@ -40,6 +40,7 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
         { kbd: ["Alt", "M"], desc: "Open Agent Mode picker (press 1-7 to select)" },
         { kbd: ["Alt", "L"], desc: "Toggle model (Flash Lite ↔ Flash)" },
         { kbd: ["Alt", "R"], desc: "Open Cognitive Router strategy" },
+        { kbd: ["Alt", "X"], desc: "Inspect Context Window & token headroom" },
         { kbd: ["⌘ / Ctrl", "/"], desc: "Open the Shortcuts Sheet" },
         { kbd: ["Esc"], desc: "Blur prompt / dismiss popover or menu" },
       ],
@@ -47,6 +48,7 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
     {
       group: "Navigation & Views",
       items: [
+        { kbd: ["⌘ / Ctrl", "B"], desc: "Toggle expand / collapse sidebar" },
         { kbd: ["⌘ / Ctrl", "K"], desc: "Open Command Palette & Chat Vault (↑↓ navigate, ↵ load)" },
         { kbd: ["⌘ / Ctrl", "L"], desc: "Toggle the Chats vault" },
         { kbd: ["⌘ / Ctrl", "G"], desc: "Open Git Changes & Worktree Diff Viewer" },

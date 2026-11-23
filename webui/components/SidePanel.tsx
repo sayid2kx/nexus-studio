@@ -59,13 +59,21 @@ export default function SidePanel() {
   if (!sidePanelTab) return null;
 
   return (
-    <aside
-      style={{ width: `${sidePanelWidth}px` }}
-      className={`fixed md:relative right-0 top-0 bottom-0 z-40 flex flex-col border-l border-line bg-surface-1 shadow-modal md:shadow-none transition-[width] duration-75 select-none max-w-full ${
-        isResizing ? "pointer-events-none cursor-col-resize select-none" : ""
-      }`}
-      aria-label="Workspace side panel"
-    >
+    <>
+      {/* Mobile backdrop to dismiss side panel on outside click */}
+      <div
+        className="md:hidden fixed inset-0 z-30 bg-black/40 backdrop-blur-xs anim-fade"
+        onClick={closeSidePanel}
+        aria-hidden="true"
+      />
+
+      <aside
+        style={{ width: `${sidePanelWidth}px` }}
+        className={`fixed md:relative right-0 top-0 bottom-0 z-40 flex flex-col border-l border-line bg-surface-1 shadow-modal md:shadow-none transition-[width] duration-75 select-none w-full max-w-[100vw] sm:max-w-[480px] md:max-w-none ${
+          isResizing ? "pointer-events-none cursor-col-resize select-none" : ""
+        }`}
+        aria-label="Workspace side panel"
+      >
       {/* Draggable Resizer Bar on left edge (desktop only) */}
       <div
         onMouseDown={handleMouseDown}
@@ -118,7 +126,7 @@ export default function SidePanel() {
         <button
           type="button"
           onClick={closeSidePanel}
-          className="flex h-7 w-7 items-center justify-center rounded text-fg-muted hover:bg-surface-3 hover:text-fg transition"
+          className="flex h-7 w-7 pointer-coarse:h-8 pointer-coarse:w-8 items-center justify-center rounded text-fg-muted hover:bg-surface-3 hover:text-fg transition"
           title="Close panel (Esc)"
           aria-label="Close side panel"
         >
@@ -136,6 +144,7 @@ export default function SidePanel() {
         {sidePanelTab === "stats" && <StatsView />}
       </div>
     </aside>
+    </>
   );
 }
 
@@ -154,7 +163,7 @@ function TabButton({
     <button
       type="button"
       onClick={onClick}
-      className={`flex items-center gap-1.5 h-6 px-2 rounded text-xs transition ${
+      className={`flex items-center gap-1.5 h-6 pointer-coarse:h-7 px-2 pointer-coarse:px-2.5 rounded text-xs transition ${
         active
           ? "bg-surface-1 text-fg font-medium shadow-sm border border-line"
           : "text-fg-muted hover:text-fg hover:bg-surface-3"

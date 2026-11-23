@@ -7,17 +7,11 @@ import { resyncState } from "@/lib/sse";
 import {
   Plus,
   History,
-  Layout,
-  GitBranch,
-  Folder,
-  CheckSquare,
   Sun,
   Moon,
   Keyboard,
-  Pin,
-  PinOff,
-  LogOut,
-  PenLine,
+  PanelLeftClose,
+  PanelLeftOpen,
 } from "lucide-react";
 
 export function fmtTokens(n: number): string {
@@ -35,11 +29,12 @@ export default function Rail() {
   const railPinned = useNexus((x) => x.railPinned);
   const setRailPinned = useNexus((x) => x.setRailPinned);
   const setShortcutsModalOpen = useNexus((x) => x.setShortcutsModalOpen);
-  const scratchpadOpen = useNexus((x) => x.scratchpadOpen);
-  const setScratchpadOpen = useNexus((x) => x.setScratchpadOpen);
 
-  const [isHovered, setIsHovered] = useState(false);
-  const isExpanded = railPinned || isHovered;
+  const isExpanded = railPinned;
+
+  const handleToggleExpand = () => {
+    setRailPinned(!railPinned);
+  };
 
   const [theme, setTheme] = useState<"dark" | "light">(() => {
     if (typeof document !== "undefined") {
@@ -77,10 +72,8 @@ export default function Rail() {
 
   return (
     <>
-      {/* Desktop Rail: 56px wide, expands to 232px on hover or pin */}
+      {/* Desktop Rail: 56px wide, expands to 232px when toggled */}
       <aside
-        onMouseEnter={() => setIsHovered(true)}
-        onMouseLeave={() => setIsHovered(false)}
         className={`hidden md:flex flex-col justify-between z-30 h-full border-r border-line bg-surface-1 transition-all duration-200 select-none ${
           isExpanded ? "w-[232px] shadow-float" : "w-14"
         }`}
@@ -137,56 +130,21 @@ export default function Rail() {
             expanded={isExpanded}
             onClick={() => toggleTab("sessions")}
           />
-
-          <RailItem
-            icon={<Layout size={18} strokeWidth={1.5} />}
-            label="Codex Canvas"
-            shortcut="⌥C"
-            active={sidePanelTab === "canvas"}
-            expanded={isExpanded}
-            onClick={() => toggleTab("canvas")}
-          />
-
-          <RailItem
-            icon={<GitBranch size={18} strokeWidth={1.5} />}
-            label="Git Review"
-            shortcut="⌘G"
-            active={sidePanelTab === "git"}
-            expanded={isExpanded}
-            onClick={() => toggleTab("git")}
-          />
-
-          <RailItem
-            icon={<Folder size={18} strokeWidth={1.5} />}
-            label="File Explorer"
-            shortcut="⌘O"
-            active={sidePanelTab === "files"}
-            expanded={isExpanded}
-            onClick={() => toggleTab("files")}
-          />
-
-          <RailItem
-            icon={<CheckSquare size={18} strokeWidth={1.5} />}
-            label="Tasks & Goal"
-            shortcut="⌘W"
-            active={sidePanelTab === "tasks"}
-            expanded={isExpanded}
-            onClick={() => toggleTab("tasks")}
-          />
-
-          <RailItem
-            icon={<PenLine size={18} strokeWidth={1.5} />}
-            label="Scratchpad"
-            shortcut="⌘\"
-            title="Toggle Scratchpad (⌘\)"
-            active={scratchpadOpen}
-            expanded={isExpanded}
-            onClick={() => setScratchpadOpen(!scratchpadOpen)}
-          />
         </div>
 
         {/* Bottom: Utilities */}
         <div className="flex flex-col gap-1 p-2 pb-2.5 border-t border-line">
+          {/* Expand / Collapse Sidebar Toggle */}
+          <RailItem
+            icon={isExpanded ? <PanelLeftClose size={18} strokeWidth={1.5} /> : <PanelLeftOpen size={18} strokeWidth={1.5} />}
+            label={isExpanded ? "Collapse sidebar" : "Expand sidebar"}
+            shortcut="⌘B"
+            title={isExpanded ? "Collapse sidebar (⌘B)" : "Expand sidebar (⌘B)"}
+            ariaLabel={isExpanded ? "Collapse sidebar" : "Expand sidebar"}
+            expanded={isExpanded}
+            onClick={handleToggleExpand}
+          />
+
           {/* Theme Toggle */}
           <RailItem
             icon={theme === "dark" ? <Sun size={18} strokeWidth={1.5} /> : <Moon size={18} strokeWidth={1.5} />}
@@ -228,13 +186,13 @@ export default function Rail() {
 
       {/* Mobile Bottom Bar: below 768px (Section 10) */}
       <nav
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 flex h-14 items-center justify-around border-t border-line bg-surface-1 px-2 select-none"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 flex h-[calc(3.5rem+env(safe-area-inset-bottom,0px))] pb-[env(safe-area-inset-bottom,0px)] items-center justify-around border-t border-line bg-surface-1 px-2 select-none"
         aria-label="Mobile navigation"
       >
         <button
           type="button"
           onClick={handleNewSession}
-          className="flex h-10 w-10 items-center justify-center rounded-lg text-fg hover:bg-surface-2 transition"
+          className="flex h-11 w-11 items-center justify-center rounded-lg text-fg hover:bg-surface-2 transition"
           aria-label="New session"
         >
           <Plus size={20} strokeWidth={1.5} />
@@ -243,7 +201,7 @@ export default function Rail() {
         <button
           type="button"
           onClick={() => toggleTab("sessions")}
-          className={`flex h-10 w-10 items-center justify-center rounded-lg transition ${
+          className={`flex h-11 w-11 items-center justify-center rounded-lg transition ${
             sidePanelTab === "sessions" ? "bg-surface-2 text-live" : "text-fg-muted hover:text-fg"
           }`}
           aria-label="Sessions vault"
@@ -253,30 +211,8 @@ export default function Rail() {
 
         <button
           type="button"
-          onClick={() => toggleTab("canvas")}
-          className={`flex h-10 w-10 items-center justify-center rounded-lg transition ${
-            sidePanelTab === "canvas" ? "bg-surface-2 text-live" : "text-fg-muted hover:text-fg"
-          }`}
-          aria-label="Canvas"
-        >
-          <Layout size={20} strokeWidth={1.5} />
-        </button>
-
-        <button
-          type="button"
-          onClick={() => toggleTab("tasks")}
-          className={`flex h-10 w-10 items-center justify-center rounded-lg transition ${
-            sidePanelTab === "tasks" ? "bg-surface-2 text-live" : "text-fg-muted hover:text-fg"
-          }`}
-          aria-label="Tasks"
-        >
-          <CheckSquare size={20} strokeWidth={1.5} />
-        </button>
-
-        <button
-          type="button"
           onClick={toggleTheme}
-          className="flex h-10 w-10 items-center justify-center rounded-lg text-fg-muted hover:text-fg transition"
+          className="flex h-11 w-11 items-center justify-center rounded-lg text-fg-muted hover:text-fg transition"
           aria-label="Toggle light and dark appearance"
           title="Toggle light and dark appearance"
         >

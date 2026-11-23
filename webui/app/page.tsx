@@ -8,7 +8,6 @@ import Spinner from "@/components/Spinner";
 
 import Rail from "@/components/Rail";
 import WorkspaceHeader from "@/components/Header";
-import StatusLine from "@/components/StatusLine";
 import Transcript from "@/components/Transcript";
 import Composer from "@/components/Composer";
 import SidePanel from "@/components/SidePanel";
@@ -43,6 +42,13 @@ export default function NexusRoot() {
       alive = false;
     };
   }, [phase]);
+
+  // If the SSE connection or a test harness transitions conn to live, ensure ready phase
+  useEffect(() => {
+    if (conn === "live" && phase === "boot") {
+      setPhase("ready");
+    }
+  }, [conn, phase]);
 
   // Real unmount is the only place that tears down the stream.
   useEffect(() => () => closeNexusStream(), []);
@@ -268,11 +274,8 @@ export default function NexusRoot() {
         {/* Transcript: left-aligned column, max-width 46rem, 24px gaps, The Thread */}
         <Transcript />
 
-        {/* Floating Composer Dock: 22px radius, 48rem max-width, 16px above status line */}
+        {/* Floating Composer Dock: 22px radius, 48rem max-width, 20px above bottom */}
         <Composer />
-
-        {/* 28px Status Line pinned at the bottom */}
-        <StatusLine />
       </div>
 
       {/* 420 to 640 px Side Panel (Canvas, Git, Files, Tasks, Sessions) */}

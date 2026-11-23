@@ -104,6 +104,12 @@ async function main() {
       const data = await res.json();
       if (data?.token) token = data.token;
     } catch {}
+    if (!token) {
+      const tokenFile = path.join(process.env.HOME || "", ".nexus-cli/auth_token");
+      if (fs.existsSync(tokenFile)) {
+        token = fs.readFileSync(tokenFile, "utf-8").trim();
+      }
+    }
 
     console.log(`Launching Google Chrome (${CHROME})...`);
     browser = await chromium.launch({
