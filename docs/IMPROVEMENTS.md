@@ -323,6 +323,36 @@ A comprehensive performance, memory, and responsiveness optimization pass across
    - `markdown.ts`: Added an early delimiter hyphen check (`!markdown.includes("---")`) to `repairCompactPipeTables`, bypassing line splitting and regex parsing on plain text containing pipe characters.
    - `webui` React 19 / Next.js 16 lint clean: Fixed cascading effect renders across `ExportModal`, `FileExplorer`, `StatsModal`, and `TemplatesModal`, and added strict TypeScript interfaces for voice recognition.
 
+### v1.2.0 — Nexus Studio Design Guideline v1.0 & Zero-Emoji Hardening (2026-11-23)
+
+Comprehensive visual and architectural upgrade bringing `webui/` into 100% strict adherence with the **Nexus Studio Design Guideline (Version 1.0, November 2026)**:
+
+1. **Calm Palette & OKLCH Semantic Tokens (`webui/app/globals.css`)**:
+   - Two voices of color: **Cool Tide** (`--live`) strictly for active agent execution; **Warm Brass** (`--attn`) strictly for waiting user decisions.
+   - Graphite and bone neutrals (`canvas`, `surface-1`, `surface-2`, `surface-3`, `surface-inset`, `line`, `line-strong`, `field-edge`). Brand gradients and purple washes eliminated.
+   - Signature animations: 1.9s non-linear RunLine sweep (`anim-runline`) and 1.8s live pulse (`anim-live-pulse`).
+2. **Dual-Typeface System & Strict Radii Scale**:
+   - Google Fonts `Instrument_Sans` (`--font-sans`) for chrome and assistant prose; `JetBrains_Mono` (`--font-mono`) for code, tokens, line numbers, and tabular data.
+   - Radii ladder: 4px (`rounded`) keycaps, 6px (`rounded-md`) buttons/inputs, 8px (`rounded-lg`) menus/controls, 12px (`rounded-xl`) panels/cards, 16px (`rounded-2xl`) dialogs/sheets, 22px (`rounded-[22px]`) floating composer dock.
+3. **Zero-Emoji Chrome Compliance (Section 8)**:
+   - 100% of emojis eliminated from chrome navigation, mode selectors, router chips, and slash command suggestions. Replaced with Lucide SVG icons (stroke width 1.5) and clean monochrome typographical glyphs.
+4. **Shell & Responsive Ergonomics**:
+   - **Header**: 44px height, inline session renaming, 32px segmented pillar switcher (`Chat`, `Plan`, `Build`), run-state indicator (`Working`, `Waiting for decision`, `Idle`), 1px RunLine, and `⌘K` palette trigger.
+   - **Rail**: 56px wide vertical dock expanding to 232px on hover/pin, 2px tide active indicator, hosting Sessions, Codex Canvas, Git Review, File Explorer, Tasks & Goals, Scratchpad, theme toggle, and shortcuts modal. On mobile (< 768px), transitions to a 56px bottom navigation bar.
+   - **Floating Composer Dock**: 22px radius, centered, `max-w-[48rem]`, positioned `bottom-16 md:bottom-11` inside the workspace column, eliminating tablet-768 overlap with Rail buttons. Inverted neutral primary Send button, ember Stop button, drag-and-drop file attachment, `@` file chips, `#` symbol injection, router path selector.
+   - **Status Line**: 28px bottom status line (`hidden md:flex`), interactive model toggle and context gauge buttons with full 28px touch targets meeting WCAG 2.5.8.
+   - **The Thread**: 1px hairline connecting turns with multi-state nodes (Live Tide pulse, Warm Brass waiting, Solid Graphite user turn, Ring assistant turn, Dotted system notice).
+   - **Component Gallery**: Live reference surface at `/gallery` showcasing all tokens, buttons, inputs, thread nodes, cards, and diffs.
+5. **Automated Verification**:
+   - `bun run audit:ux`: **0 findings across all 8 device viewports** (desktop-1920 down to mobile-360).
+   - `bun run audit:visual`: **0 contrast issues across 8 surfaces × 2 themes**.
+   - `bun run audit:connecting`: PASS (connecting hero verified, never blank void).
+   - `bun run audit:markdown`: PASS (GFM 5×4 table rendered as semantic `<table>`).
+   - `bun test`: **67 passed, 0 failed**.
+   - `tsc --noEmit`: **0 type errors**.
+   - `cargo check`: **0 errors (0.16s)**.
+   - `next build`: clean production build.
+
 ---
 
 ## 2. Benchmark & Performance Notes (port debt paid)

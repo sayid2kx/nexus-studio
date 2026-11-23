@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useRef } from "react";
+import { Lock, AlertCircle, Eye, EyeOff } from "lucide-react";
 import { useNexus, pushToast } from "@/lib/store";
 import { api } from "@/lib/api";
 import { resyncState, openNexusStream } from "@/lib/sse";
@@ -60,19 +61,19 @@ export function AuthModal() {
       role="dialog"
       aria-modal="true"
       aria-labelledby="auth-modal-title"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-overlay backdrop-blur-md p-4 anim-fade"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-canvas/70 backdrop-blur-sm p-4 anim-fade"
     >
-      <div className="glass-card w-full max-w-md overflow-hidden rounded-[26px] text-frost shadow-2xl anim-sheet">
-        <div className="flex items-center gap-3 border-b border-line bg-panel-soft/40 px-6 py-4.5">
-          <div className="grid h-10 w-10 shrink-0 place-items-center rounded-[12px] bg-teal-bright/12 text-[18px] text-teal-bright">
-            🔐
+      <div className="w-full max-w-md overflow-hidden rounded-2xl border border-line bg-surface-1 shadow-modal anim-sheet">
+        <div className="flex items-center gap-3 border-b border-line px-6 py-4">
+          <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-surface-2 text-fg-muted">
+            <Lock className="h-4 w-4" />
           </div>
           <div className="min-w-0">
-            <h2 id="auth-modal-title" className="text-[15px] font-semibold text-frost">
-              Authentication Required
+            <h2 id="auth-modal-title" className="text-sm font-semibold text-fg">
+              Authentication required
             </h2>
-            <p className="mt-0.5 text-[11.5px] text-frost-dim">
-              Sign in with your database credentials to access the workspace.
+            <p className="mt-0.5 text-xs text-fg-subtle">
+              Sign in with database credentials to access workspace.
             </p>
           </div>
         </div>
@@ -80,16 +81,16 @@ export function AuthModal() {
         <form onSubmit={handleLogin} className="flex flex-col gap-4 px-6 py-5">
           {error && (
             <div
-              className="flex items-start gap-2.5 rounded-[12px] border border-ember/20 bg-ember/10 px-3.5 py-2.5 text-[12px] text-ember"
+              className="flex items-start gap-2.5 rounded-lg border border-err/20 bg-err-soft px-3.5 py-2.5 text-xs text-err"
               role="alert"
             >
-              <span className="shrink-0 text-[14px]">⚠️</span>
+              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
               <span className="font-medium leading-relaxed">{error}</span>
             </div>
           )}
 
           <label className="flex flex-col gap-1.5">
-            <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-frost-faint">
+            <span className="text-[11px] font-medium text-fg-subtle">
               Username
             </span>
             <Input
@@ -102,13 +103,12 @@ export function AuthModal() {
                 setError(null);
               }}
               placeholder="Enter username"
-              className="bg-surface-inset"
               aria-label="Username"
             />
           </label>
 
           <label className="flex flex-col gap-1.5">
-            <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-frost-faint">
+            <span className="text-[11px] font-medium text-fg-subtle">
               Password
             </span>
             <div className="relative">
@@ -122,37 +122,30 @@ export function AuthModal() {
                   setError(null);
                 }}
                 placeholder="Enter password"
-                className="bg-surface-inset pr-11"
+                className="pr-10"
                 aria-label="Password"
               />
               <button
                 type="button"
                 onClick={() => setShowPassword((v) => !v)}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full px-1.5 py-1 text-[11px] text-frost-faint transition hover:text-frost"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-fg-subtle hover:text-fg p-1"
                 title={showPassword ? "Hide password" : "Show password"}
                 aria-label={showPassword ? "Hide password" : "Show password"}
               >
-                {showPassword ? "Hide" : "Show"}
+                {showPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
               </button>
             </div>
           </label>
 
-          <div className="mt-1 flex items-center justify-end gap-2">
+          <div className="mt-2 flex items-center justify-end gap-2">
             <Button
               type="submit"
               disabled={loading}
-              variant="teal"
+              variant="default"
               size="default"
               className="min-w-[100px]"
             >
-              {loading ? (
-                <>
-                  <span className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-white/30 border-t-white" />
-                  <span>Signing In…</span>
-                </>
-              ) : (
-                "Sign In"
-              )}
+              {loading ? "Signing in…" : "Sign in"}
             </Button>
           </div>
         </form>

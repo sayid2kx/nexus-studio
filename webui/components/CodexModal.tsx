@@ -30,6 +30,21 @@ import {
   DropdownMenuLabel,
   DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
+import {
+  Code2,
+  Package,
+  Pin,
+  Save,
+  MessageSquare,
+  Folder,
+  FileText,
+  Monitor,
+  Tablet,
+  Smartphone,
+  Ruler,
+  Terminal,
+  ExternalLink,
+} from "lucide-react";
 
 export function CodexModal() {
   const codexOpen = useNexus((s) => s.codexOpen);
@@ -402,8 +417,8 @@ export function CodexModal() {
 
             {/* Project / HTML Icon & Title */}
             <div className="flex min-w-0 items-center gap-2">
-              <span className="text-base select-none shrink-0">
-                {isHtml ? "🎨" : isDjango ? "🐍" : isNextjs ? "▲" : "💻"}
+              <span className="grid h-6 w-6 place-items-center rounded-md bg-surface-2 text-live shrink-0">
+                <Code2 className="h-3.5 w-3.5" />
               </span>
               <span className="truncate text-xs sm:text-sm font-semibold text-white max-w-[120px] sm:max-w-[200px] md:max-w-[280px]" title={activeTitle}>
                 {activeTitle}
@@ -498,7 +513,7 @@ export function CodexModal() {
                     title="Inject CDN library (Tailwind, Lucide, Charts, etc.)"
                     className="hidden sm:flex h-9 px-3 gap-1.5 text-xs font-medium whitespace-nowrap"
                   >
-                    <span>📦</span>
+                    <Package className="h-3.5 w-3.5" />
                     <span className="hidden md:inline">CDN</span>
                     <span className="text-[10px] opacity-75">▾</span>
                   </Button>
@@ -512,7 +527,7 @@ export function CodexModal() {
                       onClick={() => handleInjectCdn(lib)}
                       className="flex items-start gap-2 p-2"
                     >
-                      <span className="text-sm">📌</span>
+                      <Pin className="h-3.5 w-3.5 text-fg-subtle shrink-0 mt-0.5" />
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center justify-between text-xs font-semibold text-frost">
                           <span>{lib.name}</span>
@@ -536,7 +551,7 @@ export function CodexModal() {
                 title="Download single-file self-contained HTML bundle"
                 className="spring-press hidden md:flex h-9 px-3 items-center gap-1.5 rounded-xl border border-line bg-panel-soft text-frost-dim hover:text-white hover:bg-white/[0.1] transition text-xs font-medium whitespace-nowrap"
               >
-                <span>💾</span>
+                <Save className="h-3.5 w-3.5" />
                 <span className="hidden xl:inline">Bundle</span>
               </button>
             )}
@@ -650,7 +665,10 @@ export function CodexModal() {
                 mobileModalTab === "thread" ? "bg-teal-core text-white shadow-sm font-semibold" : "text-frost-dim hover:text-white"
               }`}
             >
-              <span>💬 Thread</span>
+              <span className="flex items-center gap-1.5">
+                <MessageSquare className="h-3 w-3" />
+                <span>Thread</span>
+              </span>
               {codexThread.length > 0 && (
                 <span className="rounded-full bg-teal-bright/20 px-1.5 py-0.2 font-mono text-[9px] text-teal-bright font-bold">
                   {codexThread.length}
@@ -664,7 +682,7 @@ export function CodexModal() {
         {files.length > 1 && (
           <div className="flex items-center gap-1 overflow-x-auto border-b border-white/[0.08] bg-panel-soft/30 px-3 py-1.5 shrink-0 no-scrollbar">
             <span className="text-[10px] font-mono text-frost-faint uppercase mr-1.5 flex items-center gap-1">
-              <span>📁</span>
+              <Folder className="h-3 w-3" />
               <span>Project Files:</span>
             </span>
             {files.map((file, idx) => (
@@ -682,7 +700,7 @@ export function CodexModal() {
                     : "border-line/70 bg-panel-soft/60 text-frost-dim hover:text-white hover:border-line/90"
                 }`}
               >
-                <span>📄</span>
+                <FileText className="h-3 w-3" />
                 <span>{file.name}</span>
                 <span className="text-[9.5px] text-frost-faint">
                   ({file.content ? file.content.split("\n").length : 0}L)
@@ -719,7 +737,7 @@ export function CodexModal() {
                             : "text-frost-dim hover:text-white hover:bg-panel-soft"
                         }`}
                       >
-                        <span className="text-xs">🖥️</span>
+                        <Monitor className="h-3.5 w-3.5" />
                         <span>Desktop</span>
                       </button>
                       <button
@@ -732,7 +750,7 @@ export function CodexModal() {
                             : "text-frost-dim hover:text-white hover:bg-panel-soft"
                         }`}
                       >
-                        <span className="text-xs">📱</span>
+                        <Tablet className="h-3.5 w-3.5" />
                         <span>Tablet</span>
                       </button>
                       <button
@@ -745,7 +763,7 @@ export function CodexModal() {
                             : "text-frost-dim hover:text-white hover:bg-panel-soft"
                         }`}
                       >
-                        <span className="text-xs">📱</span>
+                        <Smartphone className="h-3.5 w-3.5" />
                         <span>Mobile</span>
                       </button>
                     </div>
@@ -804,7 +822,7 @@ export function CodexModal() {
                           : "border-line bg-panel-soft text-frost-dim hover:text-white hover:bg-white/[0.1]"
                       }`}
                     >
-                      <span>📏</span>
+                      <Ruler className="h-3.5 w-3.5" />
                       <span className="hidden sm:inline">Ruler</span>
                     </button>
 
@@ -819,7 +837,7 @@ export function CodexModal() {
                           : "border-line bg-panel-soft text-frost-dim hover:text-white hover:bg-white/[0.1]"
                       }`}
                     >
-                      <span>⚡</span>
+                      <Terminal className="h-3.5 w-3.5" />
                       <span className="hidden sm:inline">Console</span>
                       {consoleLogs.length > 0 && (
                         <span className={`rounded-full px-1.5 py-0.2 font-mono text-[10px] font-bold ${
@@ -860,7 +878,7 @@ export function CodexModal() {
                 {interceptedUrl && (
                   <div className="w-full flex items-center justify-between bg-teal-950/80 border-b border-teal-bright/40 px-3 py-1.5 text-xs text-teal-bright shrink-0 z-20 backdrop-blur-md">
                     <div className="flex items-center gap-2 truncate">
-                      <span>🔗</span>
+                      <ExternalLink className="h-3.5 w-3.5" />
                       <span className="truncate">Navigation link intercepted: <span className="font-mono text-teal-bright">{interceptedUrl}</span></span>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
@@ -984,14 +1002,14 @@ export function CodexModal() {
                 {runtimeErrors.length > 0 && (
                   <div className="absolute bottom-3 left-4 right-4 z-30 rounded-xl border border-ember/40 bg-ember/12 p-3 backdrop-blur-md shadow-2xl">
                     <div className="flex items-center justify-between text-xs font-semibold text-ember mb-1">
-                      <span>⚠️ Runtime Script Exception ({runtimeErrors.length})</span>
+                      <span>Runtime Script Exception ({runtimeErrors.length})</span>
                       <div className="flex items-center gap-2">
                         <button
                           type="button"
                           onClick={() => handleFixErrorWithAi(runtimeErrors[runtimeErrors.length - 1])}
                           className="spring-press rounded bg-ember hover:bg-ember text-white px-2 py-0.5 text-[10.5px] font-medium"
                         >
-                          🛠️ Fix with AI
+                          Fix with AI
                         </button>
                         <button
                           type="button"
@@ -1013,7 +1031,9 @@ export function CodexModal() {
               <div className="flex flex-1 min-h-0 flex-col items-center justify-center p-6 text-center bg-panel-soft/30 overflow-auto">
                 <div className="max-w-md rounded-2xl border border-teal-500/30 bg-[#0e1627] p-6 shadow-xl text-left">
                   <div className="flex items-center gap-2.5 mb-3">
-                    <span className="text-2xl">{isDjango ? "🐍" : isNextjs ? "▲" : "💻"}</span>
+                    <span className="grid h-10 w-10 place-items-center rounded-xl bg-surface-2 text-live">
+                      <Code2 className="h-5 w-5" />
+                    </span>
                     <div>
                       <h3 className="text-sm font-semibold text-white">{activeTitle}</h3>
                       <p className="text-xs text-frost-dim">
@@ -1035,7 +1055,10 @@ export function CodexModal() {
                     </div>
                     {files.slice(0, 5).map((f) => (
                       <div key={f.path} className="flex items-center justify-between text-frost-dim">
-                        <span className="truncate">📄 {f.name}</span>
+                        <span className="truncate flex items-center gap-1.5">
+                          <FileText className="h-3 w-3 text-fg-subtle" />
+                          <span>{f.name}</span>
+                        </span>
                         <span className="text-frost-faint text-[10px]">
                           {f.content ? f.content.split("\n").length : 0} lines
                         </span>
@@ -1052,7 +1075,7 @@ export function CodexModal() {
                       onClick={() => setCodexView("code")}
                       className="spring-press flex-1 rounded-xl bg-teal-core py-2 text-center text-xs font-medium text-white shadow-sm hover:brightness-110 transition"
                     >
-                      📂 View Code & Files
+                      View Code & Files
                     </button>
                     <button
                       type="button"
@@ -1143,10 +1166,11 @@ export function CodexModal() {
                         <button
                           type="button"
                           onClick={handleSaveEdit}
-                          className="spring-press rounded-lg bg-teal-core px-2.5 py-1 text-[11px] font-medium text-white shadow-sm hover:brightness-110 transition"
+                          className="spring-press flex items-center gap-1.5 rounded-lg bg-teal-core px-2.5 py-1 text-[11px] font-medium text-white shadow-sm hover:brightness-110 transition"
                           title="Save changes and re-render preview"
                         >
-                          💾 Save & Apply
+                          <Save className="h-3 w-3" />
+                          <span>Save & Apply</span>
                         </button>
                         <button
                           type="button"
@@ -1253,7 +1277,7 @@ export function CodexModal() {
             {/* Thread Header */}
             <div className="flex items-center justify-between border-b border-white/[0.08] bg-panel-soft/40 px-3.5 py-2 shrink-0">
               <div className="flex items-center gap-2">
-                <span className="text-teal-bright text-sm">💬</span>
+                <MessageSquare className="h-4 w-4 text-live" />
                 <div>
                   <h4 className="text-xs font-semibold text-white">Codex Thread</h4>
                   <p className="text-[10px] text-frost-faint">Iterating on v{activeVersion?.version || 1}</p>
@@ -1280,7 +1304,7 @@ export function CodexModal() {
               {/* Initial Thread Welcome Pill */}
               <div className="rounded-xl border border-teal-500/30 bg-teal-bright/12 p-3 text-frost">
                 <div className="flex items-center gap-1.5 text-teal-bright font-medium text-[11.5px] mb-1">
-                  <span>🚀</span>
+                  <Code2 className="h-3.5 w-3.5 text-live" />
                   <span>Artifact Context Loaded: {activeTitle}</span>
                 </div>
                 <p className="text-[11px] leading-relaxed text-frost-dim">

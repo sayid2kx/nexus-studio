@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { Search, ChevronUp, ChevronDown, X } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -29,12 +30,12 @@ export function TranscriptSearch({
   }, [query, onSearchChange]);
 
   return (
-    <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-panel border border-line shadow-lg backdrop-blur-md animate-in fade-in slide-in-from-top-2">
-      <span className="text-xs text-frost-dim">🔍</span>
+    <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-surface-1 border border-line shadow-raised backdrop-blur-md animate-in fade-in slide-in-from-top-2">
+      <Search className="h-3.5 w-3.5 text-fg-subtle shrink-0" />
       <Input
         type="text"
         autoFocus
-        placeholder="Search conversation..."
+        placeholder="Search conversation…"
         value={query}
         onChange={(e) => setQuery(e.target.value)}
         onKeyDown={(e) => {
@@ -45,7 +46,7 @@ export function TranscriptSearch({
             onClose();
           }
         }}
-        className="h-7 w-44 sm:w-56 border-0 bg-transparent px-0 text-xs shadow-none focus-visible:ring-0 placeholder:text-frost-faint"
+        className="h-7 w-44 sm:w-56 border-0 bg-transparent px-0 text-xs shadow-none focus-visible:ring-0 placeholder:text-fg-subtle"
       />
 
       {query && (
@@ -54,7 +55,7 @@ export function TranscriptSearch({
         </Badge>
       )}
 
-      <div className="flex items-center gap-1 border-l border-line pl-1.5">
+      <div className="flex items-center gap-0.5 border-l border-line pl-1.5">
         <Button
           type="button"
           variant="ghost"
@@ -62,9 +63,9 @@ export function TranscriptSearch({
           title="Previous match (Shift+Enter)"
           onClick={onPrevMatch}
           disabled={matchesCount === 0}
-          className="h-7 w-7 text-xs text-frost-dim hover:text-frost"
+          className="h-6 w-6 text-fg-subtle hover:text-fg"
         >
-          ▲
+          <ChevronUp className="h-3.5 w-3.5" />
         </Button>
         <Button
           type="button"
@@ -73,9 +74,9 @@ export function TranscriptSearch({
           title="Next match (Enter)"
           onClick={onNextMatch}
           disabled={matchesCount === 0}
-          className="h-7 w-7 text-xs text-frost-dim hover:text-frost"
+          className="h-6 w-6 text-fg-subtle hover:text-fg"
         >
-          ▼
+          <ChevronDown className="h-3.5 w-3.5" />
         </Button>
         <Button
           type="button"
@@ -83,9 +84,9 @@ export function TranscriptSearch({
           size="icon-sm"
           title="Close search (Esc)"
           onClick={onClose}
-          className="h-7 w-7 text-xs text-frost-dim hover:text-frost"
+          className="h-6 w-6 text-fg-subtle hover:text-fg"
         >
-          ✕
+          <X className="h-3.5 w-3.5" />
         </Button>
       </div>
     </div>

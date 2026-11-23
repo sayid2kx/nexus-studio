@@ -8,8 +8,9 @@
 > Claude.ai clone. Browser is now the primary (and only) surface.
 >
 > Last updated: 2026-11-23 · Rust: **439 unit + 5 integration passed** · web:
-> `bun test` **67 passed** · Playwright audit: **46 passed, 0 failed** (`test/composer-sidebar-audit.ts`) ·
-> Slash suggestions repaired · ShadCN Dropdowns · Sidebar temporal grouping · Dark mode in More Tools · Sidebar expand/collapse (⌘B) · Multi-select batch deletion & Clear whole history.
+> `bun test` **67 passed** · `tsc --noEmit` **0 errors** · Playwright audit: **`audit:ux` 0 findings across all 8 device viewports (1920×1080 down to 360×740)** ·
+> `audit:visual` **0 contrast issues across 8 surfaces × 2 themes** · `audit:connecting` **PASS** · `audit:markdown` **PASS** ·
+> Full implementation of the Nexus Studio Design Guideline (Version 1.0, November 2026).
 
 ---
 
@@ -705,6 +706,47 @@ Comprehensive UX and interaction polish for the left Rail sidebar (`webui/compon
    - Bun web unit tests: **67/67 passed**.
    - Rust test suite: **444 passed (439 unit + 5 integration)**.
    - Next.js production build: clean.
+
+---
+
+### 7.14 Nexus Studio Design Guideline v1.0 Implementation & Full Hardening (2026-11-23)
+
+Complete implementation of the **Nexus Studio Design Guideline (Version 1.0, November 2026)** across `webui/`:
+
+1. **Color Tokens & Semantic Palette (`webui/app/globals.css`):**
+   - **Two voices of color**:
+     - **Cool Tide** (`--live` / `oklch(0.78 0.12 215)` dark, `oklch(0.48 0.14 215)` light) reserved strictly for the agent working (RunLine sweep, live pulse dots, active tab indicators, streaming highlights).
+     - **Warm Brass** (`--attn` / `oklch(0.78 0.12 75)` dark, `oklch(0.48 0.14 75)` light) reserved strictly for waiting user decisions (permission gate, question sheet, unapproved plans).
+   - **Graphite & Bone Neutrals**: `canvas`, `surface-1`, `surface-2`, `surface-3`, and `surface-inset` with crisp hairline borders (`line`, `line-strong`, `field-edge`). No brand gradients or purple washes.
+   - **Signature Animations**: 1.9s non-linear RunLine sweep (`anim-runline`) and 1.8s live pulse (`anim-live-pulse`).
+2. **Typography & Strict Radii Ladder (`webui/app/layout.tsx`, `webui/app/globals.css`):**
+   - Dual typeface system: Google Fonts `Instrument_Sans` (`--font-sans`) for chrome and prose; `JetBrains_Mono` (`--font-mono`) for code, tokens, line numbers, tabular values, and diffs.
+   - Radii scale: `4px` keycaps (`kbd`), `6px` buttons & inputs, `8px` menus & segmented controls, `12px` panels & code cards, `16px` dialogs & modal sheets, `22px` floating composer dock.
+3. **Zero-Emoji Chrome Compliance (Section 8):**
+   - All emojis eliminated from chrome and commands catalog; replaced with Lucide SVG icons (stroke width 1.5) and sentence-case labels.
+   - Mode icons: Coding (`Code`), Architect (`Compass`), Debug (`Bug`), General (`MessageSquare`), Content (`PenTool`), Medical (`Stethoscope`), Tutor (`GraduationCap`).
+   - Cognitive router paths: Auto (`Compass`), Fast (`Zap`), Deep Think (`Layers`), Codex (`Layout`), Chart (`BarChart2`).
+4. **Shell Architecture & Components:**
+   - **Header (`webui/components/Header.tsx`)**: 44px height, inline session renaming, 32px segmented pillar switcher (`Chat`, `Plan`, `Build`), run-state indicator (`Working`, `Waiting for decision`, `Idle`), 1px RunLine, and `⌘K` palette trigger.
+   - **Rail (`webui/components/Rail.tsx`)**: 56px wide vertical dock expanding to 232px on hover/pin, 2px tide indicator on active items, Sessions Vault, Codex Canvas, Git Review, File Explorer, Tasks & Goals, Scratchpad, theme toggle, and shortcuts modal. On mobile (< 768px), transitions to a 56px bottom navigation bar.
+   - **Composer Dock (`webui/components/Composer.tsx`)**: Floating 22px-radius glass dock (`max-w-[48rem]`), positioned `bottom-16 md:bottom-11` inside the workspace column (eliminating any overlap with Rail or tablet buttons), inverted neutral primary Send button, ember Stop button, drag-to-attach, `@` file chips, and `#` symbol inject.
+   - **Status Line (`webui/components/StatusLine.tsx`)**: 28px bottom status line (`hidden md:flex` per Section 4), interactive model toggle and context gauge buttons with full 28px touch targets meeting WCAG 2.5.8.
+   - **SidePanel (`webui/components/SidePanel.tsx`)**: 420–640px resizable side panel hosting Sessions, Codex Canvas, Git Review, File Explorer, Tasks & Goals.
+   - **Modals & Secondary Surfaces**:
+     - `PermissionModal`: 16px radius dialog, inverted neutral primary for Once, secondary for Always, danger for Deny.
+     - `QuestionModal`: Option cards with trade-offs in muted typography below.
+     - `PlanCard`: Warm Brass badge, inverted neutral primary button ("Execute plan").
+     - `Scratchpad`, `ComputeModal`, `TemplatesModal`, `ShortcutsModal`, `FileExplorer`, `GitDiffModal`, `StatsModal`, `ExportModal`, `InteractiveTable`, `InteractiveChart`, and `MetricCards`.
+   - **Component Gallery (`webui/app/gallery/page.tsx`)**: Live interactive reference surface at `/gallery` showcasing all tokens, buttons, inputs, thread nodes, cards, and diffs.
+5. **Automated Verification:**
+   - `bun run audit:ux`: **0 findings across all 8 device viewports** (desktop-1920 to mobile-360).
+   - `bun run audit:visual`: **0 contrast issues across 8 surfaces × 2 themes**.
+   - `bun run audit:connecting`: PASS (connecting hero verified, never blank void).
+   - `bun run audit:markdown`: PASS (GFM 5×4 table rendered as semantic `<table>`).
+   - `bun test`: **67 passed, 0 failed**.
+   - `tsc --noEmit`: **0 type errors**.
+   - `cargo check`: **0 errors (0.16s)**.
+   - `next build`: clean production build.
 
 ---
 

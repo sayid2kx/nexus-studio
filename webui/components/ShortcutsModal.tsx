@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Keyboard, Search, X } from "lucide-react";
 
 interface ShortcutsModalProps {
   open: boolean;
@@ -66,7 +67,7 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
         { kbd: ["⌘ / Ctrl", "⇧ Shift", "D"], desc: "Toggle Light and Dark appearance" },
         { kbd: ["⌘ / Ctrl", "E"], desc: "Export session (Markdown, HTML, JSON)" },
         { kbd: ["⌘ / Ctrl", "S"], desc: "Open Session Analytics & Token telemetry" },
-        { kbd: ["⚡ Compute"], desc: "Open Compute & Dev Workbench (Complexity, Hashes, Diff, Base64)" },
+        { kbd: ["Compute"], desc: "Open Compute & Dev Workbench (Complexity, Hashes, Diff, Base64)" },
         { kbd: ["⌥ Option", "C"], desc: "Toggle the Canvas Workspace (HTML live preview, multi-device viewports, console)" },
         { kbd: ["?"], desc: "Open this keyboard shortcuts cheat sheet" },
       ],
@@ -74,7 +75,7 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
     {
       group: "Safety & Turn Pinning",
       items: [
-        { kbd: ["📌 Pin"], desc: "Pin assistant turn to preserve full context (immune to pruning)" },
+        { kbd: ["Pin"], desc: "Pin assistant turn to preserve full context (immune to pruning)" },
         { kbd: ["1"], desc: "Allow Once for this command or file mutation" },
         { kbd: ["2"], desc: "Always Allow for target across session" },
         { kbd: ["3"], desc: "Deny permission request" },
@@ -103,58 +104,53 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
       role="dialog"
       aria-modal="true"
       aria-label="Keyboard shortcuts"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-overlay backdrop-blur-md anim-fade"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-canvas/70 backdrop-blur-sm select-none"
       onClick={onClose}
     >
       <div
-        className="glass glass-card w-full max-w-xl flex flex-col rounded-[26px] shadow-2xl anim-sheet outline-none"
+        className="w-full max-w-xl flex flex-col rounded-2xl border border-line bg-surface-1 shadow-modal outline-none overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-start gap-3 border-b border-line bg-panel-soft/40 px-6 py-4 sm:px-7">
-          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-[13px] bg-teal-bright/12 text-[18px] text-teal-bright">
-            ⌨️
-          </span>
-          <div className="min-w-0 flex-1">
-            <h2 className="text-[15px] font-semibold tracking-[-0.02em] text-frost">Keyboard Shortcuts</h2>
-            <p className="mt-0.5 text-[11.5px] text-frost-dim">Full keyboard control across Nexus Studio</p>
+        <div className="flex items-center justify-between border-b border-line bg-surface-2 px-5 py-3">
+          <div className="flex items-center gap-2.5">
+            <Keyboard size={16} strokeWidth={1.5} className="text-live" />
+            <div>
+              <h2 className="text-sm font-semibold text-fg">Keyboard shortcuts</h2>
+              <p className="text-2xs text-fg-muted">Full keyboard control across Nexus Studio</p>
+            </div>
           </div>
-          <Button
+          <button
             type="button"
-            variant="ghost"
-            size="icon-sm"
             onClick={onClose}
             aria-label="Close shortcuts"
-            className="rounded-full text-frost-dim hover:text-frost"
+            className="flex h-7 w-7 items-center justify-center rounded text-fg-subtle hover:text-fg hover:bg-surface-3 transition"
           >
-            ✕
-          </Button>
+            <X size={15} strokeWidth={1.5} />
+          </button>
         </div>
 
         {/* Search */}
-        <div className="flex items-center gap-2.5 border-b border-line bg-surface-inset px-5 py-2.5">
-          <GlyphSearch />
-          <Input
+        <div className="flex items-center gap-2.5 border-b border-line bg-surface-1 px-4 py-2">
+          <Search size={14} className="text-fg-subtle shrink-0" />
+          <input
             type="text"
             value={filterQuery}
             onChange={(e) => setFilterQuery(e.target.value)}
             placeholder="Type to filter shortcuts…"
-            className="h-8 border-0 bg-transparent px-0 text-[13px] shadow-none focus-visible:ring-0 placeholder:text-frost-faint"
+            className="h-8 flex-1 bg-transparent text-xs text-fg placeholder:text-fg-subtle outline-none"
             autoFocus
           />
           {filterQuery && (
-            <Button
+            <button
               type="button"
-              variant="ghost"
-              size="sm"
               onClick={() => setFilterQuery("")}
-              aria-label="Clear filter"
-              className="h-6 px-2 text-[11px] font-medium text-frost-faint hover:text-frost"
+              className="text-2xs text-fg-subtle hover:text-fg"
             >
               Clear
-            </Button>
+            </button>
           )}
-          <Badge variant="secondary" className="text-[10px] uppercase tracking-[0.08em] font-medium">
+          <Badge variant="secondary" className="text-[10px] uppercase tracking-[0.08em] font-medium font-mono">
             {total} shortcuts
           </Badge>
         </div>

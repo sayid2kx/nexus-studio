@@ -3,26 +3,26 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
 const badgeVariants = cva(
-  "inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition-colors focus:outline-none focus:ring-2 focus:ring-teal-bright/40",
+  "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-2xs font-medium transition-colors select-none",
   {
     variants: {
       variant: {
         default:
-          "border border-transparent bg-teal-core text-white",
+          "border border-live/25 bg-live-soft text-live",
         secondary:
-          "border border-line bg-panel-soft text-frost-dim",
+          "border border-line bg-surface-2 text-fg-muted",
         destructive:
-          "border border-ember/25 bg-ember/15 text-ember",
+          "border border-err/25 bg-err-soft text-err",
         outline:
-          "border border-line text-frost",
+          "border border-line bg-transparent text-fg",
         teal:
-          "border border-teal-bright/25 bg-teal-bright/15 text-teal-bright",
+          "border border-live/25 bg-live-soft text-live",
         amber:
-          "border border-amber-hint/25 bg-amber-hint/15 text-amber-hint",
-        violet:
-          "border border-violet-frost/25 bg-violet-frost/15 text-violet-frost",
+          "border border-attn/25 bg-attn-soft text-attn",
         mint:
-          "border border-mint/25 bg-mint/15 text-mint",
+          "border border-ok/25 bg-ok-soft text-ok",
+        violet:
+          "border border-line bg-surface-2 text-fg-muted",
       },
     },
     defaultVariants: {

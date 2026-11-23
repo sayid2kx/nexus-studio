@@ -1,6 +1,7 @@
 "use client";
 
 import { memo, useMemo, useState } from "react";
+import { BarChart3 } from "lucide-react";
 
 export interface ChartSeries {
   name: string;
@@ -25,14 +26,14 @@ interface InteractiveChartProps {
 }
 
 const PALETTE = [
-  "#007aff", // Apple Blue
-  "#00d4aa", // Frost Teal
-  "#af52de", // Apple Violet
-  "#ff9500", // Apple Amber
-  "#ff3b30", // Apple Coral
-  "#34c759", // Apple Mint
-  "#5856d6", // Apple Indigo
-  "#30b0c7", // Apple Cyan
+  "#5EC6EC", // Cool Tide (Primary)
+  "#EBBC63", // Warm Brass (Threshold / Secondary)
+  "#70C392", // Mint / Ok
+  "#E5807A", // Coral / Err
+  "#8E959E", // Neutral graphite 1
+  "#626973", // Neutral graphite 2
+  "#474D56", // Neutral graphite 3
+  "#A3AAB4", // Neutral graphite 4
 ];
 
 export const InteractiveChart = memo(function InteractiveChart({
@@ -103,106 +104,65 @@ export const InteractiveChart = memo(function InteractiveChart({
 
   return (
     <figure
-      className="group relative my-4 overflow-hidden rounded-[20px] border border-line bg-surface-glass-card shadow-lift backdrop-blur-xl transition-all"
+      className="group relative my-4 overflow-hidden rounded-xl border border-line bg-surface-1 shadow-sm transition-all"
       role="region"
       aria-label={`${title || "Data visualization"} chart`}
     >
       {/* Header Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-panel-soft/70 px-4 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-surface-2 px-4 py-2.5">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <span className="grid h-6 w-6 place-items-center rounded-lg bg-teal-core/12 text-[13px] text-teal-bright">
-              📊
+            <span className="grid h-6 w-6 place-items-center rounded-lg bg-surface-3 text-fg-muted">
+              <BarChart3 className="h-3.5 w-3.5 text-live" />
             </span>
-            <figcaption className="truncate text-[13.5px] font-semibold text-frost">
-              {title || "Interactive Visualization"}
+            <figcaption className="truncate text-xs font-semibold text-fg">
+              {title || "Interactive visualization"}
             </figcaption>
           </div>
           {subtitle && (
-            <p className="mt-0.5 truncate text-[11px] text-frost-dim">{subtitle}</p>
+            <p className="mt-0.5 truncate text-[11px] text-fg-subtle">{subtitle}</p>
           )}
         </div>
 
-        {/* View Mode Switcher Pills */}
-        <div className="flex items-center gap-1 rounded-full border border-line bg-panel-soft p-0.5 text-[11px] font-medium">
-          <button
-            type="button"
-            onClick={() => setActiveType("bar")}
-            className={`spring-press rounded-full px-2.5 py-1 transition ${
-              activeType === "bar"
-                ? "bg-teal-core text-white shadow-sm"
-                : "text-frost-dim hover:text-frost"
-            }`}
-          >
-            Bar
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveType("line")}
-            className={`spring-press rounded-full px-2.5 py-1 transition ${
-              activeType === "line"
-                ? "bg-teal-core text-white shadow-sm"
-                : "text-frost-dim hover:text-frost"
-            }`}
-          >
-            Line
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveType("area")}
-            className={`spring-press rounded-full px-2.5 py-1 transition ${
-              activeType === "area"
-                ? "bg-teal-core text-white shadow-sm"
-                : "text-frost-dim hover:text-frost"
-            }`}
-          >
-            Area
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveType("donut")}
-            className={`spring-press rounded-full px-2.5 py-1 transition ${
-              activeType === "donut"
-                ? "bg-teal-core text-white shadow-sm"
-                : "text-frost-dim hover:text-frost"
-            }`}
-          >
-            Donut
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveType("table")}
-            className={`spring-press rounded-full px-2.5 py-1 transition ${
-              activeType === "table"
-                ? "bg-teal-core text-white shadow-sm"
-                : "text-frost-dim hover:text-frost"
-            }`}
-          >
-            Table
-          </button>
+        {/* View Mode Switcher */}
+        <div className="flex items-center rounded-lg border border-line bg-surface-3 p-0.5 text-xs font-medium">
+          {(["bar", "line", "area", "donut", "table"] as const).map((t) => (
+            <button
+              key={t}
+              type="button"
+              onClick={() => setActiveType(t)}
+              className={`rounded-md px-2.5 py-1 text-xs capitalize transition ${
+                activeType === t
+                  ? "bg-surface-1 text-fg shadow-sm font-medium"
+                  : "text-fg-muted hover:text-fg"
+              }`}
+            >
+              {t}
+            </button>
+          ))}
         </div>
       </div>
 
       {/* Stats Summary Pill Strip */}
-      <div className="flex flex-wrap items-center gap-3 border-b border-line/60 bg-ink-900/30 px-4 py-2 text-[11px]">
-        <div className="flex items-center gap-1.5 text-frost-dim">
-          <span className="font-medium text-frost-faint">Total:</span>
-          <span className="font-semibold text-frost tabular-nums">{formatNumber(total)}</span>
+      <div className="flex flex-wrap items-center gap-3 border-b border-line/60 bg-surface-2/40 px-4 py-1.5 text-[11px]">
+        <div className="flex items-center gap-1.5 text-fg-muted">
+          <span className="font-medium text-fg-subtle">Total:</span>
+          <span className="font-semibold text-fg font-mono tabular-nums">{formatNumber(total)}</span>
         </div>
-        <span className="text-frost-faint/50">·</span>
-        <div className="flex items-center gap-1.5 text-frost-dim">
-          <span className="font-medium text-frost-faint">Avg:</span>
-          <span className="font-semibold text-frost tabular-nums">{formatNumber(avg)}</span>
+        <span className="text-line-strong">·</span>
+        <div className="flex items-center gap-1.5 text-fg-muted">
+          <span className="font-medium text-fg-subtle">Avg:</span>
+          <span className="font-semibold text-fg font-mono tabular-nums">{formatNumber(avg)}</span>
         </div>
-        <span className="text-frost-faint/50">·</span>
-        <div className="flex items-center gap-1.5 text-frost-dim">
-          <span className="font-medium text-frost-faint">Peak:</span>
-          <span className="font-semibold text-teal-bright tabular-nums">{formatNumber(max)}</span>
+        <span className="text-line-strong">·</span>
+        <div className="flex items-center gap-1.5 text-fg-muted">
+          <span className="font-medium text-fg-subtle">Peak:</span>
+          <span className="font-semibold text-live font-mono tabular-nums">{formatNumber(max)}</span>
         </div>
-        <span className="text-frost-faint/50">·</span>
-        <div className="flex items-center gap-1.5 text-frost-dim">
-          <span className="font-medium text-frost-faint">Low:</span>
-          <span className="font-semibold text-frost tabular-nums">{formatNumber(min)}</span>
+        <span className="text-line-strong">·</span>
+        <div className="flex items-center gap-1.5 text-fg-muted">
+          <span className="font-medium text-fg-subtle">Low:</span>
+          <span className="font-semibold text-fg font-mono tabular-nums">{formatNumber(min)}</span>
         </div>
       </div>
 

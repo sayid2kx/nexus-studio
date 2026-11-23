@@ -5,6 +5,7 @@
 // code viewer, download, and copy buttons.
 
 import { memo, useState } from "react";
+import { Layout, ExternalLink, Code2, Download, Copy, Check } from "lucide-react";
 import { useNexus, pushToast } from "@/lib/store";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -65,7 +66,7 @@ export const CodexCard = memo(function CodexCard({
     try {
       await navigator.clipboard.writeText(code);
       setCopied(true);
-      pushToast(`✓ Copied ${langName} code to clipboard`);
+      pushToast(`Copied ${langName} code to clipboard`);
       setTimeout(() => setCopied(false), 1400);
     } catch {
       pushToast("Failed to copy code");
@@ -84,7 +85,7 @@ export const CodexCard = memo(function CodexCard({
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-    pushToast(`✓ Downloaded ${filename}`);
+    pushToast(`Downloaded ${filename}`);
   };
 
   const openInNewTab = () => {
@@ -99,23 +100,18 @@ export const CodexCard = memo(function CodexCard({
   };
 
   return (
-    <div className="group glass relative my-4 overflow-hidden rounded-[20px] border border-line bg-glass-card shadow-lift transition-all hover:shadow-send">
+    <div className="group relative my-4 overflow-hidden rounded-xl border border-line bg-surface-1 shadow-sm transition-all hover:border-line-strong">
       {/* Canvas Card Header */}
-      <div className="flex min-h-12 items-center justify-between gap-3 border-b border-line bg-panel-soft/40 px-4.5 py-2.5">
-        {/* Left: Window Dots & Title */}
-        <div className="flex min-w-0 items-center gap-2.5">
-          <div className="flex items-center gap-1.5" aria-hidden="true">
-            <span className="h-2.5 w-2.5 rounded-full bg-[#ff5f56]/80" />
-            <span className="h-2.5 w-2.5 rounded-full bg-[#ffbd2e]/80" />
-            <span className="h-2.5 w-2.5 rounded-full bg-[#27c93f]/80" />
-          </div>
+      <div className="flex min-h-11 items-center justify-between gap-3 border-b border-line bg-surface-2 px-4 py-2">
+        {/* Left: Icon & Title */}
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="grid h-6 w-6 place-items-center rounded-md bg-surface-3 text-fg-muted">
+            <Layout className="h-3.5 w-3.5 text-live" />
+          </span>
 
-          <div className="flex items-center gap-1.5">
-            <span className="text-teal-bright text-xs">{isHtml ? "🎨" : "💻"}</span>
-            <span className="truncate text-[13px] font-semibold text-frost" title={title}>
-              {title}
-            </span>
-          </div>
+          <span className="truncate text-xs font-semibold text-fg" title={title}>
+            {title}
+          </span>
 
           <span
             className="hidden sm:inline-flex items-center rounded-full border px-2 py-0.2 text-[9.5px] font-mono font-medium"
@@ -137,39 +133,39 @@ export const CodexCard = memo(function CodexCard({
           {/* Main "Expand Canvas" Button */}
           <Button
             type="button"
-            variant={isCurrentlyActiveInPanel ? "subtle" : "default"}
+            variant={isCurrentlyActiveInPanel ? "secondary" : "default"}
             size="sm"
             onClick={openInModal}
-            className="rounded-full px-4 text-[11.5px] font-semibold gap-1.5"
+            className="h-7 text-xs gap-1.5"
           >
-            <CanvasIcon />
-            <span>{isCurrentlyActiveInPanel ? "Active in Canvas ↗" : "🎨 Expand Canvas"}</span>
+            <Layout className="h-3.5 w-3.5" />
+            <span>{isCurrentlyActiveInPanel ? "Active in canvas" : "Expand canvas"}</span>
           </Button>
 
           {/* Quick inline preview toggle - only shown when canvas preview is already expanded */}
           {isHtml && previewInline && (
             <Button
               type="button"
-              variant="subtle"
+              variant="secondary"
               size="sm"
               onClick={() => setPreviewInline(false)}
               title="Collapse preview"
-              className="h-7 rounded-full px-2.5 text-[10.5px] font-medium"
+              className="h-7 px-2.5 text-xs font-medium"
             >
-              <span>Hide Preview</span>
+              <span>Hide preview</span>
             </Button>
           )}
 
           {/* View code toggle */}
           <Button
             type="button"
-            variant={showCode ? "subtle" : "secondary"}
+            variant="secondary"
             size="sm"
             onClick={() => setShowCode(!showCode)}
             title={showCode ? "Hide source code" : "View source code"}
-            className="hidden md:flex h-7 rounded-full border border-line px-2.5 text-[10.5px]"
+            className="hidden md:flex h-7 px-2.5 text-xs"
           >
-            <span>{showCode ? "Hide Code" : "Code"}</span>
+            <span>{showCode ? "Hide code" : "Code"}</span>
           </Button>
 
           {/* Copy button */}
@@ -179,9 +175,9 @@ export const CodexCard = memo(function CodexCard({
             size="icon-sm"
             onClick={copyCode}
             title={`Copy ${langName} code`}
-            className="h-7 w-7 rounded-full border border-line text-frost-dim hover:text-frost"
+            className="h-7 w-7 text-fg-subtle hover:text-fg"
           >
-            {copied ? <span className="text-mint text-xs font-bold">✓</span> : <CopyIcon />}
+            {copied ? <Check className="h-3.5 w-3.5 text-ok" /> : <Copy className="h-3.5 w-3.5" />}
           </Button>
 
           {/* Download button */}
@@ -191,31 +187,31 @@ export const CodexCard = memo(function CodexCard({
             size="icon-sm"
             onClick={downloadFile}
             title={`Download ${getFileExtension(normLang)}`}
-            className="hidden sm:flex h-7 w-7 rounded-full border border-line text-frost-dim hover:text-frost"
+            className="hidden sm:flex h-7 w-7 text-fg-subtle hover:text-fg"
           >
-            <DownloadIcon />
+            <Download className="h-3.5 w-3.5" />
           </Button>
         </div>
       </div>
 
       {/* Inline Preview (if toggled, HTML only) */}
       {isHtml && previewInline && (
-        <div className="relative h-[480px] w-full border-b border-line bg-surface-inset/50 p-3 anim-sheet">
+        <div className="relative h-[480px] w-full border-b border-line bg-surface-2/40 p-3 anim-sheet">
           <div className="flex justify-end pb-1.5 px-1">
             <button
               type="button"
               onClick={openInNewTab}
-              className="spring-press flex items-center gap-1.5 text-[11px] font-medium text-teal-bright hover:underline"
+              className="flex items-center gap-1.5 text-xs font-medium text-live hover:underline"
             >
-              <PopoutIcon />
-              <span>Open in Full Browser Tab ↗</span>
+              <ExternalLink className="h-3.5 w-3.5" />
+              <span>Open in browser tab</span>
             </button>
           </div>
           <iframe
             title={title}
             srcDoc={buildSandboxHtml(code)}
             sandbox="allow-scripts allow-forms allow-modals allow-popups"
-            className="h-[calc(100%-28px)] w-full rounded-xl border border-line bg-white dark:bg-[#0c1017]"
+            className="h-[calc(100%-28px)] w-full rounded-lg border border-line bg-surface-1"
           />
         </div>
       )}
@@ -229,76 +225,42 @@ export const CodexCard = memo(function CodexCard({
 
       {/* Hero Quick Banner inside Card if neither preview nor code is expanded */}
       {!previewInline && !showCode && (
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 text-xs text-frost-dim">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 text-xs text-fg-muted">
           <div className="flex items-center gap-3">
             <div
-              className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border text-lg"
+              className="grid h-9 w-9 shrink-0 place-items-center rounded-lg border"
               style={{
                 backgroundColor: `${langColor}14`,
                 borderColor: `${langColor}35`,
                 color: langColor,
               }}
             >
-              {isHtml ? "🎨" : "⚡"}
+              <Code2 className="h-4 w-4" />
             </div>
             <div>
-              <div className="font-medium text-frost text-[13px]">{title}</div>
-              <div className="text-frost-faint text-[11.5px] mt-0.5">
+              <div className="font-medium text-fg text-xs">{title}</div>
+              <div className="text-fg-subtle text-[11px] mt-0.5">
                 {isHtml
-                  ? "Complete interactive HTML web page. Click to expand in Canvas."
-                  : `Complete production-grade ${langName} module ready to inspect, copy, or download.`}
+                  ? "Interactive HTML document. Click to open in Canvas."
+                  : `Production-grade ${langName} artifact ready to inspect, copy, or download.`}
               </div>
             </div>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <button
+            <Button
               type="button"
+              variant="default"
+              size="sm"
               onClick={openInModal}
-              className="spring-press flex items-center gap-2 rounded-xl bg-teal-core text-white shadow-send px-4 py-2 text-xs font-semibold hover:brightness-110 active:scale-98 transition"
+              className="gap-1.5"
             >
-              <span>🎨</span>
-              <span>{isCurrentlyActiveInPanel ? "Active in Canvas ↗" : "Expand Canvas ➔"}</span>
-            </button>
+              <Layout className="h-3.5 w-3.5" />
+              <span>{isCurrentlyActiveInPanel ? "Active in canvas" : "Expand canvas"}</span>
+            </Button>
           </div>
         </div>
       )}
     </div>
   );
 });
-
-function CanvasIcon() {
-  return (
-    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <rect x="2" y="2" width="12" height="12" rx="3" stroke="currentColor" strokeWidth="1.4" />
-      <path d="M5 2V14" stroke="currentColor" strokeWidth="1.2" strokeOpacity="0.6" />
-      <path d="M8 6H11" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
-      <path d="M8 9H12" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
-    </svg>
-  );
-}
-
-function PopoutIcon() {
-  return (
-    <svg width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <path d="M7 3H3a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1V9M10 2h4v4M8 8l6-6" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-function CopyIcon() {
-  return (
-    <svg width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <rect x="5" y="5" width="8.5" height="8.5" rx="2" stroke="currentColor" strokeWidth="1.3" />
-      <path d="M3.5 11H3a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1h7a1 1 0 0 1 1 1v0.5" stroke="currentColor" strokeWidth="1.3" />
-    </svg>
-  );
-}
-
-function DownloadIcon() {
-  return (
-    <svg width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <path d="M8 2.5v8m0 0 3-3m-3 3-3-3M2.5 13.5h11" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}

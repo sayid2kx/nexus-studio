@@ -18,15 +18,16 @@ import {
   DropdownMenuLabel,
   DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
+import { Compass, Zap, Layers, Layout, BarChart2 } from "lucide-react";
 
 type RouterMode = "auto" | "fast" | "deep" | "codex" | "chart";
 
 const ROUTER_ROUTES = [
-  { id: "auto", label: "Auto", icon: "🧭", desc: "Adaptive: classifies complexity & domain automatically" },
-  { id: "fast", label: "Fast", icon: "⚡", desc: "Instant: concise, direct answer with zero fluff" },
-  { id: "deep", label: "Deep Think", icon: "🧠", desc: "Reasoning: deep architectural breakdown & trade-offs" },
-  { id: "codex", label: "Codex", icon: "💻", desc: "IDE: opens dual-pane workspace for full code & canvas" },
-  { id: "chart", label: "Chart", icon: "📊", desc: "Visual: generates interactive charts & data tables" },
+  { id: "auto", label: "Auto", icon: Compass, desc: "Adaptive: classifies complexity & domain automatically" },
+  { id: "fast", label: "Fast", icon: Zap, desc: "Instant: concise, direct answer with zero fluff" },
+  { id: "deep", label: "Deep think", icon: Layers, desc: "Reasoning: deep architectural breakdown & trade-offs" },
+  { id: "codex", label: "Codex", icon: Layout, desc: "IDE: opens dual-pane workspace for full code & canvas" },
+  { id: "chart", label: "Chart", icon: BarChart2, desc: "Visual: generates interactive charts & data tables" },
 ] as const;
 
 const MODES = [
@@ -374,7 +375,7 @@ export default function Composer() {
   const mode = MODES.find((m) => m.id === s?.mode) ?? MODES[0];
 
   return (
-    <div className="relative mx-auto w-full max-w-[62rem] px-4 pb-5 pt-3">
+    <div className="absolute bottom-16 md:bottom-11 left-0 right-0 z-30 mx-auto w-full max-w-[48rem] px-4 pointer-events-none">
       {/* Symbol Quick-Inject Suggestions */}
       {isSymbolOpen && symbolResults.length > 0 && (
         <div className="glass absolute bottom-[calc(100%+8px)] left-4 right-4 sm:left-4 sm:right-auto sm:w-[28rem] z-40 overflow-hidden rounded-[20px] shadow-2xl anim-rise border border-line">
@@ -479,7 +480,7 @@ export default function Composer() {
         </div>
       )}
 
-      {/* Dynamic Island Capsule — glass slab */}
+      {/* Composer Dock: 22px radius, glass, floating 16px above status line (Section 10 & 11) */}
       <div
         onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); setIsDragging(true); }}
         onDragLeave={(e) => { e.preventDefault(); e.stopPropagation(); setIsDragging(false); }}
@@ -493,16 +494,16 @@ export default function Composer() {
             taRef.current?.focus();
           }
         }}
-        className={`glass relative overflow-hidden rounded-[28px] border shadow-composer transition-all duration-200 ${
+        className={`pointer-events-auto glass relative overflow-hidden rounded-[22px] border transition-all duration-150 ${
           isDragging
-            ? "border-teal-bright bg-teal-bright/8 ring-2 ring-teal-bright/25"
+            ? "border-live bg-live-soft ring-2 ring-live/25"
             : busy
-              ? "border-line/60 composer-lift ring-1 ring-teal-bright/25"
-              : "border-line/60 shadow-lift hover:border-line focus-within:border-teal-bright/45 focus-within:ring-2 focus-within:ring-teal-bright/15"
+              ? "border-line ring-1 ring-live/20"
+              : "border-line shadow-float focus-within:border-field-edge focus-within:ring-2 focus-within:ring-live/15"
         }`}
       >
         {/* Main Textarea */}
-        <div className="px-5 pb-1.5 pt-4 sm:px-6 sm:pt-5">
+        <div className="px-4 pb-1 pt-3 sm:px-5 sm:pt-4">
           <textarea
             ref={taRef}
             value={value}
@@ -515,13 +516,13 @@ export default function Composer() {
             aria-controls="slash-command-options"
             aria-expanded={slashOpen}
             aria-haspopup="listbox"
-            placeholder={busy ? "Nexus is thinking… (Esc to stop)" : "Ask Nexus anything… (/ for commands, ⌘K vault, # symbol search)"}
-            className="block max-h-[220px] min-h-[56px] w-full resize-none rounded-[16px] bg-transparent px-1 text-[15.5px] leading-[1.7] outline-none placeholder:text-frost-faint/65 focus-visible:outline-none sm:text-[16px]"
+            placeholder={busy ? "Nexus is working… (Esc to stop)" : "Ask Nexus anything… (/ for commands, # for symbols)"}
+            className="block max-h-[220px] min-h-[48px] w-full resize-none bg-transparent px-1 text-sm leading-relaxed outline-none placeholder:text-fg-subtle focus-visible:outline-none"
           />
         </div>
 
         {/* Bottom chip row */}
-        <div className="flex items-center justify-between gap-2 border-t border-line/60 px-3 py-2 sm:px-3.5">
+        <div className="flex items-center justify-between gap-2 border-t border-line/60 px-3 py-1.5 sm:px-4">
           <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5 sm:gap-2">
             <ModelChip
               session={s}
@@ -554,20 +555,13 @@ export default function Composer() {
               onOpenChange={setRouterOpen}
               onPick={(id: RouterMode) => {
                 setRouterMode(id);
-                pushToast(`🧭 Router: ${ROUTER_ROUTES.find((r) => r.id === id)?.label} Route Activated`);
+                pushToast(`Router: ${ROUTER_ROUTES.find((r) => r.id === id)?.label} activated`);
                 closePickers();
               }}
             />
-            <span className="hidden lg:flex shrink-0 items-center gap-1 text-[10.5px] text-frost-faint select-none">
-              <kbd className="kbd">⌥M</kbd><span>mode</span>
-            </span>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2.5 sm:gap-3">
-            <span className="hidden lg:flex items-center gap-1 text-[10.5px] text-frost-faint">
-              <kbd className="kbd">↵</kbd>
-              <span>send</span>
-            </span>
+          <div className="flex shrink-0 items-center gap-2">
             {busy ? (
               <button
                 type="button"
@@ -578,23 +572,23 @@ export default function Composer() {
                     .catch(() => undefined)
                     .finally(() => resyncState().catch(() => undefined))
                 }
-                className="spring-press flex h-9 items-center gap-1.5 rounded-2xl bg-ember/14 px-3.5 text-[11.5px] font-semibold text-ember shadow-sm transition hover:bg-ember/22 active:scale-[0.98]"
+                className="h-8 rounded-md bg-err-soft text-err border border-err/25 px-3 text-xs font-medium hover:bg-err/20 active:scale-[0.98] transition flex items-center gap-1.5"
               >
-                <span className="h-2.5 w-2.5 rounded-[3px] bg-ember animate-pulse" />
+                <span className="h-2 w-2 rounded-full bg-err anim-live-pulse" />
                 <span>Stop</span>
-                <kbd className="kbd border-ember/25 text-ember opacity-80">⎋</kbd>
+                <kbd className="kbd h-4 min-w-4 px-1 text-[9.5px] border-err/30 text-err">⎋</kbd>
               </button>
             ) : (
               <button
                 type="button"
                 onClick={send}
                 disabled={!value.trim()}
-                className="spring-press flex h-9 items-center justify-center gap-1.5 rounded-2xl bg-teal-bright px-4 text-[12.5px] font-medium text-white shadow-send transition hover:brightness-110 active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-panel-hover disabled:text-frost-faint disabled:shadow-none sm:px-4.5"
+                className="h-8 rounded-md bg-primary text-primary-fg px-3.5 text-xs font-medium hover:opacity-90 active:scale-[0.98] transition disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1.5 shadow-raised"
                 aria-label="Send message"
                 title="Send message (Enter)"
               >
-                <SendGlyph />
-                <span className="hidden sm:inline">Send</span>
+                <span>Send</span>
+                <kbd className="kbd h-4 min-w-4 px-1 text-[9.5px] opacity-60">↵</kbd>
               </button>
             )}
           </div>
@@ -880,7 +874,7 @@ function RouterChip({
                 : "border-line bg-panel-soft/80 text-frost-dim hover:bg-panel-hover hover:text-frost"
             }`}
           >
-            <span className="text-[11px]">{active.icon}</span>
+            <active.icon className="h-3.5 w-3.5 shrink-0" />
             <span className="hidden sm:inline text-frost-dim">{active.label}</span>
             <span className="text-[10px] text-frost-faint">▾</span>
           </button>
@@ -897,6 +891,7 @@ function RouterChip({
           <DropdownMenuSeparator className="bg-line" />
           {ROUTER_ROUTES.map((r) => {
             const isSelected = r.id === routerMode;
+            const IconComponent = r.icon;
             return (
               <DropdownMenuItem
                 key={r.id}
@@ -905,7 +900,7 @@ function RouterChip({
                   isSelected ? "bg-teal-bright/15 text-frost font-medium" : "text-frost-dim hover:bg-panel-soft hover:text-frost"
                 }`}
               >
-                <span className="text-[13px]">{r.icon}</span>
+                <IconComponent className="h-4 w-4 shrink-0 text-fg-muted" />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5">
                     <span className="text-[12.5px] font-medium">{r.label}</span>

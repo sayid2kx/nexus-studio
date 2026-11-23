@@ -1,6 +1,16 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import {
+  FileText,
+  X,
+  Search,
+  ArrowRight,
+  Code2,
+  Stethoscope,
+  GraduationCap,
+  BookOpen,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -10,7 +20,7 @@ interface PromptTemplate {
   title: string;
   category: "coding" | "content" | "medical" | "education";
   description: string;
-  icon: string;
+  icon?: string;
   template: string;
 }
 
@@ -18,6 +28,19 @@ interface TemplatesModalProps {
   open: boolean;
   onClose: () => void;
   onSelectTemplate: (template: string) => void;
+}
+
+function CategoryIcon({ category }: { category: string }) {
+  switch (category) {
+    case "coding":
+      return <Code2 className="h-4 w-4 text-live" />;
+    case "medical":
+      return <Stethoscope className="h-4 w-4 text-attn" />;
+    case "education":
+      return <GraduationCap className="h-4 w-4 text-ok" />;
+    default:
+      return <BookOpen className="h-4 w-4 text-fg-muted" />;
+  }
 }
 
 export function TemplatesModal({ open, onClose, onSelectTemplate }: TemplatesModalProps) {
@@ -74,22 +97,22 @@ export function TemplatesModal({ open, onClose, onSelectTemplate }: TemplatesMod
       role="dialog"
       aria-modal="true"
       aria-label="Domain prompt templates library"
-      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-overlay backdrop-blur-md anim-fade"
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-canvas/70 backdrop-blur-sm anim-fade"
       onClick={onClose}
     >
       <div
-        className="glass glass-card w-full max-w-4xl h-[88vh] flex flex-col rounded-[26px] shadow-2xl anim-sheet outline-none"
+        className="w-full max-w-4xl h-[85vh] flex flex-col rounded-2xl border border-line bg-surface-1 shadow-modal anim-sheet outline-none"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-start gap-3 border-b border-line bg-panel-soft/40 px-6 py-4 sm:px-7">
-          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-[13px] bg-violet-frost/12 text-[18px] text-violet-frost">
-            📑
+        <div className="flex items-start gap-3 border-b border-line px-6 py-4">
+          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-surface-2 text-fg-muted">
+            <FileText className="h-4 w-4" />
           </span>
           <div className="min-w-0 flex-1">
-            <h2 className="text-[15px] font-semibold tracking-[-0.02em] text-frost">Domain Prompt Templates Library</h2>
-            <p className="mt-0.5 text-[11.5px] text-frost-dim">
-              Curated frameworks for Software, Content, Clinical Medicine & Education
+            <h2 className="text-sm font-semibold tracking-tight text-fg">Domain prompt templates</h2>
+            <p className="mt-0.5 text-xs text-fg-subtle">
+              Curated frameworks for software, content, clinical medicine, and education
             </p>
           </div>
           <Button
@@ -98,71 +121,75 @@ export function TemplatesModal({ open, onClose, onSelectTemplate }: TemplatesMod
             size="icon-sm"
             onClick={onClose}
             aria-label="Close templates"
-            className="rounded-full text-frost-dim hover:text-frost"
+            className="text-fg-subtle hover:text-fg"
           >
-            ✕
+            <X className="h-4 w-4" />
           </Button>
         </div>
 
         {/* Filter bar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-panel-soft/30 px-6 py-3">
-          <div className="flex items-center gap-1 rounded-[12px] border border-line bg-surface-inset p-1 text-[12px] overflow-x-auto no-scrollbar">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-surface-1 px-6 py-2.5">
+          <div className="flex items-center gap-1 rounded-lg border border-line bg-surface-2 p-0.5 text-xs overflow-x-auto no-scrollbar">
             {["all", "coding", "content", "medical", "education"].map((cat) => (
-              <Button
+              <button
                 key={cat}
                 type="button"
-                variant={category === cat ? "teal" : "ghost"}
-                size="sm"
                 onClick={() => setCategory(cat)}
                 aria-pressed={category === cat}
-                className="h-7 shrink-0 rounded-[9px] px-3 font-medium capitalize"
+                className={`h-7 shrink-0 rounded-md px-3 text-xs font-medium capitalize transition ${
+                  category === cat
+                    ? "bg-surface-1 text-fg shadow-sm"
+                    : "text-fg-muted hover:text-fg"
+                }`}
               >
-                {cat === "all" ? "All Templates" : cat}
-              </Button>
+                {cat === "all" ? "All" : cat}
+              </button>
             ))}
           </div>
 
           <div className="relative w-full sm:w-56">
-            <GlyphSearch className="pointer-events-none absolute left-2.5 top-2.5 text-frost-faint" />
+            <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-fg-subtle" />
             <Input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search templates…"
-              className="h-8 rounded-[12px] bg-surface-inset pl-8 pr-7 text-[12.5px]"
+              className="h-8 pl-8 pr-7 text-xs"
               aria-label="Search templates"
             />
             {search && (
-              <Button
+              <button
                 type="button"
-                variant="ghost"
-                size="icon-sm"
                 onClick={() => setSearch("")}
-                className="absolute right-1 top-1 h-6 w-6 text-frost-faint hover:text-frost"
+                className="absolute right-2 top-2 text-fg-subtle hover:text-fg"
                 aria-label="Clear search"
               >
-                ✕
-              </Button>
+                <X className="h-3.5 w-3.5" />
+              </button>
             )}
           </div>
         </div>
 
         {/* Mobile tab switcher */}
         {selectedPreview && (
-          <div className="flex items-center gap-2 border-b border-line bg-panel-soft/80 p-2 md:hidden">
+          <div className="flex items-center gap-2 border-b border-line bg-surface-2 p-2 md:hidden">
             <button
               type="button"
               onClick={() => setMobileView("list")}
-              className={`flex-1 rounded-[10px] py-1.5 text-center text-[11.5px] font-medium transition ${mobileView === "list" ? "bg-teal-bright/15 text-teal-bright" : "text-frost-dim"}`}
+              className={`flex-1 rounded-lg py-1.5 text-center text-xs font-medium transition ${
+                mobileView === "list" ? "bg-surface-1 text-fg shadow-sm" : "text-fg-muted"
+              }`}
             >
-              📑 Templates
+              Templates
             </button>
             <button
               type="button"
               onClick={() => setMobileView("preview")}
-              className={`flex-1 rounded-[10px] py-1.5 text-center text-[11.5px] font-medium transition ${mobileView === "preview" ? "bg-teal-bright/15 text-teal-bright" : "text-frost-dim"}`}
+              className={`flex-1 rounded-lg py-1.5 text-center text-xs font-medium transition ${
+                mobileView === "preview" ? "bg-surface-1 text-fg shadow-sm" : "text-fg-muted"
+              }`}
             >
-              👁️ Preview
+              Preview
             </button>
           </div>
         )}
@@ -171,18 +198,20 @@ export function TemplatesModal({ open, onClose, onSelectTemplate }: TemplatesMod
         <div className="flex min-h-0 flex-1 flex-col md:flex-row">
           {/* Template cards */}
           <div
-            className={`flex min-h-0 w-full flex-col overflow-auto p-4 sm:p-5 ${
+            className={`flex min-h-0 w-full flex-col overflow-auto p-4 ${
               mobileView === "list" || !selectedPreview ? "flex" : "hidden md:flex md:w-1/2"
             }`}
           >
             {loading ? (
-              <div className="flex flex-1 items-center justify-center py-16 text-[12px] text-frost-faint">Loading prompt templates…</div>
+              <div className="flex flex-1 items-center justify-center py-16 text-xs text-fg-subtle">
+                Loading prompt templates…
+              </div>
             ) : filtered.length === 0 ? (
-              <div className="flex flex-1 items-center justify-center py-16 text-[12px] text-frost-faint">
+              <div className="flex flex-1 items-center justify-center py-16 text-xs text-fg-subtle">
                 {search || category !== "all" ? "No matching templates found." : "No templates available."}
               </div>
             ) : (
-              <div className="grid gap-2.5 sm:grid-cols-2">
+              <div className="grid gap-2 sm:grid-cols-2">
                 {filtered.map((t) => {
                   const selected = selectedPreview?.id === t.id;
                   return (
@@ -194,22 +223,24 @@ export function TemplatesModal({ open, onClose, onSelectTemplate }: TemplatesMod
                         setMobileView("preview");
                       }}
                       aria-pressed={selected}
-                      className={`group flex flex-col gap-1.5 rounded-[16px] border p-3.5 text-left transition active:scale-[0.983] ${
+                      className={`flex flex-col gap-1.5 rounded-xl border p-3 text-left transition active:scale-[0.99] ${
                         selected
-                          ? "border-teal-bright/50 bg-teal-bright/10 shadow-sm ring-1 ring-teal-bright/25"
-                          : "border-line bg-panel-soft hover:border-teal-bright/30 hover:bg-panel-hover"
+                          ? "border-live/60 bg-live-soft/20 shadow-sm"
+                          : "border-line bg-surface-2 hover:border-line-strong hover:bg-surface-3"
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="flex min-w-0 items-center gap-2">
-                          <span className="text-[14px]">{t.icon}</span>
-                          <span className="truncate text-[12.5px] font-medium text-frost">{t.title}</span>
+                          <CategoryIcon category={t.category} />
+                          <span className="truncate text-xs font-medium text-fg">{t.title}</span>
                         </span>
-                        <Badge variant="secondary" className="hidden sm:inline-flex font-mono text-[9.5px] uppercase">
+                        <Badge variant="secondary" className="hidden sm:inline-flex text-[10px] uppercase font-mono">
                           {t.category}
                         </Badge>
                       </div>
-                      <p className="text-[11px] leading-relaxed text-frost-dim line-clamp-2">{t.description}</p>
+                      <p className="text-[11.5px] leading-relaxed text-fg-subtle line-clamp-2">
+                        {t.description}
+                      </p>
                     </button>
                   );
                 })}
@@ -219,77 +250,70 @@ export function TemplatesModal({ open, onClose, onSelectTemplate }: TemplatesMod
 
           {/* Preview pane */}
           <div
-            className={`flex min-h-0 w-full flex-col bg-surface-inset/60 overflow-auto md:w-1/2 ${
+            className={`flex min-h-0 w-full flex-col bg-surface-2/40 border-l border-line overflow-auto md:w-1/2 ${
               mobileView === "preview" && selectedPreview ? "flex" : "hidden md:flex"
             }`}
           >
             {selectedPreview ? (
               <>
-                <div className="flex items-start justify-between gap-3 border-b border-line bg-panel-soft/40 p-4 sm:p-5">
+                <div className="flex items-start justify-between gap-3 border-b border-line bg-surface-1 p-4">
                   <div className="min-w-0 flex-1">
-                    <h3 className="truncate text-[14px] font-semibold text-frost">{selectedPreview.title}</h3>
-                    <p className="mt-0.5 truncate text-[11.5px] text-frost-faint">{selectedPreview.description}</p>
-                    <Badge variant="secondary" className="mt-2 font-mono text-[9.5px] uppercase">
+                    <h3 className="truncate text-sm font-semibold text-fg">{selectedPreview.title}</h3>
+                    <p className="mt-0.5 truncate text-xs text-fg-subtle">{selectedPreview.description}</p>
+                    <Badge variant="secondary" className="mt-2 text-[10px] uppercase font-mono">
                       {selectedPreview.category}
                     </Badge>
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
                     <Button
                       type="button"
-                      variant="teal"
+                      variant="default"
                       size="sm"
                       onClick={useTemplate}
-                      className="rounded-full gap-1.5"
+                      className="gap-1.5"
                     >
-                      <span>🚀 Use Template</span>
+                      <span>Use template</span>
+                      <ArrowRight className="h-3.5 w-3.5" />
                     </Button>
                     <Button
                       type="button"
                       variant="ghost"
                       size="icon-sm"
                       onClick={() => setMobileView("list")}
-                      className="rounded-full text-frost-dim hover:text-frost md:hidden"
+                      className="text-fg-subtle hover:text-fg md:hidden"
                       aria-label="Back to list"
                     >
-                      ✕
+                      <X className="h-4 w-4" />
                     </Button>
                   </div>
                 </div>
-                <div className="flex-1 overflow-auto p-5 font-mono text-[12.5px] leading-relaxed text-frost whitespace-pre-wrap select-all">
+                <div className="flex-1 overflow-auto p-4 font-mono text-xs leading-relaxed text-fg whitespace-pre-wrap select-all">
                   {selectedPreview.template}
                 </div>
               </>
             ) : (
-              <div className="flex flex-1 items-center justify-center text-[12px] text-frost-faint">
-                Select a template to preview its prompt
+              <div className="flex flex-1 items-center justify-center text-xs text-fg-subtle">
+                Select a template to preview prompt
               </div>
             )}
           </div>
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-between gap-2 border-t border-line bg-panel-soft/40 px-6 py-3">
-          <span className="truncate text-[11px] text-frost-faint">
-            Clicking “Use Template” populates the composer ready to fill parameters.
+        <div className="flex items-center justify-between gap-2 border-t border-line px-6 py-3">
+          <span className="truncate text-xs text-fg-subtle">
+            Selecting “Use template” inserts it directly into the composer.
           </span>
-          <button
+          <Button
             type="button"
+            variant="secondary"
+            size="sm"
             onClick={onClose}
-            className="spring-press rounded-[12px] bg-panel-soft px-4 py-2 text-[12px] font-medium text-frost-dim transition hover:bg-panel-hover hover:text-frost"
           >
             Close
-          </button>
+          </Button>
         </div>
       </div>
     </div>
-  );
-}
-
-function GlyphSearch({ className = "" }: { className?: string }) {
-  return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className={className}>
-      <circle cx="7" cy="7" r="4.5" />
-      <path d="m10.5 10.5 3 3" />
-    </svg>
   );
 }

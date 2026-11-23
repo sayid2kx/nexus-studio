@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { pushToast } from "@/lib/store";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Download, FileText, Globe, Code, Copy, Check, X } from "lucide-react";
 
 interface ExportModalProps {
   open: boolean;
@@ -80,9 +81,9 @@ export function ExportModal({ open, onClose }: ExportModalProps) {
   };
 
   const formats = [
-    { id: "md" as const, label: "Markdown", icon: "📝", desc: "Plain text, ideal for notes" },
-    { id: "html" as const, label: "Styled Web", icon: "🖼️", desc: "Standalone HTML with transcript styling" },
-    { id: "json" as const, label: "Raw Data", icon: "🔢", desc: "Full transcript as JSON" },
+    { id: "md" as const, label: "Markdown", icon: <FileText size={16} strokeWidth={1.5} />, desc: "Plain text, ideal for notes" },
+    { id: "html" as const, label: "Styled web", icon: <Globe size={16} strokeWidth={1.5} />, desc: "Standalone HTML with styling" },
+    { id: "json" as const, label: "Raw data", icon: <Code size={16} strokeWidth={1.5} />, desc: "Full transcript as JSON" },
   ];
 
   return (
@@ -90,36 +91,34 @@ export function ExportModal({ open, onClose }: ExportModalProps) {
       role="dialog"
       aria-modal="true"
       aria-label="Export session transcript"
-      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-overlay backdrop-blur-md anim-fade"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-canvas/70 backdrop-blur-sm select-none"
       onClick={onClose}
     >
       <div
-        className="glass glass-card w-full max-w-3xl max-h-[85vh] flex flex-col rounded-[26px] shadow-2xl anim-sheet outline-none"
+        className="w-full max-w-2xl max-h-[85vh] flex flex-col rounded-2xl border border-line bg-surface-1 shadow-modal outline-none overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-start gap-3 border-b border-line bg-panel-soft/40 px-6 py-4 sm:px-7">
-          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-[13px] bg-teal-bright/12 text-[18px] text-teal-bright">
-            💾
-          </span>
-          <div className="min-w-0 flex-1">
-            <h2 className="text-[15px] font-semibold tracking-[-0.02em] text-frost">Export Session Transcript</h2>
-            <p className="mt-0.5 text-[11.5px] text-frost-dim">Save your conversation as Markdown, styled Web, or JSON</p>
+        <div className="flex items-center justify-between border-b border-line bg-surface-2 px-5 py-3">
+          <div className="flex items-center gap-2.5">
+            <Download size={16} strokeWidth={1.5} className="text-live" />
+            <div>
+              <h2 className="text-sm font-semibold text-fg">Export session transcript</h2>
+              <p className="text-2xs text-fg-muted">Save your conversation as Markdown, styled web, or JSON</p>
+            </div>
           </div>
-          <Button
+          <button
             type="button"
-            variant="ghost"
-            size="icon-sm"
             onClick={onClose}
             aria-label="Close export"
-            className="rounded-full text-frost-dim hover:text-frost"
+            className="flex h-7 w-7 items-center justify-center rounded text-fg-subtle hover:text-fg hover:bg-surface-3 transition"
           >
-            ✕
-          </Button>
+            <X size={15} strokeWidth={1.5} />
+          </button>
         </div>
 
         {/* Format cards */}
-        <div className="grid gap-2.5 px-6 py-4 sm:grid-cols-3">
+        <div className="grid gap-2.5 px-5 py-4 sm:grid-cols-3">
           {formats.map((f) => {
             const active = f.id === format;
             return (
@@ -128,15 +127,15 @@ export function ExportModal({ open, onClose }: ExportModalProps) {
                 type="button"
                 onClick={() => setFormat(f.id)}
                 aria-pressed={active}
-                className={`spring-press flex flex-col gap-1.5 rounded-[14px] border px-4 py-3.5 text-left transition ${
+                className={`flex flex-col gap-1.5 rounded-lg border p-3 text-left transition ${
                   active
-                    ? "border-teal-bright/50 bg-teal-bright/10 shadow-sm ring-1 ring-teal-bright/25"
-                    : "border-line bg-panel-soft hover:bg-panel-hover hover:border-teal-bright/30"
+                    ? "border-live/50 bg-live-soft text-fg"
+                    : "border-line bg-surface-2 text-fg-muted hover:border-line-strong hover:text-fg"
                 }`}
               >
-                <span className="text-[17px]">{f.icon}</span>
-                <span className="text-[12.5px] font-semibold text-frost">{f.label}</span>
-                <span className="text-[10.5px] text-frost-faint">{f.desc}</span>
+                <span className={active ? "text-live" : "text-fg-subtle"}>{f.icon}</span>
+                <span className="text-xs font-semibold">{f.label}</span>
+                <span className="text-2xs text-fg-subtle">{f.desc}</span>
               </button>
             );
           })}
@@ -173,11 +172,11 @@ export function ExportModal({ open, onClose }: ExportModalProps) {
             </Button>
             <Button
               type="button"
-              variant="teal"
+              variant="default"
               size="sm"
               onClick={handleDownload}
               disabled={!content}
-              className="gap-1.5 font-semibold"
+              className="gap-1.5"
             >
               <DownloadGlyph />
               Download

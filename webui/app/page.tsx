@@ -7,11 +7,12 @@ import { pushToast, useNexus } from "@/lib/store";
 import Spinner from "@/components/Spinner";
 
 import Rail from "@/components/Rail";
+import WorkspaceHeader from "@/components/Header";
+import StatusLine from "@/components/StatusLine";
 import Transcript from "@/components/Transcript";
 import Composer from "@/components/Composer";
+import SidePanel from "@/components/SidePanel";
 import Modals from "@/components/Modals";
-import Sessions from "@/components/Sessions";
-import WorkspacePanel from "@/components/WorkspacePanel";
 
 type Phase = "boot" | "ready" | "error";
 
@@ -233,37 +234,40 @@ export default function NexusRoot() {
   }
 
   return (
-    <main className="relative flex h-dvh w-full overflow-hidden">
+    <main className="relative flex h-dvh w-full overflow-hidden bg-canvas text-fg">
+      {/* 56px Rail: expands to 232px on hover or pin */}
       <Rail />
-      <section className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        {!sidebarOpen && (
-          <button
-            type="button"
-            onClick={() => setSidebarOpen(true)}
-            aria-label="Expand sidebar"
-            title="Expand sidebar (⌘B)"
-            className="spring-press absolute left-4 top-3.5 z-30 flex h-8 items-center gap-2 rounded-[10px] border border-line bg-panel-soft/90 px-2.5 text-[12px] font-medium text-frost-dim backdrop-blur-xl transition hover:border-teal-bright/30 hover:bg-panel-hover hover:text-frost shadow-sm cursor-pointer"
-          >
-            <GlyphSidebarExpand />
-            <span className="hidden sm:inline">Chats</span>
-          </button>
-        )}
+
+      {/* Main Workspace Column */}
+      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-canvas">
+        {/* 44px Workspace Header with signature RunLine */}
+        <WorkspaceHeader />
+
+        {/* Transcript: left-aligned column, max-width 46rem, 24px gaps, The Thread */}
         <Transcript />
+
+        {/* Floating Composer Dock: 22px radius, 48rem max-width, 16px above status line */}
         <Composer />
-      </section>
 
-      <WorkspacePanel />
+        {/* 28px Status Line pinned at the bottom */}
+        <StatusLine />
+      </div>
 
+      {/* 420 to 640 px Side Panel (Canvas, Git, Files, Tasks, Sessions) */}
+      <SidePanel />
+
+      {/* Dialogs and Modals (Command Palette ⌘K, Destructive confirmations) */}
       <Modals />
-      <Sessions />
+
+      {/* Transient Toasts */}
       {toast && (
-        <FloatingPill className="text-ember" role="status">
+        <FloatingPill className="text-err border-err/30 bg-err-soft" role="status">
           {toast}
         </FloatingPill>
       )}
       {conn === "reconnecting" && (
-        <FloatingPill className="text-amber-hint anim-shimmer" role="status">
-          reconnecting to workspace…
+        <FloatingPill className="text-attn border-attn/30 bg-attn-soft" role="status">
+          Reconnecting to workspace…
         </FloatingPill>
       )}
     </main>
@@ -280,8 +284,8 @@ function FloatingPill({
   role?: "status" | "alert";
 }) {
   return (
-    <div className="fixed left-1/2 top-4 z-50 -translate-x-1/2 anim-sheet" role={role}>
-      <div className={`glass flex items-center gap-2 rounded-full px-4 py-1.5 text-[12.5px] font-medium shadow-composer ${className}`}>
+    <div className="fixed left-1/2 top-4 z-50 -translate-x-1/2" role={role}>
+      <div className={`glass flex items-center gap-2 rounded-full px-4 py-1.5 text-xs font-medium border shadow-float ${className}`}>
         {children}
       </div>
     </div>
@@ -290,22 +294,17 @@ function FloatingPill({
 
 function BootSplash() {
   return (
-    <div className="grid h-dvh place-items-center">
+    <div className="grid h-dvh place-items-center bg-canvas text-fg">
       <div className="flex flex-col items-center gap-3">
-        <div className="grid h-12 w-12 place-items-center rounded-[16px] bg-gradient-to-br from-[#007aff] via-[#5856d6] to-[#af52de] text-white shadow-[0_8px_24px_rgba(0,122,255,0.4)] anim-rise">
-          <svg width="22" height="22" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-            <path
-              d="M8 1.5 14.5 5.2v5.6L8 14.5 1.5 10.8V5.2L8 1.5Z"
-              stroke="currentColor"
-              strokeWidth="1.4"
-              strokeLinejoin="round"
-            />
+        <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-line bg-surface-2 text-live">
+          <svg width="24" height="24" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6">
+            <path d="M8 1.5 14.5 5.2v5.6L8 14.5 1.5 10.8V5.2L8 1.5Z" strokeLinejoin="round" />
             <circle cx="8" cy="8" r="1.8" fill="currentColor" />
           </svg>
         </div>
-        <div className="flex items-center gap-2 text-[13px] font-medium text-frost-dim">
-          <Spinner />
-          <span>Starting Workspace…</span>
+        <div className="flex items-center gap-2 text-xs font-medium text-fg-muted">
+          <span className="h-2 w-2 rounded-full bg-live anim-live-pulse" />
+          <span>Starting workspace…</span>
         </div>
       </div>
     </div>
@@ -314,34 +313,27 @@ function BootSplash() {
 
 function ConnectionError({ message, onRetry }: { message: string; onRetry: () => void }) {
   return (
-    <main className="grid h-dvh place-items-center px-4">
-      <section className="glass w-full max-w-md rounded-[26px] p-7 shadow-2xl anim-sheet" role="alert">
-        <div className="grid h-10 w-10 place-items-center rounded-full bg-ember/14 text-ember text-[16px] font-bold">
-          <span aria-hidden="true">!</span>
+    <main className="grid h-dvh place-items-center px-4 bg-canvas text-fg">
+      <section className="w-full max-w-md rounded-2xl border border-line bg-surface-1 p-7 shadow-modal" role="alert">
+        <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-err-soft text-err text-sm font-bold border border-err/20">
+          !
         </div>
-        <p className="mt-5 text-[10.5px] font-semibold uppercase tracking-[0.14em] text-ember">Workspace Offline</p>
-        <h1 className="mt-1 text-[24px] font-semibold tracking-tight text-frost">Couldn&apos;t connect to Nexus Studio</h1>
-        <p className="mt-2 text-[13px] leading-relaxed text-frost-dim">
-          Start the Rust server with <code className="font-mono text-teal-bright bg-teal-core/10 px-1.5 py-0.5 rounded">bun run dev</code>, then retry.
+        <p className="mt-4 text-xs font-medium text-err">Workspace offline</p>
+        <h1 className="mt-1 text-xl font-semibold text-fg tracking-tight">Could not connect to Nexus Studio</h1>
+        <p className="mt-2 text-xs leading-relaxed text-fg-muted">
+          Start the local server, then retry the connection.
         </p>
-        <p className="mt-3.5 break-words rounded-[14px] border border-line bg-surface-inset px-3 py-2 font-mono text-[11px] text-frost-faint">{message}</p>
+        <p className="mt-3.5 break-words rounded-lg border border-line bg-surface-2 px-3 py-2 font-mono text-2xs text-fg-subtle">
+          {message}
+        </p>
         <button
           type="button"
           onClick={onRetry}
-          className="spring-press mt-5 w-full rounded-[14px] bg-teal-core px-4 py-2.5 text-[13.5px] font-medium text-white shadow-send transition hover:brightness-110 active:scale-[0.98]"
+          className="mt-5 w-full rounded-md bg-primary px-4 py-2 text-xs font-medium text-primary-fg hover:opacity-90 active:scale-[0.98] transition"
         >
-          Retry Connection
+          Retry connection
         </button>
       </section>
     </main>
-  );
-}
-
-function GlyphSidebarExpand() {
-  return (
-    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <rect x="2" y="2.5" width="12" height="11" rx="2" />
-      <path d="M6 2.5v11M8 6l2 2-2 2" />
-    </svg>
   );
 }

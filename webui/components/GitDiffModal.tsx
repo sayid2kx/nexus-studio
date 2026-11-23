@@ -1,9 +1,21 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
+import {
+  GitBranch,
+  RefreshCw,
+  X,
+  Sparkles,
+  Undo2,
+  Check,
+  Search,
+} from "lucide-react";
 import { api } from "@/lib/api";
 import { pushToast } from "@/lib/store";
 import { useModalFocus } from "@/lib/use-modal-focus";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
 
 interface GitStatusFile {
   path: string;
@@ -110,23 +122,21 @@ export function GitDiffModal({ open, onClose }: GitDiffModalProps) {
 
   useEffect(() => {
     if (!open) return;
-    let alive = true;
-    queueMicrotask(() => {
-      if (alive) {
-        if (selectedFile) {
-          void loadDiff(selectedFile);
-        } else {
-          void loadDiff();
-        }
-      }
-    });
-    return () => {
-      alive = false;
-    };
+    void loadDiff(selectedFile || undefined);
   }, [open, selectedFile, loadDiff]);
 
+  const sendReviewToChat = () => {
+    const prompt = selectedFile
+      ? `/review ${selectedFile}`
+      : "/review";
+    window.dispatchEvent(new CustomEvent("nexus-insert-text", { detail: prompt }));
+    onClose();
+  };
+
   const handleDiscard = async (path?: string) => {
-    const label = path ? `Discard changes in ${path}?` : "Discard all uncommitted changes across the entire workspace?";
+    const label = path
+      ? `Discard changes in ${path}?`
+      : "Discard ALL uncommitted changes in worktree?";
     if (!confirm(label)) return;
     try {
       const res = await api.gitDiscard(path);
@@ -152,7 +162,7 @@ export function GitDiffModal({ open, onClose }: GitDiffModalProps) {
     try {
       const res = await api.gitCommit(commitMessage.trim());
       if (res.ok && res.result) {
-        pushToast(`✓ Committed [${res.result.commitSha}]: ${res.result.message}`);
+        pushToast(`Committed [${res.result.commitSha}]: ${res.result.message}`);
         setCommitMessage("");
         await loadGitStatus();
         setDiffText("");
@@ -169,22 +179,14 @@ export function GitDiffModal({ open, onClose }: GitDiffModalProps) {
     try {
       const res = await api.undo(file);
       if (res.ok) {
-        pushToast(res.message);
-        await loadGitStatus();
+        pushToast(res.message || `Restored ${file}`);
         await loadCheckpoints();
+        await loadGitStatus();
         await loadDiff(selectedFile || undefined);
       }
     } catch (e) {
-      pushToast(`Restore failed: ${e instanceof Error ? e.message : String(e)}`);
+      pushToast(`Undo failed: ${e instanceof Error ? e.message : String(e)}`);
     }
-  };
-
-  const sendReviewToChat = () => {
-    const target = selectedFile ? `file ${selectedFile}` : "staged";
-    const prompt = `/review ${target}`;
-    window.dispatchEvent(new CustomEvent("nexus-insert-text", { detail: prompt }));
-    pushToast(`✓ Piped ${prompt} into chat`);
-    onClose();
   };
 
   if (!open) return null;
@@ -193,32 +195,34 @@ export function GitDiffModal({ open, onClose }: GitDiffModalProps) {
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Git Changes & Diff Viewer"
-      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-overlay backdrop-blur-md anim-fade"
+      aria-label="Git changes and diff viewer"
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-canvas/70 backdrop-blur-sm anim-fade"
       onClick={onClose}
     >
       <div
         ref={panelRef}
-        className="glass w-full max-w-5xl h-[92vh] sm:h-[84vh] flex flex-col rounded-2xl border border-line shadow-2xl overflow-hidden anim-sheet"
+        className="w-full max-w-5xl h-[90vh] sm:h-[84vh] flex flex-col rounded-2xl border border-line bg-surface-1 shadow-modal overflow-hidden anim-sheet"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 px-4 sm:px-6 py-3.5 border-b border-line bg-panel-soft/70">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-3.5 border-b border-line">
           <div className="flex items-center gap-3 min-w-0">
-            <span className="text-xl">📊</span>
+            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-surface-2 text-fg-muted">
+              <GitBranch className="h-4 w-4" />
+            </span>
             <div>
               <div className="flex items-center gap-2">
-                <h2 className="text-[14px] sm:text-[15px] font-semibold text-frost">Git Changes & Worktree Diff</h2>
-                <span className="rounded-full border border-teal-core/40 bg-teal-core/15 px-2 py-0.5 font-mono text-[11px] text-teal-bright">
+                <h2 className="text-sm font-semibold text-fg">Git changes and worktree diff</h2>
+                <Badge variant="secondary" className="font-mono text-[11px]">
                   {branch}
-                </span>
+                </Badge>
               </div>
-              <div className="flex items-center gap-2 mt-0.5 text-[11px] text-frost-dim">
+              <div className="flex items-center gap-2 mt-0.5 text-xs text-fg-subtle">
                 <span>{files.length} changed files</span>
                 {(totalAdditions > 0 || totalDeletions > 0) && (
-                  <span className="flex items-center gap-1 font-mono text-[10px]">
-                    <span className="text-mint">+{totalAdditions}</span>
-                    <span className="text-ember">-{totalDeletions}</span>
+                  <span className="flex items-center gap-1 font-mono text-[10.5px]">
+                    <span className="text-ok">+{totalAdditions}</span>
+                    <span className="text-err">-{totalDeletions}</span>
                   </span>
                 )}
               </div>
@@ -227,14 +231,14 @@ export function GitDiffModal({ open, onClose }: GitDiffModalProps) {
 
           <div className="flex items-center gap-2">
             {/* Tabs */}
-            <div className="flex items-center rounded-lg border border-line bg-ink-900/60 p-0.5 text-xs">
+            <div className="flex items-center rounded-lg border border-line bg-surface-2 p-0.5 text-xs">
               <button
                 type="button"
                 onClick={() => setActiveTab("diff")}
                 className={`px-3 py-1 rounded-md transition ${
                   activeTab === "diff"
-                    ? "bg-teal-core text-white font-medium shadow-sm"
-                    : "text-frost-dim hover:text-frost"
+                    ? "bg-surface-1 text-fg shadow-sm font-medium"
+                    : "text-fg-muted hover:text-fg"
                 }`}
               >
                 Diff ({files.length})
@@ -244,30 +248,34 @@ export function GitDiffModal({ open, onClose }: GitDiffModalProps) {
                 onClick={() => setActiveTab("checkpoints")}
                 className={`px-3 py-1 rounded-md transition ${
                   activeTab === "checkpoints"
-                    ? "bg-teal-core text-white font-medium shadow-sm"
-                    : "text-frost-dim hover:text-frost"
+                    ? "bg-surface-1 text-fg shadow-sm font-medium"
+                    : "text-fg-muted hover:text-fg"
                 }`}
               >
                 Checkpoints ({checkpoints.length})
               </button>
             </div>
 
-            <button
+            <Button
               type="button"
+              variant="ghost"
+              size="icon-sm"
               onClick={loadGitStatus}
               title="Refresh git status"
               disabled={loading}
-              className="w-8 h-8 rounded-lg flex items-center justify-center text-frost-dim hover:text-frost hover:bg-panel-soft transition"
+              className="text-fg-subtle hover:text-fg"
             >
-              🔄
-            </button>
-            <button
+              <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
+            </Button>
+            <Button
               type="button"
+              variant="ghost"
+              size="icon-sm"
               onClick={onClose}
-              className="w-8 h-8 rounded-lg flex items-center justify-center text-frost-dim hover:text-frost hover:bg-panel-soft transition"
+              className="text-fg-subtle hover:text-fg"
             >
-              ✕
-            </button>
+              <X className="h-4 w-4" />
+            </Button>
           </div>
         </div>
 
@@ -275,25 +283,24 @@ export function GitDiffModal({ open, onClose }: GitDiffModalProps) {
         {activeTab === "diff" ? (
           <div className="flex flex-1 min-h-0 divide-x divide-line">
             {/* Left Sidebar: Changed Files */}
-            <div className="w-64 sm:w-72 shrink-0 flex flex-col bg-panel-soft/30 overflow-y-auto">
-              <div className="flex items-center justify-between px-3 py-2 border-b border-line text-[11px] font-medium text-frost-faint uppercase tracking-wider">
-                <span>Working Tree</span>
+            <div className="w-64 sm:w-72 shrink-0 flex flex-col bg-surface-2/40 overflow-y-auto">
+              <div className="flex items-center justify-between px-3 py-2 border-b border-line text-[11px] font-medium text-fg-subtle uppercase tracking-wider">
+                <span>Working tree</span>
                 {files.length > 0 && (
                   <button
                     type="button"
                     onClick={() => handleDiscard()}
-                    className="text-ember hover:underline capitalize"
+                    className="text-err hover:underline capitalize"
                   >
-                    Discard All
+                    Discard all
                   </button>
                 )}
               </div>
 
               {files.length === 0 ? (
-                <div className="p-6 text-center text-xs text-frost-dim">
-                  <span className="block text-2xl mb-2">✨</span>
+                <div className="p-6 text-center text-xs text-fg-subtle">
                   Working tree clean.
-                  <p className="text-[11px] text-frost-faint mt-1">No unstaged or staged git changes.</p>
+                  <p className="text-[11px] text-fg-subtle mt-1">No unstaged or staged git changes.</p>
                 </div>
               ) : (
                 <div className="p-1 space-y-0.5">
@@ -302,23 +309,23 @@ export function GitDiffModal({ open, onClose }: GitDiffModalProps) {
                     onClick={() => setSelectedFile(null)}
                     className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs flex items-center justify-between transition ${
                       selectedFile === null
-                        ? "bg-teal-core/20 text-teal-bright font-medium"
-                        : "text-frost-dim hover:bg-panel-hover hover:text-frost"
+                        ? "bg-surface-3 text-fg font-medium"
+                        : "text-fg-muted hover:bg-surface-2 hover:text-fg"
                     }`}
                   >
-                    <span className="truncate">All Changes (Workspace)</span>
-                    <span className="font-mono text-[10px] text-frost-faint">⌘A</span>
+                    <span className="truncate">All changes (workspace)</span>
+                    <span className="font-mono text-[10px] text-fg-subtle">⌘A</span>
                   </button>
 
                   {files.map((file) => {
                     const statusColor =
                       file.status === "added"
-                        ? "text-mint bg-mint/15"
+                        ? "text-ok bg-ok-soft"
                         : file.status === "deleted"
-                          ? "text-ember bg-ember/15"
+                          ? "text-err bg-err-soft"
                           : file.status === "untracked"
-                            ? "text-purple-400 bg-purple-500/15"
-                            : "text-amber-hint bg-amber-500/15";
+                            ? "text-fg-muted bg-surface-3"
+                            : "text-attn bg-attn-soft";
                     const statusLetter =
                       file.status === "added"
                         ? "A"
@@ -334,8 +341,8 @@ export function GitDiffModal({ open, onClose }: GitDiffModalProps) {
                         onClick={() => setSelectedFile(file.path)}
                         className={`group flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs cursor-pointer transition ${
                           selectedFile === file.path
-                            ? "bg-teal-core/20 text-teal-bright font-medium"
-                            : "text-frost-dim hover:bg-panel-hover hover:text-frost"
+                            ? "bg-surface-3 text-fg font-medium"
+                            : "text-fg-muted hover:bg-surface-2 hover:text-fg"
                         }`}
                       >
                         <div className="flex items-center gap-2 min-w-0 flex-1">
@@ -353,9 +360,9 @@ export function GitDiffModal({ open, onClose }: GitDiffModalProps) {
                               void handleDiscard(file.path);
                             }}
                             title={`Discard changes in ${file.path}`}
-                            className="p-1 rounded hover:bg-panel-soft text-frost-faint hover:text-ember transition"
+                            className="p-1 rounded text-fg-subtle hover:text-err transition"
                           >
-                            ✕
+                            <X className="h-3 w-3" />
                           </button>
                         </div>
                       </div>
@@ -366,30 +373,33 @@ export function GitDiffModal({ open, onClose }: GitDiffModalProps) {
             </div>
 
             {/* Right Pane: Diff Viewer */}
-            <div className="flex-1 flex flex-col min-w-0 bg-ink-950/80 overflow-hidden">
+            <div className="flex-1 flex flex-col min-w-0 bg-surface-2/20 overflow-hidden">
               {/* Diff Header */}
-              <div className="flex items-center justify-between px-4 py-2 border-b border-line bg-panel-soft/40 text-xs">
-                <span className="font-mono text-[11px] text-frost truncate">
+              <div className="flex items-center justify-between px-4 py-2 border-b border-line bg-surface-1 text-xs">
+                <span className="font-mono text-[11px] text-fg truncate">
                   {selectedFile ? `diff --git a/${selectedFile} b/${selectedFile}` : "All uncommitted changes"}
                 </span>
 
                 <div className="flex items-center gap-2 shrink-0">
-                  <button
+                  <Button
                     type="button"
+                    variant="secondary"
+                    size="sm"
                     onClick={sendReviewToChat}
-                    className="flex items-center gap-1 px-2.5 py-1 rounded-md border border-teal-core/40 bg-teal-core/15 text-teal-bright font-medium text-[11px] hover:bg-teal-core/25 transition"
+                    className="gap-1.5 text-xs"
                   >
-                    <span>🔍</span> Review with AI
-                  </button>
+                    <Search className="h-3 w-3" />
+                    <span>Review with agent</span>
+                  </Button>
                 </div>
               </div>
 
               {/* Diff Content */}
-              <div className="flex-1 overflow-auto p-3 font-mono text-[11px] sm:text-[12px] leading-relaxed">
+              <div className="flex-1 overflow-auto p-3 font-mono text-xs leading-relaxed">
                 {diffLoading ? (
-                  <div className="text-center py-12 text-frost-dim">Loading diff...</div>
+                  <div className="text-center py-12 text-fg-subtle">Loading diff...</div>
                 ) : !diffText ? (
-                  <div className="text-center py-12 text-frost-dim">No diff content to display.</div>
+                  <div className="text-center py-12 text-fg-subtle">No diff content to display.</div>
                 ) : (
                   <DiffHighlighter diff={diffText} />
                 )}
@@ -397,8 +407,8 @@ export function GitDiffModal({ open, onClose }: GitDiffModalProps) {
 
               {/* Commit Action Bar */}
               {files.length > 0 && (
-                <div className="border-t border-line p-3 bg-panel-soft/50 flex flex-wrap items-center gap-2">
-                  <input
+                <div className="border-t border-line p-3 bg-surface-1 flex flex-wrap items-center gap-2">
+                  <Input
                     type="text"
                     value={commitMessage}
                     onChange={(e) => setCommitMessage(e.target.value)}
@@ -408,66 +418,70 @@ export function GitDiffModal({ open, onClose }: GitDiffModalProps) {
                         void handleCommit();
                       }
                     }}
-                    placeholder={`Commit message (e.g. feat: update ${selectedFile || "workspace"})...`}
-                    className="flex-1 min-w-[200px] h-8 rounded-lg border border-line bg-ink-900/80 px-3 text-xs text-frost placeholder:text-frost-faint focus:outline-none focus:border-teal-core"
+                    placeholder={`Commit message (e.g. feat: update ${selectedFile || "workspace"})…`}
+                    className="flex-1 min-w-[200px] h-8 text-xs"
                   />
-                  <button
+                  <Button
                     type="button"
+                    variant="default"
+                    size="sm"
                     onClick={handleCommit}
                     disabled={committing || !commitMessage.trim()}
-                    className="spring-press h-8 px-4 rounded-lg bg-teal-core text-white font-medium text-xs shadow-sm hover:brightness-105 disabled:opacity-40 disabled:cursor-not-allowed transition"
                   >
-                    {committing ? "Committing..." : "Commit Changes"}
-                  </button>
+                    {committing ? "Committing…" : "Commit changes"}
+                  </Button>
                 </div>
               )}
             </div>
           </div>
         ) : (
           /* Checkpoints Tab */
-          <div className="flex-1 overflow-y-auto p-4 sm:p-6 bg-ink-950/70">
+          <div className="flex-1 overflow-y-auto p-4 sm:p-6 bg-surface-2/20">
             <div className="max-w-3xl mx-auto">
               <div className="mb-4">
-                <h3 className="text-sm font-semibold text-frost">File Edit Checkpoints (Undo Vault)</h3>
-                <p className="text-xs text-frost-dim">
+                <h3 className="text-sm font-semibold text-fg">File edit checkpoints (undo vault)</h3>
+                <p className="text-xs text-fg-subtle">
                   Automatic safety snapshots recorded before the model modifies or edits files in this session.
                 </p>
               </div>
 
               {checkpoints.length === 0 ? (
-                <div className="p-8 text-center rounded-xl border border-line bg-panel-soft/30 text-xs text-frost-dim">
-                  <span className="block text-2xl mb-2">🛡️</span>
+                <div className="p-8 text-center rounded-xl border border-line bg-surface-2 text-xs text-fg-subtle">
                   No file checkpoints recorded yet for this session.
-                  <p className="text-[11px] text-frost-faint mt-1">Checkpoints are created automatically before write_file or edit_file runs.</p>
+                  <p className="text-[11px] text-fg-subtle mt-1">
+                    Checkpoints are created automatically before write_file or edit_file runs.
+                  </p>
                 </div>
               ) : (
                 <div className="space-y-2">
                   {checkpoints.map((cp, idx) => (
                     <div
                       key={cp.backup || idx}
-                      className="flex items-center justify-between p-3 rounded-xl border border-line bg-panel-soft/40 hover:bg-panel-soft/70 transition"
+                      className="flex items-center justify-between p-3 rounded-xl border border-line bg-surface-2 hover:bg-surface-3 transition"
                     >
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
-                          <span className="font-mono text-xs font-semibold text-frost truncate">
+                          <span className="font-mono text-xs font-semibold text-fg truncate">
                             {cp.original}
                           </span>
-                          <span className="rounded bg-teal-core/15 px-1.5 py-0.2 font-mono text-[9px] text-teal-bright">
+                          <span className="rounded bg-surface-3 px-1.5 py-0.2 font-mono text-[9px] text-fg-muted">
                             {cp.tool}
                           </span>
                         </div>
-                        <div className="text-[11px] text-frost-dim mt-0.5">
+                        <div className="text-[11px] text-fg-subtle mt-0.5">
                           {new Date(cp.at).toLocaleString()} • {Math.round(cp.bytes / 1024)} KB
                         </div>
                       </div>
 
-                      <button
+                      <Button
                         type="button"
+                        variant="secondary"
+                        size="sm"
                         onClick={() => void handleRestoreCheckpoint(cp.original)}
-                        className="spring-press ml-3 px-3 py-1.5 rounded-lg border border-line bg-panel-soft text-xs text-frost hover:bg-panel-hover font-medium transition"
+                        className="ml-3 text-xs"
                       >
-                        Restore File
-                      </button>
+                        Restore file
+                      </Button>
                     </div>
                   ))}
                 </div>
@@ -489,25 +503,24 @@ function DiffHighlighter({ diff }: { diff: string }) {
         const isDel = line.startsWith("-") && !line.startsWith("---");
         const isHeader = line.startsWith("@@") || line.startsWith("diff ");
 
-        let className = "text-frost-dim";
-        let bg = "transparent";
+        let className = "text-fg-muted";
+        let bgClass = "transparent";
 
         if (isAdd) {
-          className = "text-mint font-medium";
-          bg = "rgba(52, 199, 89, 0.12)";
+          className = "text-ok font-medium";
+          bgClass = "bg-ok-soft/30";
         } else if (isDel) {
-          className = "text-ember font-medium";
-          bg = "rgba(255, 69, 58, 0.12)";
+          className = "text-err font-medium";
+          bgClass = "bg-err-soft/30";
         } else if (isHeader) {
-          className = "text-teal-bright font-semibold";
-          bg = "rgba(0, 122, 255, 0.08)";
+          className = "text-live font-semibold";
+          bgClass = "bg-live-soft/20";
         }
 
         return (
           <div
             key={idx}
-            className="px-2 py-0.5 rounded-sm whitespace-pre-wrap break-all"
-            style={{ backgroundColor: bg }}
+            className={`px-2 py-0.5 rounded-sm whitespace-pre-wrap break-all ${bgClass}`}
           >
             <span className={className}>{line}</span>
           </div>

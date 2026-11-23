@@ -1,8 +1,20 @@
 "use client";
 
 import { useState } from "react";
+import {
+  Cpu,
+  FileText,
+  Binary,
+  GitCompare,
+  Table,
+  Lock,
+  X,
+  Copy,
+  Check,
+} from "lucide-react";
 import { api } from "@/lib/api";
 import { pushToast } from "@/lib/store";
+import { Button } from "@/components/ui/button";
 
 export function ComputeModal({
   open,
@@ -11,10 +23,6 @@ export function ComputeModal({
   open: boolean;
   onClose: () => void;
 }) {
-  const setOpen = (val: boolean) => {
-    if (!val) onClose();
-  };
-
   const [activeTab, setActiveTab] = useState<"text" | "complexity" | "diff" | "csv" | "base64">("text");
 
   const [textInput, setTextInput] = useState("");
@@ -122,100 +130,108 @@ export function ComputeModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-overlay backdrop-blur-md p-3 sm:p-4 anim-fade"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-canvas/70 backdrop-blur-sm p-3 sm:p-5 anim-fade"
       role="dialog"
       aria-modal="true"
-      aria-label="Compute & Dev Workbench"
+      aria-label="Compute workbench"
       onClick={(e) => {
-        if (e.target === e.currentTarget) setOpen(false);
+        if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-[26px] glass glass-card text-frost shadow-2xl anim-sheet outline-none">
+      <div className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-line bg-surface-1 shadow-modal anim-sheet outline-none">
         {/* Header */}
-        <header className="flex shrink-0 items-center justify-between gap-3 border-b border-line bg-panel-soft/40 px-6 py-4">
+        <header className="flex shrink-0 items-center justify-between gap-3 border-b border-line px-6 py-4">
           <div className="flex min-w-0 items-center gap-3">
-            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-[13px] bg-violet-frost/12 text-[18px] text-violet-frost">
-              ⚡
+            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-surface-2 text-fg-muted">
+              <Cpu className="h-4 w-4" />
             </span>
             <div className="min-w-0">
-              <h2 className="text-[15px] font-semibold tracking-[-0.02em] text-frost">Compute & Dev Workbench</h2>
-              <p className="mt-0.5 text-[10.5px] font-medium uppercase tracking-[0.12em] text-frost-faint">Rust Engine</p>
+              <h2 className="text-sm font-semibold tracking-tight text-fg">Compute workbench</h2>
+              <p className="mt-0.5 text-xs text-fg-subtle">Rust engine · local calculations</p>
             </div>
-            <span className="rounded-full bg-teal-bright/10 px-2.5 py-1 font-mono text-[9.5px] uppercase tracking-[0.08em] text-teal-bright">
-              local · sub-ms
+            <span className="rounded-full border border-line bg-surface-2 px-2 py-0.5 font-mono text-[10px] text-fg-muted">
+              sub-ms
             </span>
           </div>
-          <button
+          <Button
             type="button"
-            onClick={() => setOpen(false)}
+            variant="ghost"
+            size="icon-sm"
+            onClick={onClose}
             aria-label="Close compute workbench"
-            className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-panel-soft text-frost-dim transition hover:bg-panel-hover hover:text-frost"
+            className="text-fg-subtle hover:text-fg"
           >
-            ✕
-          </button>
+            <X className="h-4 w-4" />
+          </Button>
         </header>
 
         {/* Tab switcher */}
-        <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-line bg-surface-inset px-4 py-2.5" role="tablist" aria-label="Compute tools">
+        <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-line bg-surface-2 p-1.5" role="tablist" aria-label="Compute tools">
           {[
-            { id: "text", label: "📊 Text & Hashing" },
-            { id: "complexity", label: "🔍 Code Complexity" },
-            { id: "diff", label: "⚖️ Diff & Distance" },
-            { id: "csv", label: "📋 CSV to Markdown" },
-            { id: "base64", label: "🔒 Base64" },
-          ].map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={activeTab === tab.id}
-              onClick={() => setActiveTab(tab.id as typeof activeTab)}
-              className={`spring-press shrink-0 rounded-[10px] px-3 py-1.5 text-[12px] font-medium whitespace-nowrap transition ${
-                activeTab === tab.id
-                  ? "bg-teal-bright/15 text-teal-bright shadow-sm ring-1 ring-teal-bright/25"
-                  : "text-frost-dim hover:bg-panel-soft hover:text-frost"
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
+            { id: "text", label: "Text and hashing", icon: FileText },
+            { id: "complexity", label: "Code complexity", icon: Binary },
+            { id: "diff", label: "Diff and distance", icon: GitCompare },
+            { id: "csv", label: "CSV to markdown", icon: Table },
+            { id: "base64", label: "Base64", icon: Lock },
+          ].map((tab) => {
+            const Icon = tab.icon;
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setActiveTab(tab.id as typeof activeTab)}
+                className={`flex items-center gap-1.5 shrink-0 rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap transition ${
+                  active
+                    ? "bg-surface-1 text-fg shadow-sm"
+                    : "text-fg-muted hover:text-fg"
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
         </div>
 
         {/* Body */}
-        <div className="flex-1 space-y-4 overflow-y-auto p-5 sm:p-6 sm:space-y-5 text-[12.5px]">
+        <div className="flex-1 space-y-4 overflow-y-auto p-5 sm:p-6 text-xs">
           {/* Tab 1: Text & Hashing */}
           {activeTab === "text" && (
             <div className="space-y-3">
-              <label className="block text-[12.5px] font-semibold text-frost">Input Text</label>
+              <label className="block text-xs font-medium text-fg">Input text</label>
               <textarea
                 value={textInput}
                 onChange={(e) => setTextInput(e.target.value)}
                 placeholder="Paste text, log, or prompt to inspect stats and checksums…"
                 rows={5}
-                className="w-full rounded-[12px] border border-line bg-surface-inset p-3 font-mono text-[12px] text-frost outline-none transition focus:border-teal-bright/60 focus:ring-1 focus:ring-teal-bright/20"
+                className="w-full rounded-lg border border-field-edge bg-surface-2 p-3 font-mono text-xs text-fg outline-none transition focus:border-live"
               />
-              <button
+              <Button
                 type="button"
                 onClick={handleAnalyzeText}
                 disabled={busy || !textInput.trim()}
-                className="spring-press rounded-[12px] bg-teal-bright px-4 py-2 text-[12.5px] font-semibold text-white shadow-send transition hover:brightness-110 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40"
+                variant="default"
+                size="sm"
               >
-                Analyze Text
-              </button>
+                Analyze text
+              </Button>
 
               {textStats && (
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 pt-2">
                   <StatCard label="Characters" value={String(textStats.char_count)} />
                   <StatCard label="Words" value={String(textStats.word_count)} />
                   <StatCard label="Lines" value={`${textStats.line_count} (${textStats.non_empty_lines})`} />
                   <StatCard label="Bytes" value={String(textStats.byte_count)} />
                   <StatCard
                     className="col-span-2"
-                    label="FNV-1a Checksum"
+                    label="FNV-1a checksum"
                     mono
                     value={`0x${textStats.checksum.toString(16)}`}
                   />
-                  <StatCard className="col-span-2" label="CRC32 Digest" mono value={`0x${textStats.crc32}`} />
+                  <StatCard className="col-span-2" label="CRC32 digest" mono value={`0x${textStats.crc32}`} />
                 </div>
               )}
             </div>
@@ -224,31 +240,32 @@ export function ComputeModal({
           {/* Tab 2: Code Complexity */}
           {activeTab === "complexity" && (
             <div className="space-y-3">
-              <label className="block text-[12.5px] font-semibold text-frost">Source Code Snippet</label>
+              <label className="block text-xs font-medium text-fg">Source code snippet</label>
               <textarea
                 value={codeInput}
                 onChange={(e) => setCodeInput(e.target.value)}
                 placeholder="Paste function, module, or snippet in TypeScript, Rust, Python, Go…"
                 rows={6}
-                className="w-full rounded-[12px] border border-line bg-surface-inset p-3 font-mono text-[12px] text-frost outline-none transition focus:border-teal-bright/60 focus:ring-1 focus:ring-teal-bright/20"
+                className="w-full rounded-lg border border-field-edge bg-surface-2 p-3 font-mono text-xs text-fg outline-none transition focus:border-live"
               />
-              <button
+              <Button
                 type="button"
                 onClick={handleAnalyzeComplexity}
                 disabled={busy || !codeInput.trim()}
-                className="spring-press rounded-[12px] bg-teal-bright px-4 py-2 text-[12.5px] font-semibold text-white shadow-send transition hover:brightness-110 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40"
+                variant="default"
+                size="sm"
               >
-                Compute Complexity
-              </button>
+                Compute complexity
+              </Button>
 
               {complexityReport && (
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                  <StatCard label="Lines of Code" value={`${complexityReport.code_lines} of ${complexityReport.total_lines}`} />
-                  <StatCard label="Estimated Cyclomatic" tone="amber" value={String(complexityReport.estimated_cyclomatic)} />
-                  <StatCard label="Maintainability" tone="mint" value={`${complexityReport.maintainability_score}/100`} />
-                  <StatCard label="Comment Lines" value={String(complexityReport.comment_lines)} />
-                  <StatCard label="Blank Lines" value={String(complexityReport.blank_lines)} />
-                  <StatCard label="Branch Points" value={String(complexityReport.branch_count)} />
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 pt-2">
+                  <StatCard label="Lines of code" value={`${complexityReport.code_lines} of ${complexityReport.total_lines}`} />
+                  <StatCard label="Estimated cyclomatic" tone="attn" value={String(complexityReport.estimated_cyclomatic)} />
+                  <StatCard label="Maintainability" tone="ok" value={`${complexityReport.maintainability_score}/100`} />
+                  <StatCard label="Comment lines" value={String(complexityReport.comment_lines)} />
+                  <StatCard label="Blank lines" value={String(complexityReport.blank_lines)} />
+                  <StatCard label="Branch points" value={String(complexityReport.branch_count)} />
                 </div>
               )}
             </div>
@@ -259,37 +276,38 @@ export function ComputeModal({
             <div className="space-y-3">
               <div className="grid gap-3 sm:grid-cols-2">
                 <label className="block">
-                  <span className="mb-1.5 block text-[12.5px] font-semibold text-frost">Text A</span>
+                  <span className="mb-1.5 block text-xs font-medium text-fg">Text A</span>
                   <textarea
                     value={diffA}
                     onChange={(e) => setDiffA(e.target.value)}
                     rows={4}
-                    className="w-full rounded-[12px] border border-line bg-surface-inset p-2.5 font-mono text-[12px] text-frost outline-none transition focus:border-teal-bright/60 focus:ring-1 focus:ring-teal-bright/20"
+                    className="w-full rounded-lg border border-field-edge bg-surface-2 p-2.5 font-mono text-xs text-fg outline-none transition focus:border-live"
                   />
                 </label>
                 <label className="block">
-                  <span className="mb-1.5 block text-[12.5px] font-semibold text-frost">Text B</span>
+                  <span className="mb-1.5 block text-xs font-medium text-fg">Text B</span>
                   <textarea
                     value={diffB}
                     onChange={(e) => setDiffB(e.target.value)}
                     rows={4}
-                    className="w-full rounded-[12px] border border-line bg-surface-inset p-2.5 font-mono text-[12px] text-frost outline-none transition focus:border-teal-bright/60 focus:ring-1 focus:ring-teal-bright/20"
+                    className="w-full rounded-lg border border-field-edge bg-surface-2 p-2.5 font-mono text-xs text-fg outline-none transition focus:border-live"
                   />
                 </label>
               </div>
-              <button
+              <Button
                 type="button"
                 onClick={handleComputeDiff}
                 disabled={busy}
-                className="spring-press rounded-[12px] bg-teal-bright px-4 py-2 text-[12.5px] font-semibold text-white shadow-send transition hover:brightness-110 active:scale-[0.98] disabled:opacity-40"
+                variant="default"
+                size="sm"
               >
-                Compute Distance &amp; Similarity
-              </button>
+                Compute distance and similarity
+              </Button>
 
               {diffResult && (
-                <div className="grid grid-cols-2 gap-2">
-                  <StatCard label="Edit Distance" value={`${diffResult.distance} edits`} tone="teal" />
-                  <StatCard label="Similarity Ratio" tone="mint" value={`${(diffResult.similarity * 100).toFixed(1)}%`} />
+                <div className="grid grid-cols-2 gap-2 pt-2">
+                  <StatCard label="Edit distance" value={`${diffResult.distance} edits`} tone="live" />
+                  <StatCard label="Similarity ratio" tone="ok" value={`${(diffResult.similarity * 100).toFixed(1)}%`} />
                 </div>
               )}
             </div>
@@ -299,39 +317,43 @@ export function ComputeModal({
           {activeTab === "csv" && (
             <div className="space-y-3">
               <label className="block">
-                <span className="mb-1.5 block text-[12.5px] font-semibold text-frost">CSV Input</span>
+                <span className="mb-1.5 block text-xs font-medium text-fg">CSV input</span>
                 <textarea
                   value={csvInput}
                   onChange={(e) => setCsvInput(e.target.value)}
                   rows={6}
-                  className="w-full rounded-[12px] border border-line bg-surface-inset p-3 font-mono text-[12px] text-frost outline-none transition focus:border-teal-bright/60 focus:ring-1 focus:ring-teal-bright/20"
+                  className="w-full rounded-lg border border-field-edge bg-surface-2 p-3 font-mono text-xs text-fg outline-none transition focus:border-live"
                 />
               </label>
-              <button
+              <Button
                 type="button"
                 onClick={handleConvertCsv}
                 disabled={busy || !csvInput.trim()}
-                className="spring-press rounded-[12px] bg-teal-bright px-4 py-2 text-[12.5px] font-semibold text-white shadow-send transition hover:brightness-110 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40"
+                variant="default"
+                size="sm"
               >
-                Convert to Markdown Table
-              </button>
+                Convert to markdown table
+              </Button>
 
               {markdownOutput && (
-                <div className="space-y-2">
+                <div className="space-y-2 pt-2">
                   <div className="flex items-center justify-between">
-                    <span className="text-[12.5px] font-semibold text-frost">Markdown Result</span>
-                    <button
+                    <span className="text-xs font-medium text-fg">Markdown result</span>
+                    <Button
                       type="button"
+                      variant="secondary"
+                      size="sm"
                       onClick={() => {
                         void navigator.clipboard.writeText(markdownOutput);
-                        pushToast("✓ Copied markdown table");
+                        pushToast("Copied markdown table");
                       }}
-                      className="spring-press rounded-full border border-line bg-panel-soft px-2.5 py-1 text-[10.5px] font-medium text-teal-bright transition hover:bg-panel-hover"
+                      className="gap-1 text-xs"
                     >
-                      Copy Markdown
-                    </button>
+                      <Copy className="h-3 w-3" />
+                      <span>Copy</span>
+                    </Button>
                   </div>
-                  <pre className="max-h-56 overflow-auto whitespace-pre-wrap rounded-[12px] border border-line bg-surface-inset p-3 font-mono text-[11px] leading-relaxed text-frost-dim">
+                  <pre className="max-h-56 overflow-auto whitespace-pre-wrap rounded-lg border border-line bg-surface-2 p-3 font-mono text-xs leading-relaxed text-fg-muted">
                     {markdownOutput}
                   </pre>
                 </div>
@@ -347,10 +369,10 @@ export function ComputeModal({
                   type="button"
                   onClick={() => setBase64Mode("encode")}
                   aria-pressed={base64Mode === "encode"}
-                  className={`spring-press rounded-[10px] px-3 py-1.5 text-[12.5px] font-medium transition ${
+                  className={`rounded-md px-3 py-1.5 text-xs font-medium transition ${
                     base64Mode === "encode"
-                      ? "bg-teal-bright/15 text-teal-bright shadow-sm ring-1 ring-teal-bright/25"
-                      : "border border-line text-frost-dim hover:text-frost"
+                      ? "bg-surface-2 text-fg border border-line"
+                      : "text-fg-muted hover:text-fg"
                   }`}
                 >
                   Encode
@@ -359,10 +381,10 @@ export function ComputeModal({
                   type="button"
                   onClick={() => setBase64Mode("decode")}
                   aria-pressed={base64Mode === "decode"}
-                  className={`spring-press rounded-[10px] px-3 py-1.5 text-[12.5px] font-medium transition ${
+                  className={`rounded-md px-3 py-1.5 text-xs font-medium transition ${
                     base64Mode === "decode"
-                      ? "bg-teal-bright/15 text-teal-bright shadow-sm ring-1 ring-teal-bright/25"
-                      : "border border-line text-frost-dim hover:text-frost"
+                      ? "bg-surface-2 text-fg border border-line"
+                      : "text-fg-muted hover:text-fg"
                   }`}
                 >
                   Decode
@@ -374,34 +396,38 @@ export function ComputeModal({
                 onChange={(e) => setBase64Input(e.target.value)}
                 placeholder={base64Mode === "encode" ? "Enter raw text to encode…" : "Enter Base64 string to decode…"}
                 rows={4}
-                className="w-full rounded-[12px] border border-line bg-surface-inset p-3 font-mono text-[12px] text-frost outline-none transition focus:border-teal-bright/60 focus:ring-1 focus:ring-teal-bright/20"
+                className="w-full rounded-lg border border-field-edge bg-surface-2 p-3 font-mono text-xs text-fg outline-none transition focus:border-live"
               />
 
-              <button
+              <Button
                 type="button"
                 onClick={handleComputeBase64}
                 disabled={busy || !base64Input.trim()}
-                className="spring-press rounded-[12px] bg-teal-bright px-4 py-2 text-[12.5px] font-semibold text-white shadow-send transition hover:brightness-110 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40"
+                variant="default"
+                size="sm"
               >
-                Execute {base64Mode === "encode" ? "Encoding" : "Decoding"}
-              </button>
+                Execute {base64Mode === "encode" ? "encoding" : "decoding"}
+              </Button>
 
               {base64Output && (
-                <div className="space-y-1.5">
+                <div className="space-y-1.5 pt-2">
                   <div className="flex items-center justify-between">
-                    <span className="text-[12.5px] font-semibold text-frost">Output</span>
-                    <button
+                    <span className="text-xs font-medium text-fg">Output</span>
+                    <Button
                       type="button"
+                      variant="secondary"
+                      size="sm"
                       onClick={() => {
                         void navigator.clipboard.writeText(base64Output);
-                        pushToast("✓ Copied to clipboard");
+                        pushToast("Copied to clipboard");
                       }}
-                      className="spring-press rounded-full border border-line bg-panel-soft px-2.5 py-1 text-[10.5px] font-medium text-teal-bright transition hover:bg-panel-hover"
+                      className="gap-1 text-xs"
                     >
-                      Copy
-                    </button>
+                      <Copy className="h-3 w-3" />
+                      <span>Copy</span>
+                    </Button>
                   </div>
-                  <pre className="max-h-56 overflow-auto whitespace-pre-wrap rounded-[12px] border border-line bg-surface-inset p-3 font-mono text-[11.5px] leading-relaxed text-frost-dim break-all">
+                  <pre className="max-h-56 overflow-auto whitespace-pre-wrap rounded-lg border border-line bg-surface-2 p-3 font-mono text-xs leading-relaxed text-fg-muted break-all">
                     {base64Output}
                   </pre>
                 </div>
@@ -411,17 +437,18 @@ export function ComputeModal({
         </div>
 
         {/* Footer */}
-        <footer className="flex shrink-0 items-center justify-between gap-2 border-t border-line bg-panel-soft/40 px-6 py-3">
-          <span className="truncate text-[11px] text-frost-faint">
+        <footer className="flex shrink-0 items-center justify-between gap-2 border-t border-line px-6 py-3">
+          <span className="truncate text-xs text-fg-subtle">
             All computations run locally — no data leaves your machine.
           </span>
-          <button
+          <Button
             type="button"
-            onClick={() => setOpen(false)}
-            className="spring-press rounded-[12px] bg-panel-soft px-4 py-2 text-[12.5px] font-medium text-frost-dim transition hover:bg-panel-hover hover:text-frost"
+            variant="secondary"
+            size="sm"
+            onClick={onClose}
           >
             Done
-          </button>
+          </Button>
         </footer>
       </div>
     </div>
@@ -431,30 +458,33 @@ export function ComputeModal({
 function StatCard({
   label,
   value,
-  tone = "teal",
+  tone,
   mono = false,
   className = "",
 }: {
   label: string;
   value: string;
-  tone?: "teal" | "amber" | "mint" | "violet";
+  tone?: "live" | "attn" | "ok" | "err";
   mono?: boolean;
   className?: string;
 }) {
   const toneClass =
-    tone === "amber"
-      ? "text-amber-hint"
-      : tone === "mint"
-        ? "text-mint"
-        : tone === "violet"
-          ? "text-violet-frost"
-          : "text-teal-bright";
-  const tintClass =
-    tone === "amber" ? "bg-amber-hint/10" : tone === "mint" ? "bg-mint/10" : tone === "violet" ? "bg-violet-frost/10" : "bg-teal-bright/10";
+    tone === "attn"
+      ? "text-attn"
+      : tone === "ok"
+        ? "text-ok"
+        : tone === "err"
+          ? "text-err"
+          : tone === "live"
+            ? "text-live"
+            : "text-fg";
+
   return (
-    <div className={`glass-soft rounded-[14px] border border-line p-3 ${className}`}>
-      <div className={`mb-2.5 text-[10px] font-semibold uppercase tracking-[0.1em] text-frost-faint`}>{label}</div>
-      <div className={`font-display text-[21px] font-semibold tracking-tight ${toneClass} ${mono ? "font-mono" : ""}`}>{value}</div>
+    <div className={`rounded-lg border border-line bg-surface-2 p-3 ${className}`}>
+      <div className="mb-1 text-[11px] font-medium text-fg-subtle">{label}</div>
+      <div className={`text-lg font-semibold tracking-tight ${toneClass} ${mono ? "font-mono" : ""}`}>
+        {value}
+      </div>
     </div>
   );
 }

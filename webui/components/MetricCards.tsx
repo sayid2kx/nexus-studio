@@ -43,24 +43,25 @@ export const MetricCards = memo(function MetricCards({ code }: MetricCardsProps)
         return (
           <div
             key={idx}
-            className="group relative overflow-hidden rounded-[18px] border border-line bg-surface-glass-card p-4 shadow-lift backdrop-blur-xl transition hover:border-line/80"
+            className="group relative overflow-hidden rounded-xl border border-line bg-surface-1 p-4 shadow-sm transition hover:border-line-strong"
           >
             <div className="flex items-start justify-between gap-2">
-              <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-frost-faint truncate">
+              <span className="text-[11px] font-medium text-fg-subtle truncate">
                 {item.label}
               </span>
               {item.change && (
-                <Badge
-                  variant={isPos ? "mint" : "destructive"}
-                  className="px-2 py-0.5 text-[10px] tabular-nums"
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10.5px] font-mono tabular-nums ${
+                    isPos ? "bg-ok-soft text-ok" : "bg-err-soft text-err"
+                  }`}
                 >
                   {item.change}
-                </Badge>
+                </span>
               )}
             </div>
 
             <div className="mt-2 flex items-baseline justify-between gap-3">
-              <span className="font-display text-[24px] font-semibold text-teal-bright tabular-nums">
+              <span className="font-mono text-2xl font-semibold text-fg tabular-nums">
                 {String(item.value)}
               </span>
 
@@ -72,7 +73,7 @@ export const MetricCards = memo(function MetricCards({ code }: MetricCardsProps)
             </div>
 
             {item.subtitle && (
-              <p className="mt-1 text-[11px] text-frost-faint truncate">
+              <p className="mt-1 text-[11px] text-fg-subtle truncate">
                 {item.subtitle}
               </p>
             )}
@@ -97,7 +98,7 @@ function Sparkline({ points, isPositive }: { points: number[]; isPositive: boole
   });
 
   const pathD = `M ${coords.join(" L ")}`;
-  const color = isPositive ? "#34c759" : "#ff3b30";
+  const color = isPositive ? "var(--ok, #70C392)" : "var(--err, #E5807A)";
 
   return (
     <svg width={width} height={height} className="overflow-visible select-none">
@@ -105,7 +106,7 @@ function Sparkline({ points, isPositive }: { points: number[]; isPositive: boole
         d={pathD}
         fill="none"
         stroke={color}
-        strokeWidth={2}
+        strokeWidth={1.75}
         strokeLinecap="round"
         strokeLinejoin="round"
       />

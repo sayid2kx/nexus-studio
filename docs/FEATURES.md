@@ -16,16 +16,31 @@ the full interactive command picker (paged, 10 per page).
 | Command | Syntax | Description |
 |---|---|---|
 | **`/new`** | `/new` | Start a fresh session and reset the screen. |
-| **`/review`** | `/review [target] [focus]` | Code review on uncommitted changes, staged files, commits, or branches — bare `/review` opens an interactive scope picker; text after the target becomes a focus prompt. |
+| **`/plan`** | `/plan <objective>` | Research-only codebase planning pass producing an implementation plan. |
+| **`/go`** | `/go [focus]` | Execute the approved plan task-by-task with live todo checklist. |
 | **`/goal`** | `/goal <objective>` | Multi-turn autonomous task with planning, tools, and verification; `Esc` aborts. |
+| **`/review`** | `/review [target] [focus]` | Code review on uncommitted changes, staged files, commits, or branches — bare `/review` opens an interactive scope picker; text after the target becomes a focus prompt. |
 | **`/redo`** | `/redo [what was wrong]` | Re-solve the last prompt from scratch with a corrected approach — the previous answer is branded flawed (alias `/retry`). |
+| **`/undo`** | `/undo [list]` | Restore the last file checkpoint (toggle); `list` shows the snapshot ring. |
+| **`/todo`** | `/todo [clear]` | Live task checklist management. |
 | **`/sessions`** | `/sessions [subcommand]` | Interactive MongoDB session picker, or `list` / `load <id>` / `delete <id>` / `clear` subcommands. |
-| **`/model`** | `/model [model-id]` | Switch Gemini model (`gemini-flash-lite-latest` default, `gemini-flash-latest`); context preserved. |
-| **`/mode`** | `/mode [mode-name]` | Switch task harness mode (`Coding`, `Architect`, `Debugger`, `General`, `Creative`); context preserved. |
+| **`/export`** | `/export [format]` | Export current conversation to Markdown, HTML, or JSON. |
+| **`/stats`** | `/stats` | View active session telemetry, token usage, and tool metrics. |
+| **`/tree`** | `/tree [path]` | Generate an interactive workspace directory tree. |
+| **`/calc`** | `/calc <expr>` | Precision math evaluation, clinical formulas, or unit conversions. |
+| **`/templates`** | `/templates [query]`| Open domain prompt template library (Code, Content, Med, Edu). |
+| **`/quiz`** | `/quiz <topic>` | Interactive active-recall diagnostic quiz & flashcards. |
+| **`/soap`** | `/soap <case>` | Standardized clinical SOAP note synthesis & differential diagnoses. |
+| **`/script`** | `/script <topic>` | High-retention multi-platform script scaffolding: Hook, Value, CTA. |
+| **`/chart`** | `/chart <topic>` | Generate interactive charts and data tables. |
+| **`/diagram`** | `/diagram <flow>` | Generate interactive Mermaid diagrams. |
+| **`/router`** | `/router [mode]` | Adaptive cognitive router path selection. |
+| **`/doctor`** | `/doctor` | System environment diagnostics (API keys, MongoDB, Git, checkpoints). |
 | **`/compact`** | `/compact` | Compact the transcript into a summary; auto-runs at 85% context usage. |
 | **`/init`** | `/init` | Ask the model to generate a `NEXUS.md` project-memory file and write it on approval. |
 | **`/memory`** | `/memory` | Open `NEXUS.md` in `$EDITOR`; the cache reloads when saved. |
-| **`/undo`** | `/undo [list]` | Restore the last file checkpoint (toggle); `list` shows the snapshot ring. |
+| **`/model`** | `/model [model-id]` | Switch Gemini model (`gemini-flash-lite-latest` default, `gemini-flash-latest`); context preserved. |
+| **`/mode`** | `/mode [mode-name]` | Switch task harness mode (`Coding`, `Architect`, `Debugger`, `General`, `Creative`, `Medical`, `Tutor`); context preserved. |
 | **`/clear`** | `/clear` (or `Ctrl+L`) | Clear transcript and start fresh. |
 | **`/help`** | `/help` | Full documentation for commands, modes, tools, attachments. |
 | **`/exit`** | `/exit` (or `Ctrl+C`) | Graceful shutdown. |
@@ -302,10 +317,14 @@ answer text goes to stdout; system notices go to stderr; failures exit `1`.
 
 ---
 
-## 15. Visual Identity
+## 15. Visual Identity & Design System
 
-The UI uses the **Obsidian frost** design system (`ui/theme.rs`): deep-slate
-neutral field, frost-teal primary, frosted-violet secondary, warm amber accent;
-`❯` input chevron, `◆ nexus` assistant rail, fine `·` separators, risk-colored
-dots on tool rows, and teal→frost-blue gradient wordmark on the welcome screen
-and status rail.
+Nexus Studio implements the **Nexus Studio Design Guideline (Version 1.0, November 2026)**:
+- **Two voices of color**: **Cool Tide** (`--live`) reserved strictly for agent execution (1px RunLine sweep, live pulse, active tab indicator, streaming highlights); **Warm Brass** (`--attn`) reserved strictly for waiting human decisions (permission gate, question sheet, unapproved plans).
+- **Graphite & bone neutrals**: Crisp hairline borders (`line`, `line-strong`, `field-edge`), zero brand gradients or purple washes.
+- **Dual typography**: Google Fonts `Instrument_Sans` (`--font-sans`) for chrome and prose; `JetBrains_Mono` (`--font-mono`) for code, tokens, line numbers, and tabular values.
+- **Strict radii ladder**: 4px keycaps (`kbd`), 6px buttons/inputs, 8px menus/controls, 12px panels/cards, 16px dialogs/sheets, 22px floating composer dock.
+- **The Thread**: 1px vertical hairline connecting turns with multi-state nodes (Tide pulse, Warm Brass waiting, Graphite user turn, Ring assistant turn, Dotted notice).
+- **The RunLine**: 1px signature hairline directly under the 44px Header with 1.9s sweep animation during active turns.
+- **Zero-emoji chrome**: 100% Lucide SVG icons (stroke width 1.5) and sentence case throughout.
+- **Interactive Component Gallery**: Live reference surface at `/gallery`.

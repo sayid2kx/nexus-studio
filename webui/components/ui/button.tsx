@@ -4,33 +4,34 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
 const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-[12px] text-[13px] font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-bright/40 disabled:pointer-events-none disabled:opacity-50 select-none active:scale-[0.98]",
+  "inline-flex items-center justify-center gap-1.5 whitespace-nowrap text-sm font-medium transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-live focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-40 select-none active:scale-[0.98]",
   {
     variants: {
       variant: {
         default:
-          "bg-teal-core text-white shadow-send hover:brightness-110 active:brightness-95",
-        teal:
-          "bg-teal-bright text-white shadow-send hover:brightness-110",
-        destructive:
-          "bg-ember/14 text-ember border border-ember/20 hover:bg-ember/22",
-        outline:
-          "border border-line bg-panel-soft text-frost hover:bg-panel-hover hover:border-line/80",
+          "bg-primary text-primary-fg shadow-raised hover:opacity-90",
         secondary:
-          "bg-panel-soft text-frost-dim hover:bg-panel-hover hover:text-frost",
+          "border border-line bg-surface-2 text-fg hover:bg-surface-3",
         ghost:
-          "text-frost-dim hover:bg-panel-soft hover:text-frost",
+          "text-fg-muted hover:text-fg hover:bg-surface-2",
+        destructive:
+          "bg-err-soft text-err border border-err/25 hover:bg-err/20",
+        outline:
+          "border border-line bg-transparent text-fg hover:bg-surface-2",
         link:
-          "text-teal-bright underline-offset-4 hover:underline",
+          "text-live underline-offset-4 hover:underline",
         subtle:
-          "bg-teal-bright/12 text-teal-bright hover:bg-teal-bright/18 border border-teal-bright/20",
+          "bg-live-soft text-live hover:bg-live/20 border border-live/20",
+        teal:
+          "bg-primary text-primary-fg shadow-raised hover:opacity-90",
       },
       size: {
-        default: "h-9 px-4 py-2",
-        sm: "h-8 rounded-[10px] px-3 text-[12px]",
-        lg: "h-10 rounded-[14px] px-6 text-[14px]",
-        icon: "h-8 w-8 rounded-[10px]",
-        "icon-sm": "h-7 w-7 rounded-[8px]",
+        sm: "h-7 px-2.5 text-xs rounded-md", // 28px
+        default: "h-8 px-3 text-xs rounded-md", // 32px
+        md: "h-9 px-3.5 text-sm rounded-md", // 36px
+        lg: "h-11 px-5 text-sm rounded-lg", // 44px
+        icon: "h-8 w-8 rounded-md",
+        "icon-sm": "h-7 w-7 rounded-md",
       },
     },
     defaultVariants: {

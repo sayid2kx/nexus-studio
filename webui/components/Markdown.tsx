@@ -374,87 +374,45 @@ function CodeShell({
   };
 
   return (
-    <div className="group relative my-3.5 overflow-hidden rounded-[16px] border border-line bg-code-surface shadow-sm">
-      {/* macOS Window Header Bar */}
-      <div className="flex min-h-9 items-center gap-2.5 border-b border-line bg-panel-soft/60 px-3.5 py-1.5">
-        {/* Window controls — decorative, dropped on narrow screens so the
-            wrap / save / copy actions stay reachable. */}
-        <div className="hidden sm:flex items-center gap-1.5" aria-hidden="true">
-          <span className="h-2.5 w-2.5 rounded-full bg-[#ff5f56]/75" />
-          <span className="h-2.5 w-2.5 rounded-full bg-[#ffbd2e]/75" />
-          <span className="h-2.5 w-2.5 rounded-full bg-[#27c93f]/75" />
-        </div>
-
-        <span className="min-w-0 flex-1 truncate px-1 text-[11.5px] font-medium text-frost-dim" title={title}>
-          {title || language || "Code"}
+    <div className="group relative my-3 overflow-hidden rounded-xl border border-line bg-surface-1 shadow-raised">
+      {/* Code block header: language and ghost Copy button (Section 11) */}
+      <div className="flex h-8 items-center justify-between border-b border-line bg-surface-2 px-3 text-xs">
+        <span className="font-mono text-2xs text-fg-muted font-medium" title={title}>
+          {language || "code"}
         </span>
 
-        <span className="hidden sm:inline shrink-0 font-mono text-[10px] uppercase tracking-[0.08em] text-frost-faint">
-          {language || "text"}
-        </span>
-        <span className="hidden sm:inline shrink-0 text-[10.5px] tabular-nums text-frost-faint">
-          {lineCount} {lineCount === 1 ? "line" : "lines"}
-        </span>
+        <div className="flex items-center gap-2">
+          {(code.length > 50 || isHtml) && (
+            <button
+              type="button"
+              onClick={() => {
+                useNexus.getState().setCodexCode(code, title || `${language || "Code"} Module`, isHtml ? "html" : (language || "text"), isHtml);
+                if (isHtml) useNexus.getState().setCodexView("preview");
+                useNexus.getState().openSidePanel("canvas");
+                pushToast(isHtml ? "Opened Canvas preview" : "Opened in Codex");
+              }}
+              className="text-2xs text-fg-subtle hover:text-fg transition"
+            >
+              {isHtml ? "preview" : "open canvas"}
+            </button>
+          )}
 
-        {/* Open / Expand in Canvas Button */}
-        {(code.length > 50 || isHtml) && (
           <button
             type="button"
-            title={isHtml ? "Expand in Canvas (with live preview)" : "Open in Codex Canvas panel"}
-            onClick={() => {
-              useNexus.getState().setCodexCode(code, title || `${language || "Code"} Module`, isHtml ? "html" : (language || "text"), isHtml);
-              if (isHtml) {
-                useNexus.getState().setCodexView("preview");
-              }
-              useNexus.getState().setCodexOpen(true);
-              useNexus.getState().setMobileTab("codex");
-              pushToast(isHtml ? `🎨 Expanded Canvas Live Preview` : `💻 Opened in Codex IDE`);
-            }}
-            className="spring-press hidden sm:flex shrink-0 items-center gap-1 rounded-full border border-teal-core/30 bg-teal-core/10 px-2.5 py-0.5 text-[10px] font-medium text-teal-bright transition hover:bg-teal-core/20 hover:text-white"
+            aria-label={copied ? "Code copied" : "Copy code"}
+            onClick={() => void onCopy()}
+            className="flex items-center gap-1 text-2xs text-fg-subtle hover:text-fg transition"
           >
-            <span>{isHtml ? "🎨" : "💻"}</span>
-            <span>{isHtml ? "canvas" : "codex"}</span>
+            {copied ? (
+              <>
+                <span className="text-ok font-bold">✓</span>
+                <span className="text-ok">copied</span>
+              </>
+            ) : (
+              <span>copy</span>
+            )}
           </button>
-        )}
-
-        {/* Wrap toggle */}
-        <button
-          type="button"
-          title={wrap ? "Disable word wrap" : "Enable word wrap"}
-          onClick={() => setWrap(!wrap)}
-          className={`spring-press flex shrink-0 items-center gap-1 rounded-full border border-line px-2 py-0.5 text-[10px] transition ${
-            wrap ? "bg-teal-core/20 text-teal-bright border-teal-core/40" : "bg-panel-soft text-frost-faint hover:text-frost"
-          }`}
-        >
-          <span>wrap</span>
-        </button>
-
-        {/* Save snippet button */}
-        <button
-          type="button"
-          title="Download code file"
-          onClick={downloadSnippet}
-          className="spring-press flex shrink-0 items-center gap-1 rounded-full border border-line bg-panel-soft px-2 py-0.5 text-[10px] text-frost-faint transition hover:bg-panel-hover hover:text-frost"
-        >
-          <span>save</span>
-        </button>
-
-        {/* Apple Copy Button */}
-        <button
-          type="button"
-          aria-label={copied ? "Code copied" : "Copy code"}
-          onClick={() => void onCopy()}
-          className="spring-press flex shrink-0 items-center gap-1 rounded-full border border-line bg-panel-soft px-2.5 py-0.5 text-[10.5px] font-medium text-frost-dim transition hover:bg-panel-hover hover:text-frost focus-visible:opacity-100"
-        >
-          {copied ? (
-            <>
-              <span className="text-mint font-bold">✓</span>
-              <span>copied</span>
-            </>
-          ) : (
-            <span>copy</span>
-          )}
-        </button>
+        </div>
       </div>
       <div className={`max-h-[62vh] overflow-auto px-4 py-3 ${wrap ? "[&_pre]:!whitespace-pre-wrap [&_code]:!whitespace-pre-wrap" : ""}`}>
         {children}

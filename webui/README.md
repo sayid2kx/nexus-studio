@@ -1,117 +1,135 @@
-# nexus webui
+# Nexus Studio Web Client (`webui`)
 
-Browser client for **nexus** — a local coding agent. Next.js (App Router) +
-React 19 + Tailwind v4 + Zustand, talking to the Rust backend in `..` over
-REST + one SSE stream.
+Browser application for **Nexus Studio** — an autonomous AI workspace and coding co-driver. Built on Next.js 16 (App Router), React 19, Tailwind v4, and Bun, backed by the asynchronous Rust engine (`nexus-rs`) over REST and a unified Server-Sent Events (SSE) stream.
 
-## Run it
+Implemented in strict accordance with the **Nexus Studio Design Guideline (Version 1.0, November 2026)**.
 
-The web UI needs the Rust server (default `http://127.0.0.1:7421`).
+---
+
+## Design System & Architecture
+
+Nexus Studio adheres to an Apple-grade, calm, and distraction-free design philosophy:
+
+- **Two Voices of Color**:
+  - **Cool Tide** (`--live` / `oklch(0.78 0.12 215)` dark, `oklch(0.48 0.14 215)` light): Reserved strictly for agent activity (signature 1px RunLine, pulse dots, active tab indicators, streaming highlights).
+  - **Warm Brass** (`--attn` / `oklch(0.78 0.12 75)` dark, `oklch(0.48 0.14 75)` light): Reserved strictly for waiting user decisions (permission gate, question sheet, unapproved plans).
+  - **Graphite & Bone Neutrals**: `canvas`, `surface-1`, `surface-2`, `surface-3`, and `surface-inset` with crisp hairline borders (`line`, `line-strong`, `field-edge`). No brand gradients or purple washes.
+- **Dual Typeface System**:
+  - **Instrument Sans** (`--font-sans`): Primary font for chrome, navigation, headings, and assistant prose.
+  - **JetBrains Mono** (`--font-mono`): Monospace font for code blocks, tokens, diffs, line numbers, and tabular data (`tabular-nums`).
+- **Strict Radii Scale**:
+  - `4px` (`rounded`): Keycaps (`kbd`).
+  - `6px` (`rounded-md`): Buttons, form inputs, segmented control items.
+  - `8px` (`rounded-lg`): Menus, popovers, segmented control containers.
+  - `12px` (`rounded-xl`): Panels, code cards, metric cards, inline decision cards.
+  - `16px` (`rounded-2xl`): Dialogs, modal sheets, command palette (`⌘K`).
+  - `22px` (`rounded-[22px]`): Floating composer dock.
+- **The Thread**:
+  - 1px vertical hairline connecting conversational turns. Multi-state nodes indicate status: Live Tide pulse (working), Warm Brass (waiting decision), Solid Graphite (user turn), Ring (assistant response), Dotted (system notices).
+- **The RunLine**:
+  - 1px signature hairline directly under the 44px Header with a 1.9s non-linear sweep animation (`anim-runline`) during active turns.
+- **Zero-Emoji Chrome Compliance**:
+  - 100% of emojis in the chrome have been eliminated. All actions, modes, router paths, and commands use Lucide SVG icons (stroke width 1.5) with sentence-case labels.
+- **Interactive Component Gallery**:
+  - Live design system reference available at `http://localhost:3000/gallery` exhibiting all tokens, buttons, inputs, thread nodes, cards, and diffs.
+
+---
+
+## Workspace Layout
+
+```
+┌─────────────────────────────────────────────────────────────────────────────┐
+│ Header (44px) [Session Rename]    [Chat | Plan | Build]   [RunState] [⌘K]   │
+│ 1px RunLine (anim-runline sweep when active)                                │
+├──────────────┬───────────────────────────────────────────────┬──────────────┤
+│ Rail         │ Transcript Area (max-w 46rem)                 │ SidePanel    │
+│ (56px →      │   The Thread (1px hairline + status nodes)    │ (420–640px   │
+│ 232px on     │   User / Assistant turns (24px gaps)          │ resizable)   │
+│ hover/pin)   │   Collapsible tool activity cards             │              │
+│              │                                               │ - Sessions   │
+│ - New Chat   │   Floating Composer Dock (22px radius, glass) │ - Canvas     │
+│ - Sessions   │   [Textarea with @ files and # symbols]       │ - Git Review │
+│ - Canvas     │   [ModelChip] [ModeChip] [RouterChip]  [Send] │ - Files      │
+│ - Git Review ├───────────────────────────────────────────────┤ - Tasks      │
+│ - Files      │ StatusLine (28px, hidden md:flex)             │              │
+│ - Tasks      │ [Model Switcher] [Context Gauge 2px bar]      │              │
+│ - Scratchpad │                                               │              │
+│ - Theme      │ (On mobile <768px: Rail becomes bottom bar;   │              │
+│ - Shortcuts  │  StatusLine hidden; Context Gauge in Header)  │              │
+└──────────────┴───────────────────────────────────────────────┴──────────────┘
+```
+
+---
+
+## Development & Verification
+
+### Running Locally
+
+The web UI connects to the Rust backend (default `http://127.0.0.1:7421`).
 
 ```bash
-# from the repository root — builds the backend, starts both processes
-bun run dev
-# open http://localhost:3000
+# Terminal 1: Start Rust backend
+cargo run --bin nexus-server
+
+# Terminal 2: Start Next.js development server
+cd webui && bun run dev
+# Open http://localhost:3000 (or http://localhost:3000/gallery for the component gallery)
 ```
 
-Or run the two halves yourself:
+Production build & serve:
 
 ```bash
-cargo run --bin nexus-server        # terminal 1 (repo root)
-cd webui && bun run dev             # terminal 2 → http://localhost:3000
+cd webui
+bun run build
+bun run start
 ```
 
-Production:
+### Scripts
 
-```bash
-bun run build                       # repo root: release backend + web build
-bun run start:backend               # terminal 1
-bun run start:web                   # terminal 2 → http://localhost:3000
-```
+| Command | Purpose | Verification Standard |
+|---|---|---|
+| `bun run dev` | Local development server with Turbopack | Hot reload on port 3000 |
+| `bun run build` | Next.js production build | Prerenders `/`, `/_not-found`, `/gallery` |
+| `bun run typecheck` | TypeScript compiler (`tsc --noEmit`) | 0 type errors |
+| `bun run test` | Unit tests (`bun:test`) | 67 tests passed (tables, shiki, codex, router, store) |
+| `bun run audit:ux` | Playwright Google Chrome UX audit (8 viewports) | 0 findings across 1920×1080 down to 360×740 |
+| `bun run audit:visual` | Headless visual theme probe (light + dark) | 0 contrast issues across 8 major surfaces |
+| `bun run audit:connecting` | Connecting state resilience test | Transcript renders connecting hero, never blank void |
+| `bun run audit:markdown` | GFM table syntax parser test | Valid 5-column delimiter rows parsed into `<table>` |
 
-### Backend URL
+---
 
-The client reads `NEXT_PUBLIC_NEXUS_API` at build time (default
-`http://127.0.0.1:7421`). Point it elsewhere with a `.env.local`:
-
-```
-NEXT_PUBLIC_NEXUS_API=http://127.0.0.1:7421
-```
-
-The Rust server only accepts browser calls from loopback origins unless
-`NEXUS_CORS_ORIGINS` lists yours.
-
-## Scripts
-
-| Command | What it does |
-|---|---|
-| `bun run dev` | Next dev server (hot reload) |
-| `bun run build` | Production build |
-| `bun run start` | Serve the production build |
-| `bun run lint` | ESLint (next/core-web-vitals + TS) |
-| `bun run typecheck` | `tsc --noEmit` |
-| `bun run test` | Unit tests (bun:test) |
-| `bun run audit:ux` | Playwright Google Chrome UX audit (8 viewports) |
-| `bun run audit:visual` | Visual theme contrast probe (light + dark) |
-| `bun run audit:connecting` | Connecting hero resilience probe |
-| `bun run audit:markdown` | GFM table parsing audit |
-
-## Layout
+## File Structure
 
 ```
-app/
-  layout.tsx        fonts, metadata, inline theme bootstrap (no flash)
-  page.tsx          boot probe → SSE open → workspace shell
-  error.tsx         segment error boundary (retry in place)
-  global-error.tsx  root failure page (self-contained document)
-  not-found.tsx     404
-  globals.css       design tokens (sage paper / moss night) + prose styles
-components/
-  Rail / Sessions / WorkspacePanel  workspace dock chrome + chats vault
-  Transcript / Turns                transcript, live zone, tool cards
-  Markdown                          GFM + lazy shiki code cards
-  Composer                          input, slash palette, model/mode/router
-  Modals                            permission, question, plan card
-  TodoPanel / GoalPanel             live harness surfaces
-  ui/                               ShadCN UI design system primitives:
-                                    Button, Badge, Card, Dialog, Tabs,
-                                    Tooltip, Separator, Input, DropdownMenu,
-                                    Skeleton
-lib/
-  utils.ts          canonical `cn()` utility (clsx + tailwind-merge)
-  store.ts          zustand store, envelope reducer, delta batching
-  sse.ts            EventSource lifecycle + reconnect
-  api.ts            REST client (15s timeout, typed)
-  highlighter.ts    lazy shiki (JS regex engine, per-language chunks)
-  markdown.ts       compact-pipe-table repair
-  commands.ts       slash catalog + suggestions
-  risk.ts           tool-risk classification shared by cards + modals
-  use-modal-focus.ts dialog focus management
-types/wire.ts       exact mirror of the Rust wire protocol
-test/               bun:test suites for pure logic + Playwright audit harnesses
-components.json     ShadCN configuration
+webui/
+├── app/
+│   ├── layout.tsx         # Google Fonts (Instrument Sans & JetBrains Mono), viewport theme-color
+│   ├── page.tsx           # Workspace shell (Rail, Header, Transcript, Composer, StatusLine, SidePanel)
+│   ├── gallery/page.tsx   # Interactive Design System Gallery (/gallery)
+│   ├── globals.css        # OKLCH semantic tokens, RunLine animations, typography classes
+│   ├── error.tsx          # Segment error boundary with in-place recovery
+│   └── global-error.tsx   # Root fail-safe error boundary
+├── components/
+│   ├── Header.tsx         # 44px header, inline rename, segmented pillar switcher, RunLine
+│   ├── Rail.tsx           # 56px vertical dock expanding to 232px, mobile bottom bar
+│   ├── SidePanel.tsx      # 420–640px resizable side panel hosting views
+│   ├── StatusLine.tsx     # 28px bottom status line (hidden md:flex, 28px touch targets)
+│   ├── Composer.tsx       # Floating 22px dock, model/mode/router chips, inverted primary Send
+│   ├── Transcript.tsx     # Left-aligned column, max-width 46rem, 24px turn gaps
+│   ├── Turns.tsx          # The Thread, UserTurn, AssistantTurn, ToolGroup, InlineDecisionCard
+│   ├── Modals.tsx         # PermissionModal, QuestionModal, PlanCard, export/compute/auth dialogs
+│   ├── Scratchpad.tsx     # Slide-over drafting sheet with auto-local storage
+│   ├── CommandPalette.tsx # ⌘K dialog with search, arrow-key navigation, Esc dismissal
+│   ├── InteractiveTable.tsx # 12px radius, tabular numbers, CSV/Table toggle
+│   ├── InteractiveChart.tsx # Constrained palette (Cool Tide, Warm Brass, Mint, Coral)
+│   └── ui/                # ShadCN UI primitives (Button, Badge, Card, Dialog, Tabs, etc.)
+├── lib/
+│   ├── store.ts           # Zustand store, delta batching (50ms window), history merge by id
+│   ├── sse.ts             # SSE EventSource lifecycle, auto-reconnect, state re-sync
+│   ├── api.ts             # Typed REST API client (15s timeout)
+│   ├── commands.ts        # 36 slash command catalog with clean monochrome glyphs
+│   ├── highlighter.ts     # On-demand lazy Shiki syntax highlighter (JS regex engine)
+│   └── markdown.ts        # Compact GFM pipe-table auto-repair
+└── test/                  # Test suites and Playwright Google Chrome audit harnesses
 ```
-
-## Behavior notes
-
-- **Streaming**: SSE deltas are batched per 50 ms window in the store and
-  flushed before any ordering-bearing envelope, so the transcript stays
-  append-only. A reconnect re-syncs via `GET /api/state`; the snapshot
-  includes the in-flight turn (`liveDraft`/`liveThought`/`liveTools`).
-- **Slash palette**: selecting a command inserts `/{id} ` for you to add
-  arguments; bare interactive commands (`/review`, `/plan`, `/sessions`, …)
-  open their picker/form client-side instead of hitting the server's CLI
-  usage notices.
-- **Theme**: `data-theme` on `<html>`, set before first paint by an inline
-  script (saved choice, else system preference). Code highlighting uses
-  shiki's `light-dark()` output, so theme switches never re-highlight.
-- **Keyboard**: `Esc` stops the active turn (or denies a permission prompt),
-  `1/2/3` answer permission dialogs, `⌘K`/`Ctrl+K` opens the chats vault,
-  `Enter` sends, `Shift+Enter` adds a newline.
-
-## Tests
-
-Pure logic is covered with `bun test` (markdown repair, slash suggestions,
-store merging, the lazy highlighter). Suite lives in `test/`; run with
-`bun test` from `webui/`, or `bun run check` from the repo root (cargo check
-+ tsc + web tests).

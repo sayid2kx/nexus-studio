@@ -16,7 +16,7 @@ const DialogOverlay = React.forwardRef<
   <DialogPrimitive.Overlay
     ref={ref}
     className={cn(
-      "fixed inset-0 z-50 bg-ink-950/70 backdrop-blur-md anim-fade",
+      "fixed inset-0 z-50 bg-canvas/70 backdrop-blur-sm transition-opacity duration-150",
       className
     )}
     {...props}
@@ -33,7 +33,7 @@ const DialogContent = React.forwardRef<
     <DialogPrimitive.Content
       ref={ref}
       className={cn(
-        "glass fixed left-[50%] top-[50%] z-50 grid w-full max-w-lg translate-x-[-50%] translate-y-[-50%] gap-4 rounded-[26px] border border-line p-6 shadow-2xl duration-200 anim-sheet",
+        "fixed left-[50%] top-[50%] z-50 grid w-full max-w-[34rem] translate-x-[-50%] translate-y-[-50%] gap-4 rounded-2xl border border-line bg-surface-1 p-6 shadow-modal duration-180",
         className
       )}
       {...props}
@@ -50,7 +50,7 @@ const DialogHeader = ({
 }: React.HTMLAttributes<HTMLDivElement>) => (
   <div
     className={cn(
-      "flex flex-col space-y-1.5 text-center sm:text-left",
+      "flex flex-col space-y-1.5 text-left",
       className
     )}
     {...props}
@@ -64,7 +64,7 @@ const DialogFooter = ({
 }: React.HTMLAttributes<HTMLDivElement>) => (
   <div
     className={cn(
-      "flex flex-col-reverse sm:flex-row sm:justify-end sm:space-x-2",
+      "flex flex-col-reverse sm:flex-row sm:justify-end sm:space-x-2 pt-2",
       className
     )}
     {...props}
@@ -79,7 +79,7 @@ const DialogTitle = React.forwardRef<
   <DialogPrimitive.Title
     ref={ref}
     className={cn(
-      "text-[17px] font-semibold leading-none tracking-tight text-frost",
+      "text-lg font-medium leading-none tracking-tight text-fg text-balance",
       className
     )}
     {...props}
@@ -93,7 +93,7 @@ const DialogDescription = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <DialogPrimitive.Description
     ref={ref}
-    className={cn("text-[13px] text-frost-dim leading-relaxed", className)}
+    className={cn("text-xs text-fg-muted leading-relaxed", className)}
     {...props}
   />
 ));

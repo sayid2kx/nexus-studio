@@ -1,44 +1,75 @@
-# Nexus Studio v1.1.0 — SOTA Autonomous Intelligence Workspace
+# Nexus Studio v1.2.0 — SOTA Autonomous Intelligence Workspace
 
 Nexus Studio is a state-of-the-art (SOTA), browser-based autonomous AI intelligence platform. Backed by a high-performance asynchronous Rust engine (`nexus-rs`) and a modern Next.js 16 / React 19 interface, Nexus Studio empowers:
-- 💻 **Software Developers & Systems Architects**: Full-stack coding, architecture reviews (ADRs), systematic debugging, and expectation-ladder testing.
-- ✍️ **Content Creators & Digital Strategists**: High-retention scriptwriting (Hook-Value-CTA), multi-channel adaptation, and publishing playbooks.
-- 🩺 **Medicine & Healthcare Practitioners**: Evidence-based clinical reasoning, standardized SOAP synthesis, differential diagnosis ranking, and pharmacovigilance checks.
-- 🎓 **Education & Academic Tutoring**: Socratic inquiry, cognitive scaffolding (Bloom's taxonomy), progressive 3-tier hints, and active-recall quizzes.
+- **Software Developers & Systems Architects**: Full-stack coding, architecture reviews (ADRs), systematic debugging, and expectation-ladder testing.
+- **Content Creators & Digital Strategists**: High-retention scriptwriting (Hook-Value-CTA), multi-channel adaptation, and publishing playbooks.
+- **Medicine & Healthcare Practitioners**: Evidence-based clinical reasoning, standardized SOAP synthesis, differential diagnosis ranking, and pharmacovigilance checks.
+- **Education & Academic Tutoring**: Socratic inquiry, cognitive scaffolding (Bloom's taxonomy), progressive 3-tier hints, and active-recall quizzes.
+
+Implemented in strict accordance with the **Nexus Studio Design Guideline (Version 1.0, November 2026)**.
 
 ---
 
-## ⚡ Task Harness Modes
+## Nexus Studio Design System
 
-| Mode | Icon | Color | Focus Area |
+Nexus Studio features a calm, distraction-free interface engineered for deep work:
+
+- **Two Voices of Color**:
+  - **Cool Tide** (`--live`): Reserved strictly for active agent execution (signature 1px RunLine sweep, live pulse indicators, active tab markers, streaming highlights).
+  - **Warm Brass** (`--attn`): Reserved strictly for waiting human decisions (permission gate, question sheet, unapproved plans).
+  - **Graphite & Bone Neutrals**: `canvas`, `surface-1`, `surface-2`, `surface-3`, and `surface-inset` with crisp hairline borders (`line`, `line-strong`, `field-edge`). Brand gradients and purple washes are eliminated.
+- **Dual Typeface System**:
+  - **Instrument Sans** (`--font-sans`): Primary font for chrome, navigation, headings, and assistant prose.
+  - **JetBrains Mono** (`--font-mono`): Monospace font for code blocks, tokens, diffs, line numbers, and tabular data (`tabular-nums`).
+- **Strict Radii Scale**:
+  - `4px` (`rounded`): Keycaps (`kbd`).
+  - `6px` (`rounded-md`): Buttons, form inputs, segmented control items.
+  - `8px` (`rounded-lg`): Menus, popovers, segmented control containers.
+  - `12px` (`rounded-xl`): Panels, code cards, metric cards, inline decision cards.
+  - `16px` (`rounded-2xl`): Dialogs, modal sheets, command palette (`⌘K`).
+  - `22px` (`rounded-[22px]`): Floating composer dock.
+- **The Thread & The RunLine**:
+  - **The Thread**: 1px vertical hairline connecting conversational turns. Multi-state nodes indicate status (Tide pulse, Warm Brass waiting, Graphite user turn, Ring assistant turn, Dotted notice).
+  - **The RunLine**: 1px signature hairline directly under the 44px Header with a 1.9s non-linear sweep animation (`anim-runline`) during active turns.
+- **Zero-Emoji Chrome Compliance**:
+  - 100% of emojis in chrome have been eliminated. All actions, modes, router paths, and commands use Lucide SVG icons (stroke width 1.5) with sentence-case labels.
+- **Interactive Component Gallery**:
+  - Live design system reference available at `http://localhost:3000/gallery` exhibiting all tokens, buttons, inputs, thread nodes, cards, and diffs.
+
+---
+
+## Task Harness Modes
+
+| Mode | Icon | Token Variable | Focus Area |
 |---|---|---|---|
-| **Coding** | ⚡ | `#00D4AA` | Full-stack engineering, refactoring, and code review |
-| **Architect** | 🏗️ | `#A855F7` | System design, trade-offs, ADRs, and migration planning |
-| **Debugger** | 🐛 | `#EF4444` | Root-cause analysis, reproduction, and invariant verification |
-| **General** | 💬 | `#3B82F6` | Universal assistant, conversational reasoning, and tool execution |
-| **Creative** | 🎨 | `#EC4899` | Content creation, digital storytelling, video scripts, and copy |
-| **Medical** | 🩺 | `#10B981` | Evidence-based clinical decision support, SOAP notes, drug safety |
-| **Tutor** | 🎓 | `#F59E0B` | Socratic tutoring, concept mastery, 3-tier hints, active recall |
+| **Coding** | Code | `var(--color-mode-code)` | Full-stack engineering, refactoring, and code review |
+| **Architect** | Compass | `var(--color-mode-architect)` | System design, trade-offs, ADRs, and migration planning |
+| **Debugger** | Bug | `var(--color-mode-debug)` | Root-cause analysis, reproduction, and invariant verification |
+| **General** | MessageSquare | `var(--color-mode-general)` | Universal assistant, conversational reasoning, and tool execution |
+| **Creative** | PenTool | `var(--color-mode-creative)` | Content creation, digital storytelling, video scripts, and copy |
+| **Medical** | Stethoscope | `var(--color-mode-medical)` | Evidence-based clinical decision support, SOAP notes, drug safety |
+| **Tutor** | GraduationCap | `var(--color-mode-tutor)` | Socratic tutoring, concept mastery, 3-tier hints, active recall |
 
 ---
 
-## 🧭 Slash Command Catalog
+## Slash Command Catalog
 
 | Command | Syntax | Description |
 |---|---|---|
 | `/export` | `/export [format]` | Export current conversation to Markdown, HTML, or JSON |
 | `/stats` | `/stats` | View active session telemetry, token usage, and tool metrics |
-| `/tree` | `/tree [path]` | Generate an interactive ASCII workspace file directory tree |
+| `/tree` | `/tree [path]` | Generate an interactive workspace directory tree |
 | `/calc` | `/calc <expr>` | Precision math evaluation, clinical formulas, or unit conversions |
 | `/templates` | `/templates [query]`| Open domain prompt template library (Code, Content, Med, Edu) |
-| `/quiz` | `/quiz <topic>` | Interactive active-recall diagnostic quiz & flashcards (alias `/study`) |
-| `/soap` | `/soap <case>` | Standardized clinical SOAP note synthesis & differential diagnoses (alias `/clinical`) |
-| `/script` | `/script <topic>` | High-retention multi-platform script scaffolding: Hook, Value, CTA (alias `/content`) |
+| `/quiz` | `/quiz <topic>` | Interactive active-recall diagnostic quiz & flashcards |
+| `/soap` | `/soap <case>` | Standardized clinical SOAP note synthesis & differential diagnoses |
+| `/script` | `/script <topic>` | High-retention multi-platform script scaffolding: Hook, Value, CTA |
 | `/plan` | `/plan <objective>` | Read-only codebase research pass producing an implementation plan |
 | `/go` | `/go [focus]` | Execute the approved plan task-by-task with live todo checklist |
 | `/goal` | `/goal <objective>` | Autonomous multi-step goal engine (G-Engine) with milestone tracking |
 | `/review` | `/review [target]` | Deep code review across commits, branches, staged changes, or working tree |
 | `/redo` | `/redo [feedback]` | Re-solve the previous turn with corrected approach and instructions |
+| `/undo` | `/undo [list]` | Restore checkpointed files |
 | `/doctor` | `/doctor` | System environment diagnostics (API keys, MongoDB, Git, checkpoints) |
 | `/compact` | `/compact` | Summarize session history to preserve context-window space |
 | `/todo` | `/todo [clear]` | Live task checklist management |
@@ -46,11 +77,12 @@ Nexus Studio is a state-of-the-art (SOTA), browser-based autonomous AI intellige
 | `/model` | `/model [name]` | Switch between Gemini models (`flash-lite`, `flash`) |
 | `/mode` | `/mode [name]` | Switch between the 7 task harness modes |
 | `/new` | `/new` | Start a fresh conversation session |
+| `/clear` | `/clear` | Wipe the visible transcript |
 | `/help` | `/help [cmd]` | Command cards and full interactive usage guide |
 
 ---
 
-## 🧰 Autonomous Tool Architecture (20 Tools)
+## Autonomous Tool Architecture (20 Tools)
 
 Nexus Studio equips Gemini with a suite of 20 secure, schema-validated tools:
 
@@ -66,11 +98,11 @@ Nexus Studio equips Gemini with a suite of 20 secure, schema-validated tools:
 - `file_tree`: Full workspace directory tree generator with depth limits and ignore rules.
 - `code_symbols`: Multi-language code symbol extractor (Rust, TS/JS, Python, Go, Java).
 
-### SOTA Domain Intelligence
+### Domain Intelligence
 - `web_fetch`: Size-bounded, timeout-capped safe HTTP fetcher with automated HTML-to-markdown text cleanup.
 - `calc_eval`: Precision arithmetic evaluator, unit conversions, and clinical formulas (CrCl, BMI, BSA, MAP, GFR, CHA₂DS₂-VASc).
 - `content_metrics`: Reading ease (Flesch, Fog), grade level, reading/speaking time, social limits, and keyword analysis.
-- `clinical_reference`: Standard lab reference ranges (CBC, CMP, Cardiac, Coagulation), 80+ abbreviations, and high-risk drug-drug interaction checker.
+- `clinical_reference`: Standard lab reference ranges (CBC, CMP, Cardiac, Coagulation), 80+ abbreviations, and drug interaction checker.
 - `quiz_generator`: Socratic active-recall quiz builder with distractor rationales and expandable disclosure widgets.
 - `flashcard_builder`: Spaced-repetition Leitner flashcard deck generator with progressive hints.
 - `prompt_templates`: Curated domain prompt library across Software, Content, Clinical Medicine, and Education.
@@ -82,41 +114,7 @@ Nexus Studio equips Gemini with a suite of 20 secure, schema-validated tools:
 
 ---
 
-## 🌐 Extended REST API Endpoints
-
-Nexus Studio provides a rich REST API alongside SSE event streaming:
-
-| Endpoint | Method | Description |
-|---|---|---|
-| `/api/export?format=...` | `GET` | Export session transcript as Markdown, standalone styled HTML, or JSON |
-| `/api/stats` | `GET` | Retrieve session telemetry: token counts, turns, latencies, and tool usage |
-| `/api/tree` | `GET` | Retrieve workspace file hierarchy (JSON and ASCII tree) |
-| `/api/file/read` | `GET` | Safe file reader with offset and line limits |
-| `/api/templates` | `GET` | Search curated prompt template library |
-| `/api/tools` | `GET` | Complete catalog of available tools, JSON schemas, icons, and risk levels |
-| `/api/content/analyze` | `POST` | Instant text readability metrics, speaking time, and platform limits |
-| `/api/calc/eval` | `POST` | Math expressions, unit conversions, and clinical calculations |
-| `/api/clinical/lookup` | `GET` | Lab reference ranges, medical abbreviations, and drug interaction checks |
-| `/api/education/quiz` | `POST` | Generate interactive quiz decks from any topic or material |
-| `/api/state` | `GET` | In-flight engine state, active turn, draft text, and live tool calls |
-| `/api/events` | `GET` | Server-Sent Events (SSE) stream for live turn generation and updates |
-
----
-
-## 🖥️ Modern Web UI Features
-
-- 🎙️ **Voice Dictation**: Web Speech API speech-to-text recording in the composer with visual pulsing waveform.
-- 🔍 **In-Chat Transcript Search**: Instant full-text search across all turns with match highlights and jump-to-turn navigation (`⌘F`).
-- 📁 **Workspace File Explorer**: Interactive file tree drawer with file preview and 1-click prompt attachment (`⌘B`).
-- 📚 **Prompt Templates Modal**: 1-click domain prompt injection for engineering, writing, medicine, and tutoring.
-- 📊 **Visual Session Stats**: Telemetry dialog tracking tokens, tool invocations, and response times (`⌘S`).
-- 📥 **Multi-Format Export**: 1-click transcript export to Markdown, standalone Dark-Mode HTML, or JSON (`⌘E`).
-- 🔔 **Synthesized Audio Chimes**: Web Audio API completion sounds and tactile clicks (toggleable in header).
-- ⌨️ **Keyboard Shortcut Hub**: Interactive shortcuts overlay (`?` or `⌘/`).
-
----
-
-## 🚀 Quick Start
+## Quick Start
 
 Install web dependencies:
 
@@ -134,45 +132,26 @@ MONGODB_URI=mongodb://localhost:27017/nexus # optional
 Start both backend and browser frontend:
 
 ```bash
-bun run dev
+cargo run --bin nexus-server        # Terminal 1: Rust API on 127.0.0.1:7421
+cd webui && bun run dev             # Terminal 2: Web UI on localhost:3000
 ```
 
-Open `http://localhost:3000`. The Rust server operates at `http://127.0.0.1:7421`.
+Open `http://localhost:3000` (or `http://localhost:3000/gallery` for the component gallery).
 
 ---
 
-## 🛠️ CLI & Bun Commands
+## Verification & Audits
 
-| Command | Purpose |
-|---|---|
-| `bun run dev` | Start the Rust API and Next.js browser app together |
-| `bun run check` | Run `cargo check` + TypeScript typecheck + web unit tests |
-| `bun run test` | Run the complete Rust unit test suite |
-| `bun run test:web` | Run the web UI unit tests (`bun:test`) |
-| `bun run bench` | Run hot-path microbenchmarks |
-| `bun run lint` | Lint the web application |
-| `bun run build` | Optimized production build of backend binary and frontend |
+| Command | Purpose | Verification Standard |
+|---|---|---|
+| `cargo check` | Compile Rust backend | 0 errors, 0 warnings |
+| `cargo test` | Run Rust unit & integration tests | 444 tests passing |
+| `bun run typecheck` | TypeScript compiler check | 0 type errors |
+| `bun run test` | Run web unit tests (`bun:test`) | 67 tests passing |
+| `bun run audit:ux` | Playwright Google Chrome UX audit (8 viewports) | 0 findings (1920×1080 down to 360×740) |
+| `bun run audit:visual` | Headless visual theme probe (light + dark) | 0 contrast issues across 8 major surfaces |
+| `bun run audit:connecting` | Connecting state resilience probe | Transcript renders connecting hero, never blank void |
+| `bun run audit:markdown` | GFM table syntax parser test | Valid 5-column delimiter rows parsed into `<table>` |
+| `bun run build` | Next.js production build | Prerenders `/`, `/_not-found`, `/gallery` |
 
-The app supports streamed chat, Markdown and code rendering, tool execution
-with permission prompts, structured questions, task plans, session history,
-model/mode selection, and dark/light themes.
-
-The transport is a single ordered event queue: state-bearing events are never
-dropped, presentation deltas are coalesced (or shed under backpressure with a
-`lagged` resync), and `/api/state` carries the in-flight turn so a reconnect
-mid-answer renders the partial text instead of a spinner.
-
-## Configuration
-
-- `GEMINI_API_KEY` — required to generate model responses.
-- `MONGODB_URI` — optional session storage; the engine remains usable if the
-  database is offline.
-- `NEXUS_WEB_ADDR` — server bind address (default `127.0.0.1:7421`).
-- `NEXUS_ALLOW_REMOTE` — set to `1` to allow a non-loopback bind. The API has
-  no authentication and can run tools with your privileges, so only do this
-  behind a trusted proxy.
-- `NEXUS_CORS_ORIGINS` — comma-separated extra browser origins allowed to
-  call the API (loopback origins are always allowed).
-- `NEXT_PUBLIC_NEXUS_API` — optional API base URL for the browser app.
-
-See [docs/WEB_UI.md](docs/WEB_UI.md) for the API protocol and web architecture.
+See [docs/WEB_UI.md](docs/WEB_UI.md) for detailed UI architecture and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for full system topology.

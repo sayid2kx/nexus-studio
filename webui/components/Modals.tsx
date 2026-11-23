@@ -3,7 +3,20 @@
 // Interactive glass sheets driven by store: permission gate, ask_user
 // question sheet, plan approval card. Keyboard-first (1/2/3, ⇧Tab, ⎋ Esc, ↵).
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import {
+  Terminal,
+  FileEdit,
+  FilePlus,
+  KeyRound,
+  ShieldAlert,
+  Play,
+  Check,
+  X,
+  HelpCircle,
+  Radio,
+  CheckSquare,
+} from "lucide-react";
 import { api } from "@/lib/api";
 import { useNexus } from "@/lib/store";
 import { useModalFocus } from "@/lib/use-modal-focus";
@@ -81,12 +94,6 @@ const PERMISSION_TITLE: Record<string, string> = {
   "run command": "Run this command?",
 };
 
-const ACCENTS = {
-  ember: { kicker: "text-ember", icon: "bg-ember/12 text-ember", ring: "ring-ember/35", choice: "bg-ember/14 text-ember", choiceHover: "bg-ember/20" },
-  amber: { kicker: "text-amber-hint", icon: "bg-amber-hint/12 text-amber-hint", ring: "ring-amber-hint/35", choice: "bg-amber-hint/12 text-amber-hint", choiceHover: "bg-amber-hint/20" },
-  frost: { kicker: "text-violet-frost", icon: "bg-violet-frost/12 text-violet-frost", ring: "ring-violet-frost/30", choice: "bg-violet-frost/12 text-violet-frost", choiceHover: "bg-violet-frost/20" },
-} as const;
-
 function PermissionModal({ req }: { req: ReturnType<typeof useNexus.getState>["permission"] }) {
   const panelRef = useModalFocus<HTMLDivElement>(req?.id ?? null);
   const [copied, setCopied] = useState(false);
@@ -117,11 +124,10 @@ function PermissionModal({ req }: { req: ReturnType<typeof useNexus.getState>["p
 
   if (!req) return null;
 
-  const accent = ACCENTS[riskAccent(req.tool)];
   const isCommand = req.tool === "run_command";
   const headline = PERMISSION_TITLE[req.action] ?? `Allow ${req.tool}?`;
   const previewLabel = req.tool === "write_file"
-    ? "First lines of the new file"
+    ? "First lines of new file"
     : req.tool === "edit_file"
       ? "Text being replaced"
       : "Preview";
@@ -146,25 +152,27 @@ function PermissionModal({ req }: { req: ReturnType<typeof useNexus.getState>["p
         aria-modal="true"
         aria-labelledby="permission-title"
         aria-describedby="permission-detail"
-        className={`glass glass-card w-full max-w-md rounded-[26px] p-7 shadow-2xl anim-sheet outline-none ring-1 ${accent.ring}`}
+        className="w-full max-w-lg rounded-2xl border border-line-strong bg-surface-1 p-6 shadow-modal anim-sheet outline-none"
       >
         {/* Action-first headline */}
-        <div className="flex items-start gap-3">
-          <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-[13px] ${accent.icon}`}>
+        <div className="flex items-start gap-3.5">
+          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-attn-soft text-attn">
             <ToolKindGlyph tool={req.tool} />
           </span>
           <div className="min-w-0 flex-1">
-            <div className={`text-[10px] font-semibold uppercase tracking-[0.16em] ${accent.kicker}`}>
-              Approval Required · {riskLabel(req.tool)}
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] font-medium text-attn uppercase tracking-wider">
+                Approval required · {riskLabel(req.tool)}
+              </span>
             </div>
-            <h2 id="permission-title" className="mt-1.5 text-[18px] font-semibold leading-snug tracking-[-0.02em] text-frost">
+            <h2 id="permission-title" className="mt-1 text-[17px] font-semibold leading-snug tracking-tight text-fg">
               {headline}
             </h2>
-            <div id="permission-detail" className="group/target mt-4 flex items-start gap-2.5 rounded-[14px] border border-line bg-surface-inset px-3.5 py-3">
+            <div id="permission-detail" className="group/target mt-3.5 flex items-start gap-2.5 rounded-lg border border-line bg-surface-2 px-3.5 py-2.5">
               {isCommand && (
-                <span className="select-none pt-px font-mono text-[12px] text-frost-faint" aria-hidden="true">$</span>
+                <span className="select-none pt-px font-mono text-xs text-fg-subtle" aria-hidden="true">$</span>
               )}
-              <code className="max-h-32 min-w-0 flex-1 overflow-y-auto whitespace-pre-wrap break-all font-mono text-[12px] leading-relaxed text-frost">
+              <code className="max-h-28 min-w-0 flex-1 overflow-y-auto whitespace-pre-wrap break-all font-mono text-xs leading-relaxed text-fg">
                 {req.target}
               </code>
               <Button
@@ -173,17 +181,17 @@ function PermissionModal({ req }: { req: ReturnType<typeof useNexus.getState>["p
                 size="sm"
                 onClick={() => void copyTarget()}
                 aria-label={copied ? "Target copied" : "Copy target"}
-                className="h-7 shrink-0 rounded-full border border-line px-2.5 py-0 text-[10.5px] font-medium text-frost-dim transition hover:text-frost focus-visible:opacity-100"
+                className="h-6 shrink-0 rounded px-2 text-[11px] font-medium"
               >
-                {copied ? <span className="text-mint font-semibold">✓</span> : "Copy"}
+                {copied ? <Check className="h-3 w-3 text-ok" /> : "Copy"}
               </Button>
             </div>
             {req.preview && (
-              <div className="mt-4">
-                <div className="mb-2 text-[10.5px] font-medium uppercase tracking-[0.1em] text-frost-faint">
-                  {previewLabel} <span className="normal-case tracking-normal opacity-70">· first 4 lines</span>
+              <div className="mt-3.5">
+                <div className="mb-1.5 text-[11px] font-medium text-fg-subtle">
+                  {previewLabel} <span className="opacity-70">· first 4 lines</span>
                 </div>
-                <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-[12px] border border-line bg-surface-inset px-3.5 py-2.5 font-mono text-[11.5px] leading-relaxed text-frost-dim">
+                <pre className="max-h-36 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-line bg-surface-2 px-3 py-2 font-mono text-[11.5px] leading-relaxed text-fg-muted">
                   {req.preview}
                 </pre>
               </div>
@@ -194,34 +202,50 @@ function PermissionModal({ req }: { req: ReturnType<typeof useNexus.getState>["p
         {/* Divider */}
         <Separator className="my-5" />
 
-        {/* Choices — three elevated buttons with risk icons */}
+        {/* Choices — three elevated buttons with keyboard hints */}
         <div className="grid gap-2">
-          <Choice
-            label="Allow Once"
-            hint="1"
-            primary
-            tone="teal"
-            icon={<TerminalGlyph />}
+          <Button
+            type="button"
+            variant="default"
             onClick={() => decide("once")}
-          />
-          <Choice
-            label="Always Allow"
-            hint="2"
-            tone="mint"
-            icon={<KeyholeGlyph />}
+            className="flex h-9 w-full items-center justify-between px-3 text-xs font-medium"
+          >
+            <span className="flex items-center gap-2">
+              <ToolKindGlyph tool={req.tool} />
+              <span>Allow once</span>
+            </span>
+            <kbd className="kbd border-primary-fg/20 bg-primary-fg/10 text-primary-fg">1</kbd>
+          </Button>
+
+          <Button
+            type="button"
+            variant="secondary"
             onClick={() => decide("always")}
-          />
-          <Choice
-            label="Deny"
-            hint="3"
-            tone="ember"
-            icon={<StopGlyph />}
+            className="flex h-9 w-full items-center justify-between px-3 text-xs font-medium"
+          >
+            <span className="flex items-center gap-2">
+              <KeyRound className="h-3.5 w-3.5 text-fg-muted" />
+              <span>Always allow</span>
+            </span>
+            <kbd className="kbd">2</kbd>
+          </Button>
+
+          <Button
+            type="button"
+            variant="destructive"
             onClick={() => decide("no")}
-          />
+            className="flex h-9 w-full items-center justify-between px-3 text-xs font-medium"
+          >
+            <span className="flex items-center gap-2">
+              <X className="h-3.5 w-3.5 text-err" />
+              <span>Deny</span>
+            </span>
+            <kbd className="kbd">3</kbd>
+          </Button>
         </div>
 
         {/* Footer */}
-        <p className="mt-4 text-[11.5px] leading-relaxed text-frost-faint">
+        <p className="mt-4 text-[11.5px] leading-relaxed text-fg-subtle">
           Nothing runs until you choose — ⎋ Esc denies. &ldquo;Always&rdquo; is remembered for{" "}
           {rememberStatement} in <code className="font-mono text-[10.5px]">~/.nexus-cli/permissions.json</code>.
         </p>
@@ -232,79 +256,12 @@ function PermissionModal({ req }: { req: ReturnType<typeof useNexus.getState>["p
 
 function ToolKindGlyph({ tool }: { tool: string }) {
   if (tool === "run_command") {
-    return (
-      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <path d="M4.5 5 7 7.5 4.5 10M8.5 10.5h3" />
-        <rect x="1.8" y="2.4" width="12.4" height="11.2" rx="1.8" />
-      </svg>
-    );
+    return <Terminal className="h-3.5 w-3.5" />;
   }
-  return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M4.6 2.2h4.4l2.6 2.6v8.3a1.7 1.7 0 0 1-1.7 1.7H4.6a1.7 1.7 0 0 1-1.7-1.7V3.9a1.7 1.7 0 0 1 1.7-1.7Z" />
-      <path d="M8.9 2.3v2.7H11.6" />
-      <path d="M5.2 8h5.6M5.2 11h3.4" />
-    </svg>
-  );
-}
-
-function Choice({
-  label,
-  hint,
-  tone,
-  icon,
-  primary = false,
-  onClick,
-}: {
-  label: string;
-  hint: string;
-  tone: "teal" | "mint" | "ember";
-  icon: React.ReactNode;
-  primary?: boolean;
-  onClick: () => void;
-}) {
-  const bg = primary
-    ? "bg-teal-bright text-white shadow-send hover:brightness-110"
-    : tone === "mint"
-      ? "bg-mint/12 text-mint hover:bg-mint/22"
-      : "bg-ember/12 text-ember hover:bg-ember/20";
-  return (
-    <Button
-      type="button"
-      variant="ghost"
-      onClick={onClick}
-      className={`spring-press flex h-10 w-full items-center justify-start gap-2.5 rounded-[13px] px-3 text-[13px] font-medium transition active:scale-[0.98] ${bg}`}
-    >
-      <span className="grid h-6 w-6 shrink-0 place-items-center rounded-[8px] bg-white/10">{icon}</span>
-      <span className="min-w-0 flex-1 text-left">{label}</span>
-      <span className={`kbd ${primary ? "kbd-on-solid" : ""}`}>{hint}</span>
-    </Button>
-  );
-}
-
-function TerminalGlyph() {
-  return (
-    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M4.5 5 7 7.5 4.5 10M8.5 10.5h3" />
-    </svg>
-  );
-}
-
-function KeyholeGlyph() {
-  return (
-    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <rect x="4.5" y="3.5" width="7" height="9" rx="3" />
-      <circle cx="8" cy="8" r="1.3" fill="currentColor" />
-    </svg>
-  );
-}
-
-function StopGlyph() {
-  return (
-    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <rect x="3" y="3" width="10" height="10" rx="2" />
-    </svg>
-  );
+  if (tool === "write_file") {
+    return <FilePlus className="h-3.5 w-3.5" />;
+  }
+  return <FileEdit className="h-3.5 w-3.5" />;
 }
 
 /* ═══════════════ ask_user question sheet ═══════════════ */
@@ -388,37 +345,51 @@ function QuestionModal({ request }: { request: ReturnType<typeof useNexus.getSta
         role="dialog"
         aria-modal="true"
         aria-labelledby="question-title"
-        className="glass-card w-full max-w-2xl rounded-[28px] p-7 shadow-2xl anim-sheet outline-none"
+        className="w-full max-w-xl rounded-2xl border border-line bg-surface-1 p-6 shadow-modal anim-sheet outline-none"
       >
         {/* Question header */}
         <div className="mb-5">
-          <div className="flex items-center gap-2.5 text-[10.5px] font-semibold uppercase tracking-[0.18em] text-violet-frost">
-            Question {answers.length + 1} of {request.questions.length}
+          <div className="flex items-center gap-2 text-[11px] font-medium text-fg-subtle">
+            <span>
+              Question {answers.length + 1} of {request.questions.length}
+            </span>
             {multi && (
               <>
-                <span className="text-frost-faint">·</span>
-                <span className="text-[10.5px] font-medium text-frost-faint">Multi-select</span>
+                <span>·</span>
+                <span>Multi-select</span>
               </>
             )}
             <span className="ml-auto flex gap-1.5" aria-hidden="true">
               {request.questions.map((_, i) => (
-                <span key={i} className={`h-2 w-6 rounded-full transition-all duration-300 ${i < answers.length ? "bg-teal-bright" : i === answers.length ? "bg-violet-frost animate-pulse" : "bg-frost-faint/25"}`} />
+                <span
+                  key={i}
+                  className={`h-1.5 w-5 rounded-full transition-all duration-200 ${
+                    i < answers.length
+                      ? "bg-live"
+                      : i === answers.length
+                        ? "bg-attn animate-pulse"
+                        : "bg-surface-3"
+                  }`}
+                />
               ))}
             </span>
           </div>
-          <Badge variant="violet" className="mt-3 px-3 py-1 text-[11px] font-medium">
-            {q.header}
-          </Badge>
-          <h2 id="question-title" className="mt-2 text-[22px] font-semibold leading-tight tracking-[-0.02em] text-frost">
+
+          {q.header && (
+            <Badge variant="secondary" className="mt-3 px-2.5 py-0.5 text-[11px] font-medium">
+              {q.header}
+            </Badge>
+          )}
+
+          <h2 id="question-title" className="mt-2 text-[18px] font-semibold leading-snug tracking-tight text-fg">
             {q.question}
           </h2>
         </div>
 
-        {/* Options grid — rich selectable cards */}
+        {/* Options grid — large secondary buttons with trade-offs in muted text beneath each */}
         <div role={multi ? "group" : "radiogroup"} aria-label={q.question} className="grid gap-2">
           {q.options.map((o, i) => {
             const checked = sel.includes(i);
-            const focusedOpt = i === focused;
             return (
               <button
                 key={i}
@@ -431,33 +402,32 @@ function QuestionModal({ request }: { request: ReturnType<typeof useNexus.getSta
                     ? setSel((cur) => (checked ? cur.filter((x) => x !== i) : [...cur, i]))
                     : commit(o.label)
                 }
-                className={`group flex flex-1 items-center gap-3 rounded-[16px] border px-4 py-3.5 text-left transition-all active:scale-[0.982] ${
-                  focusedOpt
-                    ? "border-teal-bright/70 bg-teal-bright/10 shadow-sm"
-                    : checked
-                      ? "border-violet-frost/50 bg-violet-frost/10 text-frost font-medium"
-                      : "border-line/70 bg-panel-soft text-frost-dim hover:border-line hover:bg-panel-hover hover:text-frost"
+                className={`group flex items-start gap-3 rounded-xl border p-3.5 text-left transition active:scale-[0.99] ${
+                  checked
+                    ? "border-live/60 bg-live-soft/30 text-fg"
+                    : "border-line bg-surface-2 text-fg hover:border-line-strong hover:bg-surface-3"
                 }`}
               >
                 <span
-                  className={`grid h-7 w-7 shrink-0 place-items-center rounded-full border text-[12px] font-semibold transition ${
-                    multi ? "rounded-[7px]" : "border-frost-faint/60 text-frost-faint"
+                  className={`mt-0.5 grid h-4 w-4 shrink-0 place-items-center rounded border transition ${
+                    multi ? "rounded" : "rounded-full"
                   } ${
-                    checked && multi
-                      ? "border-violet-frost/70 bg-violet-frost text-white"
-                      : checked && !multi
-                        ? "border-violet-frost/70 bg-violet-frost text-white"
-                        : checked
-                          ? "border-violet-frost/70 bg-violet-frost text-white"
-                          : "bg-transparent"
+                    checked
+                      ? "border-live bg-live text-white"
+                      : "border-line-strong bg-surface-1"
                   }`}
                 >
-                  {multi ? (checked ? <CheckGlyph /> : null) : <DotGlyph />}
+                  {checked && <Check className="h-3 w-3 stroke-[3]" />}
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block text-[13.5px] font-medium leading-snug">{o.label}</span>
+                  <span className="flex items-center justify-between gap-2">
+                    <span className="text-[13px] font-medium leading-snug text-fg">{o.label}</span>
+                    <kbd className="kbd">{i + 1}</kbd>
+                  </span>
                   {o.description && (
-                    <span className="mt-0.5 block text-[11.5px] leading-snug text-frost-faint">{o.description}</span>
+                    <span className="mt-1 block text-[11.5px] leading-relaxed text-fg-subtle">
+                      {o.description}
+                    </span>
                   )}
                 </span>
               </button>
@@ -466,32 +436,29 @@ function QuestionModal({ request }: { request: ReturnType<typeof useNexus.getSta
         </div>
 
         {/* Free-text input */}
-        <div className="mt-5">
-          <label className="flex min-w-0 items-center gap-2.5 rounded-[13px] border border-line bg-surface-inset px-3.5 py-1.5 transition focus-within:border-teal-bright/60">
-            <PencilGlyph />
-            <Input
-              value={other}
-              onChange={(e) => setOther(e.target.value)}
-              placeholder={
-                multi ? "Other answer (submits with checked)…" : "Type custom answer and press Enter…"
+        <div className="mt-4">
+          <Input
+            value={other}
+            onChange={(e) => setOther(e.target.value)}
+            placeholder={
+              multi ? "Other answer (submits with checked)…" : "Or type custom answer and press Enter…"
+            }
+            className="h-9 rounded-lg"
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && e.currentTarget.value.trim() && !multi) {
+                e.stopPropagation();
+                commit(e.currentTarget.value.trim());
               }
-              className="h-8 border-0 bg-transparent px-0 text-[13px] shadow-none focus-visible:ring-0 placeholder:text-frost-faint/60"
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && e.currentTarget.value.trim() && !multi) {
-                  e.stopPropagation();
-                  commit(e.currentTarget.value.trim());
-                }
-              }}
-            />
-          </label>
+            }}
+          />
           {multi && (
             <Button
               type="button"
-              variant="teal"
+              variant="default"
               size="sm"
               onClick={() => commit(multiTranslate())}
               disabled={!sel.length && !other.trim()}
-              className="mt-2.5 rounded-full"
+              className="mt-2.5"
             >
               {sel.length ? `Answer (${sel.length})` : "Submit"}
             </Button>
@@ -499,61 +466,33 @@ function QuestionModal({ request }: { request: ReturnType<typeof useNexus.getSta
         </div>
 
         {/* Shortcuts footer */}
-        <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-line/70 pt-3.5 text-[10.5px] text-frost-faint">
-          <span className="flex items-center gap-1.5">
-            <span className="kbd">1–{q.options.length}</span> select
-          </span>
-          {multi && (
-            <span className="flex items-center gap-1.5">
-              <span className="kbd">↵</span> submit
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3.5 text-[11px] text-fg-subtle">
+          <div className="flex items-center gap-3">
+            <span>
+              <kbd className="kbd">1–{q.options.length}</kbd> select
             </span>
-          )}
-          <span className="flex items-center gap-1.5">
-            <span className="kbd">⎋</span> skip
-          </span>
+            {multi && (
+              <span>
+                <kbd className="kbd">↵</kbd> submit
+              </span>
+            )}
+            <span>
+              <kbd className="kbd">⎋</kbd> skip
+            </span>
+          </div>
           <Button
             type="button"
             variant="secondary"
             size="sm"
             onClick={() => commit("")}
             title="Skip this question (Esc)"
-            className="h-7 rounded-full border border-line px-3 text-[11.5px] font-medium text-frost-dim"
+            className="h-7 px-2.5 text-xs"
           >
-            Skip Question
+            Skip question
           </Button>
-          {currentAnswers.length > 0 && (
-            <span className="ml-auto flex flex-wrap gap-1.5 items-center">
-              <span className="uppercase tracking-[0.1em] text-frost-faint text-[10px] font-semibold">Recorded:</span>
-              {currentAnswers.map((a, i) => (
-                <Badge key={i} variant="mint" className="max-w-full truncate px-2.5 py-0.5 font-medium">
-                  {a || "skipped"}
-                </Badge>
-              ))}
-            </span>
-          )}
         </div>
       </div>
     </Overlay>
-  );
-}
-
-function CheckGlyph() {
-  return (
-    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="m3.5 7.5 3 3 6-6" />
-    </svg>
-  );
-}
-
-function DotGlyph() {
-  return <span className="h-2 w-2 rounded-full" />;
-}
-
-function PencilGlyph() {
-  return (
-    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="shrink-0 text-frost-faint" aria-hidden="true">
-      <path d="m11.3 2.9 1.8 1.8-7.8 7.8-2.4.6.6-2.4 7.8-7.8Z" />
-    </svg>
   );
 }
 
@@ -572,70 +511,63 @@ function PlanCard({ plan, busy }: { plan?: { objective: string; planText: string
 
   return (
     <div className="pointer-events-none fixed inset-x-0 bottom-24 z-40 flex justify-center px-4" role="region" aria-label="Plan ready for review">
-      <div className="glass glass-card pointer-events-auto w-full max-w-xl rounded-[24px] p-5 shadow-2xl anim-rise">
+      <div className="pointer-events-auto w-full max-w-lg rounded-xl border border-line-strong bg-surface-1 p-4 shadow-raised anim-rise">
         <div className="flex items-center gap-3">
-          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-[12px] bg-violet-frost/15 text-violet-frost">
-            <GlyphCompass />
+          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-attn-soft text-attn">
+            <HelpCircle className="h-4 w-4" />
           </span>
           <div className="min-w-0 flex-1">
-            <Badge variant="violet" className="text-[10px] font-semibold uppercase tracking-[0.14em]">
-              Plan Ready
+            <Badge variant="secondary" className="bg-attn-soft text-attn text-[10px] font-medium uppercase tracking-wider">
+              Plan ready
             </Badge>
-            <div className="truncate text-[15px] font-medium text-frost mt-0.5" title={plan.objective}>{plan.objective}</div>
+            <div className="truncate text-sm font-medium text-fg mt-0.5" title={plan.objective}>
+              {plan.objective}
+            </div>
           </div>
           <Button
             type="button"
             variant="secondary"
             size="sm"
             onClick={() => setOpen((v) => !v)}
-            className="rounded-full text-[11.5px]"
+            className="text-xs"
           >
             {open ? "Hide" : "Review"}
           </Button>
         </div>
         {open && (
-          <pre className="mt-3 max-h-64 overflow-auto whitespace-pre-wrap rounded-[14px] border border-line bg-surface-inset px-3.5 py-2.5 font-mono text-[12.5px] leading-relaxed text-frost-dim">
+          <pre className="mt-3 max-h-56 overflow-auto whitespace-pre-wrap rounded-lg border border-line bg-surface-2 p-3 font-mono text-xs leading-relaxed text-fg-muted">
             {plan.planText}
           </pre>
         )}
-        <div className="mt-4 flex items-center gap-2">
+        <div className="mt-3.5 flex items-center gap-2">
           <Button
             disabled={busy}
             onClick={() => go("execute")}
-            variant="teal"
-            className="rounded-[13px] px-5 py-2 text-[13px]"
+            variant="default"
+            size="sm"
+            className="gap-1.5"
           >
-            🚀 Execute Plan
+            <Play className="h-3.5 w-3.5 fill-current" />
+            <span>Execute plan</span>
           </Button>
           <Button
             onClick={() => go("discard")}
             variant="secondary"
-            className="rounded-[13px] px-4 py-2 text-[13px]"
+            size="sm"
           >
             Discard
           </Button>
-          <span className="ml-auto text-[11px] text-frost-faint">Runs autonomous rounds</span>
+          <span className="ml-auto text-[11px] text-fg-subtle">Runs autonomous rounds</span>
         </div>
       </div>
     </div>
   );
 }
 
-function GlyphCompass() {
-  return (
-    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <circle cx="8" cy="8" r="6.2" />
-      <path d="m10.4 5.6-1.5 3.3-3.3 1.5 1.5-3.3 3.3-1.5Z" />
-    </svg>
-  );
-}
-
 function Overlay({ children }: { children: React.ReactNode }) {
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-overlay p-4 anim-fade" role="presentation">
-      <div style={{ backdropFilter: "blur(14px)", WebkitBackdropFilter: "blur(14px)" }}>
-        {children}
-      </div>
+    <div className="fixed inset-0 z-50 grid place-items-center bg-canvas/70 backdrop-blur-sm p-4 anim-fade" role="presentation">
+      {children}
     </div>
   );
 }

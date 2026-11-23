@@ -2,8 +2,10 @@
 
 import { memo, useMemo, useState } from "react";
 import type { ReactNode } from "react";
+import { Download, Copy, Check, ChevronUp, ChevronDown, Table as TableIcon, BarChart2 } from "lucide-react";
 import { InteractiveChart } from "./InteractiveChart";
 import type { ChartData } from "./InteractiveChart";
+import { Button } from "@/components/ui/button";
 
 interface InteractiveTableProps {
   children?: ReactNode;
@@ -84,7 +86,7 @@ export const InteractiveTable = memo(function InteractiveTable({
 
     return {
       type: "bar",
-      title: "Table Data Visualization",
+      title: "Table data visualization",
       xAxis: headers[0] || "Category",
       labels,
       series,
@@ -134,80 +136,88 @@ export const InteractiveTable = memo(function InteractiveTable({
   }
 
   return (
-    <div className="my-4 overflow-hidden rounded-[18px] border border-line bg-surface-glass-card shadow-sm backdrop-blur-xl">
+    <div className="my-4 overflow-hidden rounded-xl border border-line bg-surface-1 shadow-sm">
       {/* Table Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-line bg-panel-soft/60 px-4 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-line bg-surface-2 px-4 py-2">
         <div className="flex items-center gap-2">
-          <span className="text-[12.5px] font-semibold text-frost">Data Table</span>
-          <span className="rounded-full bg-panel-soft px-2 py-0.5 text-[10.5px] tabular-nums font-mono text-frost-dim">
+          <span className="text-xs font-semibold text-fg">Data table</span>
+          <span className="rounded-full bg-surface-3 px-2 py-0.5 text-[10.5px] tabular-nums font-mono text-fg-subtle">
             {rows.length} {rows.length === 1 ? "row" : "rows"}
           </span>
           {headers.length > 0 && (
-            <span className="text-[10px] text-frost-faint">
+            <span className="text-[10px] text-fg-subtle">
               · {headers.length} cols
             </span>
           )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
           {/* Quick Search */}
           {rows.length > 3 && (
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search data…"
-              className="h-8 w-32 rounded-[10px] border border-line bg-surface-inset px-2.5 text-[11.5px] text-frost outline-none transition placeholder:text-frost-faint/60 focus:border-teal-bright/60 focus:ring-1 focus:ring-teal-bright/15"
+              placeholder="Search table…"
+              className="h-7 w-32 rounded-md border border-field-edge bg-surface-1 px-2.5 text-xs text-fg outline-none transition placeholder:text-fg-subtle focus:border-live"
             />
           )}
 
           {/* Table / Chart Toggle */}
           {hasNumericData && chartData && (
-            <div className="flex items-center gap-0.5 rounded-[10px] border border-line bg-panel-soft p-0.5 text-[11px] font-medium shadow-sm">
+            <div className="flex items-center rounded-lg border border-line bg-surface-3 p-0.5 text-xs font-medium">
               <button
                 type="button"
                 onClick={() => setViewMode("table")}
-                className={`spring-press rounded-[8px] px-2.5 py-0.5 transition ${
+                className={`flex items-center gap-1 rounded-md px-2 py-1 text-xs transition ${
                   viewMode === "table"
-                    ? "bg-teal-bright text-white shadow-sm"
-                    : "text-frost-dim hover:text-frost"
+                    ? "bg-surface-1 text-fg shadow-sm font-medium"
+                    : "text-fg-muted hover:text-fg"
                 }`}
               >
-                Table
+                <TableIcon className="h-3 w-3" />
+                <span>Table</span>
               </button>
               <button
                 type="button"
                 onClick={() => setViewMode("chart")}
-                className={`spring-press rounded-[8px] px-2.5 py-0.5 transition ${
+                className={`flex items-center gap-1 rounded-md px-2 py-1 text-xs transition ${
                   viewMode === "chart"
-                    ? "bg-teal-bright text-white shadow-sm"
-                    : "text-frost-dim hover:text-frost"
+                    ? "bg-surface-1 text-fg shadow-sm font-medium"
+                    : "text-fg-muted hover:text-fg"
                 }`}
               >
-                Chart
+                <BarChart2 className="h-3 w-3" />
+                <span>Chart</span>
               </button>
             </div>
           )}
 
           {/* Download CSV */}
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="sm"
             onClick={downloadCsv}
             title="Download CSV file"
-            className="spring-press flex items-center gap-1 rounded-full border border-line bg-panel-soft px-2.5 py-0.5 text-[10.5px] font-medium text-frost-dim transition hover:bg-panel-hover hover:text-frost"
+            className="h-7 px-2 text-xs gap-1 text-fg-subtle hover:text-fg"
           >
-            <span>csv</span>
-          </button>
+            <Download className="h-3 w-3" />
+            <span>CSV</span>
+          </Button>
 
           {/* Copy Table */}
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="sm"
             onClick={copyCsv}
             title="Copy table to clipboard"
-            className="spring-press flex items-center gap-1 rounded-full border border-line bg-panel-soft px-2.5 py-0.5 text-[10.5px] font-medium text-frost-dim transition hover:bg-panel-hover hover:text-frost"
+            className="h-7 px-2 text-xs gap-1 text-fg-subtle hover:text-fg"
           >
-            {copied ? <span className="text-mint font-bold">✓</span> : <span>copy</span>}
-          </button>
+            {copied ? <Check className="h-3 w-3 text-ok" /> : <Copy className="h-3 w-3" />}
+            <span>Copy</span>
+          </Button>
         </div>
       </div>
 
@@ -219,34 +229,34 @@ export const InteractiveTable = memo(function InteractiveTable({
       ) : (
         <div className="nexus-table-scroll max-h-[60vh]" role="region" aria-label="Scrollable data table" tabIndex={0}>
           <table className="w-full text-left">
-            <thead className="sticky top-0 z-10 border-b border-line bg-panel-soft/97 font-semibold text-frost backdrop-blur-md">
+            <thead className="sticky top-0 z-10 border-b border-line bg-surface-2 font-medium text-xs text-fg-subtle">
               <tr>
                 {headers.map((h, i) => (
                   <th
                     key={i}
                     onClick={() => handleSort(i)}
-                    className="cursor-pointer select-none px-4 py-2.5 transition hover:bg-panel-hover"
+                    className={`cursor-pointer select-none px-4 py-2 transition hover:bg-surface-3 ${
+                      numericCols[i] ? "text-right" : "text-left"
+                    }`}
                   >
-                    <div className="flex items-center gap-1">
+                    <div className={`flex items-center gap-1 ${numericCols[i] ? "justify-end" : "justify-start"}`}>
                       <span>{h}</span>
                       {sortCol === i && (
-                        <span className="text-[10px] text-teal-bright">
-                          {sortAsc ? "▲" : "▼"}
-                        </span>
+                        sortAsc ? <ChevronUp className="h-3 w-3 text-live" /> : <ChevronDown className="h-3 w-3 text-live" />
                       )}
                     </div>
                   </th>
                 ))}
               </tr>
             </thead>
-            <tbody className="divide-y divide-line/50 font-sans text-frost-dim">
+            <tbody className="divide-y divide-line text-xs font-sans text-fg">
               {filteredRows.map((row, rIdx) => (
-                <tr key={rIdx} className="hover:bg-panel-hover/50 transition-colors">
+                <tr key={rIdx} className="hover:bg-surface-2/40 transition-colors">
                   {row.map((cell, cIdx) => (
                     <td
                       key={cIdx}
-                      className={`px-4 py-2.5 ${
-                        numericCols[cIdx] ? "font-mono tabular-nums text-teal-bright" : ""
+                      className={`px-4 py-2 ${
+                        numericCols[cIdx] ? "font-mono tabular-nums text-right text-fg" : "text-left text-fg-muted"
                       }`}
                     >
                       {cell}

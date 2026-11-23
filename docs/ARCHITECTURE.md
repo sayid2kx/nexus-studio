@@ -68,11 +68,17 @@ The Rust backend is built on Tokio's multi-threaded runtime (`tokio = "1"`). It 
 - **Ordered Event Queue**: One unified `ChatEventQueue` holding state events and presentation deltas, backed by Tokio `Notify`.
 - **Fault-Tolerant Tool Runner**: Spawns detached process groups (`setpgid(0,0)`) with automatic SIGTERM-to-SIGKILL escalation, preventing runaway zombie background processes from locking I/O pipes.
 
-### 2.2 Fluid Apple Liquid Frontend (`webui`)
-The browser app in `webui/` provides a modern, responsive ChatGPT/Claude-class workspace experience:
+### 2.2 Calm Nexus Studio Design Guideline v1.0 Frontend (`webui`)
+The browser app in `webui/` provides a calm, distraction-free workspace experience built on the **Nexus Studio Design Guideline (Version 1.0, November 2026)**:
+- **Two Voices of Color**: Cool Tide (`--live`) strictly reserved for active agent execution; Warm Brass (`--attn`) strictly reserved for waiting user decisions; graphite and bone neutrals throughout.
+- **Dual Typeface System**: Google Fonts `Instrument_Sans` (`--font-sans`) for chrome and assistant prose; `JetBrains_Mono` (`--font-mono`) for code, tokens, line numbers, and tabular data.
+- **Strict Radii Scale**: 4px keycaps, 6px buttons/inputs, 8px menus/controls, 12px panels/cards, 16px dialogs/sheets, 22px floating composer dock.
+- **The Thread & The RunLine**: 1px vertical hairline connecting turns with multi-state nodes (pulse, brass, graphite, ring, dotted); 1px signature header hairline with a 1.9s sweep animation during active turns.
+- **Zero-Emoji Chrome Compliance**: 100% of emojis in chrome replaced with stroke-1.5 Lucide SVG icons and clean monochrome glyphs.
 - **Delta Batching & Flush Windows**: Streamed text deltas are queued and flushed at 50ms intervals (`FLUSH_MS`), cutting DOM reflows and Markdown AST reconciliations by ~20x.
 - **LRU Syntax Highlighting Cache**: Dynamic Oniguruma-free JavaScript regex highlighting via Shiki with a 200-entry LRU cache, enabling synchronous, zero-flicker re-rendering of code blocks.
 - **Micro-Paged Transcript Navigation**: Session transcripts are paginated in 100-message windows (`loadOlderHistory`), maintaining high 60fps scrolling even with multi-thousand-turn conversation histories.
+- **Interactive Component Gallery**: Live reference at `/gallery` showcasing all tokens, buttons, inputs, thread nodes, cards, and diffs.
 
 ---
 
@@ -122,16 +128,26 @@ nexus-rs/
 │       └── state.rs              # Shared AppState, burst coalescer, and welcome builder
 └── webui/
     ├── app/                      # Next.js 16 App Router (layout, page, error boundaries)
+    │   ├── gallery/page.tsx      # Interactive Design System Gallery (/gallery)
+    │   └── globals.css           # OKLCH semantic tokens, RunLine animations, typography
     ├── components/
-    │   ├── Composer.tsx          # Dynamic capsule input, voice dictation, slash palette
-    │   ├── FileExplorer.tsx      # Dual-pane workspace explorer and file preview
-    │   ├── Markdown.tsx          # Memoized ReactMarkdown with Shiki CodeCard
-    │   ├── Rail.tsx              # Workspace status rail, session badges, token meters
-    │   ├── Transcript.tsx        # Liquid scroll container, live tools, search overlay
-    │   └── Turns.tsx             # Turn renderers: UserTurn, AssistantTurn, ToolGroup
+    │   ├── Header.tsx            # 44px header, inline rename, segmented pillar switcher, RunLine
+    │   ├── Rail.tsx              # 56px vertical dock expanding to 232px, mobile bottom bar
+    │   ├── SidePanel.tsx         # 420–640px resizable side panel hosting views
+    │   ├── StatusLine.tsx        # 28px bottom status line (hidden md:flex, 28px touch targets)
+    │   ├── Composer.tsx          # Floating 22px dock, model/mode/router chips, inverted primary Send
+    │   ├── Transcript.tsx        # Left-aligned column, max-width 46rem, 24px turn gaps
+    │   ├── Turns.tsx             # The Thread, UserTurn, AssistantTurn, ToolGroup, InlineDecisionCard
+    │   ├── Modals.tsx            # PermissionModal, QuestionModal, PlanCard, export/compute/auth dialogs
+    │   ├── Scratchpad.tsx        # Slide-over drafting sheet with auto-local storage
+    │   ├── CommandPalette.tsx    # ⌘K dialog with search, arrow-key navigation, Esc dismissal
+    │   ├── InteractiveTable.tsx  # 12px radius, tabular numbers, CSV/Table toggle
+    │   ├── InteractiveChart.tsx  # Constrained palette (Cool Tide, Warm Brass, Mint, Coral)
+    │   ├── MetricCards.tsx       # 12px radius KPI metric cards
+    │   └── ui/                   # ShadCN UI primitives (Button, Badge, Card, Dialog, Tabs, etc.)
     └── lib/
         ├── api.ts                # REST client wrapper
-        ├── commands.ts           # Palette command suggestions
+        ├── commands.ts           # Palette command suggestions with monochrome glyphs
         ├── highlighter.ts        # Shiki lazy loader with LRU HTML memoization
         ├── markdown.ts           # Compact table repair and GFM cleanup
         ├── sse.ts                # Auto-reconnecting SSE subscriber

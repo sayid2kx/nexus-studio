@@ -12,7 +12,7 @@ export default function ThemeToggle() {
     } catch {
       // The current page still changes theme when storage is unavailable.
     }
-    const themeColor = next === "dark" ? "#0a0a0c" : "#fbfbfd";
+    const themeColor = next === "dark" ? "#0A0D0E" : "#F5F7F8";
     document
       .querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')
       .forEach((meta) => {

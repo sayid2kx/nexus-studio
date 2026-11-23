@@ -107,6 +107,14 @@ interface NexusState {
   toast: string | null;
   /** chats vault (sessions sheet) — opened via /sessions, the rail, or ⌘L */
   vault: boolean;
+  /** unified right side panel: closed by default, slides in at 420 to 640 px */
+  sidePanelTab: "sessions" | "canvas" | "git" | "files" | "tasks" | "stats" | null;
+  sidePanelWidth: number;
+  railPinned: boolean;
+  setRailPinned(pinned: boolean): void;
+  openSidePanel(tab: "sessions" | "canvas" | "git" | "files" | "tasks" | "stats"): void;
+  closeSidePanel(): void;
+  setSidePanelWidth(width: number): void;
   /** left dock: sidebar with chats, search filter, tools — toggleable via ⌘B or expand/collapse buttons */
   sidebarOpen: boolean;
   setSidebarOpen(open: boolean): void;
@@ -195,6 +203,32 @@ export const useNexus = create<NexusState>((set, get) => ({
   question: null,
   toast: null,
   vault: false,
+  sidePanelTab: null,
+  sidePanelWidth: 520,
+  railPinned: false,
+  setRailPinned: (railPinned) => set({ railPinned }),
+  openSidePanel: (tab) =>
+    set({
+      sidePanelTab: tab,
+      vault: tab === "sessions",
+      codexOpen: tab === "canvas",
+      gitModalOpen: tab === "git",
+      fileExplorerOpen: tab === "files",
+      workspacePanelOpen: tab === "tasks",
+      statsModalOpen: tab === "stats",
+    }),
+  closeSidePanel: () =>
+    set({
+      sidePanelTab: null,
+      vault: false,
+      codexOpen: false,
+      gitModalOpen: false,
+      fileExplorerOpen: false,
+      workspacePanelOpen: false,
+      statsModalOpen: false,
+    }),
+  setSidePanelWidth: (w) =>
+    set({ sidePanelWidth: Math.min(Math.max(w, 420), 640) }),
   sidebarOpen: true,
   workspacePanelOpen: false,
   exportModalOpen: false,
@@ -231,22 +265,22 @@ export const useNexus = create<NexusState>((set, get) => ({
   setSplitRatio: (splitRatio) => set({ splitRatio: Math.min(Math.max(splitRatio, 25), 75) }),
   setConn: (conn) => set({ conn }),
   setToast: (toast) => set({ toast }),
-  setVault: (vault) => set({ vault }),
+  setVault: (vault) => set((s) => ({ vault, sidePanelTab: vault ? "sessions" : s.sidePanelTab === "sessions" ? null : s.sidePanelTab })),
   setSidebarOpen: (sidebarOpen) => set({ sidebarOpen }),
   toggleSidebar: () => set((state) => ({ sidebarOpen: !state.sidebarOpen })),
-  setWorkspacePanelOpen: (open) => set({ workspacePanelOpen: open }),
+  setWorkspacePanelOpen: (open) => set((s) => ({ workspacePanelOpen: open, sidePanelTab: open ? "tasks" : s.sidePanelTab === "tasks" ? null : s.sidePanelTab })),
   setExportModalOpen: (exportModalOpen) => set({ exportModalOpen }),
-  setStatsModalOpen: (statsModalOpen) => set({ statsModalOpen }),
-  setFileExplorerOpen: (fileExplorerOpen) => set({ fileExplorerOpen }),
+  setStatsModalOpen: (statsModalOpen) => set((s) => ({ statsModalOpen, sidePanelTab: statsModalOpen ? "stats" : s.sidePanelTab === "stats" ? null : s.sidePanelTab })),
+  setFileExplorerOpen: (fileExplorerOpen) => set((s) => ({ fileExplorerOpen, sidePanelTab: fileExplorerOpen ? "files" : s.sidePanelTab === "files" ? null : s.sidePanelTab })),
   setTemplatesModalOpen: (templatesModalOpen) => set({ templatesModalOpen }),
   setShortcutsModalOpen: (shortcutsModalOpen) => set({ shortcutsModalOpen }),
   setSearchBarOpen: (searchBarOpen) => set({ searchBarOpen }),
   setScratchpadOpen: (scratchpadOpen) => set({ scratchpadOpen }),
-  setGitModalOpen: (gitModalOpen) => set({ gitModalOpen }),
+  setGitModalOpen: (gitModalOpen) => set((s) => ({ gitModalOpen, sidePanelTab: gitModalOpen ? "git" : s.sidePanelTab === "git" ? null : s.sidePanelTab })),
   setComputeModalOpen: (computeModalOpen) => set({ computeModalOpen }),
   setPaletteOpen: (paletteOpen) => set({ paletteOpen }),
   setAuthRequired: (authRequired) => set({ authRequired }),
-  setCodexOpen: (codexOpen) => set({ codexOpen }),
+  setCodexOpen: (codexOpen) => set((s) => ({ codexOpen, sidePanelTab: codexOpen ? "canvas" : s.sidePanelTab === "canvas" ? null : s.sidePanelTab })),
   setCodexFiles: (codexFiles) => set({ codexFiles }),
   setCodexActiveFileIndex: (codexActiveFileIndex) => set({ codexActiveFileIndex }),
   updateCodexActiveFileContent: (newContent) =>

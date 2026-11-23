@@ -1,13 +1,22 @@
 "use client";
 
-// Scroll container + Apple Liquid live zone (thought preview, draft, live tools, aurora state).
-
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { loadOlderHistory, pushToast, useNexus } from "@/lib/store";
+import { api } from "@/lib/api";
+import { resyncState } from "@/lib/sse";
 import { Markdown } from "./Markdown";
-import { AssistantTurn, ConnectingHero, Header, SystemNotice, ToolGroup, UserTurn, WelcomeHero } from "./Turns";
+import {
+  AssistantTurn,
+  ConnectingHero,
+  TurnHeader,
+  SystemNotice,
+  TheThread,
+  UserTurn,
+  WelcomeHero,
+  InlineDecisionCard,
+} from "./Turns";
 import { TranscriptSearch } from "./TranscriptSearch";
-import Spinner from "@/components/Spinner";
+import { ArrowDown } from "lucide-react";
 
 export default function Transcript() {
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -15,12 +24,17 @@ export default function Transcript() {
   const scrollAnchorRef = useRef<{ sessionId: string; top: number; height: number } | null>(null);
   const [pinned, setPinned] = useState(true);
   const [loadingOlder, setLoadingOlder] = useState(false);
+
   const s = useNexus((x) => x.session);
   const welcome = useNexus((x) => x.welcome);
   const draft = useNexus((x) => x.draft);
   const thought = useNexus((x) => x.thought);
   const thinking = useNexus((x) => x.thinking);
   const liveTools = useNexus((x) => x.liveTools);
+  const permission = useNexus((x) => x.permission);
+  const question = useNexus((x) => x.question);
+  const pendingPlan = s?.pendingPlan;
+
   const searchBarOpen = useNexus((x) => x.searchBarOpen);
   const setSearchBarOpen = useNexus((x) => x.setSearchBarOpen);
   const [searchQuery, setSearchQuery] = useState("");
@@ -40,9 +54,9 @@ export default function Transcript() {
     const el = document.getElementById(`msg-${targetId}`);
     if (el) {
       el.scrollIntoView({ behavior: "smooth", block: "center" });
-      el.classList.add("ring-2", "ring-teal-400", "rounded-2xl", "transition-all");
+      el.classList.add("ring-2", "ring-live", "rounded-xl", "transition-all");
       setTimeout(() => {
-        el.classList.remove("ring-2", "ring-teal-400", "rounded-2xl", "transition-all");
+        el.classList.remove("ring-2", "ring-live", "rounded-xl", "transition-all");
       }, 1800);
     }
   };
@@ -69,6 +83,7 @@ export default function Transcript() {
   }, [thinking]);
   const liveMessage = useMemo(() => liveFake(liveStartedAt), [liveStartedAt]);
 
+  // Scroll listener
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
@@ -119,12 +134,12 @@ export default function Transcript() {
   useEffect(() => {
     const el = scrollRef.current;
     if (el && pinned) el.scrollTo({ top: el.scrollHeight });
-  }, [pinned, draft, thought, liveTools.length, s?.history.length]);
+  }, [pinned, draft, thought, liveTools.length, s?.history.length, permission, question]);
 
   const reuseKey = s?.sessionId ?? "none";
 
   return (
-    <div className="relative min-h-0 flex-1">
+    <div className="relative min-h-0 flex-1 flex flex-col overflow-hidden bg-canvas">
       {searchBarOpen && (
         <div className="absolute top-4 right-6 z-30">
           <TranscriptSearch
@@ -144,23 +159,24 @@ export default function Transcript() {
         </div>
       )}
 
+      {/* Transcript Scroll Container */}
       <div ref={scrollRef} id="transcript-scroll" className="h-full overflow-y-auto px-4 [overflow-anchor:none]">
-        <div key={reuseKey} className="mx-auto flex w-full max-w-[58rem] flex-col gap-6 px-1 pb-10 pt-5 sm:px-2 sm:pt-6">
+        {/* Left aligned column, max-width 46rem (~736px), 24px gaps between turns (Section 10) */}
+        <div key={reuseKey} className="mx-auto flex w-full max-w-[46rem] flex-col gap-6 px-1 pb-36 pt-6">
           {s?.historyHasMore && (
-            <div className="py-2 text-center text-[11px] font-medium text-frost-faint" aria-live="polite">
-              {loadingOlder ? "Loading earlier messages…" : "Scroll to load earlier messages"}
+            <div className="py-2 text-center font-mono text-2xs text-fg-subtle" aria-live="polite">
+              {loadingOlder ? "Loading earlier messages…" : "Scroll up to load earlier messages"}
             </div>
           )}
 
-          {/* The transcript is empty until the backend hands over a session —
-              render the welcome (or connecting) hero in that case too, so
-              the canvas is never a blank void. */}
+          {/* Empty / connecting hero */}
           {(!s || s.history.length === 0) &&
             !draft &&
             (welcome ? <WelcomeHero w={welcome} /> : <ConnectingHero />)}
 
+          {/* History Messages */}
           {s?.history.map((m) => (
-            <div key={m.id} id={`msg-${m.id}`} className="transition-all duration-300">
+            <div key={m.id} id={`msg-${m.id}`}>
               {m.role === "user" ? (
                 <UserTurn m={m} />
               ) : m.role === "system" ? (
@@ -171,30 +187,84 @@ export default function Transcript() {
             </div>
           ))}
 
-          {/* Apple Liquid Live Response Zone */}
-          {(thinking || thought || draft || liveTools.length > 0) && (
-            <div className="anim-fade space-y-3">
-              <Header m={liveMessage} model={liveModel(s)} mode={liveMode(s)} />
+          {/* Active Live Turn */}
+          {(thinking || thought || draft || liveTools.length > 0 || permission || question || pendingPlan) && (
+            <div className="space-y-3">
+              <TurnHeader m={liveMessage} model={s?.model ?? ""} mode={s?.mode} />
 
-              {/* Apple Intelligence Aurora Thinking Capsule */}
+              {/* Thought block */}
               {thought && (
-                <div className="glass-soft relative overflow-hidden rounded-[16px] border border-violet-frost/25 px-4 py-3 text-[12px] italic leading-relaxed text-frost-dim shadow-sm anim-shimmer">
-                  <div className="flex items-center gap-2 font-mono">
-                    <span className="text-[13px] text-violet-frost">✦</span>
-                    <span className="truncate">{tail(thought, 340)}</span>
-                  </div>
+                <div className="rounded-lg border-l-2 border-line-strong bg-surface-2 p-3 text-xs italic text-fg-muted font-mono leading-relaxed">
+                  {thought}
                 </div>
               )}
 
-              {liveTools.length > 0 && <ToolGroup calls={liveTools} live />}
+              {/* Live Tool activity on The Thread */}
+              {liveTools.length > 0 && <TheThread calls={liveTools} live />}
 
+              {/* Inline Decision Card for Permission Gate (Section 9 & 12) */}
+              {permission && (
+                <div className="relative pl-6 my-4">
+                  <div className="absolute left-2.5 top-0 bottom-0 w-px bg-attn" />
+                  <div className="absolute -left-[19px] top-2">
+                    <div className="h-2.5 w-2.5 rounded-full border-2 border-attn bg-surface-1" />
+                  </div>
+                  <InlineDecisionCard
+                    title={`Permission request: ${permission.action}`}
+                    detail={`${permission.target || permission.tool} ${permission.preview ? `\n${permission.preview}` : ""}`}
+                    primaryLabel="Allow once"
+                    secondaryLabel="Allow for this session"
+                    ghostLabel="Deny"
+                    onPrimary={() => {
+                      useNexus.setState({ permission: null });
+                      void api.decide("once", permission.id).finally(() => resyncState());
+                    }}
+                    onSecondary={() => {
+                      useNexus.setState({ permission: null });
+                      void api.decide("always", permission.id).finally(() => resyncState());
+                    }}
+                    onGhost={() => {
+                      useNexus.setState({ permission: null });
+                      void api.decide("no", permission.id).finally(() => resyncState());
+                    }}
+                  />
+                </div>
+              )}
+
+              {/* Inline Decision Card for /plan approval */}
+              {pendingPlan && (
+                <div className="relative pl-6 my-4">
+                  <div className="absolute left-2.5 top-0 bottom-0 w-px bg-attn" />
+                  <div className="absolute -left-[19px] top-2">
+                    <div className="h-2.5 w-2.5 rounded-full border-2 border-attn bg-surface-1" />
+                  </div>
+                  <InlineDecisionCard
+                    title="Plan approval"
+                    detail="Review milestones and proceed with execution."
+                    primaryLabel="Run the plan"
+                    secondaryLabel="Refine"
+                    ghostLabel="Discard"
+                    onPrimary={() => {
+                      void api.message("/run-plan").finally(() => resyncState());
+                    }}
+                    onSecondary={() => {
+                      window.dispatchEvent(new CustomEvent("nexus-insert-text", { detail: "Refine plan: " }));
+                    }}
+                    onGhost={() => {
+                      void api.message("/discard-plan").finally(() => resyncState());
+                    }}
+                  />
+                </div>
+              )}
+
+              {/* Live Streaming draft */}
               {draft && <Markdown text={draft} />}
-              {draft && <span className="nexus-caret" aria-hidden />}
 
+              {/* Live Thinking indicator */}
               {thinking && !draft && (
-                <div className="flex items-center gap-2.5 text-[12.5px] text-frost-dim">
-                  <Spinner />
-                  <span className="text-apple-intelligence font-medium anim-shimmer">Thinking…</span>
+                <div className="flex items-center gap-2 text-xs text-live font-medium">
+                  <span className="h-2 w-2 rounded-full bg-live anim-live-pulse" />
+                  <span>Reasoning…</span>
                 </div>
               )}
             </div>
@@ -202,6 +272,7 @@ export default function Transcript() {
         </div>
       </div>
 
+      {/* Jump to latest button (Section 13) */}
       {!pinned && (
         <button
           onClick={() => {
@@ -209,10 +280,10 @@ export default function Transcript() {
             el?.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
             setPinned(true);
           }}
-          className="glass spring-press absolute bottom-4 left-1/2 -translate-x-1/2 flex items-center gap-1.5 rounded-full px-4 py-1.5 text-[12px] font-medium text-frost-dim shadow-lift transition hover:text-frost anim-rise active:scale-95"
+          className="glass spring-press absolute bottom-28 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium text-fg-muted hover:text-fg shadow-float transition border border-line"
         >
-          <span>↓</span>
-          <span>Jump to Latest</span>
+          <ArrowDown size={13} strokeWidth={1.5} />
+          <span>Jump to latest</span>
         </button>
       )}
     </div>
@@ -229,14 +300,4 @@ function liveFake(at: string) {
     toolCalls: [],
     attachments: [],
   };
-}
-function liveModel(s: ReturnType<typeof useNexus.getState>["session"]): string {
-  return s?.model ?? "";
-}
-function liveMode(s: ReturnType<typeof useNexus.getState>["session"]): string {
-  return s?.mode ?? "";
-}
-
-function tail(s: string, n: number): string {
-  return s.length <= n ? s : "…" + s.slice(-n);
 }
