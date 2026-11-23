@@ -188,7 +188,7 @@ async function main() {
     assert(optionCount > 0, "Slash Suggestions", `Suggestions list populated (${optionCount} commands)`);
 
     // Verify position is above composer and within viewport
-    const composerBox = await page.locator("div.relative.mx-auto.max-w-\\[62rem\\]").boundingBox();
+    const composerBox = await page.locator("div.pointer-events-auto").first().boundingBox();
     const slashBox = await slashOptions.boundingBox();
     const isAboveComposer = composerBox && slashBox && slashBox.y < composerBox.y + composerBox.height;
     assert(!!isAboveComposer, "Slash Suggestions", "Popup positioned properly relative to composer");

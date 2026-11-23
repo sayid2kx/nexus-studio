@@ -204,6 +204,28 @@ export default function NexusRoot() {
           ta?.focus();
           return;
         }
+        if (
+          !e.metaKey &&
+          !e.ctrlKey &&
+          !e.altKey &&
+          e.key >= "1" &&
+          e.key <= "4" &&
+          (!state.session || state.session.history.length === 0)
+        ) {
+          e.preventDefault();
+          const prompts = [
+            "Architect a clean implementation for ",
+            "/plan Design a scalable architectural plan for ",
+            "Debug the following issue: ",
+            "Draft comprehensive technical documentation for ",
+          ];
+          const idx = parseInt(e.key, 10) - 1;
+          const prompt = prompts[idx];
+          if (prompt) {
+            window.dispatchEvent(new CustomEvent("nexus-insert-text", { detail: prompt }));
+            return;
+          }
+        }
         if (e.key === "j" || (e.altKey && e.key === "ArrowDown")) {
           e.preventDefault();
           const transcript = document.getElementById("transcript-scroll");

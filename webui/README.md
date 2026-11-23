@@ -30,6 +30,11 @@ Nexus Studio adheres to an Apple-grade, calm, and distraction-free design philos
   - 1px signature hairline directly under the 44px Header with a 1.9s non-linear sweep animation (`anim-runline`) during active turns.
 - **Zero-Emoji Chrome Compliance**:
   - 100% of emojis in the chrome have been eliminated. All actions, modes, router paths, and commands use Lucide SVG icons (stroke width 1.5) with sentence-case labels.
+- **Welcome Screen & Floating Composer**:
+  - **Unboxed Welcome Canvas**: Replaced 2×2 card grid with The Thread suggestions list (1. Build a feature, 2. Design a system, 3. Find a root cause, 4. Write documentation) with keys `1` to `4` keyboard shortcuts to fill composer. Removed boxed card container, all-caps "WORKSPACE" label, and chip row.
+  - **Floating Composer Dock**: Centered 22px dock with quiet chip row (`Flash Lite ⌵`, `Coding ⌵`, `Auto ⌵`), action chips (`/`, `#`, `📎`), single send button (`↑` / stop square), and placeholder "Ask Nexus to plan, build or review".
+  - **12px Status Line & API Indicator**: Clean 12px status line with API connected indicator dot, context token ratio bar, and permissions state.
+  - **Avatar Clearance & Mode Sync**: Guaranteed 10px vertical clearance between rail avatar and window baseline; Header segmented control Chat tab maps to Coding (`code`), ensuring 100% mode chip synchronization.
 - **Interactive Component Gallery**:
   - Live design system reference available at `http://localhost:3000/gallery` exhibiting all tokens, buttons, inputs, thread nodes, cards, and diffs.
 

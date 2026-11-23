@@ -334,8 +334,7 @@ The CLI's frost identity carried to glass and light:
   subtle lift when streaming; Stop button replaces send while streaming;
   slash autocomplete card (19-command catalog ported from
   `config/commands.rs` for hints only — the server owns semantics).
-- Welcome hero: gradient `NEXUS` wordmark + one-line identity + env chips
-  (cwd · branch · 🧠 memory file · key state).
+- Welcome hero: unboxed canvas presentation with "What are we building?", workspace/git line, and The Thread suggestion list (1 to 4 keyboard shortcuts to fill composer).
 
 **Motion** (respect `prefers-reduced-motion`)
 - Stream: caret block that breathes; assistant block slides in once, then
@@ -391,7 +390,7 @@ Files written (all under `webui/`):
 | `lib/commands.ts` | 19-command slash catalog + fuzzy suggest |
 | `components/Rail.tsx` | brand + workspace chips, New chat, session list (Today/week/month grouping, rename dbl-click, delete, load), context-pressure bar (amber ≥80 / ember ≥92) |
 | `components/Transcript.tsx` | scroll container, stick-to-bottom w/ `↓ jump` chip, live zone (thought shimmer, live tool cards, draft markdown, thinking spinner), live-zone `Header` reusing turn header grammar |
-| `components/Turns.tsx` | WelcomeHero (wordmark + env chips), UserTurn (frost chip right), SystemNotice (quiet/warn pills), AssistantTurn (Header + ToolGroup + prose + footer `▸ 2.5s · ⏳ … · ⚙ model`), tool accordion w/ risk dots (mint read-only / amber mutating / ember dangerous) |
+| `components/Turns.tsx` | WelcomeHero (unboxed canvas, The Thread suggestions 1-4, git/workspace facts), UserTurn, SystemNotice, AssistantTurn, The Thread tool group |
 | `components/Markdown.tsx` | react-markdown + gfm; shiki async highlighting w/ memo + fallback pre; copy button; frost-prose skin |
 | `components/Composer.tsx` | pill composer: autogrow, Enter send / Shift-Enter newline, global Esc→stop, command-specific slash actions, keyboard-accessible pickers |
 | `components/GoalPanel.tsx` | autonomous-goal progress, milestones, recent activity, and stop control |

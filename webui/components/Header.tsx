@@ -43,12 +43,13 @@ export default function WorkspaceHeader() {
 
   // Primary mode segmented control (Chat, Plan, Build)
   // Map current mode into one of the 3 primary pillars
+  // In Nexus Studio, Chat corresponds to Coding ("code"), Plan to Architect ("architect"), and Build to Debug ("debug").
   const primaryPillar: "chat" | "plan" | "build" =
-    currentMode === "architect" ? "plan" : currentMode === "code" || currentMode === "debug" ? "build" : "chat";
+    currentMode === "architect" ? "plan" : currentMode === "debug" ? "build" : "chat";
 
   const handleSelectPillar = (pillar: "chat" | "plan" | "build") => {
-    const targetMode = pillar === "plan" ? "architect" : pillar === "build" ? "code" : "general";
-    const label = pillar === "plan" ? "Architect" : pillar === "build" ? "Coding" : "General";
+    const targetMode = pillar === "plan" ? "architect" : pillar === "build" ? "debug" : "code";
+    const label = pillar === "plan" ? "Architect" : pillar === "build" ? "Debug" : "Coding";
     void api
       .setMode(targetMode)
       .then(() => useNexus.getState().patchSession({ mode: targetMode, modeName: label }))

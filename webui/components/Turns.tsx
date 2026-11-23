@@ -23,6 +23,8 @@ import {
   GitCommit,
   AlertCircle,
   Paperclip,
+  GitBranch,
+  Folder,
 } from "lucide-react";
 
 export const MODE_ICONS: Record<string, React.ReactNode> = {
@@ -54,109 +56,106 @@ export function ConnectingHero() {
 /* ── Welcome Hero ───────────────────────────────────────────────────────── */
 
 export function WelcomeHero({ w }: { w: WelcomeInfo }) {
-  const currentMode = w.mode.toLowerCase();
-  const modeIcon = MODE_ICONS[currentMode] || <Code size={14} strokeWidth={1.5} />;
+  const workspaceName = w.cwd ? w.cwd.split("/").filter(Boolean).pop() || "nexus-rs" : "nexus-rs";
+  const gitBranch = w.gitBranch || "master";
+
+  const suggestions = [
+    {
+      num: 1,
+      title: "Build a feature",
+      desc: "Architect it, run the tests, review the diff",
+      prompt: "Architect a clean implementation for ",
+      active: true,
+    },
+    {
+      num: 2,
+      title: "Design a system",
+      desc: "Weigh trade-offs and draft specs or RFCs",
+      prompt: "/plan Design a scalable architectural plan for ",
+      active: false,
+    },
+    {
+      num: 3,
+      title: "Find a root cause",
+      desc: "Investigate panics and reproduce race conditions",
+      prompt: "Debug the following issue: ",
+      active: false,
+    },
+    {
+      num: 4,
+      title: "Write documentation",
+      desc: "Guides, design docs and manuals",
+      prompt: "Draft comprehensive technical documentation for ",
+      active: false,
+    },
+  ];
+
+  const handleSelect = (prompt: string) => {
+    window.dispatchEvent(new CustomEvent("nexus-insert-text", { detail: prompt }));
+  };
 
   return (
-    <div className="mx-auto my-8 w-full max-w-2xl rounded-xl border border-line bg-surface-1 p-8 space-y-6 select-none">
+    <div className="mx-auto my-auto w-full max-w-2xl py-6 space-y-6 select-none">
       <div className="space-y-2">
-        <div className="flex items-center gap-2">
-          <div className="flex h-7 w-7 items-center justify-center rounded-md border border-line bg-surface-2 text-live">
-            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6">
-              <path d="M8 1.5 14.5 5.2v5.6L8 14.5 1.5 10.8V5.2L8 1.5Z" strokeLinejoin="round" />
-              <circle cx="8" cy="8" r="1.8" fill="currentColor" />
-            </svg>
-          </div>
-          <span className="text-xs font-semibold uppercase tracking-wider text-fg-subtle">Workspace</span>
-        </div>
-        <h1 className="text-2xl font-semibold tracking-tight text-fg">Nexus Studio</h1>
+        <h1 className="text-2xl sm:text-[28px] font-semibold tracking-tight text-fg">
+          What are we building?
+        </h1>
         <p className="text-sm text-fg-muted max-w-lg">
-          Your workspace co-driver — plan, build, review, and verify code with local safety gates.
+          Plan, build, review and verify code with local safety gates.
         </p>
+
+        {/* Git & Workspace meta line */}
+        <div className="flex items-center gap-4 text-xs font-mono text-fg-subtle pt-1 pb-1">
+          <div className="flex items-center gap-1.5">
+            <GitBranch size={13} strokeWidth={1.5} className="text-fg-subtle" />
+            <span>{gitBranch}</span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <Folder size={13} strokeWidth={1.5} className="text-fg-subtle" />
+            <span>{workspaceName}</span>
+          </div>
+        </div>
       </div>
 
-      {/* Meta chips */}
-      <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-line/60">
-        <span className="inline-flex items-center gap-1.5 rounded-md border border-line bg-surface-2 px-2.5 py-1 font-mono text-2xs text-fg-muted">
-          <span>◆</span>
-          <span>{w.model.replace("gemini-", "").replace("-latest", "")}</span>
-        </span>
-        <span className="inline-flex items-center gap-1.5 rounded-md border border-line bg-surface-2 px-2.5 py-1 text-2xs text-fg-muted font-medium">
-          {modeIcon}
-          <span className="capitalize">{w.mode}</span>
-        </span>
-        {w.gitBranch && (
-          <span className="inline-flex items-center gap-1.5 rounded-md border border-line bg-surface-2 px-2.5 py-1 font-mono text-2xs text-fg-muted">
-            <span>⌥</span>
-            <span>{w.gitBranch}</span>
-          </span>
-        )}
-        <span className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-2xs font-medium ${
-          w.hasApiKey
-            ? "border-ok/25 bg-ok-soft text-ok"
-            : "border-attn/25 bg-attn-soft text-attn"
-        }`}>
-          <span>{w.hasApiKey ? "●" : "⚠"}</span>
-          <span>{w.hasApiKey ? "API Connected" : "No API Key"}</span>
-        </span>
-      </div>
+      {/* Suggestions list on The Thread line */}
+      <div className="relative pl-6 space-y-1.5 pt-1">
+        {/* Continuous vertical line */}
+        <div className="absolute left-[7px] top-3.5 bottom-3.5 w-px bg-line" />
 
-      {/* Quick-start topic actions */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
-        <QuickStartCard
-          icon={<Code size={16} strokeWidth={1.5} />}
-          title="Software Engineering"
-          desc="Architect features, run tests, review pull requests and diffs."
-          prompt="Architect a clean implementation for "
-        />
-        <QuickStartCard
-          icon={<Blocks size={16} strokeWidth={1.5} />}
-          title="System Architecture"
-          desc="Analyze trade-offs, draft specifications and RFC documents."
-          prompt="/plan Design a scalable architectural plan for "
-        />
-        <QuickStartCard
-          icon={<Bug size={16} strokeWidth={1.5} />}
-          title="Root-Cause Debugging"
-          desc="Investigate panics, reproduce race conditions, and fix errors."
-          prompt="Debug the following issue: "
-        />
-        <QuickStartCard
-          icon={<PenTool size={16} strokeWidth={1.5} />}
-          title="Technical Documentation"
-          desc="Draft guides, document design systems, and author manuals."
-          prompt="Draft comprehensive technical documentation for "
-        />
+        {suggestions.map((item) => (
+          <button
+            key={item.num}
+            type="button"
+            onClick={() => handleSelect(item.prompt)}
+            className="group relative flex w-full items-center justify-between rounded-lg px-3 py-2 text-left transition hover:bg-surface-2/60 active:scale-[0.99] cursor-pointer"
+          >
+            {/* Thread node on the vertical line */}
+            <div className="absolute -left-6 top-1/2 -translate-y-1/2 flex items-center justify-center">
+              {item.active ? (
+                <div className="h-2.5 w-2.5 rounded-full bg-fg ring-4 ring-canvas" />
+              ) : (
+                <div className="h-2.5 w-2.5 rounded-full border border-line-strong bg-canvas group-hover:border-fg transition-colors" />
+              )}
+            </div>
+
+            {/* Title & Description */}
+            <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-6 min-w-0 pr-4">
+              <span className="w-36 sm:w-44 shrink-0 text-xs font-medium text-fg group-hover:text-fg transition-colors">
+                {item.title}
+              </span>
+              <span className="text-xs text-fg-muted truncate">
+                {item.desc}
+              </span>
+            </div>
+
+            {/* Badge [ 1 ] */}
+            <kbd className="shrink-0 rounded border border-line bg-surface-2/60 px-2 py-0.5 font-mono text-xs text-fg-subtle group-hover:border-line-strong group-hover:text-fg transition-colors">
+              {item.num}
+            </kbd>
+          </button>
+        ))}
       </div>
     </div>
-  );
-}
-
-function QuickStartCard({
-  icon,
-  title,
-  desc,
-  prompt,
-}: {
-  icon: React.ReactNode;
-  title: string;
-  desc: string;
-  prompt: string;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={() => {
-        window.dispatchEvent(new CustomEvent("nexus-insert-text", { detail: prompt }));
-      }}
-      className="flex flex-col gap-1.5 rounded-lg border border-line bg-surface-2/50 p-3.5 text-left transition hover:border-line-strong hover:bg-surface-2 active:scale-[0.99]"
-    >
-      <div className="flex items-center gap-2 text-fg">
-        <span className="text-live">{icon}</span>
-        <span className="text-xs font-semibold">{title}</span>
-      </div>
-      <p className="text-2xs text-fg-muted leading-relaxed">{desc}</p>
-    </button>
   );
 }
 

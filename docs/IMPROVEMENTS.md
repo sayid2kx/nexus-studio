@@ -9,6 +9,31 @@ why.
 
 ## 1. Changelog
 
+### Welcome Screen, Floating Composer & Rail Hardening Pass (2026-11-23)
+
+- **Welcome Screen Redesign**:
+  - Unboxed, peaceful canvas presentation: completely removed the boxed card container, the all-caps "WORKSPACE" label, and the meta chips row.
+  - Replaced the 2×2 card grid with a quiet list of suggestions connected directly by The Thread:
+    1. *Build a feature* — "Architect it, run the tests, review the diff"
+    2. *Design a system* — "Weigh trade-offs and draft specs or RFCs"
+    3. *Find a root cause* — "Investigate panics and reproduce race conditions"
+    4. *Write documentation* — "Guides, design docs and manuals"
+  - Interactive keyboard injection: pressing keys `1` to `4` (or clicking) immediately populates the composer with the corresponding prompt and focuses the input.
+  - Workspace facts: clean branch (`master`) and folder (`nexus-rs`) line under the title.
+- **Floating Composer Dock Overhaul**:
+  - Floating 22px rounded glass dock with single quiet chip row (`Flash Lite ⌵`, `Coding ⌵`, `Auto ⌵`).
+  - Single streamlined Send button (`↑` up-arrow) with error-colored Stop square during active turns.
+  - Quick-action buttons: `[/]` (slash palette), `[#]` (symbols), and `[📎]` (file attachment).
+  - Updated placeholder to "Ask Nexus to plan, build or review".
+- **Status Line Enhancement**:
+  - Relocated green "API Connected" status indicator from welcome hero to a dedicated dot in the status bar (`bg-ok` when valid, `bg-attn` when missing).
+  - Increased font size to standard 12px (`text-xs`) across all status line elements (model, context gauge, and permissions state).
+- **Bug Fixes**:
+  - **Model/Mode Chip Sync Bug**: Resolved issue where the mode chip displayed "General" while the welcome hero displayed "Coding". Header segmented control now maps "Chat" to "Coding" (`code`), ensuring 100% synchronization.
+  - **Rail Avatar Overlap Bug**: Relocated and padded the avatar badge at the bottom of the 56px Rail with a guaranteed 10px vertical clearance above the status bar baseline.
+- **Audit Verification**:
+  - Playwright Google Chrome verification test suite (`welcome-redesign-audit.ts`) asserts all elements, removed artifacts, keyboard shortcuts, and contrast in both dark and light modes.
+
 ### Port landing — agents A–H2
 
 The port was executed module-by-module by eight agents (A `config`, B `tools`,

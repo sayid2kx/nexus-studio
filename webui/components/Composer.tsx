@@ -18,7 +18,18 @@ import {
   DropdownMenuLabel,
   DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
-import { Compass, Zap, Layers, Layout, BarChart2 } from "lucide-react";
+import {
+  Compass,
+  Zap,
+  Layers,
+  Layout,
+  BarChart2,
+  Paperclip,
+  Square,
+  ArrowUp,
+  ChevronDown,
+  Sparkles,
+} from "lucide-react";
 
 type RouterMode = "auto" | "fast" | "deep" | "codex" | "chart";
 
@@ -66,6 +77,7 @@ export default function Composer() {
   const [symbolIndex, setSymbolIndex] = useState(0);
   const [dismissedSymbolQuery, setDismissedSymbolQuery] = useState<string | null>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const pickerRef = useRef<HTMLDivElement>(null);
   const suggestionsRef = useRef<HTMLDivElement>(null);
   const symbolListRef = useRef<HTMLDivElement>(null);
@@ -502,8 +514,23 @@ export default function Composer() {
               : "border-line shadow-float focus-within:border-field-edge focus-within:ring-2 focus-within:ring-live/15"
         }`}
       >
-        {/* Main Textarea */}
-        <div className="px-4 pb-1 pt-3 sm:px-5 sm:pt-4">
+        {/* Hidden file input for paperclip */}
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          className="hidden"
+          onChange={(e) => {
+            if (e.target.files && e.target.files.length > 0) {
+              const names = Array.from(e.target.files).map((f) => `@${f.name}`).join(" ");
+              setValue((prev) => (prev ? `${prev} ${names} ` : `${names} `));
+              taRef.current?.focus();
+            }
+          }}
+        />
+
+        {/* Main Textarea Area */}
+        <div className="flex items-start justify-between gap-2 px-4 pb-1 pt-3 sm:px-5 sm:pt-4">
           <textarea
             ref={taRef}
             value={value}
@@ -516,9 +543,43 @@ export default function Composer() {
             aria-controls="slash-command-options"
             aria-expanded={slashOpen}
             aria-haspopup="listbox"
-            placeholder={busy ? "Nexus is working… (Esc to stop)" : "Ask Nexus anything… (/ for commands, # for symbols)"}
-            className="block max-h-[220px] min-h-[48px] w-full resize-none bg-transparent px-1 text-sm leading-relaxed outline-none placeholder:text-fg-subtle focus-visible:outline-none"
+            placeholder={busy ? "Nexus is working… (Esc to stop)" : "Ask Nexus to plan, build or review"}
+            className="block max-h-[220px] min-h-[44px] w-full resize-none bg-transparent px-1 text-sm leading-relaxed outline-none placeholder:text-fg-subtle focus-visible:outline-none"
           />
+
+          {/* Quick Action Chips: [ / ] [ # ] [ 📎 ] */}
+          <div className="flex shrink-0 items-center gap-1.5 pt-1 text-fg-subtle select-none">
+            <button
+              type="button"
+              onClick={() => {
+                setValue((prev) => (prev ? (prev.endsWith(" ") ? `${prev}/` : `${prev} /`) : "/"));
+                setTimeout(() => taRef.current?.focus(), 50);
+              }}
+              title="Slash commands (/)"
+              className="flex h-5 items-center justify-center rounded border border-line bg-surface-2/40 px-1.5 font-mono text-2xs text-fg-subtle hover:border-line-strong hover:text-fg transition"
+            >
+              /
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setValue((prev) => (prev ? (prev.endsWith(" ") ? `${prev}#` : `${prev} #`) : "#"));
+                setTimeout(() => taRef.current?.focus(), 50);
+              }}
+              title="Symbol reference (#)"
+              className="flex h-5 items-center justify-center rounded border border-line bg-surface-2/40 px-1.5 font-mono text-2xs text-fg-subtle hover:border-line-strong hover:text-fg transition"
+            >
+              #
+            </button>
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              title="Attach files"
+              className="flex h-5 w-5 items-center justify-center rounded border border-line bg-surface-2/40 text-fg-subtle hover:border-line-strong hover:text-fg transition"
+            >
+              <Paperclip size={11} strokeWidth={1.5} />
+            </button>
+          </div>
         </div>
 
         {/* Bottom chip row */}
@@ -566,29 +627,27 @@ export default function Composer() {
               <button
                 type="button"
                 aria-label="Stop current response"
+                title="Stop response (Escape)"
                 onClick={() =>
                   void api
                     .cancel()
                     .catch(() => undefined)
                     .finally(() => resyncState().catch(() => undefined))
                 }
-                className="h-8 rounded-md bg-err-soft text-err border border-err/25 px-3 text-xs font-medium hover:bg-err/20 active:scale-[0.98] transition flex items-center gap-1.5"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-err-soft text-err border border-err/30 hover:bg-err/20 active:scale-95 transition"
               >
-                <span className="h-2 w-2 rounded-full bg-err anim-live-pulse" />
-                <span>Stop</span>
-                <kbd className="kbd h-4 min-w-4 px-1 text-[9.5px] border-err/30 text-err">⎋</kbd>
+                <Square size={12} fill="currentColor" />
               </button>
             ) : (
               <button
                 type="button"
                 onClick={send}
                 disabled={!value.trim()}
-                className="h-8 rounded-md bg-primary text-primary-fg px-3.5 text-xs font-medium hover:opacity-90 active:scale-[0.98] transition disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1.5 shadow-raised"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-surface-2 text-fg border border-line hover:bg-surface-3 active:scale-95 transition disabled:opacity-30 disabled:cursor-not-allowed shadow-sm"
                 aria-label="Send message"
                 title="Send message (Enter)"
               >
-                <span>Send</span>
-                <kbd className="kbd h-4 min-w-4 px-1 text-[9.5px] opacity-60">↵</kbd>
+                <ArrowUp size={15} strokeWidth={2} />
               </button>
             )}
           </div>
@@ -739,37 +798,39 @@ function ModelChip({
             aria-label={`Choose model, current: ${session?.modelName ?? "Model"}`}
             aria-expanded={open}
             title="Choose model (Alt+L)"
-            className={`spring-press flex h-8 items-center gap-1.5 sm:gap-2 rounded-full border px-2 sm:px-2.5 text-[11.5px] font-medium transition ${
-              open ? "border-teal-bright/50 bg-teal-bright/12 text-frost" : "border-line bg-panel-soft/80 text-frost-dim hover:bg-panel-hover hover:text-frost"
+            className={`flex h-7 items-center gap-1.5 rounded-md border px-2 text-xs font-medium transition ${
+              open
+                ? "border-line-strong bg-surface-2 text-fg"
+                : "border-line bg-surface-1 text-fg-muted hover:bg-surface-2 hover:text-fg"
             }`}
           >
-            <span className="text-[10.5px] text-teal-bright">⚙</span>
+            <Sparkles size={12} strokeWidth={1.5} className="text-fg-subtle" />
             <span className="max-w-[4.8rem] sm:max-w-[9rem] truncate">{modelText}</span>
-            <span className="text-[10px] text-frost-faint">▾</span>
+            <ChevronDown size={11} className="text-fg-subtle" />
           </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent
           side="top"
           align="start"
           sideOffset={8}
-          className="w-64 glass border border-line p-1 shadow-2xl rounded-[16px] z-50 anim-rise"
+          className="w-64 glass border border-line p-1 shadow-2xl rounded-xl z-50 anim-rise"
         >
-          <DropdownMenuLabel className="px-2.5 py-1.5 text-[10.5px] font-semibold uppercase tracking-[0.1em] text-frost-faint">
+          <DropdownMenuLabel className="px-2.5 py-1.5 text-2xs font-semibold uppercase tracking-wider text-fg-subtle">
             Model Architecture
           </DropdownMenuLabel>
           <DropdownMenuSeparator className="bg-line" />
           {MODELS.map((m) => {
-            const active = m.id === session?.model;
+            const active = m.id === (session?.model ?? "gemini-flash-lite-latest");
             return (
               <DropdownMenuItem
                 key={m.id}
                 onClick={() => onPick(m.id)}
-                className={`flex items-center justify-between rounded-[10px] px-3 py-2 text-[12.5px] cursor-pointer transition ${
-                  active ? "bg-teal-bright/15 text-frost font-medium" : "text-frost-dim hover:bg-panel-soft hover:text-frost"
+                className={`flex items-center justify-between rounded-md px-2.5 py-1.5 text-xs cursor-pointer transition ${
+                  active ? "bg-surface-2 text-fg font-medium" : "text-fg-muted hover:bg-surface-2 hover:text-fg"
                 }`}
               >
                 <span>{m.full}</span>
-                {active && <span className="text-[13px] text-teal-bright font-bold">✓</span>}
+                {active && <span className="text-xs text-live font-bold">✓</span>}
               </DropdownMenuItem>
             );
           })}
@@ -801,41 +862,41 @@ function ModeChip({
             aria-label={`Choose mode, current mode ${mode.label}`}
             aria-expanded={open}
             title="Choose mode (Alt+M)"
-            style={{ color: mode.color, background: `color-mix(in srgb, ${mode.color} 10%, transparent)` }}
-            className={`spring-press flex h-8 items-center gap-1.5 sm:gap-2 rounded-full border px-2 sm:px-2.5 text-[11.5px] font-medium transition ${
-              open ? "ring-1 ring-current/40" : "hover:brightness-105"
+            className={`flex h-7 items-center gap-1.5 rounded-md border px-2 text-xs font-medium transition ${
+              open
+                ? "border-line-strong bg-surface-2 text-fg"
+                : "border-line bg-surface-1 text-fg-muted hover:bg-surface-2 hover:text-fg"
             }`}
           >
-            <span className="h-2 w-2 rounded-full" style={{ background: mode.color }} />
             <span className="max-w-[4.8rem] sm:max-w-[8rem] truncate">{mode.label}</span>
-            <span className="text-[10px]">▾</span>
+            <ChevronDown size={11} className="text-fg-subtle" />
           </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent
           side="top"
           align="start"
           sideOffset={8}
-          className="w-56 glass border border-line p-1 shadow-2xl rounded-[16px] z-50 anim-rise"
+          className="w-56 glass border border-line p-1 shadow-2xl rounded-xl z-50 anim-rise"
         >
-          <DropdownMenuLabel className="px-2.5 py-1.5 text-[10.5px] font-semibold uppercase tracking-[0.1em] text-frost-faint">
+          <DropdownMenuLabel className="px-2.5 py-1.5 text-2xs font-semibold uppercase tracking-wider text-fg-subtle">
             Agent Mode (1-7)
           </DropdownMenuLabel>
           <DropdownMenuSeparator className="bg-line" />
           {MODES.map((m, idx) => {
-            const active = m.id === session?.mode;
+            const active = m.id === (session?.mode ?? "code");
             return (
               <DropdownMenuItem
                 key={m.id}
                 onClick={() => onPick(m.id)}
-                className={`flex items-center justify-between gap-2.5 rounded-[10px] px-3 py-2 text-[12.5px] cursor-pointer transition ${
-                  active ? "bg-teal-bright/15 text-frost font-medium" : "text-frost-dim hover:bg-panel-soft hover:text-frost"
+                className={`flex items-center justify-between gap-2.5 rounded-md px-2.5 py-1.5 text-xs cursor-pointer transition ${
+                  active ? "bg-surface-2 text-fg font-medium" : "text-fg-muted hover:bg-surface-2 hover:text-fg"
                 }`}
               >
-                <span className="flex items-center gap-2.5">
+                <span className="flex items-center gap-2">
                   <span className="h-2 w-2 rounded-full" style={{ background: m.color }} />
                   <span>{m.label}</span>
                 </span>
-                <kbd className="rounded bg-panel-soft px-1.5 py-0.5 font-mono text-[10px] text-frost-faint border border-line">
+                <kbd className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-2xs text-fg-subtle border border-line">
                   {idx + 1}
                 </kbd>
               </DropdownMenuItem>
@@ -859,6 +920,7 @@ function RouterChip({
   onPick: (id: RouterMode) => void;
 }) {
   const active = ROUTER_ROUTES.find((r) => r.id === routerMode) ?? ROUTER_ROUTES[0];
+  const Icon = active.icon;
   return (
     <div className="relative shrink-0">
       <DropdownMenu open={open} onOpenChange={onOpenChange} modal={false}>
@@ -868,24 +930,24 @@ function RouterChip({
             aria-label={`Cognitive Router path: ${active.label}`}
             aria-expanded={open}
             title="Choose cognitive router path (Alt+R)"
-            className={`spring-press flex h-8 items-center gap-1.5 sm:gap-2 rounded-full border px-2 sm:px-2.5 text-[11.5px] font-medium transition ${
+            className={`flex h-7 items-center gap-1.5 rounded-md border px-2 text-xs font-medium transition ${
               open || routerMode !== "auto"
-                ? "border-teal-bright/50 bg-teal-bright/12 text-teal-bright shadow-sm"
-                : "border-line bg-panel-soft/80 text-frost-dim hover:bg-panel-hover hover:text-frost"
+                ? "border-line-strong bg-surface-2 text-fg"
+                : "border-line bg-surface-1 text-fg-muted hover:bg-surface-2 hover:text-fg"
             }`}
           >
-            <active.icon className="h-3.5 w-3.5 shrink-0" />
-            <span className="hidden sm:inline text-frost-dim">{active.label}</span>
-            <span className="text-[10px] text-frost-faint">▾</span>
+            <Icon size={12} strokeWidth={1.5} className="text-fg-subtle" />
+            <span className="hidden sm:inline text-fg-muted">{active.label}</span>
+            <ChevronDown size={11} className="text-fg-subtle" />
           </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent
           side="top"
           align="start"
           sideOffset={8}
-          className="w-64 glass border border-line p-1 shadow-2xl rounded-[16px] z-50 anim-rise"
+          className="w-64 glass border border-line p-1 shadow-2xl rounded-xl z-50 anim-rise"
         >
-          <DropdownMenuLabel className="px-2.5 py-1.5 text-[10.5px] font-semibold uppercase tracking-[0.1em] text-frost-faint">
+          <DropdownMenuLabel className="px-2.5 py-1.5 text-2xs font-semibold uppercase tracking-wider text-fg-subtle">
             Cognitive Router Strategy (Alt+R)
           </DropdownMenuLabel>
           <DropdownMenuSeparator className="bg-line" />
@@ -896,23 +958,23 @@ function RouterChip({
               <DropdownMenuItem
                 key={r.id}
                 onClick={() => onPick(r.id)}
-                className={`flex items-center gap-3 rounded-[10px] px-3 py-2 text-left cursor-pointer transition ${
-                  isSelected ? "bg-teal-bright/15 text-frost font-medium" : "text-frost-dim hover:bg-panel-soft hover:text-frost"
+                className={`flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left cursor-pointer transition ${
+                  isSelected ? "bg-surface-2 text-fg font-medium" : "text-fg-muted hover:bg-surface-2 hover:text-fg"
                 }`}
               >
-                <IconComponent className="h-4 w-4 shrink-0 text-fg-muted" />
+                <IconComponent size={14} className="shrink-0 text-fg-subtle" />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5">
-                    <span className="text-[12.5px] font-medium">{r.label}</span>
+                    <span className="text-xs font-medium">{r.label}</span>
                     {r.id === "auto" && (
-                      <span className="rounded bg-teal-bright/20 px-1 py-0.2 font-mono text-[9px] text-teal-bright">
+                      <span className="rounded bg-surface-3 px-1 py-0.2 font-mono text-[9px] text-fg-subtle">
                         Adaptive
                       </span>
                     )}
                   </div>
-                  <span className="block text-[10.5px] leading-normal text-frost-faint truncate">{r.desc}</span>
+                  <span className="block text-2xs text-fg-subtle truncate">{r.desc}</span>
                 </div>
-                {isSelected && <span className="text-[13px] text-teal-bright font-bold">✓</span>}
+                {isSelected && <span className="text-xs text-live font-bold">✓</span>}
               </DropdownMenuItem>
             );
           })}

@@ -186,16 +186,7 @@ export default function Rail() {
         </div>
 
         {/* Bottom: Utilities */}
-        <div className="flex flex-col gap-1 p-2 border-t border-line">
-          {/* Pin Rail */}
-          <RailItem
-            icon={railPinned ? <PinOff size={18} strokeWidth={1.5} /> : <Pin size={18} strokeWidth={1.5} />}
-            label={railPinned ? "Unpin sidebar" : "Pin sidebar"}
-            active={railPinned}
-            expanded={isExpanded}
-            onClick={() => setRailPinned(!railPinned)}
-          />
-
+        <div className="flex flex-col gap-1 p-2 pb-2.5 border-t border-line">
           {/* Theme Toggle */}
           <RailItem
             icon={theme === "dark" ? <Sun size={18} strokeWidth={1.5} /> : <Moon size={18} strokeWidth={1.5} />}
@@ -215,14 +206,23 @@ export default function Rail() {
             onClick={() => setShortcutsModalOpen(true)}
           />
 
-          {/* Sign Out */}
-          <RailItem
-            icon={<LogOut size={18} strokeWidth={1.5} />}
-            label="Sign Out"
-            danger
-            expanded={isExpanded}
-            onClick={() => void api.logout()}
-          />
+          {/* User / Workspace Avatar */}
+          <div
+            className={`flex items-center gap-2.5 rounded-md transition cursor-default ${
+              isExpanded ? "px-1.5 py-1 hover:bg-surface-2/50" : "justify-center py-1"
+            }`}
+            title="Nexus Workspace"
+          >
+            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-surface-2 border border-line text-xs font-semibold text-fg">
+              N
+            </div>
+            {isExpanded && (
+              <div className="flex flex-col min-w-0">
+                <span className="text-xs font-medium text-fg truncate">Nexus Workspace</span>
+                <span className="text-2xs text-fg-subtle truncate">Local Agent</span>
+              </div>
+            )}
+          </div>
         </div>
       </aside>
 
