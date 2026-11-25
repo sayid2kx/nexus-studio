@@ -84,7 +84,7 @@ pub static REGISTRY: &[RenderKind] = &[
 - Keep `series[i].values.length == labels.length`, numeric values only, <= 500 points per series.
 - Never emit `donut`/`pie` when values are negative or multiple series exist.
 - Follow with a concise takeaway and a GFM data table so users can toggle Table/Chart views."#,
-        validate: validate_chart_basic,
+        validate: super::schema::validate_chart,
     },
     RenderKind {
         id: "mermaid",
@@ -128,7 +128,7 @@ pub static REGISTRY: &[RenderKind] = &[
         prompt_full: r#"### KPI Metric Cards Contract (`kpi`)
 - Emit a ```kpi fenced block containing a JSON array (or `{"metrics":[...]}`): `[{"label":"Uptime","value":"99.95%","change":"+0.2%","positive":true,"subtitle":"30d SLA","sparkline":[99.6,99.8,99.95]}]`.
 - Keep `sparkline` as a numeric array with >= 2 points when included."#,
-        validate: validate_kpi_basic,
+        validate: super::schema::validate_kpi,
     },
     RenderKind {
         id: "finance",
@@ -148,7 +148,7 @@ pub static REGISTRY: &[RenderKind] = &[
         prompt_full: r#"### Financial DCF Simulator Contract (`finance` / `dcf`)
 - Emit a ```finance fenced block containing valid JSON with numeric parameters: `{"revenue":10,"growth":25,"margin":20,"discount":10,"terminal":3}` (`revenue` in $M, rates in %, keep `discount > terminal + 1`).
 - Note that outputs are illustrative scenario projections, not financial advice."#,
-        validate: validate_finance_basic,
+        validate: super::schema::validate_finance,
     },
     RenderKind {
         id: "codex",
@@ -246,18 +246,6 @@ fn validate_non_empty(body: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
-fn validate_chart_basic(body: &str) -> Result<(), &'static str> {
-    let v: serde_json::Value = serde_json::from_str(body.trim()).map_err(|_| "parse")?;
-    let obj = v.as_object().ok_or("shape")?;
-    let has_series = obj.get("labels").is_some_and(|l| l.is_array())
-        && obj.get("series").is_some_and(|s| s.is_array());
-    let has_data = obj.get("data").is_some_and(|d| d.as_array().is_some_and(|a| !a.is_empty()));
-    if !has_series && !has_data {
-        return Err("shape");
-    }
-    Ok(())
-}
-
 fn validate_mermaid_basic(body: &str) -> Result<(), &'static str> {
     let first = body
         .lines()
@@ -280,28 +268,6 @@ fn validate_mermaid_basic(body: &str) -> Result<(), &'static str> {
         "journey",
     ];
     if known.iter().any(|prefix| first.starts_with(prefix)) {
-        Ok(())
-    } else {
-        Err("shape")
-    }
-}
-
-fn validate_kpi_basic(body: &str) -> Result<(), &'static str> {
-    let v: serde_json::Value = serde_json::from_str(body.trim()).map_err(|_| "parse")?;
-    if v.is_array() || v.is_object() {
-        Ok(())
-    } else {
-        Err("shape")
-    }
-}
-
-fn validate_finance_basic(body: &str) -> Result<(), &'static str> {
-    let trimmed = body.trim();
-    if trimmed.is_empty() {
-        return Ok(());
-    }
-    let v: serde_json::Value = serde_json::from_str(trimmed).map_err(|_| "parse")?;
-    if v.is_object() {
         Ok(())
     } else {
         Err("shape")
@@ -355,9 +321,9 @@ mod tests {
 
     #[test]
     fn basic_validators_work() {
-        assert!(validate_chart_basic(r#"{"labels":["A"],"series":[{"name":"S","values":[1]}]}"#).is_ok());
-        assert_eq!(validate_chart_basic("not json"), Err("parse"));
-        assert_eq!(validate_chart_basic(r#"{"hello":"world"}"#), Err("shape"));
+        assert!(crate::render::validate_chart(r#"{"labels":["A"],"series":[{"name":"S","values":[1]}]}"#).is_ok());
+        assert_eq!(crate::render::validate_chart("not json"), Err("parse"));
+        assert_eq!(crate::render::validate_chart(r#"{"hello":"world"}"#), Err("shape"));
         assert!(validate_mermaid_basic("flowchart TD\nA-->B").is_ok());
         assert_eq!(validate_mermaid_basic("unknown header"), Err("shape"));
     }
