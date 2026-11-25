@@ -7,6 +7,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNexus, pushToast } from "@/lib/store";
+import { appendCappedLog, useSandboxBridge, type SandboxEvent } from "@/lib/useSandboxBridge";
 import {
   buildSandboxHtml,
   getFileExtension,
@@ -150,34 +151,26 @@ export function CodexModal() {
     return count;
   }, [activeCode, searchQuery]);
 
-  // Listen for iframe postMessage runtime errors and console streams
-  useEffect(() => {
-    const handleMessage = (e: MessageEvent) => {
-      // Security: verify that the message originates exclusively from the sandboxed preview iframe
-      if (!iframeRef.current || e.source !== iframeRef.current.contentWindow) return;
-      if (!e.data || typeof e.data !== "object") return;
-      if (e.data.type === "nexus-codex-error") {
-        setRuntimeErrors((prev) => [
-          ...prev.slice(-4),
-          { message: e.data.message || "Script error", lineno: e.data.lineno },
-        ]);
-      } else if (e.data.type === "nexus-codex-console") {
-        setConsoleLogs((prev) => [
-          ...prev.slice(-99),
-          {
-            id: Math.random().toString(36).substring(2, 9),
-            level: e.data.level || "log",
-            args: Array.isArray(e.data.args) ? e.data.args : [String(e.data.args)],
-            timestamp: e.data.timestamp || Date.now(),
-          },
-        ]);
-      } else if (e.data.type === "nexus-codex-navigation") {
-        setInterceptedUrl(e.data.href || "");
-      }
-    };
-    window.addEventListener("message", handleMessage);
-    return () => window.removeEventListener("message", handleMessage);
-  }, []);
+  // Listen for iframe postMessage runtime errors, console streams, and navigation
+  useSandboxBridge(iframeRef, (ev: SandboxEvent) => {
+    if (ev.type === "error") {
+      setRuntimeErrors((prev) => [
+        ...prev.slice(-4),
+        { message: ev.message, lineno: ev.lineno },
+      ]);
+    } else if (ev.type === "console") {
+      setConsoleLogs((prev) =>
+        appendCappedLog(prev, {
+          id: Math.random().toString(36).substring(2, 9),
+          level: ev.level,
+          args: ev.args,
+          timestamp: ev.timestamp,
+        }),
+      );
+    } else if (ev.type === "navigation") {
+      setInterceptedUrl(ev.href);
+    }
+  });
 
   // Close dropdowns on outside click
   useEffect(() => {

@@ -658,8 +658,9 @@ export function buildSandboxHtml(rawHtml: string): string {
 </html>`;
   }
 
-  // Inject a runtime console monitor and error catcher before </head> or at start of <body>
-  const monitorScript = `
+  // Inject a strict Content Security Policy + runtime console/error monitor.
+  const cspMeta = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://cdn.tailwindcss.com https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://d3js.org https://unpkg.com; style-src 'unsafe-inline' https://cdnjs.cloudflare.com; img-src data: blob:; font-src data: https://cdnjs.cloudflare.com; connect-src 'none';">`;
+  const monitorScript = `${cspMeta}
 <script>
 (function() {
   // Capture console streams

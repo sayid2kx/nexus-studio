@@ -1,9 +1,15 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useNexus, pushToast } from "@/lib/store";
 import { buildSandboxHtml } from "@/lib/codex";
-import { Monitor, Tablet, Smartphone, Terminal, Play, Code2, Eye, Copy, Check } from "lucide-react";
+import { appendCappedLog, useSandboxBridge, type SandboxEvent } from "@/lib/useSandboxBridge";
+import { Monitor, Tablet, Smartphone, Terminal, Code2, Eye, Copy, Check } from "lucide-react";
+
+interface PanelLogEntry {
+  level: "log" | "info" | "warn" | "error";
+  text: string;
+}
 
 export default function CodexPanelView() {
   const codexCode = useNexus((s) => s.codexCode);
@@ -16,8 +22,26 @@ export default function CodexPanelView() {
   const [view, setView] = useState<"preview" | "code">("preview");
   const [viewport, setViewport] = useState<"desktop" | "tablet" | "mobile">("desktop");
   const [consoleOpen, setConsoleOpen] = useState(false);
-  const [consoleLogs, setConsoleLogs] = useState<string[]>([]);
+  const [consoleLogs, setConsoleLogs] = useState<PanelLogEntry[]>([]);
   const [copied, setCopied] = useState(false);
+  const iframeRef = useRef<HTMLIFrameElement>(null);
+
+  useSandboxBridge(iframeRef, (ev: SandboxEvent) => {
+    if (ev.type === "console") {
+      setConsoleLogs((prev) => appendCappedLog(prev, { level: ev.level, text: ev.text }));
+    } else if (ev.type === "error") {
+      setConsoleLogs((prev) =>
+        appendCappedLog(prev, {
+          level: "error",
+          text: ev.lineno ? `${ev.message} (line ${ev.lineno})` : ev.message,
+        }),
+      );
+    } else if (ev.type === "navigation") {
+      setConsoleLogs((prev) =>
+        appendCappedLog(prev, { level: "warn", text: `Blocked navigation: ${ev.href}` }),
+      );
+    }
+  });
 
   const activeFile = codexFiles?.[codexActiveFileIndex];
   const activeCode = activeFile ? activeFile.content : codexCode;
@@ -148,9 +172,10 @@ export default function CodexPanelView() {
           {view === "preview" ? (
             <div className={`h-full ${viewportWidth} transition-all duration-200 bg-white`}>
               <iframe
+                ref={iframeRef}
                 title="Codex Canvas Sandbox"
                 srcDoc={sandboxHtml}
-                sandbox="allow-scripts allow-modals"
+                sandbox="allow-scripts allow-modals allow-forms"
                 className="h-full w-full border-0"
               />
             </div>
@@ -182,7 +207,21 @@ export default function CodexPanelView() {
               {consoleLogs.length === 0 ? (
                 <div className="text-fg-subtle italic">No log messages</div>
               ) : (
-                consoleLogs.map((log, i) => <div key={i}>{log}</div>)
+                consoleLogs.map((log, i) => (
+                  <div
+                    key={i}
+                    className={
+                      log.level === "error"
+                        ? "text-err"
+                        : log.level === "warn"
+                          ? "text-attn"
+                          : "text-fg-muted"
+                    }
+                  >
+                    <span className="mr-1.5 opacity-60">[{log.level}]</span>
+                    {log.text}
+                  </div>
+                ))
               )}
             </div>
           </div>
