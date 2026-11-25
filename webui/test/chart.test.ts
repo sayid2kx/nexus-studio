@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { parseChartData } from "../components/InteractiveChart";
+import {
+  downsampleChartData,
+  getAvailableChartTypes,
+  MAX_RENDER_POINTS,
+  parseChartData,
+} from "../lib/chart";
 
 describe("parseChartData", () => {
   test("parses format A with explicit labels and series", () => {
@@ -43,5 +48,36 @@ describe("parseChartData", () => {
   test("returns null on malformed or non-chart JSON", () => {
     expect(parseChartData("not a json string")).toBeNull();
     expect(parseChartData(JSON.stringify({ hello: "world" }))).toBeNull();
+  });
+
+  test("hides donut for negative values or multi-series and area for single points", () => {
+    const multi = getAvailableChartTypes(["A", "B"], [
+      { name: "S1", values: [10, 20] },
+      { name: "S2", values: [5, 15] },
+    ]);
+    expect(multi).not.toContain("donut");
+    expect(multi).toContain("area");
+
+    const negative = getAvailableChartTypes(["A", "B"], [{ name: "Net", values: [10, -5] }]);
+    expect(negative).not.toContain("donut");
+
+    const single = getAvailableChartTypes(["Only"], [{ name: "Val", values: [42] }]);
+    expect(single).toContain("donut");
+    expect(single).not.toContain("area");
+  });
+
+  test("downsamples 1000-point series to <= MAX_RENDER_POINTS preserving endpoints", () => {
+    const labels = Array.from({ length: 1000 }, (_, i) => `P${i}`);
+    const values = Array.from({ length: 1000 }, (_, i) => Math.sin(i / 15) * 100 + i);
+    const { data, originalCount } = downsampleChartData({
+      version: 1,
+      type: "line",
+      labels,
+      series: [{ name: "Signal", values }],
+    });
+    expect(originalCount).toBe(1000);
+    expect(data.labels.length).toBeLessThanOrEqual(MAX_RENDER_POINTS);
+    expect(data.labels[0]).toBe("P0");
+    expect(data.labels[data.labels.length - 1]).toBe("P999");
   });
 });

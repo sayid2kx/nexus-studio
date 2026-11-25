@@ -1,24 +1,21 @@
 "use client";
 
-import { memo, useMemo, useState } from "react";
-import { BarChart3 } from "lucide-react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { BarChart3, Download, FileSpreadsheet, Image as ImageIcon } from "lucide-react";
 import { BlockShell } from "./BlockShell";
+import {
+  downsampleChartData,
+  formatCompact,
+  formatFull,
+  getAvailableChartTypes,
+  parseChartData,
+  type ChartData,
+  type ChartSeries,
+  type ChartViewType,
+} from "@/lib/chart";
 
-export interface ChartSeries {
-  name: string;
-  color?: string;
-  values: number[];
-}
-
-export interface ChartData {
-  type?: "bar" | "line" | "area" | "pie" | "donut";
-  title?: string;
-  subtitle?: string;
-  xAxis?: string;
-  yAxis?: string;
-  labels: string[];
-  series: ChartSeries[];
-}
+export type { ChartSeries, ChartData, ChartViewType };
+export { parseChartData };
 
 interface InteractiveChartProps {
   code?: string;
@@ -38,40 +35,37 @@ const PALETTE = [
   "#A3AAB4", // Neutral graphite 4
 ];
 
+function deriveDefaultView(language?: string, dataType?: ChartData["type"]): ChartViewType {
+  if (language?.includes("line")) return "line";
+  if (language?.includes("area")) return "area";
+  if (language?.includes("donut") || language?.includes("pie")) return "donut";
+  if (language?.includes("bar")) return "bar";
+  if (dataType === "pie" || dataType === "donut") return "donut";
+  if (dataType === "line" || dataType === "area") return dataType;
+  return "bar";
+}
+
 export const InteractiveChart = memo(function InteractiveChart({
   code,
   language,
   initialData,
   embedded = false,
 }: InteractiveChartProps) {
-  const chartData = useMemo<ChartData | null>(() => {
+  const rawChartData = useMemo<ChartData | null>(() => {
     if (initialData) return initialData;
     if (!code) return null;
     return parseChartData(code);
   }, [code, initialData]);
 
-  const [activeType, setActiveType] = useState<"bar" | "line" | "area" | "donut" | "table">(
-    () => {
-      if (language?.includes("line")) return "line";
-      if (language?.includes("area")) return "area";
-      if (language?.includes("donut") || language?.includes("pie")) return "donut";
-      if (language?.includes("bar")) return "bar";
-      const t = chartData?.type;
-      if (t === "pie") return "donut";
-      if (t === "line" || t === "area" || t === "donut") return t;
-      return "bar";
-    },
-  );
+  const { data: chartData, originalCount } = useMemo(() => {
+    if (!rawChartData) return { data: null, originalCount: null };
+    return downsampleChartData(rawChartData);
+  }, [rawChartData]);
 
+  const [userView, setUserView] = useState<ChartViewType | null>(null);
   const [hiddenSeries, setHiddenSeries] = useState<Record<string, boolean>>({});
-  const [hoveredPoint, setHoveredPoint] = useState<{
-    label: string;
-    seriesName: string;
-    value: number;
-    color: string;
-    x: number;
-    y: number;
-  } | null>(null);
+  const [activeCatIdx, setActiveCatIdx] = useState<number | null>(null);
+  const svgRef = useRef<SVGSVGElement | null>(null);
 
   if (!chartData || chartData.labels.length === 0 || chartData.series.length === 0) {
     if (embedded) {
@@ -96,35 +90,95 @@ export const InteractiveChart = memo(function InteractiveChart({
     );
   }
 
-  const { title, subtitle, labels, series } = chartData;
-
-  // Assign distinct colors from Apple palette
+  const { title, subtitle, xAxis, yAxis, labels, series } = chartData;
   const coloredSeries = series.map((s, idx) => ({
     ...s,
     color: s.color || PALETTE[idx % PALETTE.length],
   }));
-
   const visibleSeries = coloredSeries.filter((s) => !hiddenSeries[s.name]);
+  const availableTypes = getAvailableChartTypes(labels, visibleSeries);
+
+  const preferredType = userView ?? deriveDefaultView(language, chartData.type);
+  const activeType: ChartViewType = availableTypes.includes(preferredType)
+    ? preferredType
+    : availableTypes[0];
 
   const toggleSeries = (name: string) => {
     setHiddenSeries((prev) => ({ ...prev, [name]: !prev[name] }));
   };
 
-  // Compute key stats for summary badges
-  const allValues = visibleSeries.flatMap((s) => s.values).filter((v) => !isNaN(v));
+  const allValues = visibleSeries.flatMap((s) => s.values).filter((v) => Number.isFinite(v));
   const total = allValues.reduce((a, b) => a + b, 0);
   const avg = allValues.length ? total / allValues.length : 0;
   const max = allValues.length ? Math.max(...allValues) : 0;
   const min = allValues.length ? Math.min(...allValues) : 0;
 
+  const effectiveSubtitle = [
+    subtitle,
+    originalCount !== null
+      ? `Downsampled from ${originalCount.toLocaleString()} points to ${labels.length}`
+      : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  const downloadSvg = () => {
+    const svgEl = svgRef.current;
+    if (!svgEl) return;
+    const serialized = new XMLSerializer().serializeToString(svgEl);
+    const blob = new Blob([serialized], { type: "image/svg+xml;charset=utf-8" });
+    triggerDownload(blob, `${slugify(title || "chart")}.svg`);
+  };
+
+  const downloadPng = () => {
+    const svgEl = svgRef.current;
+    if (!svgEl) return;
+    const rect = svgEl.getBoundingClientRect();
+    const w = Math.max(320, Math.round(rect.width || 640));
+    const h = Math.max(200, Math.round(rect.height || 260));
+    const serialized = new XMLSerializer().serializeToString(svgEl);
+    const svgBlob = new Blob([serialized], { type: "image/svg+xml;charset=utf-8" });
+    const url = URL.createObjectURL(svgBlob);
+    const img = new window.Image();
+    img.onload = () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = w * 2;
+      canvas.height = h * 2;
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        ctx.scale(2, 2);
+        ctx.drawImage(img, 0, 0, w, h);
+        canvas.toBlob((pngBlob) => {
+          if (pngBlob) triggerDownload(pngBlob, `${slugify(title || "chart")}.png`);
+        }, "image/png");
+      }
+      URL.revokeObjectURL(url);
+    };
+    img.onerror = () => URL.revokeObjectURL(url);
+    img.src = url;
+  };
+
+  const downloadCsv = () => {
+    const sourceData = rawChartData ?? chartData;
+    const header = [xAxis || "Category", ...sourceData.series.map((s) => s.name)];
+    const rows = sourceData.labels.map((lbl, idx) => [
+      lbl,
+      ...sourceData.series.map((s) => String(s.values[idx] ?? 0)),
+    ]);
+    const csv = [header, ...rows]
+      .map((r) => r.map((c) => (c.includes(",") || c.includes('"') ? `"${c.replace(/"/g, '""')}"` : c)).join(","))
+      .join("\n");
+    triggerDownload(new Blob([csv], { type: "text/csv;charset=utf-8" }), `${slugify(title || "chart")}.csv`);
+  };
+
   const viewSwitcher = (
     <div className="flex items-center rounded-lg border border-line bg-surface-3 p-0.5 text-xs font-medium">
-      {(["bar", "line", "area", "donut", "table"] as const).map((t) => (
+      {availableTypes.map((t) => (
         <button
           key={t}
           type="button"
-          onClick={() => setActiveType(t)}
-          className={`rounded-md px-2.5 py-1 text-xs capitalize transition ${
+          onClick={() => setUserView(t)}
+          className={`rounded-md px-2 py-1 text-xs capitalize transition ${
             activeType === t
               ? "bg-surface-1 text-fg shadow-sm font-medium"
               : "text-fg-muted hover:text-fg"
@@ -136,29 +190,43 @@ export const InteractiveChart = memo(function InteractiveChart({
     </div>
   );
 
+  const activeLabel = activeCatIdx !== null ? labels[activeCatIdx] : null;
+  const activeReadout =
+    activeCatIdx !== null && activeLabel !== null
+      ? `${activeLabel}: ${visibleSeries
+          .map((s) => `${s.name} ${formatFull(s.values[activeCatIdx] ?? 0)}${yAxis ? ` (${yAxis})` : ""}`)
+          .join(", ")}`
+      : "";
+
   const chartBody = (
     <>
       {/* Stats Summary Pill Strip */}
       <div className="flex flex-wrap items-center gap-3 border-b border-line/60 bg-surface-2/40 px-4 py-1.5 text-[11px]">
         <div className="flex items-center gap-1.5 text-fg-muted">
           <span className="font-medium text-fg-subtle">Total:</span>
-          <span className="font-semibold text-fg font-mono tabular-nums">{formatNumber(total)}</span>
+          <span className="font-semibold text-fg font-mono tabular-nums">{formatCompact(total)}</span>
         </div>
         <span className="text-line-strong">·</span>
         <div className="flex items-center gap-1.5 text-fg-muted">
           <span className="font-medium text-fg-subtle">Avg:</span>
-          <span className="font-semibold text-fg font-mono tabular-nums">{formatNumber(avg)}</span>
+          <span className="font-semibold text-fg font-mono tabular-nums">{formatCompact(avg)}</span>
         </div>
         <span className="text-line-strong">·</span>
         <div className="flex items-center gap-1.5 text-fg-muted">
           <span className="font-medium text-fg-subtle">Peak:</span>
-          <span className="font-semibold text-live font-mono tabular-nums">{formatNumber(max)}</span>
+          <span className="font-semibold text-live font-mono tabular-nums">{formatCompact(max)}</span>
         </div>
         <span className="text-line-strong">·</span>
         <div className="flex items-center gap-1.5 text-fg-muted">
           <span className="font-medium text-fg-subtle">Low:</span>
-          <span className="font-semibold text-fg font-mono tabular-nums">{formatNumber(min)}</span>
+          <span className="font-semibold text-fg font-mono tabular-nums">{formatCompact(min)}</span>
         </div>
+        {yAxis && (
+          <>
+            <span className="text-line-strong">·</span>
+            <span className="font-mono text-[10.5px] text-fg-subtle">{yAxis}</span>
+          </>
+        )}
       </div>
 
       {/* Legend with Interactive Toggle */}
@@ -196,7 +264,7 @@ export const InteractiveChart = memo(function InteractiveChart({
             <table className="w-full text-left text-[12px]">
               <thead className="border-b border-line bg-panel-soft text-frost font-semibold">
                 <tr>
-                  <th className="px-3.5 py-2.5">Category</th>
+                  <th className="px-3.5 py-2.5">{xAxis || "Category"}</th>
                   {coloredSeries.map((s) => (
                     <th key={s.name} className="px-3.5 py-2.5 text-right">
                       {s.name}
@@ -206,11 +274,11 @@ export const InteractiveChart = memo(function InteractiveChart({
               </thead>
               <tbody className="divide-y divide-line/60 font-mono text-frost-dim">
                 {labels.map((lbl, idx) => (
-                  <tr key={lbl} className="hover:bg-panel-hover/50">
+                  <tr key={`${lbl}-${idx}`} className="hover:bg-panel-hover/50">
                     <td className="px-3.5 py-2 font-sans font-medium text-frost">{lbl}</td>
                     {coloredSeries.map((s) => (
                       <td key={s.name} className="px-3.5 py-2 text-right tabular-nums">
-                        {formatNumber(s.values[idx] ?? 0)}
+                        {formatFull(s.values[idx] ?? 0)}
                       </td>
                     ))}
                   </tr>
@@ -220,48 +288,37 @@ export const InteractiveChart = memo(function InteractiveChart({
           </div>
         ) : activeType === "donut" ? (
           <DonutChartRenderer
+            svgRef={svgRef}
             labels={labels}
             series={visibleSeries}
-            onHover={setHoveredPoint}
+            activeCatIdx={activeCatIdx}
+            onSelectCategory={setActiveCatIdx}
+            yAxis={yAxis}
           />
         ) : (
           <CartesianChartRenderer
+            svgRef={svgRef}
             type={activeType}
             labels={labels}
             series={visibleSeries}
-            onHover={setHoveredPoint}
+            xAxis={xAxis}
+            yAxis={yAxis}
+            activeCatIdx={activeCatIdx}
+            onSelectCategory={setActiveCatIdx}
           />
         )}
 
-        {/* Floating Tooltip */}
-        {hoveredPoint && (
-          <div
-            className="pointer-events-none absolute z-20 -translate-x-1/2 -translate-y-full rounded-[10px] border border-line bg-ink-950/90 px-3 py-1.5 shadow-2xl backdrop-blur-md transition-all duration-75"
-            style={{
-              left: `${hoveredPoint.x}px`,
-              top: `${hoveredPoint.y - 10}px`,
-            }}
-          >
-            <div className="text-[10px] font-medium text-frost-faint">{hoveredPoint.label}</div>
-            <div className="mt-0.5 flex items-center gap-1.5 text-[12px] font-semibold text-frost">
-              <span
-                className="h-2 w-2 rounded-full"
-                style={{ backgroundColor: hoveredPoint.color }}
-              />
-              <span>{hoveredPoint.seriesName}:</span>
-              <span className="font-mono text-teal-bright tabular-nums">
-                {formatNumber(hoveredPoint.value)}
-              </span>
-            </div>
-          </div>
-        )}
+        {/* Live accessible readout for keyboard & screen-reader users */}
+        <div className="sr-only" aria-live="polite">
+          {activeReadout}
+        </div>
 
         {/* Screen Reader Accessible Table Alternative (WCAG AA Compliance) */}
         <table className="sr-only">
           <caption>{title || "Chart data breakdown"}</caption>
           <thead>
             <tr>
-              <th scope="col">Category</th>
+              <th scope="col">{xAxis || "Category"}</th>
               {visibleSeries.map((s) => (
                 <th key={s.name} scope="col">
                   {s.name}
@@ -271,7 +328,7 @@ export const InteractiveChart = memo(function InteractiveChart({
           </thead>
           <tbody>
             {labels.map((lbl, i) => (
-              <tr key={lbl}>
+              <tr key={`${lbl}-${i}`}>
                 <th scope="row">{lbl}</th>
                 {visibleSeries.map((s) => (
                   <td key={s.name}>{s.values[i] ?? 0}</td>
@@ -300,11 +357,35 @@ export const InteractiveChart = memo(function InteractiveChart({
     <BlockShell
       kind={language || "chart"}
       title={title || "Interactive visualization"}
-      subtitle={subtitle}
+      subtitle={effectiveSubtitle || undefined}
       icon={<BarChart3 className="h-3.5 w-3.5 text-live" />}
       state="ready"
       source={code}
       headerExtra={viewSwitcher}
+      actions={[
+        ...(activeType !== "table"
+          ? [
+              {
+                id: "download-svg",
+                label: "Download SVG",
+                icon: <Download className="h-3.5 w-3.5" />,
+                run: downloadSvg,
+              },
+              {
+                id: "download-png",
+                label: "Download PNG (2x)",
+                icon: <ImageIcon className="h-3.5 w-3.5" />,
+                run: downloadPng,
+              },
+            ]
+          : []),
+        {
+          id: "download-csv",
+          label: "Download CSV",
+          icon: <FileSpreadsheet className="h-3.5 w-3.5" />,
+          run: downloadCsv,
+        },
+      ]}
     >
       {chartBody}
     </BlockShell>
@@ -312,32 +393,55 @@ export const InteractiveChart = memo(function InteractiveChart({
 });
 
 // ─────────────────────────────────────────────────────────────
-// Cartesian Renderer (Bar, Line, Area)
+// Cartesian Renderer (Bar, Line, Area) with ResizeObserver, Axes, Keyboard & Shared Tooltip
 // ─────────────────────────────────────────────────────────────
 
 interface CartesianProps {
+  svgRef: React.MutableRefObject<SVGSVGElement | null>;
   type: "bar" | "line" | "area";
   labels: string[];
   series: ChartSeries[];
-  onHover: (
-    pt: {
-      label: string;
-      seriesName: string;
-      value: number;
-      color: string;
-      x: number;
-      y: number;
-    } | null,
-  ) => void;
+  xAxis?: string;
+  yAxis?: string;
+  activeCatIdx: number | null;
+  onSelectCategory: (idx: number | null) => void;
 }
 
-function CartesianChartRenderer({ type, labels, series, onHover }: CartesianProps) {
-  const width = 640;
-  const height = 260;
-  const padding = { top: 20, right: 24, bottom: 36, left: 48 };
+function CartesianChartRenderer({
+  svgRef,
+  type,
+  labels,
+  series,
+  xAxis,
+  yAxis,
+  activeCatIdx,
+  onSelectCategory,
+}: CartesianProps) {
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const [measuredWidth, setMeasuredWidth] = useState(640);
 
-  const plotWidth = width - padding.left - padding.right;
-  const plotHeight = height - padding.top - padding.bottom;
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver((entries) => {
+      const w = entries[0]?.contentRect?.width;
+      if (w && w > 120) setMeasuredWidth(Math.round(w));
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const width = Math.max(280, measuredWidth);
+  const height = width < 420 ? 240 : 270;
+  const padding = {
+    top: 20,
+    right: 20,
+    bottom: xAxis ? 52 : 38,
+    left: yAxis ? 58 : 48,
+  };
+
+  const plotWidth = Math.max(80, width - padding.left - padding.right);
+  const plotHeight = Math.max(80, height - padding.top - padding.bottom);
 
   const allVals = series.flatMap((s) => s.values);
   const maxVal = allVals.length > 0 ? Math.max(...allVals, 1) : 10;
@@ -349,7 +453,7 @@ function CartesianChartRenderer({ type, labels, series, onHover }: CartesianProp
     return padding.top + plotHeight - ratio * plotHeight;
   };
 
-  const numTicks = 4;
+  const numTicks = height < 250 ? 3 : 4;
   const yTicks = Array.from({ length: numTicks + 1 }, (_, i) => {
     const val = minVal + (valRange * i) / numTicks;
     return { val, y: getY(val) };
@@ -357,11 +461,43 @@ function CartesianChartRenderer({ type, labels, series, onHover }: CartesianProp
 
   const numCategories = labels.length;
   const categoryWidth = plotWidth / Math.max(numCategories, 1);
+  const labelStep = Math.max(1, Math.ceil((numCategories * 54) / plotWidth));
+  const rotateLabels = categoryWidth < 52 && labelStep === 1;
+
+  const handleKeyDown = (e: React.KeyboardEvent, idx: number) => {
+    if (e.key === "ArrowRight") {
+      e.preventDefault();
+      const next = (idx + 1) % numCategories;
+      onSelectCategory(next);
+      const target = wrapRef.current?.querySelector<HTMLElement>(`[data-cat-idx="${next}"]`);
+      target?.focus();
+    } else if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      const prev = (idx - 1 + numCategories) % numCategories;
+      onSelectCategory(prev);
+      const target = wrapRef.current?.querySelector<HTMLElement>(`[data-cat-idx="${prev}"]`);
+      target?.focus();
+    } else if (e.key === "Escape") {
+      onSelectCategory(null);
+    }
+  };
+
+  const activeX =
+    activeCatIdx !== null
+      ? padding.left + activeCatIdx * categoryWidth + categoryWidth / 2
+      : null;
 
   return (
-    <div className="relative w-full overflow-hidden" onMouseLeave={() => onHover(null)}>
+    <div
+      ref={wrapRef}
+      className="relative w-full"
+      onPointerLeave={() => onSelectCategory(null)}
+    >
       <svg
+        ref={svgRef}
         viewBox={`0 0 ${width} ${height}`}
+        width={width}
+        height={height}
         className="w-full h-auto overflow-visible select-none"
         role="img"
         aria-label="Interactive chart graphic"
@@ -383,8 +519,8 @@ function CartesianChartRenderer({ type, labels, series, onHover }: CartesianProp
         </defs>
 
         {/* Y Axis Grid lines */}
-        {yTicks.map(({ val, y }) => (
-          <g key={val}>
+        {yTicks.map(({ val, y }, i) => (
+          <g key={`${val}-${i}`}>
             <line
               x1={padding.left}
               y1={y}
@@ -398,35 +534,77 @@ function CartesianChartRenderer({ type, labels, series, onHover }: CartesianProp
               x={padding.left - 8}
               y={y + 3.5}
               textAnchor="end"
-              className="fill-frost-faint font-mono text-[9.5px]"
+              className="fill-frost-faint font-mono text-[10px]"
             >
-              {formatCompactNumber(val)}
+              {formatCompact(val)}
             </text>
           </g>
         ))}
 
+        {/* Y Axis Title */}
+        {yAxis && (
+          <text
+            x={12}
+            y={padding.top + plotHeight / 2}
+            textAnchor="middle"
+            transform={`rotate(-90, 12, ${padding.top + plotHeight / 2})`}
+            className="fill-fg-subtle font-sans text-[10.5px] font-medium"
+          >
+            {yAxis}
+          </text>
+        )}
+
         {/* X Axis Labels */}
         {labels.map((lbl, idx) => {
+          if (idx % labelStep !== 0 && idx !== numCategories - 1) return null;
           const x = padding.left + idx * categoryWidth + categoryWidth / 2;
+          const y = height - padding.bottom + 16;
+          const shortLbl = lbl.length > 14 ? `${lbl.slice(0, 12)}…` : lbl;
           return (
             <text
-              key={lbl}
+              key={`${lbl}-${idx}`}
               x={x}
-              y={height - padding.bottom + 18}
-              textAnchor="middle"
+              y={y}
+              textAnchor={rotateLabels ? "end" : "middle"}
+              transform={rotateLabels ? `rotate(-28, ${x}, ${y})` : undefined}
               className="fill-frost-dim font-sans text-[10.5px] font-medium"
             >
-              {lbl}
+              {shortLbl}
             </text>
           );
         })}
 
+        {/* X Axis Title */}
+        {xAxis && (
+          <text
+            x={padding.left + plotWidth / 2}
+            y={height - 4}
+            textAnchor="middle"
+            className="fill-fg-subtle font-sans text-[10.5px] font-medium"
+          >
+            {xAxis}
+          </text>
+        )}
+
+        {/* Active Category Crosshair */}
+        {activeX !== null && (
+          <line
+            x1={activeX}
+            y1={padding.top}
+            x2={activeX}
+            y2={padding.top + plotHeight}
+            stroke="currentColor"
+            strokeDasharray="2 2"
+            className="text-live/60"
+          />
+        )}
+
         {/* Render Bars */}
         {type === "bar" &&
           labels.map((lbl, catIdx) => {
-            const numSeries = series.length;
+            const numSeries = Math.max(1, series.length);
             const barGroupWidth = categoryWidth * 0.72;
-            const barWidth = Math.max(6, barGroupWidth / numSeries - 3);
+            const barWidth = Math.max(4, barGroupWidth / numSeries - 3);
             const groupStartX =
               padding.left +
               catIdx * categoryWidth +
@@ -450,21 +628,8 @@ function CartesianChartRenderer({ type, labels, series, onHover }: CartesianProp
                       height={Math.max(2, barHeight)}
                       rx={3}
                       fill={s.color}
-                      className="cursor-pointer transition-all duration-150 hover:opacity-85 hover:brightness-110"
-                      onMouseEnter={(e) => {
-                        const rect = e.currentTarget.getBoundingClientRect();
-                        const parent = e.currentTarget.closest("svg")?.parentElement?.getBoundingClientRect();
-                        if (parent) {
-                          onHover({
-                            label: lbl,
-                            seriesName: s.name,
-                            value: val,
-                            color: s.color || PALETTE[0],
-                            x: rect.left - parent.left + rect.width / 2,
-                            y: rect.top - parent.top,
-                          });
-                        }
-                      }}
+                      opacity={activeCatIdx === null || activeCatIdx === catIdx ? 1 : 0.45}
+                      className="transition-opacity duration-150"
                     />
                   );
                 })}
@@ -486,6 +651,7 @@ function CartesianChartRenderer({ type, labels, series, onHover }: CartesianProp
             const pathD = buildSmoothPath(points);
             const zeroY = getY(0);
             const areaD = `${pathD} L ${points[points.length - 1].x} ${zeroY} L ${points[0].x} ${zeroY} Z`;
+            const showMarkers = points.length <= 45;
 
             return (
               <g key={`series-${s.name}`}>
@@ -499,38 +665,72 @@ function CartesianChartRenderer({ type, labels, series, onHover }: CartesianProp
                   strokeWidth={2.4}
                   strokeLinecap="round"
                   strokeLinejoin="round"
-                  className="transition-all"
                 />
-                {points.map((pt, pIdx) => (
-                  <circle
-                    key={pIdx}
-                    cx={pt.x}
-                    cy={pt.y}
-                    r={3.5}
-                    fill={s.color}
-                    stroke="#ffffff"
-                    strokeWidth={1.5}
-                    className="cursor-pointer transition-transform hover:scale-150"
-                    onMouseEnter={(e) => {
-                      const rect = e.currentTarget.getBoundingClientRect();
-                      const parent = e.currentTarget.closest("svg")?.parentElement?.getBoundingClientRect();
-                      if (parent) {
-                        onHover({
-                          label: labels[pIdx],
-                          seriesName: s.name,
-                          value: s.values[pIdx] ?? 0,
-                          color: s.color || PALETTE[0],
-                          x: rect.left - parent.left + rect.width / 2,
-                          y: rect.top - parent.top,
-                        });
-                      }
-                    }}
-                  />
-                ))}
+                {showMarkers &&
+                  points.map((pt, pIdx) => (
+                    <circle
+                      key={pIdx}
+                      cx={pt.x}
+                      cy={pt.y}
+                      r={activeCatIdx === pIdx ? 5 : 3.2}
+                      fill={s.color}
+                      stroke="#ffffff"
+                      strokeWidth={1.5}
+                      className="transition-all"
+                    />
+                  ))}
               </g>
             );
           })}
+
+        {/* Invisible per-category hit columns for pointer + keyboard accessibility */}
+        {labels.map((lbl, idx) => (
+          <rect
+            key={`hit-${idx}`}
+            data-cat-idx={idx}
+            tabIndex={idx === 0 || activeCatIdx === idx ? 0 : -1}
+            role="button"
+            aria-label={`${lbl}: ${series.map((s) => `${s.name} ${formatFull(s.values[idx] ?? 0)}`).join(", ")}`}
+            x={padding.left + idx * categoryWidth}
+            y={padding.top}
+            width={Math.max(1, categoryWidth)}
+            height={plotHeight}
+            fill="transparent"
+            className="cursor-pointer outline-none focus:stroke-live focus:stroke-1"
+            onPointerEnter={() => onSelectCategory(idx)}
+            onPointerDown={() => onSelectCategory(idx)}
+            onFocus={() => onSelectCategory(idx)}
+            onKeyDown={(e) => handleKeyDown(e, idx)}
+          />
+        ))}
       </svg>
+
+      {/* Shared Multi-Series Tooltip */}
+      {activeCatIdx !== null && labels[activeCatIdx] !== undefined && activeX !== null && (
+        <div
+          className="pointer-events-none absolute top-2 z-20 -translate-x-1/2 rounded-[10px] border border-line bg-ink-950/95 px-3 py-2 shadow-xl backdrop-blur-md text-xs"
+          style={{
+            left: `${Math.min(Math.max(activeX, 76), width - 76)}px`,
+          }}
+        >
+          <div className="text-[10.5px] font-semibold text-frost mb-1">
+            {labels[activeCatIdx]}
+          </div>
+          <div className="space-y-0.5">
+            {series.map((s) => (
+              <div key={s.name} className="flex items-center justify-between gap-3 text-[11px]">
+                <span className="flex items-center gap-1.5 text-fg-muted">
+                  <span className="h-2 w-2 rounded-full" style={{ backgroundColor: s.color }} />
+                  <span>{s.name}</span>
+                </span>
+                <span className="font-mono font-semibold text-live tabular-nums">
+                  {formatFull(s.values[activeCatIdx] ?? 0)}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -540,21 +740,22 @@ function CartesianChartRenderer({ type, labels, series, onHover }: CartesianProp
 // ─────────────────────────────────────────────────────────────
 
 interface DonutProps {
+  svgRef: React.MutableRefObject<SVGSVGElement | null>;
   labels: string[];
   series: ChartSeries[];
-  onHover: (
-    pt: {
-      label: string;
-      seriesName: string;
-      value: number;
-      color: string;
-      x: number;
-      y: number;
-    } | null,
-  ) => void;
+  activeCatIdx: number | null;
+  onSelectCategory: (idx: number | null) => void;
+  yAxis?: string;
 }
 
-function DonutChartRenderer({ labels, series, onHover }: DonutProps) {
+function DonutChartRenderer({
+  svgRef,
+  labels,
+  series,
+  activeCatIdx,
+  onSelectCategory,
+  yAxis,
+}: DonutProps) {
   const slices = labels.map((lbl, idx) => {
     const val = series.reduce((sum, s) => sum + (s.values[idx] || 0), 0);
     const color = PALETTE[idx % PALETTE.length];
@@ -578,73 +779,86 @@ function DonutChartRenderer({ labels, series, onHover }: DonutProps) {
     return list;
   }, [slices, total]);
 
-  const size = 260;
+  const size = 240;
   const center = size / 2;
-  const radius = 95;
-  const innerRadius = 58;
+  const radius = 88;
+  const innerRadius = 54;
+  const activeSlice = activeCatIdx !== null ? slices[activeCatIdx] : null;
 
   return (
-    <div className="flex flex-col items-center justify-center gap-6 sm:flex-row p-2" onMouseLeave={() => onHover(null)}>
+    <div
+      className="flex flex-col items-center justify-center gap-6 @sm:flex-row p-2"
+      onPointerLeave={() => onSelectCategory(null)}
+    >
       <div className="relative">
         <svg
+          ref={svgRef}
           width={size}
           height={size}
           viewBox={`0 0 ${size} ${size}`}
           className="select-none overflow-visible"
         >
-          {arcSlices.map((slice) => {
+          {arcSlices.map((slice, idx) => {
             const d = describeArc(center, center, radius, innerRadius, slice.startAngle, slice.endAngle);
-
             return (
               <path
-                key={slice.label}
+                key={`${slice.label}-${idx}`}
                 d={d}
                 fill={slice.color}
-                className="cursor-pointer transition-all duration-150 hover:opacity-80 hover:brightness-110"
-                onMouseEnter={(e) => {
-                  const rect = e.currentTarget.getBoundingClientRect();
-                  const parent = e.currentTarget.closest("svg")?.parentElement?.getBoundingClientRect();
-                  if (parent) {
-                    onHover({
-                      label: slice.label,
-                      seriesName: "Share",
-                      value: slice.value,
-                      color: slice.color,
-                      x: rect.left - parent.left + rect.width / 2,
-                      y: rect.top - parent.top,
-                    });
+                opacity={activeCatIdx === null || activeCatIdx === idx ? 1 : 0.45}
+                tabIndex={0}
+                role="button"
+                aria-label={`${slice.label}: ${formatFull(slice.value)}`}
+                className="cursor-pointer transition-opacity duration-150 outline-none focus:opacity-90"
+                onPointerEnter={() => onSelectCategory(idx)}
+                onPointerDown={() => onSelectCategory(idx)}
+                onFocus={() => onSelectCategory(idx)}
+                onKeyDown={(e) => {
+                  if (e.key === "ArrowRight") {
+                    e.preventDefault();
+                    onSelectCategory((idx + 1) % slices.length);
+                  } else if (e.key === "ArrowLeft") {
+                    e.preventDefault();
+                    onSelectCategory((idx - 1 + slices.length) % slices.length);
                   }
                 }}
               />
             );
           })}
         </svg>
-        {/* Center Readout */}
-        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
-          <span className="text-[10px] uppercase tracking-wider text-frost-faint">Total</span>
-          <span className="font-mono text-[16px] font-bold text-frost tabular-nums">
-            {formatCompactNumber(total)}
+        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center px-6">
+          <span className="text-[10px] uppercase tracking-wider text-frost-faint truncate max-w-[96px]">
+            {activeSlice ? activeSlice.label : yAxis || "Total"}
+          </span>
+          <span className="font-mono text-[15px] font-bold text-frost tabular-nums">
+            {activeSlice ? formatFull(activeSlice.value) : formatCompact(total)}
           </span>
         </div>
       </div>
 
       {/* Slices legend */}
       <div className="flex flex-col gap-2 max-w-xs">
-        {slices.map((s) => {
+        {slices.map((s, idx) => {
           const pct = Math.round((s.value / total) * 100);
           return (
-            <div key={s.label} className="flex items-center justify-between gap-4 text-[12px]">
+            <button
+              key={`${s.label}-${idx}`}
+              type="button"
+              onPointerEnter={() => onSelectCategory(idx)}
+              onClick={() => onSelectCategory(idx)}
+              className="flex items-center justify-between gap-4 text-[12px] text-left rounded px-1.5 py-0.5 hover:bg-surface-2"
+            >
               <div className="flex items-center gap-2 min-w-0">
                 <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: s.color }} />
                 <span className="truncate font-medium text-frost">{s.label}</span>
               </div>
               <div className="flex items-center gap-2 font-mono tabular-nums">
-                <span className="text-frost-dim">{formatNumber(s.value)}</span>
+                <span className="text-frost-dim">{formatFull(s.value)}</span>
                 <span className="rounded bg-panel-soft px-1 text-[10px] text-teal-bright font-semibold">
                   {pct}%
                 </span>
               </div>
-            </div>
+            </button>
           );
         })}
       </div>
@@ -653,8 +867,23 @@ function DonutChartRenderer({ labels, series, onHover }: DonutProps) {
 }
 
 // ─────────────────────────────────────────────────────────────
-// Geometry & Math Utilities
+// Geometry & Export Utilities
 // ─────────────────────────────────────────────────────────────
+
+function triggerDownload(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+function slugify(str: string): string {
+  return str.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "") || "chart";
+}
 
 function buildSmoothPath(points: { x: number; y: number }[]): string {
   if (points.length === 0) return "";
@@ -693,7 +922,6 @@ function describeArc(
   startAngle: number,
   endAngle: number,
 ) {
-  // Guard against complete circle 360 overflow
   const delta = endAngle - startAngle;
   const safeEndAngle = delta >= 359.99 ? startAngle + 359.99 : endAngle;
 
@@ -729,83 +957,4 @@ function describeArc(
     innerEnd.y,
     "Z",
   ].join(" ");
-}
-
-function formatNumber(num: number): string {
-  if (Math.abs(num) >= 1_000_000) {
-    return (num / 1_000_000).toLocaleString(undefined, { maximumFractionDigits: 1 }) + "M";
-  }
-  if (Math.abs(num) >= 1_000) {
-    return (num / 1_000).toLocaleString(undefined, { maximumFractionDigits: 1 }) + "k";
-  }
-  return num.toLocaleString(undefined, { maximumFractionDigits: 2 });
-}
-
-function formatCompactNumber(num: number): string {
-  if (Math.abs(num) >= 1_000_000_000) return (num / 1_000_000_000).toFixed(1) + "B";
-  if (Math.abs(num) >= 1_000_000) return (num / 1_000_000).toFixed(1) + "M";
-  if (Math.abs(num) >= 1_000) return (num / 1_000).toFixed(1) + "k";
-  return num.toFixed(0);
-}
-
-// ─────────────────────────────────────────────────────────────
-// Parsing Helper for Chart Code Blocks
-// ─────────────────────────────────────────────────────────────
-
-export function parseChartData(raw: string): ChartData | null {
-  const clean = raw.trim();
-  try {
-    const parsed = JSON.parse(clean);
-    if (parsed && typeof parsed === "object") {
-      // Format A: { labels: [...], series: [...] }
-      if (Array.isArray(parsed.labels) && Array.isArray(parsed.series)) {
-        return {
-          type: parsed.type || "bar",
-          title: parsed.title,
-          subtitle: parsed.subtitle,
-          xAxis: parsed.xAxis,
-          yAxis: parsed.yAxis,
-          labels: parsed.labels.map(String),
-          series: parsed.series.map((s: { name?: string; values?: number[]; data?: number[] }) => ({
-            name: s.name || "Series",
-            values: (s.values || s.data || []).map(Number),
-          })),
-        };
-      }
-
-      // Format B: { data: [ { label: "Q1", sales: 100, cost: 80 }, ... ] }
-      if (Array.isArray(parsed.data) && parsed.data.length > 0) {
-        const rows = parsed.data;
-        const keys = Object.keys(rows[0]);
-        const labelKey =
-          keys.find((k) => ["label", "name", "category", "quarter", "month", "year", "x"].includes(k.toLowerCase())) ||
-          keys[0];
-
-        const seriesKeys = keys.filter((k) => k !== labelKey);
-        const labels = rows.map((r: Record<string, unknown>) => String(r[labelKey] ?? ""));
-
-        const series = seriesKeys.map((k) => ({
-          name: k,
-          values: rows.map((r: Record<string, unknown>) => {
-            const val = Number(r[k]);
-            return isNaN(val) ? 0 : val;
-          }),
-        }));
-
-        return {
-          type: parsed.type || "bar",
-          title: parsed.title,
-          subtitle: parsed.subtitle,
-          xAxis: parsed.xAxis || labelKey,
-          yAxis: parsed.yAxis,
-          labels,
-          series,
-        };
-      }
-    }
-  } catch {
-    // If not strict JSON, attempt simple key-value extraction
-  }
-
-  return null;
 }
