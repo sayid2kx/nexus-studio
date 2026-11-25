@@ -19,7 +19,7 @@ import {
   isProjectCode,
   normalizeLanguage,
 } from "@/lib/codex";
-import { Skeleton } from "@/components/ui/skeleton";
+import { BlockShell } from "./BlockShell";
 import { MermaidDiagram } from "./MermaidDiagram";
 import { InteractiveChart } from "./InteractiveChart";
 import { InteractiveTable } from "./InteractiveTable";
@@ -86,37 +86,10 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
 });
 
 export function StreamingVisualSkeleton({ kind }: { kind: string }) {
-  const label = kind.startsWith("chart") || kind === "dataviz"
-    ? "Preparing chart…"
-    : kind === "mermaid"
-      ? "Building diagram…"
-      : kind === "kpi" || kind.startsWith("metric")
-        ? "Formatting metrics…"
-        : kind === "finance" || kind === "financial" || kind === "dcf" || kind === "scenario" || kind === "calculator"
-          ? "Building financial model…"
-          : "Rendering formula…";
-
   return (
-    <div
-      className="my-3 overflow-hidden rounded-xl border border-line bg-surface-1 shadow-sm"
-      role="status"
-      aria-live="polite"
-      aria-label={label}
-    >
-      <div className="flex h-10 items-center justify-between border-b border-line bg-surface-2 px-4">
-        <div className="flex items-center gap-2">
-          <span className="h-2 w-2 rounded-full bg-live anim-live-pulse" />
-          <span className="font-mono text-[11px] uppercase tracking-wider text-fg-subtle">
-            {kind || "visual"}
-          </span>
-          <span className="text-xs font-medium text-fg-muted">{label}</span>
-        </div>
-      </div>
-      <div className="space-y-3 p-4">
-        <Skeleton className="h-4 w-1/3" />
-        <Skeleton className="h-40 w-full rounded-lg" />
-      </div>
-    </div>
+    <BlockShell kind={kind || "visual"} title="Preparing visual…" state="streaming" expandable={false}>
+      {null}
+    </BlockShell>
   );
 }
 
@@ -226,7 +199,6 @@ export const MathBlock = memo(function MathBlock({
   language: string;
   title?: string;
 }) {
-  const [copied, setCopied] = useState(false);
   const [viewSource, setViewSource] = useState(false);
 
   const html = useMemo(() => {
@@ -241,35 +213,14 @@ export const MathBlock = memo(function MathBlock({
     }
   }, [code]);
 
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(code);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1400);
-    } catch {
-      // The source remains selectable when clipboard access is unavailable.
-    }
-  };
-
   return (
-    <div className="group relative my-3.5 overflow-hidden rounded-[16px] border border-line bg-code-surface shadow-sm">
-      {/* macOS Window Header Bar */}
-      <div className="flex min-h-9 items-center gap-2.5 border-b border-line bg-panel-soft/60 px-3.5 py-1.5">
-        <div className="hidden sm:flex items-center gap-1.5" aria-hidden="true">
-          <span className="h-2.5 w-2.5 rounded-full bg-[#ff5f56]/75" />
-          <span className="h-2.5 w-2.5 rounded-full bg-[#ffbd2e]/75" />
-          <span className="h-2.5 w-2.5 rounded-full bg-[#27c93f]/75" />
-        </div>
-
-        <span className="min-w-0 flex-1 truncate px-1 text-[11.5px] font-medium text-frost-dim" title={title}>
-          {title || "LaTeX Formula"}
-        </span>
-
-        <span className="hidden sm:inline shrink-0 font-mono text-[10px] uppercase tracking-[0.08em] text-frost-faint">
-          {language || "math"}
-        </span>
-
-        {/* View mode toggle */}
+    <BlockShell
+      kind={language || "math"}
+      title={title || "LaTeX Formula"}
+      state={html ? "ready" : "error"}
+      error={html ? undefined : "Failed to parse LaTeX formula."}
+      source={code}
+      headerExtra={
         <button
           type="button"
           title={viewSource ? "Show rendered math formula" : "Show TeX source"}
@@ -282,25 +233,8 @@ export const MathBlock = memo(function MathBlock({
         >
           <span>{viewSource ? "rendered" : "tex"}</span>
         </button>
-
-        {/* Apple Copy Button */}
-        <button
-          type="button"
-          aria-label={copied ? "Formula copied" : "Copy LaTeX formula"}
-          onClick={() => void copy()}
-          className="spring-press flex shrink-0 items-center gap-1 rounded-full border border-line bg-panel-soft px-2.5 py-0.5 text-[10.5px] font-medium text-frost-dim transition hover:bg-panel-hover hover:text-frost focus-visible:opacity-100"
-        >
-          {copied ? (
-            <>
-              <span className="text-mint font-bold">✓</span>
-              <span>copied</span>
-            </>
-          ) : (
-            <span>copy</span>
-          )}
-        </button>
-      </div>
-
+      }
+    >
       <div className="max-h-[62vh] overflow-x-auto overflow-y-auto px-4 py-3.5">
         {viewSource || !html ? (
           <pre className="m-0 whitespace-pre font-mono text-[12.5px] leading-[1.65] text-frost-dim">
@@ -313,7 +247,7 @@ export const MathBlock = memo(function MathBlock({
           />
         )}
       </div>
-    </div>
+    </BlockShell>
   );
 });
 

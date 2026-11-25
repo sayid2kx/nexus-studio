@@ -2,10 +2,10 @@
 
 import { memo, useMemo, useState } from "react";
 import type { ReactNode } from "react";
-import { Download, Copy, Check, ChevronUp, ChevronDown, Table as TableIcon, BarChart2 } from "lucide-react";
+import { Download, Copy, ChevronUp, ChevronDown, Table as TableIcon, BarChart2 } from "lucide-react";
+import { BlockShell } from "./BlockShell";
 import { InteractiveChart } from "./InteractiveChart";
 import type { ChartData } from "./InteractiveChart";
-import { Button } from "@/components/ui/button";
 
 interface InteractiveTableProps {
   children?: ReactNode;
@@ -18,7 +18,6 @@ export const InteractiveTable = memo(function InteractiveTable({
   const [search, setSearch] = useState<string>("");
   const [sortCol, setSortCol] = useState<number | null>(null);
   const [sortAsc, setSortAsc] = useState<boolean>(true);
-  const [copied, setCopied] = useState<boolean>(false);
 
   // Parse table structure from React children
   const parsedTable = useMemo(() => {
@@ -102,14 +101,10 @@ export const InteractiveTable = memo(function InteractiveTable({
     }
   };
 
-  const copyCsv = async () => {
-    const csv = [headers.join("\t"), ...rows.map((r) => r.join("\t"))].join("\n");
-    try {
-      await navigator.clipboard.writeText(csv);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1600);
-    } catch {}
-  };
+  const tsvSource = useMemo(
+    () => [headers.join("\t"), ...rows.map((r) => r.join("\t"))].join("\n"),
+    [headers, rows],
+  );
 
   const downloadCsv = () => {
     const csv = [
@@ -136,34 +131,40 @@ export const InteractiveTable = memo(function InteractiveTable({
   }
 
   return (
-    <div className="my-4 overflow-hidden rounded-xl border border-line bg-surface-1 shadow-sm">
-      {/* Table Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-line bg-surface-2 px-4 py-2">
-        <div className="flex items-center gap-2">
-          <span className="text-xs font-semibold text-fg">Data table</span>
-          <span className="rounded-full bg-surface-3 px-2 py-0.5 text-[10.5px] tabular-nums font-mono text-fg-subtle">
-            {rows.length} {rows.length === 1 ? "row" : "rows"}
-          </span>
-          {headers.length > 0 && (
-            <span className="text-[10px] text-fg-subtle">
-              · {headers.length} cols
-            </span>
-          )}
-        </div>
-
-        <div className="flex items-center gap-1.5">
-          {/* Quick Search */}
+    <BlockShell
+      kind="table"
+      title="Data table"
+      subtitle={`${rows.length} ${rows.length === 1 ? "row" : "rows"} · ${headers.length} cols`}
+      icon={<TableIcon className="h-3.5 w-3.5 text-live" />}
+      state="ready"
+      source={tsvSource}
+      actions={[
+        {
+          id: "download-csv",
+          label: "Download CSV",
+          icon: <Download className="h-3.5 w-3.5" />,
+          run: downloadCsv,
+        },
+        {
+          id: "copy-tsv",
+          label: "Copy as TSV",
+          icon: <Copy className="h-3.5 w-3.5" />,
+          run: () => void navigator.clipboard.writeText(tsvSource).catch(() => undefined),
+        },
+      ]}
+      headerExtra={
+        <div className="flex flex-wrap items-center gap-1.5">
           {rows.length > 3 && (
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search table…"
-              className="h-7 w-32 rounded-md border border-field-edge bg-surface-1 px-2.5 text-xs text-fg outline-none transition placeholder:text-fg-subtle focus:border-live"
+              aria-label="Search table"
+              className="h-7 w-28 @md:w-36 rounded-md border border-field-edge bg-surface-1 px-2.5 text-xs text-fg outline-none transition placeholder:text-fg-subtle focus:border-live"
             />
           )}
 
-          {/* Table / Chart Toggle */}
           {hasNumericData && chartData && (
             <div className="flex items-center rounded-lg border border-line bg-surface-3 p-0.5 text-xs font-medium">
               <button
@@ -192,42 +193,16 @@ export const InteractiveTable = memo(function InteractiveTable({
               </button>
             </div>
           )}
-
-          {/* Download CSV */}
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={downloadCsv}
-            title="Download CSV file"
-            className="h-7 px-2 text-xs gap-1 text-fg-subtle hover:text-fg"
-          >
-            <Download className="h-3 w-3" />
-            <span>CSV</span>
-          </Button>
-
-          {/* Copy Table */}
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={copyCsv}
-            title="Copy table to clipboard"
-            className="h-7 px-2 text-xs gap-1 text-fg-subtle hover:text-fg"
-          >
-            {copied ? <Check className="h-3 w-3 text-ok" /> : <Copy className="h-3 w-3" />}
-            <span>Copy</span>
-          </Button>
         </div>
-      </div>
-
+      }
+    >
       {/* Content: Either Interactive Chart or Sorted Table */}
       {viewMode === "chart" && chartData ? (
         <div className="p-3">
-          <InteractiveChart initialData={chartData} />
+          <InteractiveChart initialData={chartData} embedded />
         </div>
       ) : (
-        <div className="nexus-table-scroll max-h-[60vh]" role="region" aria-label="Scrollable data table" tabIndex={0}>
+        <div className="nexus-table-scroll max-h-[60vh] border-0 rounded-none" role="region" aria-label="Scrollable data table" tabIndex={0}>
           <table className="w-full text-left">
             <thead className="sticky top-0 z-10 border-b border-line bg-surface-2 font-medium text-xs text-fg-subtle">
               <tr>
@@ -268,7 +243,7 @@ export const InteractiveTable = memo(function InteractiveTable({
           </table>
         </div>
       )}
-    </div>
+    </BlockShell>
   );
 });
 

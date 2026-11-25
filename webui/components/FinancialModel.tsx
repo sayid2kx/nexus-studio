@@ -2,6 +2,7 @@
 
 import { memo, useMemo, useState } from "react";
 import { TrendingUp, RotateCcw } from "lucide-react";
+import { BlockShell } from "./BlockShell";
 import { InteractiveChart } from "./InteractiveChart";
 import type { ChartData } from "./InteractiveChart";
 import { Button } from "@/components/ui/button";
@@ -89,27 +90,33 @@ export const FinancialModel = memo(function FinancialModel({
     ],
   };
 
-  return (
-    <div className="my-5 overflow-hidden rounded-xl border border-line bg-surface-1 shadow-sm">
-      {/* Header */}
-      <div className="flex items-center justify-between border-b border-line bg-surface-2 px-5 py-3">
-        <div className="flex items-center gap-2.5">
-          <span className="grid h-8 w-8 place-items-center rounded-lg bg-surface-3 text-fg-muted">
-            <TrendingUp className="h-4 w-4 text-live" />
-          </span>
-          <div>
-            <h3 className="text-xs font-semibold text-fg">
-              {title || "Dynamic DCF and financial scenario simulator"}
-            </h3>
-            <p className="text-[11px] text-fg-subtle">
-              Adjust growth assumptions and margins to test valuation sensitivity in real time.
-            </p>
-          </div>
-        </div>
-      </div>
+  const resetAssumptions = () => {
+    setRevenue(initialParams.rev);
+    setGrowthRate(initialParams.growth);
+    setMargin(initialParams.margin);
+    setDiscountRate(initialParams.discount);
+    setTerminalGrowth(initialParams.terminal);
+  };
 
+  return (
+    <BlockShell
+      kind="finance"
+      title={title || "Dynamic DCF and financial scenario simulator"}
+      subtitle="Adjust growth assumptions and margins to test valuation sensitivity in real time."
+      icon={<TrendingUp className="h-3.5 w-3.5 text-live" />}
+      state="ready"
+      source={code}
+      actions={[
+        {
+          id: "reset",
+          label: "Reset assumptions",
+          icon: <RotateCcw className="h-3.5 w-3.5" />,
+          run: resetAssumptions,
+        },
+      ]}
+    >
       {/* KPI Headline Cards */}
-      <div className="grid grid-cols-2 gap-2.5 p-4 sm:grid-cols-4 border-b border-line bg-surface-2/30">
+      <div className="grid grid-cols-2 gap-2.5 p-4 @lg:grid-cols-4 border-b border-line bg-surface-2/30">
         <div className="rounded-lg border border-line bg-surface-1 p-3 shadow-sm">
           <p className="text-[11px] font-medium text-fg-subtle">
             Enterprise value
@@ -259,9 +266,9 @@ export const FinancialModel = memo(function FinancialModel({
 
       {/* Projection Chart */}
       <div className="p-4">
-        <InteractiveChart initialData={chartData} />
+        <InteractiveChart initialData={chartData} embedded />
       </div>
-    </div>
+    </BlockShell>
   );
 });
 
