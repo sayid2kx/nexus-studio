@@ -11,6 +11,7 @@ import katex from "katex";
 import type { AnchorHTMLAttributes, ReactNode } from "react";
 import type { PluggableList } from "unified";
 import { prepareLatexMath, repairCompactPipeTables } from "@/lib/markdown";
+import { segment } from "@/lib/fences";
 import { getCachedHighlight, highlightCode } from "@/lib/highlighter";
 import { useNexus, pushToast } from "@/lib/store";
 import {
@@ -18,6 +19,7 @@ import {
   isProjectCode,
   normalizeLanguage,
 } from "@/lib/codex";
+import { Skeleton } from "@/components/ui/skeleton";
 import { MermaidDiagram } from "./MermaidDiagram";
 import { InteractiveChart } from "./InteractiveChart";
 import { InteractiveTable } from "./InteractiveTable";
@@ -49,19 +51,74 @@ const markdownComponents = {
   },
 };
 
+const REF_DEF_RE = /^\[[^\]]+\]:\s/m;
+
+const MarkdownSegment = memo(function MarkdownSegment({ text }: { text: string }) {
+  const prepared = useMemo(
+    () => prepareLatexMath(repairCompactPipeTables(text)),
+    [text],
+  );
+  return (
+    <ReactMarkdown
+      remarkPlugins={remarkPlugins}
+      rehypePlugins={rehypePlugins}
+      components={markdownComponents}
+    >
+      {prepared}
+    </ReactMarkdown>
+  );
+});
+
 export const Markdown = memo(function Markdown({ text }: { text: string }) {
+  const parts = useMemo(() => {
+    if (!text) return [];
+    if (REF_DEF_RE.test(text)) return [text];
+    return segment(text);
+  }, [text]);
+
   return (
     <div className="nexus-prose">
-      <ReactMarkdown
-        remarkPlugins={remarkPlugins}
-        rehypePlugins={rehypePlugins}
-        components={markdownComponents}
-      >
-        {prepareLatexMath(repairCompactPipeTables(text))}
-      </ReactMarkdown>
+      {parts.map((part, idx) => (
+        <MarkdownSegment key={idx} text={part} />
+      ))}
     </div>
   );
 });
+
+export function StreamingVisualSkeleton({ kind }: { kind: string }) {
+  const label = kind.startsWith("chart") || kind === "dataviz"
+    ? "Preparing chart…"
+    : kind === "mermaid"
+      ? "Building diagram…"
+      : kind === "kpi" || kind.startsWith("metric")
+        ? "Formatting metrics…"
+        : kind === "finance" || kind === "financial" || kind === "dcf" || kind === "scenario" || kind === "calculator"
+          ? "Building financial model…"
+          : "Rendering formula…";
+
+  return (
+    <div
+      className="my-3 overflow-hidden rounded-xl border border-line bg-surface-1 shadow-sm"
+      role="status"
+      aria-live="polite"
+      aria-label={label}
+    >
+      <div className="flex h-10 items-center justify-between border-b border-line bg-surface-2 px-4">
+        <div className="flex items-center gap-2">
+          <span className="h-2 w-2 rounded-full bg-live anim-live-pulse" />
+          <span className="font-mono text-[11px] uppercase tracking-wider text-fg-subtle">
+            {kind || "visual"}
+          </span>
+          <span className="text-xs font-medium text-fg-muted">{label}</span>
+        </div>
+      </div>
+      <div className="space-y-3 p-4">
+        <Skeleton className="h-4 w-1/3" />
+        <Skeleton className="h-40 w-full rounded-lg" />
+      </div>
+    </div>
+  );
+}
 
 function PreBlock({ children }: { children?: ReactNode }) {
   const code = extractRawCode(children);

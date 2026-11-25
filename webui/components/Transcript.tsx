@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { loadOlderHistory, pushToast, useNexus } from "@/lib/store";
 import { api } from "@/lib/api";
 import { resyncState } from "@/lib/sse";
-import { Markdown } from "./Markdown";
+import { splitStreaming, VISUAL_LANGS } from "@/lib/fences";
+import { Markdown, StreamingVisualSkeleton } from "./Markdown";
 import {
   AssistantTurn,
   ConnectingHero,
@@ -137,6 +138,11 @@ export default function Transcript() {
   }, [pinned, draft, thought, liveTools.length, s?.history.length, permission, question]);
 
   const reuseKey = s?.sessionId ?? "none";
+  const deferredDraft = useDeferredValue(draft);
+  const streaming = useMemo(
+    () => (deferredDraft ? splitStreaming(deferredDraft, VISUAL_LANGS) : null),
+    [deferredDraft],
+  );
 
   return (
     <div className="relative min-h-0 flex-1 flex flex-col overflow-hidden bg-canvas">
@@ -258,7 +264,12 @@ export default function Transcript() {
               )}
 
               {/* Live Streaming draft */}
-              {draft && <Markdown text={draft} />}
+              {streaming && (
+                <>
+                  {streaming.stable && <Markdown text={streaming.stable} />}
+                  {streaming.pending && <StreamingVisualSkeleton kind={streaming.pending.lang} />}
+                </>
+              )}
 
               {/* Live Thinking indicator */}
               {thinking && !draft && (
