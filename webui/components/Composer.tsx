@@ -1,13 +1,12 @@
 "use client";
 
-// Composer — Apple Liquid glass slab, keyboard-first: ⌘/ commands, ⌥M/⌥L
+// Composer — Apple Liquid glass slab, keyboard-first: ⌥M/⌥R/⌥X
 // pickers, alt+1..7 mode hotkeys, Enter sends, Esc blurs, drag-to-attach.
 
 import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { resyncState } from "@/lib/sse";
 import { useNexus, pushToast } from "@/lib/store";
-import { suggest, type CommandHint } from "@/lib/commands";
 import { isHtmlPrompt, isCodingPrompt } from "@/lib/codex";
 import type { SymbolItem } from "@/types/wire";
 import {
@@ -74,27 +73,15 @@ export default function Composer() {
   const [objectiveKind, setObjectiveKind] = useState<"plan" | "goal" | null>(null);
   const [objective, setObjective] = useState("");
   const [reviewTarget, setReviewTarget] = useState("");
-  const [selection, setSelection] = useState({ query: "", index: 0 });
-  const [dismissedSlash, setDismissedSlash] = useState(false);
   const [symbolResults, setSymbolResults] = useState<SymbolItem[]>([]);
   const [symbolIndex, setSymbolIndex] = useState(0);
   const [dismissedSymbolQuery, setDismissedSymbolQuery] = useState<string | null>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const pickerRef = useRef<HTMLDivElement>(null);
-  const suggestionsRef = useRef<HTMLDivElement>(null);
   const symbolListRef = useRef<HTMLDivElement>(null);
-  const prevValueRef = useRef(value);
 
   const busy = s?.busy ?? false;
-
-  // reset dismissed states on input change
-  useEffect(() => {
-    if (prevValueRef.current !== value) {
-      prevValueRef.current = value;
-      setDismissedSlash(false);
-    }
-  }, [value]);
 
   // autogrow
   useEffect(() => {
@@ -117,25 +104,9 @@ export default function Composer() {
     return () => window.removeEventListener("nexus-insert-text", handler);
   }, []);
 
-  // slash suggestions
-  const commandQuery = value.startsWith("/") && !value.includes(" ")
-    ? value.slice(1)
-    : null;
-  const hints: CommandHint[] = commandQuery === null ? [] : suggest(commandQuery);
-  const sel = selection.query === value ? selection.index : 0;
-  const safeSel = sel < hints.length ? sel : 0;
-  const slashOpen = hints.length > 0 && !dismissedSlash;
-
-  useEffect(() => {
-    if (!slashOpen) return;
-    suggestionsRef.current
-      ?.querySelector<HTMLElement>(`[data-command-index="${safeSel}"]`)
-      ?.scrollIntoView({ block: "nearest" });
-  }, [slashOpen, safeSel, value]);
-
   // # symbol quick-inject suggestions
   const symbolMatch = value.match(/(?:^|\s)#([a-zA-Z0-9_]*)$/);
-  const symbolQuery = symbolMatch !== null && !value.startsWith("/") ? symbolMatch[1] : null;
+  const symbolQuery = symbolMatch !== null ? symbolMatch[1] : null;
   const isSymbolOpen = symbolQuery !== null && dismissedSymbolQuery !== value;
 
   useEffect(() => {
@@ -180,49 +151,14 @@ export default function Composer() {
 
   const submitCommand = (content: string) => {
     setValue("");
-    setDismissedSlash(false);
     void api
       .message(content)
       .catch((e) => pushToast(e instanceof Error ? e.message : String(e)));
   };
 
-  const openComposerSurface = (content: string): boolean => {
-    if (/^\/sessions?\s*$/i.test(content)) {
-      useNexus.getState().setVault(true);
-      return true;
-    }
-    if (/^\/review\s*$/i.test(content)) {
-      setReviewTarget("");
-      setReviewOpen(true);
-      return true;
-    }
-    if (/^\/plan\s*$/i.test(content)) {
-      setObjective("");
-      setObjectiveKind("plan");
-      return true;
-    }
-    if (/^\/goal\s*$/i.test(content)) {
-      setObjective("");
-      setObjectiveKind("goal");
-      return true;
-    }
-    if (/^\/model\s*$/i.test(content)) { setModelOpen(true); return true; }
-    if (/^\/mode\s*$/i.test(content)) { setModeOpen(true); return true; }
-    if (/^\/clear\s*$/i.test(content)) { setClearOpen(true); return true; }
-    if (/^\/compact\s*$/i.test(content)) { setCompactOpen(true); return true; }
-    if (/^\/(?:router|route)\s*$/i.test(content)) { setRouterOpen(true); return true; }
-    if (/^\/context\s*$/i.test(content)) { setContextOpen(true); return true; }
-    return false;
-  };
-
   const send = () => {
     const content = value.trim();
     if (!content || busy) return;
-    if (openComposerSurface(content)) {
-      setValue("");
-      setDismissedSlash(false);
-      return;
-    }
     const currentRoute = useNexus.getState().routerMode;
     const shouldOpenCodex = currentRoute === "codex" || isHtmlPrompt(content) || isCodingPrompt(content);
     if (shouldOpenCodex) {
@@ -230,32 +166,17 @@ export default function Composer() {
     }
 
     let finalMessage = content;
-    if (!content.startsWith("/")) {
-      if (currentRoute === "fast") {
-        finalMessage = `[Router: Fast Response]\n${content}`;
-      } else if (currentRoute === "deep") {
-        finalMessage = `[Router: Deep Reasoning]\n${content}`;
-      } else if (currentRoute === "codex") {
-        finalMessage = `[Router: Codex Canvas]\n${content}`;
-      } else if (currentRoute === "chart") {
-        finalMessage = `[Router: Interactive Chart]\n${content}`;
-      }
+    if (currentRoute === "fast") {
+      finalMessage = `[Router: Fast Response]\n${content}`;
+    } else if (currentRoute === "deep") {
+      finalMessage = `[Router: Deep Reasoning]\n${content}`;
+    } else if (currentRoute === "codex") {
+      finalMessage = `[Router: Codex Canvas]\n${content}`;
+    } else if (currentRoute === "chart") {
+      finalMessage = `[Router: Interactive Chart]\n${content}`;
     }
 
     submitCommand(finalMessage);
-  };
-
-  const selectCommand = (id: string) => {
-    if (busy) return;
-    const content = value.trim();
-    if (content.includes(" ")) {
-      send();
-      return;
-    }
-    const filled = `/${id} `;
-    setValue(filled);
-    setDismissedSlash(false);
-    setTimeout(() => taRef.current?.focus(), 10);
   };
 
   const closePickers = () => {
@@ -275,7 +196,11 @@ export default function Composer() {
     if (!content || !objectiveKind || busy) return;
     const kind = objectiveKind;
     closePickers();
-    submitCommand(`/${kind} ${content}`);
+    const prompt =
+      kind === "plan"
+        ? `Analyze the codebase read-only and propose a step-by-step implementation plan for: ${content}`
+        : `Achieve this goal end-to-end with verified milestones: ${content}`;
+    submitCommand(prompt);
   };
 
   useEffect(() => {
@@ -364,19 +289,6 @@ export default function Composer() {
       return;
     }
 
-    if (slashOpen && hints.length) {
-      if (e.key === "ArrowDown") { e.preventDefault(); setSelection({ query: value, index: (safeSel + 1) % hints.length }); return; }
-      if (e.key === "ArrowUp") { e.preventDefault(); setSelection({ query: value, index: (safeSel + hints.length - 1) % hints.length }); return; }
-      if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) { e.preventDefault(); selectCommand(hints[safeSel].id); return; }
-      if (e.key === "Escape") {
-        if (busy) return;
-        e.preventDefault();
-        e.stopPropagation();
-        setDismissedSlash(true);
-        return;
-      }
-    }
-
     if (isSymbolOpen && symbolResults.length > 0) {
       if (e.key === "ArrowDown") { e.preventDefault(); setSymbolIndex((prev) => (prev + 1) % symbolResults.length); return; }
       if (e.key === "ArrowUp") { e.preventDefault(); setSymbolIndex((prev) => (prev + symbolResults.length - 1) % symbolResults.length); return; }
@@ -460,53 +372,6 @@ export default function Composer() {
         </div>
       )}
 
-      {/* Slash Command Suggestions */}
-      {slashOpen && hints.length > 0 && (
-        <div className="glass absolute bottom-[calc(100%+8px)] left-4 right-4 sm:left-4 sm:right-auto sm:w-[28rem] z-40 overflow-hidden rounded-[20px] shadow-2xl anim-rise border border-line">
-          <div className="flex items-center justify-between border-b border-line px-3.5 py-2 text-[11px] font-semibold text-frost-dim">
-            <span className="flex items-center gap-1.5 text-teal-bright">
-              <span className="font-mono text-sm">/</span>
-              <span>Commands</span>
-            </span>
-            <span className="text-[10px] text-frost-faint">{hints.length} available</span>
-          </div>
-          <div
-            ref={suggestionsRef}
-            id="slash-command-options"
-            role="listbox"
-            aria-label="Slash commands"
-            className="max-h-[18rem] overflow-y-auto p-1.5 no-scrollbar"
-          >
-            {hints.map((hi, i) => (
-              <button
-                key={hi.id}
-                type="button"
-                role="option"
-                aria-selected={i === safeSel}
-                data-command-index={i}
-                onClick={() => selectCommand(hi.id)}
-                className={`flex w-full items-center gap-3 rounded-[12px] px-3 py-2 text-left text-[13px] transition ${
-                  i === safeSel
-                    ? "bg-teal-bright/15 text-frost font-medium"
-                    : "text-frost-dim hover:bg-panel-soft hover:text-frost"
-                }`}
-              >
-                <span className="w-5 text-center leading-none text-teal-bright text-[13px]">{hi.icon}</span>
-                <span className="font-mono text-frost/95 text-[12px]">{hi.syntax.replace(/ \(.*/, "")}</span>
-                <span className="min-w-0 flex-1 truncate text-[11px] text-frost-faint">{hi.description}</span>
-              </button>
-            ))}
-          </div>
-          {hints.length > 1 && (
-            <div className="flex items-center justify-between border-t border-line px-3.5 py-1.5 text-[10.5px] text-frost-faint">
-              <span>↑↓ navigate</span>
-              <span>↵ or ⇥ insert</span>
-              <span>⎋ dismiss</span>
-            </div>
-          )}
-        </div>
-      )}
-
       {/* Composer Dock: 22px radius, glass, floating 16px above status line (Section 10 & 11) */}
       <div
         onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); setIsDragging(true); }}
@@ -552,30 +417,13 @@ export default function Composer() {
             rows={1}
             onChange={(e) => setValue(e.target.value)}
             onKeyDown={onKeyDown}
-            role="combobox"
             aria-label="Message Nexus"
-            aria-autocomplete="list"
-            aria-controls="slash-command-options"
-            aria-expanded={slashOpen}
-            aria-haspopup="listbox"
             placeholder={busy ? "Nexus is working… (Esc to stop)" : "Ask Nexus to plan, build or review"}
             className="block max-h-[220px] min-h-[44px] w-full resize-none bg-transparent px-1 text-sm leading-relaxed outline-none placeholder:text-fg-subtle focus-visible:outline-none"
           />
 
-          {/* Quick Action Chips: [ / ] [ # ] [ 📎 ] */}
+          {/* Quick Action Chips: [ # ] [ 📎 ] */}
           <div className="flex shrink-0 items-center gap-1.5 pt-1 text-fg-subtle select-none">
-            <button
-              type="button"
-              onClick={() => {
-                setValue((prev) => (prev ? (prev.endsWith(" ") ? `${prev}/` : `${prev} /`) : "/"));
-                setTimeout(() => taRef.current?.focus(), 50);
-              }}
-              title="Slash commands (/)"
-              aria-label="Insert slash command (/)"
-              className="flex h-6 min-w-6 sm:h-5 sm:min-w-5 pointer-coarse:h-8 pointer-coarse:min-w-8 items-center justify-center rounded border border-line bg-surface-2/40 px-1.5 font-mono text-xs sm:text-2xs text-fg-subtle hover:border-line-strong hover:text-fg transition"
-            >
-              /
-            </button>
             <button
               type="button"
               onClick={() => {
@@ -1134,7 +982,7 @@ function ContextChip({
             ) : (
               <div className="flex items-center justify-between text-fg-subtle">
                 <span>Project Memory</span>
-                <span className="font-mono text-fg-faint">None (run /init)</span>
+                <span className="font-mono text-fg-faint">None</span>
               </div>
             )}
             {gitBranch && (
@@ -1159,7 +1007,7 @@ function ContextChip({
                 <span className="text-teal-bright font-mono text-xs">⇥</span>
                 <div className="text-left">
                   <div className="font-medium text-fg">Compact Context</div>
-                  <div className="text-[10px] text-fg-subtle">Condense history to free space (/compact)</div>
+                  <div className="text-[10px] text-fg-subtle">Condense history to free space</div>
                 </div>
               </div>
             </button>
@@ -1174,7 +1022,7 @@ function ContextChip({
                 <span className="text-ember font-mono text-xs">✕</span>
                 <div className="text-left">
                   <div className="font-medium text-ember">Clear Session</div>
-                  <div className="text-[10px] text-fg-subtle">Start fresh with 0 tokens (/clear)</div>
+                  <div className="text-[10px] text-fg-subtle">Start fresh with 0 tokens</div>
                 </div>
               </div>
             </button>

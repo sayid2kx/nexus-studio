@@ -32,11 +32,11 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
     {
       group: "Composer & Prompting",
       items: [
-        { kbd: ["i", "or", "/"], desc: "Focus prompt input from anywhere" },
+        { kbd: ["i"], desc: "Focus prompt input from anywhere" },
         { kbd: ["#"], desc: "Symbol Quick-Inject (fuzzy search workspace symbols)" },
         { kbd: ["↵ Enter"], desc: "Send prompt or advance current workflow" },
         { kbd: ["⇧ Shift", "↵ Enter"], desc: "Insert line break in prompt" },
-        { kbd: ["Tab"], desc: "Autocomplete highlighted slash command or symbol" },
+        { kbd: ["Tab"], desc: "Autocomplete highlighted symbol (#)" },
         { kbd: ["Alt", "M"], desc: "Open Agent Mode picker (press 1-7 to select)" },
         { kbd: ["Alt", "L"], desc: "Toggle model (Flash Lite ↔ Flash)" },
         { kbd: ["Alt", "R"], desc: "Open Cognitive Router strategy" },
@@ -64,7 +64,7 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
       items: [
         { kbd: ["⌘ / Ctrl", "⇧ Shift", "Z"], desc: "Undo turn checkpoint (restore mutated files)" },
         { kbd: ["⌘ / Ctrl", "N"], desc: "Start a clean new chat session" },
-        { kbd: ["⌘ / Ctrl", "⇧ Shift", "R"], desc: "Redo / re-solve latest answer (/redo)" },
+        { kbd: ["⌘ / Ctrl", "⇧ Shift", "R"], desc: "Redo / re-solve latest answer" },
         { kbd: ["⌘ / Ctrl", "⇧ Shift", "C"], desc: "Copy latest code block to clipboard" },
         { kbd: ["⌘ / Ctrl", "⇧ Shift", "D"], desc: "Toggle Light and Dark appearance" },
         { kbd: ["⌘ / Ctrl", "E"], desc: "Export session (Markdown, HTML, JSON)" },

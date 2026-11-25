@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState, useMemo } from "react";
-import { useNexus } from "@/lib/store";
+import { useNexus, pushToast } from "@/lib/store";
 import { api } from "@/lib/api";
 import { resyncState } from "@/lib/sse";
 import {
@@ -62,50 +62,64 @@ export function CommandPalette() {
     {
       id: "goal",
       category: "Agent actions",
-      title: "Run autonomous goal (/goal)",
+      title: "Run autonomous goal",
       description: "Multi-milestone agent execution with verification",
       icon: <Target size={16} strokeWidth={1.5} />,
-      action: () => insertText("/goal "),
+      action: () => insertText("Achieve this goal end-to-end with verified milestones: "),
     },
     {
       id: "plan",
       category: "Agent actions",
-      title: "Propose implementation plan (/plan)",
+      title: "Propose implementation plan",
       description: "Research codebase read-only and generate milestones",
       icon: <Compass size={16} strokeWidth={1.5} />,
-      action: () => insertText("/plan "),
+      action: () => insertText("Analyze the codebase read-only and propose a step-by-step implementation plan for: "),
     },
     {
       id: "go",
       category: "Agent actions",
-      title: "Execute approved plan (/go)",
+      title: "Execute approved plan",
       description: "Execute tasks from pending plan step-by-step",
       icon: <Zap size={16} strokeWidth={1.5} />,
-      action: () => insertText("/go"),
+      action: () => {
+        void api.plan("execute")
+          .then(() => resyncState().catch(() => undefined))
+          .catch((err) => pushToast(err instanceof Error ? err.message : String(err)));
+      },
     },
     {
       id: "review",
       category: "Agent actions",
-      title: "Review git changes (/review)",
+      title: "Review git changes",
       description: "Security and quality review of working tree",
       icon: <GitBranch size={16} strokeWidth={1.5} />,
-      action: () => insertText("/review"),
+      action: () => insertText("Review my current git changes for bugs, security risks, and regressions."),
     },
     {
       id: "undo",
       category: "Agent actions",
-      title: "Undo last file edit (/undo)",
+      title: "Undo last file edit",
       description: "Restore previous file checkpoint",
       icon: <RotateCcw size={16} strokeWidth={1.5} />,
-      action: () => insertText("/undo"),
+      action: () => {
+        void api.undo()
+          .then((r) => {
+            pushToast(r.message || (r.ok ? "Restored file checkpoint" : "No checkpoints found"));
+            void resyncState().catch(() => undefined);
+          })
+          .catch((err) => pushToast(err instanceof Error ? err.message : String(err)));
+      },
     },
     {
       id: "compact",
       category: "Agent actions",
-      title: "Compact context window (/compact)",
+      title: "Compact context window",
       description: "Distill earlier conversation turns into handoff summary",
       icon: <Archive size={16} strokeWidth={1.5} />,
-      action: () => insertText("/compact"),
+      action: () => {
+        void api.message("/compact")
+          .catch((err) => pushToast(err instanceof Error ? err.message : String(err)));
+      },
     },
     {
       id: "new-session",

@@ -71,7 +71,7 @@ export function WelcomeHero({ w }: { w: WelcomeInfo }) {
       num: 2,
       title: "Design a system",
       desc: "Weigh trade-offs and draft specs or RFCs",
-      prompt: "/plan Design a scalable architectural plan for ",
+      prompt: "Analyze read-only and design a scalable architectural plan for ",
       active: false,
     },
     {

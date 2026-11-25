@@ -3,7 +3,6 @@
 import { useEffect, useState } from "react";
 import { openNexusStream, closeNexusStream, resyncState } from "@/lib/sse";
 import { api, ensureAuthToken } from "@/lib/api";
-import { setCommandsCatalog } from "@/lib/commands";
 import { syncVisualLangs } from "@/lib/fences";
 import { syncCdnLibraries } from "@/lib/codex";
 import { pushToast, useNexus } from "@/lib/store";
@@ -35,9 +34,6 @@ export default function NexusRoot() {
         if (!alive) return;
         openNexusStream();
         setPhase("ready");
-        void api.commands().then((res) => {
-          if (alive && res?.commands) setCommandsCatalog(res.commands);
-        }).catch(() => undefined);
         void api.renderConfig().then((res) => {
           if (!alive) return;
           if (res?.visualFences) syncVisualLangs(res.visualFences);
@@ -215,7 +211,7 @@ export default function NexusRoot() {
           state.setShortcutsModalOpen(true);
           return;
         }
-        if (e.key === "i" || e.key === "/") {
+        if (e.key === "i") {
           e.preventDefault();
           const ta = document.querySelector('textarea[aria-label="Message Nexus"]') as HTMLTextAreaElement | null;
           ta?.focus();
@@ -232,7 +228,7 @@ export default function NexusRoot() {
           e.preventDefault();
           const prompts = [
             "Architect a clean implementation for ",
-            "/plan Design a scalable architectural plan for ",
+            "Analyze read-only and design a scalable architectural plan for ",
             "Debug the following issue: ",
             "Draft comprehensive technical documentation for ",
           ];
