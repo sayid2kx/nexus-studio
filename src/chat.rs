@@ -2140,7 +2140,20 @@ impl ChatEngine {
         let mut effective_prompt = options
             .prompt_for_model
             .clone()
-            .unwrap_or_else(|| content.to_string());
+            .unwrap_or_else(|| {
+                let mut forced: Vec<&str> = Vec::new();
+                if content.starts_with("[Router: Interactive Chart]") {
+                    forced.push("chart");
+                } else if content.starts_with("[Router: Codex Canvas]") {
+                    forced.push("codex");
+                }
+                let contracts = crate::render::turn_contracts(target_mode, &content, &forced);
+                if contracts.is_empty() {
+                    content.to_string()
+                } else {
+                    format!("{content}\n\n{contracts}")
+                }
+            });
         if should_bridge && !self.raw_history.read().is_empty() {
             effective_prompt = crate::utils::context_bridge::compose_prompt_with_previous_context(
                 &effective_prompt,

@@ -77,7 +77,7 @@ pub static REGISTRY: &[RenderKind] = &[
             "visualize",
             "benchmark",
         ],
-        prompt_short: "`chart` / `chart:bar|line|area|donut` JSON (`{type,title,labels,series}` or `{type,title,data}`) for benchmarks, metrics, and comparisons.",
+        prompt_short: "`chart` / `chart:bar|line|area|donut` JSON (`{type,title,labels,series}`) for benchmarks & comparisons.",
         prompt_full: r#"### Interactive Chart Contract (`chart`)
 - Emit a ```chart (or `chart:bar`, `chart:line`, `chart:area`, `chart:donut`) fenced block containing valid JSON (`version: 1`).
 - Canonical shape: `{"version":1,"type":"bar","title":"...","subtitle":"...","xAxis":"...","yAxis":"...","labels":["A","B"],"series":[{"name":"S1","values":[10,20]}]}` (or `"data":[{"label":"A","S1":10}]`).
@@ -110,7 +110,7 @@ pub static REGISTRY: &[RenderKind] = &[
             "er diagram",
             "architecture flow",
         ],
-        prompt_short: "`mermaid` DSL (`flowchart TD`, `sequenceDiagram`, `classDiagram`, `stateDiagram-v2`, `erDiagram`) for system & flow diagrams.",
+        prompt_short: "`mermaid` DSL (`flowchart TD`, `sequenceDiagram`, `classDiagram`, `stateDiagram-v2`) for diagrams.",
         prompt_full: r#"### Mermaid Diagram Contract (`mermaid`)
 - Emit a ```mermaid fenced block starting with a valid Mermaid header (`flowchart TD`, `sequenceDiagram`, `classDiagram`, `stateDiagram-v2`, `erDiagram`, `gitGraph`, `mindmap`, or `timeline`).
 - Quote node labels containing parentheses, brackets, or punctuation: `id["Label (Detail)"]`.
@@ -124,7 +124,7 @@ pub static REGISTRY: &[RenderKind] = &[
         modes: ALL_MODES,
         slash: None,
         intent_keywords: &["kpi", "scorecard", "sparkline", "key metrics"],
-        prompt_short: "`kpi` JSON array (`[{label,value,change,positive,subtitle,sparkline}]`) for executive metric cards.",
+        prompt_short: "`kpi` JSON array (`[{label,value,change,sparkline}]`) for executive metric cards.",
         prompt_full: r#"### KPI Metric Cards Contract (`kpi`)
 - Emit a ```kpi fenced block containing a JSON array (or `{"metrics":[...]}`): `[{"label":"Uptime","value":"99.95%","change":"+0.2%","positive":true,"subtitle":"30d SLA","sparkline":[99.6,99.8,99.95]}]`.
 - Keep `sparkline` as a numeric array with >= 2 points when included."#,
@@ -144,7 +144,7 @@ pub static REGISTRY: &[RenderKind] = &[
             "wacc",
             "sensitivity",
         ],
-        prompt_short: "`finance` / `dcf` JSON (`{revenue,growth,margin,discount,terminal}`) for interactive 5-year DCF & sensitivity sliders.",
+        prompt_short: "`finance` / `dcf` JSON (`{revenue,growth,margin,discount,terminal}`) for 5-year DCF sliders.",
         prompt_full: r#"### Financial DCF Simulator Contract (`finance` / `dcf`)
 - Emit a ```finance fenced block containing valid JSON with numeric parameters: `{"revenue":10,"growth":25,"margin":20,"discount":10,"terminal":3}` (`revenue` in $M, rates in %, keep `discount > terminal + 1`).
 - Note that outputs are illustrative scenario projections, not financial advice."#,
@@ -164,10 +164,11 @@ pub static REGISTRY: &[RenderKind] = &[
             "make a canvas",
             "web app",
         ],
-        prompt_short: "`html` (`<!DOCTYPE html>…</html>`) for complete interactive web apps & dashboards rendered in Codex Canvas.",
+        prompt_short: "`html` (`<!DOCTYPE html>…</html>`) for complete interactive web apps in Codex Canvas.",
         prompt_full: r#"### Codex Canvas HTML Contract (`html`)
 - Write HTML, CSS, and JavaScript ALL within the SAME single ```html code block (`<!DOCTYPE html>` … `</html>`).
 - Default offline (zero external CSS/JS dependencies: vanilla HTML5/CSS3/JS, inline SVG, or HTML5 Canvas). If the user explicitly asks for Chart.js or D3, use the pinned CDN URLs provided by Codex Canvas.
+- Visual-first styling: dark slate default (`#0b0f19` bg, `#1e293b` cards, `#334155` borders, CSS-var light mode), system sans stack, responsive CSS Grid/Flex, KPI cards, search/filter controls, tabs, comparison cards, steppers, and quizzes.
 - Emit 100% complete, runnable code with every tag closed—never truncate with `// ...` or `TODO` stubs."#,
         validate: validate_codex_basic,
     },
@@ -178,7 +179,7 @@ pub static REGISTRY: &[RenderKind] = &[
         modes: ALL_MODES,
         slash: None,
         intent_keywords: &[],
-        prompt_short: "`math` / `latex` fences (or `$…$` / `$$…$$`) for KaTeX formulas.",
+        prompt_short: "`math` / `latex` fences or `$…$` / `$$…$$` (escape `\\$`) for KaTeX formulas.",
         prompt_full: r#"### Math / KaTeX Contract (`math`)
 - Use `$...$` for inline math, `$$...$$` for display equations, or a ```math / ```latex fence for copyable formula blocks."#,
         validate: validate_non_empty,
