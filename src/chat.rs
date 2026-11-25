@@ -2531,6 +2531,16 @@ impl ChatEngine {
         if !tool_calls.is_empty() {
             message.tool_calls = tool_calls;
         }
+        // Run structural validation on committed visual fences for render telemetry.
+        for outcome in crate::render::validate_message(&message.content) {
+            crate::render::record_render_event(&crate::render::RenderTelemetryEvent {
+                provider: "gemini".to_string(),
+                model: identity.model.as_str().to_string(),
+                kind: outcome.kind.to_string(),
+                outcome: crate::render::RenderOutcome::from_validator_code(outcome.outcome),
+                ms: 0,
+            });
+        }
         self.commit(message);
         true
     }

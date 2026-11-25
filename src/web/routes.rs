@@ -63,6 +63,10 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/tools", get(get_tools))
         .route("/api/commands", get(get_commands))
         .route("/api/render/config", get(get_render_config))
+        .route(
+            "/api/telemetry/render",
+            get(get_render_telemetry).post(post_render_telemetry),
+        )
         .route("/api/content/analyze", post(post_content_analyze))
         .route("/api/calc/eval", post(post_calc_eval))
         .route("/api/clinical/lookup", get(get_clinical_lookup))
@@ -636,6 +640,35 @@ async fn get_render_config() -> ConsoleResult {
         "ok": true,
         "kinds": kinds,
         "visualFences": crate::render::visual_holdback_fences(),
+    }))
+}
+
+#[derive(Debug, serde::Deserialize)]
+#[serde(untagged)]
+enum RenderTelemetryPayload {
+    Batch {
+        events: Vec<crate::render::RenderTelemetryEvent>,
+    },
+    Single(crate::render::RenderTelemetryEvent),
+}
+
+async fn post_render_telemetry(Json(payload): Json<RenderTelemetryPayload>) -> ConsoleResult {
+    let events = match payload {
+        RenderTelemetryPayload::Batch { events } => events,
+        RenderTelemetryPayload::Single(ev) => vec![ev],
+    };
+    let mut accepted = 0usize;
+    for ev in events.into_iter().take(50) {
+        crate::render::record_render_event(&ev);
+        accepted += 1;
+    }
+    ConsoleResult::json(json!({ "ok": true, "accepted": accepted }))
+}
+
+async fn get_render_telemetry() -> ConsoleResult {
+    ConsoleResult::json(json!({
+        "ok": true,
+        "summary": crate::render::telemetry_snapshot(),
     }))
 }
 
@@ -2260,6 +2293,32 @@ mod tests {
             assert!(fences.iter().any(|f| f == "mermaid"));
         } else {
             panic!("Expected Json result for get_render_config");
+        }
+    }
+
+    #[tokio::test]
+    async fn posts_and_gets_render_telemetry() {
+        let payload = super::RenderTelemetryPayload::Batch {
+            events: vec![crate::render::RenderTelemetryEvent {
+                provider: "gemini".into(),
+                model: "gemini-flash-lite-latest".into(),
+                kind: "chart".into(),
+                outcome: crate::render::RenderOutcome::Ok,
+                ms: 15,
+            }],
+        };
+        if let super::ConsoleResult::Json(v) = super::post_render_telemetry(axum::Json(payload)).await {
+            assert_eq!(v["ok"], true);
+            assert_eq!(v["accepted"], 1);
+        } else {
+            panic!("Expected Json result for post_render_telemetry");
+        }
+
+        if let super::ConsoleResult::Json(v) = super::get_render_telemetry().await {
+            assert_eq!(v["ok"], true);
+            assert!(v["summary"].is_array());
+        } else {
+            panic!("Expected Json result for get_render_telemetry");
         }
     }
 }

@@ -169,6 +169,11 @@ export const api = {
       ok: boolean;
       visualFences: string[];
     }>("/api/render/config"),
+  renderTelemetry: (events: Array<{ provider: string; model: string; kind: string; outcome: string; ms: number }>) =>
+    request<{ ok: boolean; accepted: number }>("/api/telemetry/render", {
+      method: "POST",
+      body: JSON.stringify({ events }),
+    }),
   history: (sessionId: string, before: number, limit = 100) => {
     const query = new URLSearchParams({ sessionId, before: String(before), limit: String(limit) });
     return request<HistoryPage>(`/api/history?${query}`);

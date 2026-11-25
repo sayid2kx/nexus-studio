@@ -3,6 +3,7 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { BarChart3, Download, FileSpreadsheet, Image as ImageIcon } from "lucide-react";
 import { BlockShell } from "./BlockShell";
+import { reportRenderOutcome } from "@/lib/telemetry";
 import {
   downsampleChartData,
   formatCompact,
@@ -66,6 +67,12 @@ export const InteractiveChart = memo(function InteractiveChart({
   const [hiddenSeries, setHiddenSeries] = useState<Record<string, boolean>>({});
   const [activeCatIdx, setActiveCatIdx] = useState<number | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
+
+  useEffect(() => {
+    if (embedded || !code) return;
+    const valid = Boolean(chartData && chartData.labels.length > 0 && chartData.series.length > 0);
+    reportRenderOutcome("chart", valid ? "ok" : "shape");
+  }, [embedded, code, chartData]);
 
   if (!chartData || chartData.labels.length === 0 || chartData.series.length === 0) {
     if (embedded) {

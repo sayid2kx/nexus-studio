@@ -5,6 +5,7 @@ import { Network, Code2, Download, ZoomIn, ZoomOut, RotateCcw, Maximize } from "
 import { BlockShell } from "./BlockShell";
 import { useTheme } from "@/lib/useTheme";
 import { renderMermaid } from "@/lib/mermaid-runtime";
+import { reportRenderOutcome } from "@/lib/telemetry";
 
 interface MermaidDiagramProps {
   code: string;
@@ -35,12 +36,14 @@ export const MermaidDiagram = memo(function MermaidDiagram({
       }
     });
 
+    const startedAt = performance.now();
     renderMermaid(cleanCode, theme)
       .then((renderedSvg) => {
         if (alive) {
           setSvg(renderedSvg);
           setError(null);
           setLoading(false);
+          reportRenderOutcome("mermaid", "ok", performance.now() - startedAt);
         }
       })
       .catch((err: unknown) => {
@@ -48,6 +51,7 @@ export const MermaidDiagram = memo(function MermaidDiagram({
           console.warn("[Mermaid] Render notice:", err);
           setError(err instanceof Error ? err.message : "Failed to parse Mermaid diagram syntax.");
           setLoading(false);
+          reportRenderOutcome("mermaid", "parse", performance.now() - startedAt);
         }
       });
 

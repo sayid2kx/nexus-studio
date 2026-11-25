@@ -1,9 +1,10 @@
 "use client";
 
-import { memo, useMemo } from "react";
+import { memo, useEffect, useMemo } from "react";
 import { Activity } from "lucide-react";
 import { BlockShell } from "./BlockShell";
 import { parseLooseJson } from "@/lib/loose-json";
+import { reportRenderOutcome } from "@/lib/telemetry";
 
 export interface MetricItem {
   label: string;
@@ -40,6 +41,10 @@ export const MetricCards = memo(function MetricCards({ code }: MetricCardsProps)
   }, [code]);
 
   const metrics = parsed.items;
+
+  useEffect(() => {
+    reportRenderOutcome("kpi", metrics.length > 0 ? "ok" : parsed.error ? "parse" : "shape");
+  }, [code, metrics.length, parsed.error]);
 
   return (
     <BlockShell
