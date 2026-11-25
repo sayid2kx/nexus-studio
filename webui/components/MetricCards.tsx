@@ -3,6 +3,7 @@
 import { memo, useMemo } from "react";
 import { Activity } from "lucide-react";
 import { BlockShell } from "./BlockShell";
+import { parseLooseJson } from "@/lib/loose-json";
 
 export interface MetricItem {
   label: string;
@@ -19,25 +20,23 @@ interface MetricCardsProps {
 
 export const MetricCards = memo(function MetricCards({ code }: MetricCardsProps) {
   const parsed = useMemo<{ items: MetricItem[]; error?: string }>(() => {
-    try {
-      const obj = JSON.parse(code.trim());
-      if (Array.isArray(obj)) return { items: obj };
-      if (obj && typeof obj === "object") {
-        if (Array.isArray(obj.metrics)) return { items: obj.metrics };
-        return {
-          items: Object.entries(obj).map(([k, v]) => ({
-            label: k,
-            value: typeof v === "object" ? JSON.stringify(v) : String(v),
-          })),
-        };
-      }
-      return { items: [], error: "KPI JSON must be an array or object." };
-    } catch (e) {
+    const res = parseLooseJson<unknown>(code);
+    if (!res.ok) {
+      return { items: [], error: res.error };
+    }
+    const obj = res.value;
+    if (Array.isArray(obj)) return { items: obj as MetricItem[] };
+    if (obj && typeof obj === "object") {
+      const rec = obj as Record<string, unknown>;
+      if (Array.isArray(rec.metrics)) return { items: rec.metrics as MetricItem[] };
       return {
-        items: [],
-        error: e instanceof Error ? e.message : "Failed to parse KPI JSON.",
+        items: Object.entries(rec).map(([k, v]) => ({
+          label: k,
+          value: typeof v === "object" ? JSON.stringify(v) : String(v),
+        })),
       };
     }
+    return { items: [], error: "KPI JSON must be an array or object." };
   }, [code]);
 
   const metrics = parsed.items;

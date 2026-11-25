@@ -12,6 +12,7 @@ import type { AnchorHTMLAttributes, ReactNode } from "react";
 import type { PluggableList } from "unified";
 import { prepareLatexMath, repairCompactPipeTables } from "@/lib/markdown";
 import { segment } from "@/lib/fences";
+import { parseLooseJson } from "@/lib/loose-json";
 import { getCachedHighlight, highlightCode } from "@/lib/highlighter";
 import { useNexus, pushToast } from "@/lib/store";
 import {
@@ -178,14 +179,14 @@ export function isHtmlSnippet(code: string, language?: string): boolean {
 function isChartJson(code: string): boolean {
   const trimmed = code.trim();
   if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return false;
-  try {
-    const obj = JSON.parse(trimmed);
-    if (obj && typeof obj === "object") {
-      if (obj.type && ["bar", "line", "area", "pie", "donut"].includes(obj.type)) return true;
-      if (Array.isArray(obj.labels) && Array.isArray(obj.series)) return true;
-      if (Array.isArray(obj.data) && obj.data.length > 0 && typeof obj.data[0] === "object") return true;
-    }
-  } catch {}
+  const parsed = parseLooseJson<Record<string, unknown>>(trimmed);
+  if (!parsed.ok || !parsed.value || typeof parsed.value !== "object") return false;
+  const obj = parsed.value;
+  if (typeof obj.type === "string" && ["bar", "line", "area", "pie", "donut"].includes(obj.type)) {
+    return true;
+  }
+  if (Array.isArray(obj.labels) && Array.isArray(obj.series)) return true;
+  if (Array.isArray(obj.data) && obj.data.length > 0 && typeof obj.data[0] === "object") return true;
   return false;
 }
 

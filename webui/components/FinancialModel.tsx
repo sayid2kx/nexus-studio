@@ -6,6 +6,7 @@ import { BlockShell } from "./BlockShell";
 import { InteractiveChart } from "./InteractiveChart";
 import type { ChartData } from "./InteractiveChart";
 import { Button } from "@/components/ui/button";
+import { parseLooseJson } from "@/lib/loose-json";
 
 interface FinancialModelProps {
   code?: string;
@@ -24,15 +25,16 @@ export const FinancialModel = memo(function FinancialModel({
     let discount = 10;
     let terminal = 3;
 
-    if (code) {
-      try {
-        const obj = JSON.parse(code);
+    if (code && code.trim()) {
+      const res = parseLooseJson<Record<string, unknown>>(code);
+      if (res.ok && res.value && typeof res.value === "object") {
+        const obj = res.value;
         if (typeof obj.revenue === "number") rev = obj.revenue;
         if (typeof obj.growth === "number") growth = obj.growth;
         if (typeof obj.margin === "number") margin = obj.margin;
         if (typeof obj.discount === "number") discount = obj.discount;
         if (typeof obj.terminal === "number") terminal = obj.terminal;
-      } catch {}
+      }
     }
     return { rev, growth, margin, discount, terminal };
   }, [code]);

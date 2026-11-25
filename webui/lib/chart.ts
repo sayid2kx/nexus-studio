@@ -1,3 +1,5 @@
+import { parseLooseJson } from "./loose-json";
+
 export interface ChartSeries {
   name: string;
   color?: string;
@@ -175,11 +177,7 @@ export function normalizeChartObject(parsed: unknown): ChartData | null {
 }
 
 export function parseChartData(raw: string): ChartData | null {
-  const clean = raw.trim();
-  if (!clean) return null;
-  try {
-    return normalizeChartObject(JSON.parse(clean));
-  } catch {
-    return null;
-  }
+  const res = parseLooseJson<unknown>(raw);
+  if (!res.ok) return null;
+  return normalizeChartObject(res.value);
 }
