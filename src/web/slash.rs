@@ -1950,6 +1950,8 @@ mod tests {
         handle(&st, Action::Help(String::new())).await;
         let body = system_texts(&st).last().unwrap().clone();
         assert!(body.starts_with("### ⚡ Available Slash Commands\n"));
+        assert!(body.contains("/chart"));
+        assert!(body.contains("/diagram"));
         assert!(body.contains("- `/go [focus]` — Execute the approved plan task-by-task (todo checklist live; `Esc` stops)\n"));
         assert!(body.contains("Harness control tools: `ask_user`"));
         // `/commands` renders the same catalog text on the web.

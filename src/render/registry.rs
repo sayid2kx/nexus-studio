@@ -382,4 +382,21 @@ mod tests {
         assert!(validate_mermaid_basic("flowchart TD\nA-->B").is_ok());
         assert_eq!(validate_mermaid_basic("unknown header"), Err("shape"));
     }
+
+    #[test]
+    fn render_section_snapshot_per_mode() {
+        for mode in TaskMode::ALL {
+            let section = render_section(mode);
+            assert!(section.starts_with("# Visual Output\n\nUse a fenced block when a visual beats prose:\n"));
+            assert!(section.contains("`chart`"));
+            assert!(section.contains("`mermaid`"));
+            assert!(section.contains("`kpi`"));
+            assert!(section.contains("`html`"));
+            if matches!(mode, TaskMode::Code | TaskMode::Architect | TaskMode::General | TaskMode::Tutor) {
+                assert!(section.contains("`finance`"), "{mode} should include finance");
+            } else {
+                assert!(!section.contains("`finance`"), "{mode} should omit finance");
+            }
+        }
+    }
 }
