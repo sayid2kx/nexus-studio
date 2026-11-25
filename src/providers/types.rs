@@ -26,6 +26,12 @@ impl ProviderKind {
             Self::Local => "local",
         }
     }
+
+    /// Whether this provider supports strict JSON Schema function declarations
+    /// for structured visual tool calls (`render_chart`, `render_kpi`).
+    pub const fn supports_strict_schema(self) -> bool {
+        matches!(self, Self::Gemini | Self::Anthropic | Self::OpenAi)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

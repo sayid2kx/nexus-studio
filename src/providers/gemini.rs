@@ -157,12 +157,16 @@ impl LlmProvider for GeminiProvider {
             })
             .collect();
 
-        Ok(CanonicalRound {
+        let mut round = CanonicalRound {
             text: gen_round.text,
             thought: round_thought,
             tool_calls,
             total_tokens: gen_round.total_tokens,
             finish_reason: Some("stop".to_string()),
-        })
+        };
+        if self.kind().supports_strict_schema() {
+            super::normalize_round_render_tools(&mut round);
+        }
+        Ok(round)
     }
 }

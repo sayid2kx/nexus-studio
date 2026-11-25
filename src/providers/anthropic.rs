@@ -283,12 +283,16 @@ impl LlmProvider for AnthropicProvider {
             }
         }
 
-        Ok(CanonicalRound {
+        let mut round = CanonicalRound {
             text: text_acc,
             thought: thought_acc,
             tool_calls,
             total_tokens: None,
             finish_reason: Some("stop".to_string()),
-        })
+        };
+        if self.kind().supports_strict_schema() {
+            super::normalize_round_render_tools(&mut round);
+        }
+        Ok(round)
     }
 }

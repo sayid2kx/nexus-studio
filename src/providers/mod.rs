@@ -29,6 +29,65 @@ pub fn create_provider(
     }
 }
 
+/// Canonical render tool declarations built from `src/render/schema.rs` JSON Schemas.
+pub fn render_tool_declarations() -> Vec<CanonicalToolDef> {
+    vec![
+        CanonicalToolDef {
+            name: "render_chart".to_string(),
+            description: "Render an interactive chart (bar, line, area, pie, donut) from structured numeric series."
+                .to_string(),
+            parameters: crate::render::chart_json_schema(),
+        },
+        CanonicalToolDef {
+            name: "render_kpi".to_string(),
+            description: "Render KPI metric cards with optional trend deltas and sparklines."
+                .to_string(),
+            parameters: crate::render::kpi_json_schema(),
+        },
+    ]
+}
+
+/// Append `render_chart` and `render_kpi` tool definitions only for providers
+/// with strict schema support (`supports_strict_schema()`).
+pub fn append_render_tools_if_supported(kind: ProviderKind, tools: &mut Vec<CanonicalToolDef>) {
+    if !kind.supports_strict_schema() {
+        return;
+    }
+    for decl in render_tool_declarations() {
+        if !tools.iter().any(|t| t.name == decl.name) {
+            tools.push(decl);
+        }
+    }
+}
+
+/// Normalize a `render_chart` / `render_kpi` tool call into a synthetic Markdown fence.
+pub fn normalize_render_tool_call_to_fence(
+    name: &str,
+    args: &serde_json::Value,
+) -> Option<String> {
+    let fence_lang = match name {
+        "render_chart" => "chart",
+        "render_kpi" => "kpi",
+        _ => return None,
+    };
+    let json_body = serde_json::to_string(args).ok()?;
+    Some(format!("\n```{fence_lang}\n{json_body}\n```\n"))
+}
+
+/// Fold any render tool calls in a `CanonicalRound` into `round.text` fences so
+/// downstream streaming and rendering follow one uniform code path.
+pub fn normalize_round_render_tools(round: &mut CanonicalRound) {
+    let mut remaining = Vec::with_capacity(round.tool_calls.len());
+    for tc in round.tool_calls.drain(..) {
+        if let Some(fence) = normalize_render_tool_call_to_fence(&tc.name, &tc.args) {
+            round.text.push_str(&fence);
+        } else {
+            remaining.push(tc);
+        }
+    }
+    round.tool_calls = remaining;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -121,5 +180,57 @@ mod tests {
         assert!(openai_msgs[2]["tool_calls"].is_array());
         assert_eq!(openai_msgs[3]["role"], "tool");
         assert_eq!(openai_msgs[3]["tool_call_id"], "call_xyz");
+    }
+
+    #[test]
+    fn render_tools_gated_by_capability_and_normalized_to_fences() {
+        assert!(ProviderKind::Gemini.supports_strict_schema());
+        assert!(ProviderKind::OpenAi.supports_strict_schema());
+        assert!(ProviderKind::Anthropic.supports_strict_schema());
+        assert!(!ProviderKind::Grok.supports_strict_schema());
+        assert!(!ProviderKind::Local.supports_strict_schema());
+
+        let mut local_tools = Vec::new();
+        append_render_tools_if_supported(ProviderKind::Local, &mut local_tools);
+        assert!(local_tools.is_empty());
+
+        let mut gemini_tools = Vec::new();
+        append_render_tools_if_supported(ProviderKind::Gemini, &mut gemini_tools);
+        assert_eq!(gemini_tools.len(), 2);
+
+        let mut round = CanonicalRound {
+            text: "Summary:".to_string(),
+            thought: String::new(),
+            tool_calls: vec![
+                CanonicalToolCall {
+                    id: "1".into(),
+                    name: "render_chart".into(),
+                    args: json!({
+                        "type": "bar",
+                        "title": "Latency",
+                        "labels": ["A", "B"],
+                        "series": [{"name": "ms", "values": [10, 20]}]
+                    }),
+                },
+                CanonicalToolCall {
+                    id: "2".into(),
+                    name: "read_file".into(),
+                    args: json!({"path": "Cargo.toml"}),
+                },
+            ],
+            total_tokens: None,
+            finish_reason: None,
+        };
+        normalize_round_render_tools(&mut round);
+        assert_eq!(round.tool_calls.len(), 1);
+        assert_eq!(round.tool_calls[0].name, "read_file");
+        assert!(round.text.contains("```chart\n"));
+        assert_eq!(
+            crate::render::validate_message(&round.text),
+            vec![crate::render::schema::FenceValidationOutcome {
+                kind: "chart",
+                outcome: "ok"
+            }]
+        );
     }
 }
