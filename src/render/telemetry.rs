@@ -89,7 +89,9 @@ pub struct RenderTelemetrySummaryRow {
     pub avg_ms: f64,
 }
 
-static TELEMETRY_BUCKETS: Lazy<Mutex<BTreeMap<(String, String, String), RenderCounters>>> =
+type BucketKey = (String, String, String);
+
+static TELEMETRY_BUCKETS: Lazy<Mutex<BTreeMap<BucketKey, RenderCounters>>> =
     Lazy::new(|| Mutex::new(BTreeMap::new()));
 
 fn sanitize_label(s: &str, fallback: &str) -> String {
