@@ -9,6 +9,7 @@ export interface CommandHint {
   description: string;
 }
 
+/** Static offline fallback catalog (synced at runtime via GET /api/commands). */
 export const COMMANDS: CommandHint[] = [
   { id: "help", icon: "?", syntax: "/help [command]", description: "Show help or a command card" },
   { id: "new", icon: "+", syntax: "/new", description: "Start a fresh session" },
@@ -47,14 +48,38 @@ export const COMMANDS: CommandHint[] = [
   { id: "exit", icon: "↗", syntax: "/exit", description: "Close this browser tab" },
 ];
 
+let liveCatalog: CommandHint[] | null = null;
+
+/** Replace the runtime command catalog from GET /api/commands (with static fallback). */
+export function setCommandsCatalog(
+  entries: Array<{ id: string; icon: string; syntax: string; description: string; showInPicker?: boolean }>,
+): void {
+  const normalized: CommandHint[] = entries
+    .filter((c) => c.showInPicker !== false)
+    .map((c) => ({
+      id: c.id.replace(/^\//, ""),
+      icon: c.icon,
+      syntax: c.syntax,
+      description: c.description,
+    }));
+  if (normalized.length > 0) {
+    liveCatalog = normalized;
+  }
+}
+
+export function getCommandsCatalog(): CommandHint[] {
+  return liveCatalog ?? COMMANDS;
+}
+
 export function suggest(query: string): CommandHint[] {
+  const catalog = getCommandsCatalog();
   const q = query.trim().toLowerCase().replace(/^\//, "");
-  if (!q) return COMMANDS;
+  if (!q) return catalog;
 
   const prefix: CommandHint[] = [];
   const words: CommandHint[] = [];
 
-  for (const cmd of COMMANDS) {
+  for (const cmd of catalog) {
     if (cmd.id.startsWith(q)) {
       prefix.push(cmd);
     } else if (cmd.description.toLowerCase().includes(q)) {

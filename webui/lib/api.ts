@@ -153,6 +153,22 @@ export const api = {
 
   state: () => request<Record<string, unknown>>("/api/state"),
   health: () => request<{ ok: boolean }>("/api/health"),
+  commands: () =>
+    request<{
+      ok: boolean;
+      commands: Array<{
+        id: string;
+        icon: string;
+        syntax: string;
+        description: string;
+        showInPicker?: boolean;
+      }>;
+    }>("/api/commands"),
+  renderConfig: () =>
+    request<{
+      ok: boolean;
+      visualFences: string[];
+    }>("/api/render/config"),
   history: (sessionId: string, before: number, limit = 100) => {
     const query = new URLSearchParams({ sessionId, before: String(before), limit: String(limit) });
     return request<HistoryPage>(`/api/history?${query}`);

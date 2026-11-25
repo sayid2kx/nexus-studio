@@ -814,4 +814,21 @@ mod tests {
         assert!(find_command("/chart").is_some());
         assert!(find_command("/diagram").is_some());
     }
+
+    #[test]
+    fn every_dispatched_command_is_in_catalog() {
+        for word in [
+            "/new", "/clear", "/plan", "/go", "/model", "/mode", "/compact",
+            "/todo", "/sessions", "/help", "/commands", "/doctor", "/memory",
+            "/init", "/redo", "/goal", "/review", "/undo", "/quiz", "/soap",
+            "/script", "/export", "/stats", "/tree", "/calc", "/templates",
+            "/commit", "/diff", "/context", "/permissions", "/prompt",
+            "/chart", "/diagram", "/blast", "/router", "/exit",
+        ] {
+            assert!(
+                find_command(word).is_some(),
+                "dispatched command {word} is missing from SLASH_COMMANDS catalog"
+            );
+        }
+    }
 }

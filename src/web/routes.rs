@@ -61,6 +61,8 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/file/read", get(get_file_read))
         .route("/api/templates", get(get_templates))
         .route("/api/tools", get(get_tools))
+        .route("/api/commands", get(get_commands))
+        .route("/api/render/config", get(get_render_config))
         .route("/api/content/analyze", post(post_content_analyze))
         .route("/api/calc/eval", post(post_calc_eval))
         .route("/api/clinical/lookup", get(get_clinical_lookup))
@@ -598,6 +600,43 @@ struct TemplatesQuery {
 async fn get_templates(Query(q): Query<TemplatesQuery>) -> ConsoleResult {
     let templates = crate::utils::templates::search_templates(q.category.as_deref(), q.query.as_deref());
     ConsoleResult::json(json!({ "ok": true, "templates": templates }))
+}
+
+async fn get_commands() -> ConsoleResult {
+    let commands: Vec<serde_json::Value> = crate::config::commands::SLASH_COMMANDS
+        .iter()
+        .map(|cmd| {
+            json!({
+                "id": cmd.id.trim_start_matches('/'),
+                "name": cmd.name,
+                "syntax": cmd.syntax,
+                "icon": cmd.icon,
+                "description": cmd.description,
+                "detailedHelp": cmd.detailed_help,
+                "aliases": cmd.aliases,
+                "showInPicker": cmd.show_in_picker,
+            })
+        })
+        .collect();
+    ConsoleResult::json(json!({ "ok": true, "commands": commands }))
+}
+
+async fn get_render_config() -> ConsoleResult {
+    let kinds: Vec<serde_json::Value> = crate::render::REGISTRY
+        .iter()
+        .map(|k| {
+            json!({
+                "id": k.id,
+                "fences": k.fences,
+                "holdDuringStream": k.hold_during_stream,
+            })
+        })
+        .collect();
+    ConsoleResult::json(json!({
+        "ok": true,
+        "kinds": kinds,
+        "visualFences": crate::render::visual_holdback_fences(),
+    }))
 }
 
 async fn get_tools() -> ConsoleResult {
@@ -2200,6 +2239,27 @@ mod tests {
             assert_eq!(v["ok"], true);
         } else {
             panic!("Expected Json result");
+        }
+    }
+
+    #[tokio::test]
+    async fn gets_commands_catalog_and_render_config() {
+        if let super::ConsoleResult::Json(v) = super::get_commands().await {
+            assert_eq!(v["ok"], true);
+            let cmds = v["commands"].as_array().unwrap();
+            assert!(cmds.iter().any(|c| c["id"] == "chart"));
+            assert!(cmds.iter().any(|c| c["id"] == "diagram"));
+        } else {
+            panic!("Expected Json result for get_commands");
+        }
+
+        if let super::ConsoleResult::Json(v) = super::get_render_config().await {
+            assert_eq!(v["ok"], true);
+            let fences = v["visualFences"].as_array().unwrap();
+            assert!(fences.iter().any(|f| f == "chart"));
+            assert!(fences.iter().any(|f| f == "mermaid"));
+        } else {
+            panic!("Expected Json result for get_render_config");
         }
     }
 }

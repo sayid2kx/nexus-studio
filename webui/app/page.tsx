@@ -3,6 +3,8 @@
 import { useEffect, useState } from "react";
 import { openNexusStream, closeNexusStream, resyncState } from "@/lib/sse";
 import { api, ensureAuthToken } from "@/lib/api";
+import { setCommandsCatalog } from "@/lib/commands";
+import { syncVisualLangs } from "@/lib/fences";
 import { pushToast, useNexus } from "@/lib/store";
 import Spinner from "@/components/Spinner";
 
@@ -32,6 +34,12 @@ export default function NexusRoot() {
         if (!alive) return;
         openNexusStream();
         setPhase("ready");
+        void api.commands().then((res) => {
+          if (alive && res?.commands) setCommandsCatalog(res.commands);
+        }).catch(() => undefined);
+        void api.renderConfig().then((res) => {
+          if (alive && res?.visualFences) syncVisualLangs(res.visualFences);
+        }).catch(() => undefined);
       })
       .catch((err: unknown) => {
         if (!alive) return;

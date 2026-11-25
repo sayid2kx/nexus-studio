@@ -11,7 +11,7 @@ export interface Fence {
  * Single frontend source of truth for visual fence languages that require
  * complete syntax/JSON before rendering (held back during live streaming).
  */
-export const VISUAL_LANGS: ReadonlySet<string> = new Set([
+export const VISUAL_LANGS: Set<string> = new Set([
   "mermaid",
   "chart",
   "chart:bar",
@@ -33,6 +33,17 @@ export const VISUAL_LANGS: ReadonlySet<string> = new Set([
   "tex",
   "katex",
 ]);
+
+/** Sync visual holdback fences from GET /api/render/config at startup. */
+export function syncVisualLangs(fences: string[]): void {
+  if (!Array.isArray(fences) || fences.length === 0) return;
+  VISUAL_LANGS.clear();
+  for (const f of fences) {
+    if (typeof f === "string" && f.trim()) {
+      VISUAL_LANGS.add(f.trim().toLowerCase());
+    }
+  }
+}
 
 const OPEN_RE = /^( {0,3})(`{3,}|~{3,})[ \t]*([^\s`]*)(.*)$/;
 

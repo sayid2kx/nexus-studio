@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { COMMANDS, suggest } from "../lib/commands";
+import { COMMANDS, getCommandsCatalog, setCommandsCatalog, suggest } from "../lib/commands";
 
 describe("suggest", () => {
   test("bare query lists the whole catalog", () => {
@@ -39,5 +39,16 @@ describe("suggest", () => {
   test("catalog ids are unique", () => {
     const ids = COMMANDS.map((c) => c.id);
     expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  test("setCommandsCatalog updates runtime catalog while filtering hidden entries", () => {
+    setCommandsCatalog([
+      { id: "/chart", icon: "📊", syntax: "/chart <topic>", description: "Chart", showInPicker: true },
+      { id: "/commands", icon: "≡", syntax: "/commands", description: "Hidden", showInPicker: false },
+    ]);
+    expect(getCommandsCatalog().map((c) => c.id)).toEqual(["chart"]);
+    expect(suggest("ch").map((c) => c.id)).toEqual(["chart"]);
+    // Restore default catalog for subsequent tests
+    setCommandsCatalog(COMMANDS.map((c) => ({ ...c, showInPicker: true })));
   });
 });
