@@ -3,6 +3,8 @@
 import { memo, useEffect, useRef, useState } from "react";
 import { Network, Code2, Download, Copy, Check, ZoomIn, ZoomOut, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useTheme } from "@/lib/useTheme";
+import { renderMermaid } from "@/lib/mermaid-runtime";
 
 interface MermaidDiagramProps {
   code: string;
@@ -21,53 +23,23 @@ export const MermaidDiagram = memo(function MermaidDiagram({
   const [zoom, setZoom] = useState<number>(1);
   const containerRef = useRef<HTMLDivElement>(null);
 
+  const theme = useTheme();
   const cleanCode = code.trim();
   const diagramType = detectDiagramType(cleanCode);
 
   useEffect(() => {
     let alive = true;
-    setLoading(true);
-    setError(null);
+    queueMicrotask(() => {
+      if (alive) {
+        setLoading(true);
+        setError(null);
+      }
+    });
 
-    import("mermaid")
-      .then((m) => {
-        if (!alive) return;
-        const mermaid = m.default;
-
-        const isDark =
-          document.documentElement.dataset.theme === "dark" ||
-          document.documentElement.classList.contains("dark") ||
-          window.matchMedia("(prefers-color-scheme: dark)").matches;
-
-        mermaid.initialize({
-          startOnLoad: false,
-          securityLevel: "strict",
-          theme: isDark ? "dark" : "default",
-          themeVariables: {
-            fontFamily:
-              "var(--font-sans, -apple-system, BlinkMacSystemFont, sans-serif)",
-            primaryColor: isDark ? "#5EC6EC" : "#006E9A",
-            primaryTextColor: isDark ? "#E6E8EA" : "#121517",
-            primaryBorderColor: isDark ? "#5EC6EC" : "#006E9A",
-            lineColor: isDark ? "#474D56" : "#CCD1D7",
-            secondaryColor: isDark ? "#EBBC63" : "#915C08",
-            tertiaryColor: isDark ? "#70C392" : "#167E44",
-            background: isDark ? "#121517" : "#F5F7F8",
-            mainBkg: isDark ? "#1A1D20" : "#FFFFFF",
-            nodeBorder: isDark ? "#282C30" : "#E2E5E8",
-            clusterBkg: isDark ? "#121517" : "#F5F7F8",
-            clusterBorder: isDark ? "#282C30" : "#E2E5E8",
-            edgeLabelBackground: isDark ? "#1A1D20" : "#FFFFFF",
-          },
-        });
-
-        const id = `mermaid-${Math.random().toString(36).slice(2, 9)}`;
-
-        return mermaid.render(id, cleanCode);
-      })
-      .then((res) => {
-        if (alive && res) {
-          setSvg(res.svg);
+    renderMermaid(cleanCode, theme)
+      .then((renderedSvg) => {
+        if (alive) {
+          setSvg(renderedSvg);
           setError(null);
           setLoading(false);
         }
@@ -83,7 +55,7 @@ export const MermaidDiagram = memo(function MermaidDiagram({
     return () => {
       alive = false;
     };
-  }, [cleanCode]);
+  }, [cleanCode, theme]);
 
   const copyCode = async () => {
     try {
@@ -209,7 +181,7 @@ export const MermaidDiagram = memo(function MermaidDiagram({
           <pre className="overflow-x-auto rounded-lg bg-surface-2 p-3.5 font-mono text-xs leading-relaxed text-fg-muted">
             <code>{cleanCode}</code>
           </pre>
-        ) : loading ? (
+        ) : loading && !svg ? (
           <div className="flex h-36 flex-col items-center justify-center gap-2 text-fg-subtle">
             <div className="h-4 w-4 animate-spin rounded-full border-2 border-live border-t-transparent" />
             <span className="text-xs">Rendering diagram…</span>
