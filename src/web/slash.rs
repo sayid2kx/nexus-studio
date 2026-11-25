@@ -1140,14 +1140,14 @@ pub async fn handle(st: &Arc<AppState>, action: Action) -> ConsoleResult {
                     "A turn is already running".into(),
                 );
             }
+            let contract = crate::render::find_kind("chart")
+                .map(|k| k.prompt_full)
+                .unwrap_or_default();
             let prompt = format!(
                 "Generate a high-value, interactive visual analytical response on the following topic or data:\n\n\
                 **Query**: {spec}\n\n\
-                ### Visualization Requirements:\n\
-                1. **Executive Insight & Context**: 2–3 concise sentences explaining the key trend, takeaway, or financial finding.\n\
-                2. **Interactive Chart Specification**: Output an interactive chart block using ```chart code fence containing a valid JSON specification with `type` ('bar', 'line', 'area', 'pie', or 'donut'), `title`, `subtitle`, `xAxis`, `yAxis`, and a `data` array with items having `label` and numeric fields.\n\
-                3. **Structured Data Table**: A complete GFM markdown table containing the underlying data with formatted numbers/currencies so the user can inspect or toggle between Table and Chart views.\n\
-                4. **Key Takeaways & Strategic Next Steps**: Bulleted business/financial implications."
+                {contract}\n\n\
+                Include: (1) Executive Insight & Context, (2) Interactive Chart JSON, (3) Structured Data Table, and (4) Key Takeaways."
             );
             st.engine.add_system_message(format!(
                 "📊 Generating interactive chart for **{spec}**…"
@@ -1182,13 +1182,14 @@ pub async fn handle(st: &Arc<AppState>, action: Action) -> ConsoleResult {
                     "A turn is already running".into(),
                 );
             }
+            let contract = crate::render::find_kind("mermaid")
+                .map(|k| k.prompt_full)
+                .unwrap_or_default();
             let prompt = format!(
                 "Design a clear, comprehensive Mermaid architecture or flow diagram for the following system or process:\n\n\
                 **Topic**: {topic}\n\n\
-                ### Diagram Requirements:\n\
-                1. **System Overview**: 2–3 concise sentences explaining the architecture and key component roles.\n\
-                2. **Mermaid Diagram Code**: Output a well-structured diagram inside a ```mermaid code fence (e.g. `flowchart TD`, `sequenceDiagram`, `classDiagram`, or `stateDiagram-v2`). Use clear descriptive node labels.\n\
-                3. **Component & Flow Breakdown**: Bulleted details describing each phase, data exchange, and security/state boundary."
+                {contract}\n\n\
+                Include: (1) System Overview, (2) Mermaid Diagram Code, and (3) Component & Flow Breakdown."
             );
             st.engine.add_system_message(format!(
                 "📐 Generating Mermaid diagram for **{topic}**…"
@@ -1285,24 +1286,30 @@ pub async fn handle(st: &Arc<AppState>, action: Action) -> ConsoleResult {
                     - Present a structured, phased implementation roadmap.\n\n\
                     Question: {subquery}"
                 ),
-                "codex" => format!(
-                    "[ROUTER DIRECTIVE: CODEX CANVAS PATH]\n\
-                    The user has selected the CODEX coding route for this request.\n\
-                    - Activate the Codex dual-pane workspace.\n\
-                    - If HTML/Web, emit a complete, self-contained single ```html block that previews live in browser.\n\
-                    - If any other programming language (Python, Rust, TypeScript, Go, etc.), emit a complete, production-grade code block.\n\
-                    - STRICT ANTI-TRUNCATION: Never emit partial snippets or 'rest of code' comments; output 100% complete, runnable code.\n\n\
-                    Coding Task: {subquery}"
-                ),
-                "chart" => format!(
-                    "[ROUTER DIRECTIVE: INTERACTIVE CHART PATH]\n\
-                    The user has requested visual analytical routing for this question.\n\
-                    - Output an interactive chart block using ```chart code fence containing a valid JSON specification (bar, line, area, or donut).\n\
-                    - Provide a structured data table alongside the visual chart.\n\
-                    - Summarize key quantitative trends and takeaways.\n\n\
-                    Analysis Query: {subquery}"
-                ),
-                _ => format!("{subquery}"),
+                "codex" => {
+                    let contract = crate::render::find_kind("codex")
+                        .map(|k| k.prompt_full)
+                        .unwrap_or_default();
+                    format!(
+                        "[ROUTER DIRECTIVE: CODEX CANVAS PATH]\n\
+                        The user has selected the CODEX coding route for this request.\n\
+                        - Activate the Codex dual-pane workspace.\n\
+                        {contract}\n\n\
+                        Coding Task: {subquery}"
+                    )
+                }
+                "chart" => {
+                    let contract = crate::render::find_kind("chart")
+                        .map(|k| k.prompt_full)
+                        .unwrap_or_default();
+                    format!(
+                        "[ROUTER DIRECTIVE: INTERACTIVE CHART PATH]\n\
+                        The user has requested visual analytical routing for this question.\n\
+                        {contract}\n\n\
+                        Analysis Query: {subquery}"
+                    )
+                }
+                _ => subquery.to_string(),
             };
 
             st.engine.add_system_message(format!(
@@ -1453,6 +1460,7 @@ pub(crate) fn help_text() -> String {
          - `/quiz <topic>` — Interactive active-recall diagnostic quiz, flashcard deck, and progressive hints\n\
          - `/soap <case>` — Clinical case synthesis following SOAP standards with differential diagnoses\n\
          - `/script <topic>` — High-retention content script scaffolding (Hook, Value, CTA) for video & social\n\
+         - `/router [mode] <query>` — Adaptive cognitive router (`auto`, `fast`, `deep`, `codex`, `chart`)\n\
          - `/clear` — Start a clean conversation\n\
          - `/help` — Show this help message · `/help <command>` — focused card for one command (syntax, aliases, readiness)\n\
          - `/exit` — Close this browser tab; the backend server keeps running\n\n\
@@ -1485,6 +1493,13 @@ pub(crate) fn help_text() -> String {
             mode.as_str(),
             cfg.description
         );
+    }
+    help.push_str("\n### 📊 Visual & Diagram Commands\n");
+    for kind in crate::render::REGISTRY {
+        if let Some(slash) = kind.slash {
+            use std::fmt::Write as _;
+            let _ = writeln!(help, "- `{}` — {}", slash.syntax, slash.description);
+        }
     }
     help.push_str(
         "\n### 🛠️ Built-in Tools\n\

@@ -3,6 +3,8 @@
 //! Central table of all slash commands plus prefix matching for the inline
 //! suggestions popup and formatting for the `/commands` `OptionPicker` modal.
 
+use once_cell::sync::Lazy;
+
 use crate::types::{PickerOption, Suggestion};
 
 #[derive(Debug, Clone)]
@@ -17,12 +19,7 @@ pub struct SlashCommandDef {
     pub show_in_picker: bool,
 }
 
-/// Full command catalog, verbatim from TS `SLASH_COMMANDS`
-/// (order = canonical picker & suggestion order) plus the SOTA harness
-/// commands (`/compact`, `/init`, `/memory`, `/undo`, `/redo`, `/plan`,
-/// `/go`, `/todo`, `/doctor`, `/quiz`, `/soap`, `/script`, `/commit`,
-/// `/diff`, `/context`, `/permissions`, `/prompt`) added post-port.
-pub static SLASH_COMMANDS: [SlashCommandDef; 34] = [
+static CORE_SLASH_COMMANDS: [SlashCommandDef; 34] = [
     SlashCommandDef {
         id: "/new",
         name: "/new",
@@ -365,6 +362,32 @@ pub static SLASH_COMMANDS: [SlashCommandDef; 34] = [
     },
 ];
 
+/// Full command catalog combining core commands with slash commands derived
+/// from `crate::render::registry::REGISTRY`.
+pub static SLASH_COMMANDS: Lazy<Vec<SlashCommandDef>> = Lazy::new(|| {
+    let mut cmds = CORE_SLASH_COMMANDS.to_vec();
+    let exit_pos = cmds
+        .iter()
+        .position(|c| c.id == "/exit")
+        .unwrap_or(cmds.len());
+    let render_cmds: Vec<SlashCommandDef> = crate::render::registry::REGISTRY
+        .iter()
+        .filter_map(|k| k.slash)
+        .map(|s| SlashCommandDef {
+            id: s.id,
+            name: s.name,
+            syntax: s.syntax,
+            icon: s.icon,
+            description: s.description,
+            detailed_help: s.detailed_help,
+            aliases: s.aliases,
+            show_in_picker: true,
+        })
+        .collect();
+    cmds.splice(exit_pos..exit_pos, render_cmds);
+    cmds
+});
+
 /// Case-insensitive, allocation-free `starts_with` (TS
 /// `syntax.toLowerCase().startsWith(trimmed)` — both sides are ASCII here).
 fn starts_with_ci(haystack: &str, prefix: &str) -> bool {
@@ -457,7 +480,8 @@ pub fn get_picker_commands_detailed() -> Vec<PickerOption> {
 /// `/help <command>` readiness line). Empty = always available.
 pub fn command_requirement(id: &str) -> &'static str {
     match id {
-        "/plan" | "/go" | "/goal" | "/init" | "/redo" | "/review" | "/quiz" | "/soap" | "/script" => "GEMINI_API_KEY",
+        "/plan" | "/go" | "/goal" | "/init" | "/redo" | "/review" | "/quiz" | "/soap"
+        | "/script" | "/chart" | "/diagram" => "GEMINI_API_KEY",
         "/sessions" => "MONGODB_URI",
         "/undo" | "/commit" | "/diff" => "git repository",
         _ => "",
@@ -777,5 +801,17 @@ mod tests {
                 cmd.id
             );
         }
+    }
+
+    #[test]
+    fn registry_slash_commands_are_in_catalog() {
+        for kind in crate::render::REGISTRY {
+            if let Some(slash) = kind.slash {
+                let found = find_command(slash.id).expect("registry slash command in catalog");
+                assert_eq!(found.syntax, slash.syntax);
+            }
+        }
+        assert!(find_command("/chart").is_some());
+        assert!(find_command("/diagram").is_some());
     }
 }
