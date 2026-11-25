@@ -5,6 +5,7 @@ import { openNexusStream, closeNexusStream, resyncState } from "@/lib/sse";
 import { api, ensureAuthToken } from "@/lib/api";
 import { setCommandsCatalog } from "@/lib/commands";
 import { syncVisualLangs } from "@/lib/fences";
+import { syncCdnLibraries } from "@/lib/codex";
 import { pushToast, useNexus } from "@/lib/store";
 import Spinner from "@/components/Spinner";
 
@@ -38,7 +39,9 @@ export default function NexusRoot() {
           if (alive && res?.commands) setCommandsCatalog(res.commands);
         }).catch(() => undefined);
         void api.renderConfig().then((res) => {
-          if (alive && res?.visualFences) syncVisualLangs(res.visualFences);
+          if (!alive) return;
+          if (res?.visualFences) syncVisualLangs(res.visualFences);
+          if (res?.libraries) syncCdnLibraries(res.libraries);
         }).catch(() => undefined);
       })
       .catch((err: unknown) => {

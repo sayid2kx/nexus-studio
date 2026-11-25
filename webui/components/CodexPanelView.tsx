@@ -1,10 +1,10 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNexus, pushToast } from "@/lib/store";
 import { buildSandboxHtml } from "@/lib/codex";
 import { appendCappedLog, useSandboxBridge, type SandboxEvent } from "@/lib/useSandboxBridge";
-import { Monitor, Tablet, Smartphone, Terminal, Code2, Eye, Copy, Check } from "lucide-react";
+import { Monitor, Tablet, Smartphone, Terminal, Code2, Eye, Copy, Check, RotateCw, Square } from "lucide-react";
 
 interface PanelLogEntry {
   level: "log" | "info" | "warn" | "error";
@@ -24,6 +24,8 @@ export default function CodexPanelView() {
   const [consoleOpen, setConsoleOpen] = useState(false);
   const [consoleLogs, setConsoleLogs] = useState<PanelLogEntry[]>([]);
   const [copied, setCopied] = useState(false);
+  const [previewStopped, setPreviewStopped] = useState(false);
+  const [reloadSeq, setReloadSeq] = useState(0);
   const iframeRef = useRef<HTMLIFrameElement>(null);
 
   useSandboxBridge(iframeRef, (ev: SandboxEvent) => {
@@ -45,10 +47,19 @@ export default function CodexPanelView() {
 
   const activeFile = codexFiles?.[codexActiveFileIndex];
   const activeCode = activeFile ? activeFile.content : codexCode;
+  const [debouncedCode, setDebouncedCode] = useState(activeCode);
+
+  useEffect(() => {
+    const t = window.setTimeout(() => setDebouncedCode(activeCode), 250);
+    return () => window.clearTimeout(t);
+  }, [activeCode]);
 
   const sandboxHtml = useMemo(() => {
-    return buildSandboxHtml(activeCode || "");
-  }, [activeCode]);
+    if (previewStopped) {
+      return '<!DOCTYPE html><html><body style="font-family:sans-serif;padding:20px;color:#888">Preview stopped. Click Reload to resume.</body></html>';
+    }
+    return buildSandboxHtml(debouncedCode || "");
+  }, [debouncedCode, previewStopped]);
 
   const handleCopy = () => {
     void navigator.clipboard.writeText(activeCode).then(() => {
@@ -145,6 +156,33 @@ export default function CodexPanelView() {
           </div>
 
           <button
+            type="button"
+            onClick={() => setPreviewStopped(true)}
+            className={`p-1 rounded border transition ${
+              previewStopped
+                ? "border-err/40 bg-err-soft text-err"
+                : "border-line text-fg-subtle hover:text-fg hover:bg-surface-3"
+            }`}
+            title="Stop preview scripts"
+            aria-label="Stop preview"
+          >
+            <Square size={12} strokeWidth={1.5} />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setPreviewStopped(false);
+              setReloadSeq((s) => s + 1);
+            }}
+            className="p-1 rounded border border-line text-fg-subtle hover:text-fg hover:bg-surface-3 transition"
+            title="Reload preview"
+            aria-label="Reload preview"
+          >
+            <RotateCw size={12} strokeWidth={1.5} />
+          </button>
+
+          <button
             onClick={() => setConsoleOpen(!consoleOpen)}
             className={`p-1 rounded border transition ${
               consoleOpen
@@ -172,6 +210,7 @@ export default function CodexPanelView() {
           {view === "preview" ? (
             <div className={`h-full ${viewportWidth} transition-all duration-200 bg-white`}>
               <iframe
+                key={reloadSeq}
                 ref={iframeRef}
                 title="Codex Canvas Sandbox"
                 srcDoc={sandboxHtml}

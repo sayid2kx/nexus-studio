@@ -636,10 +636,23 @@ async fn get_render_config() -> ConsoleResult {
             })
         })
         .collect();
+    let libraries: Vec<serde_json::Value> = crate::render::LIBRARIES
+        .iter()
+        .map(|l| {
+            json!({
+                "name": l.name,
+                "category": l.category,
+                "host": l.host,
+                "tag": l.tag,
+                "description": l.description,
+            })
+        })
+        .collect();
     ConsoleResult::json(json!({
         "ok": true,
         "kinds": kinds,
         "visualFences": crate::render::visual_holdback_fences(),
+        "libraries": libraries,
     }))
 }
 

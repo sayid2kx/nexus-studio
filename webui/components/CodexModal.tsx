@@ -45,6 +45,7 @@ import {
   Ruler,
   Terminal,
   ExternalLink,
+  Square,
 } from "lucide-react";
 
 export function CodexModal() {
@@ -93,6 +94,7 @@ export function CodexModal() {
   const [showRuler, setShowRuler] = useState(false);
   const [cdnMenuOpen, setCdnMenuOpen] = useState(false);
   const [interceptedUrl, setInterceptedUrl] = useState<string | null>(null);
+  const [previewStopped, setPreviewStopped] = useState(false);
 
   const versionsDropdownRef = useRef<HTMLDivElement>(null);
   const cdnDropdownRef = useRef<HTMLDivElement>(null);
@@ -212,9 +214,21 @@ export function CodexModal() {
     return () => window.removeEventListener("keydown", onKey);
   }, [codexOpen, codexFullscreen, cdnMenuOpen, versionsMenuOpen, setCodexFullscreen, setCodexOpen]);
 
+  const [debouncedEditableCode, setDebouncedEditableCode] = useState("");
+  useEffect(() => {
+    if (!isEditing) return;
+    const t = window.setTimeout(() => setDebouncedEditableCode(editableCode), 250);
+    return () => window.clearTimeout(t);
+  }, [isEditing, editableCode]);
+
   if (!codexOpen) return null;
 
-  const sandboxedSrc = isHtml ? buildSandboxHtml(activeCode) : "";
+  const previewSource = isEditing ? (debouncedEditableCode || activeCode) : activeCode;
+  const sandboxedSrc = !isHtml
+    ? ""
+    : previewStopped
+      ? '<!DOCTYPE html><html><body style="font-family:sans-serif;padding:24px;color:#888;background:#0b0f19">Preview stopped. Click Reload to resume.</body></html>'
+      : buildSandboxHtml(previewSource);
   const lines = activeCode ? activeCode.split("\n") : [];
   const lineCount = lines.length;
   const byteSize = (new Blob([activeCode]).size / 1024).toFixed(1);
@@ -841,11 +855,31 @@ export function CodexModal() {
                       )}
                     </button>
 
+                    {/* Stop Runaway Script */}
+                    <button
+                      type="button"
+                      onClick={() => setPreviewStopped(true)}
+                      title="Stop preview scripts"
+                      aria-label="Stop preview"
+                      className={`spring-press flex h-8 px-2.5 items-center gap-1 rounded-xl border text-xs font-medium transition ${
+                        previewStopped
+                          ? "border-err/40 bg-err-soft text-err"
+                          : "border-line bg-panel-soft text-frost-dim hover:text-white hover:bg-white/[0.1]"
+                      }`}
+                    >
+                      <Square className="h-3 w-3" />
+                      <span className="hidden sm:inline">Stop</span>
+                    </button>
+
                     {/* Reload Preview */}
                     <button
                       type="button"
-                      onClick={() => setRefreshKey((k) => k + 1)}
+                      onClick={() => {
+                        setPreviewStopped(false);
+                        setRefreshKey((k) => k + 1);
+                      }}
                       title="Reload preview"
+                      aria-label="Reload preview"
                       className="spring-press flex h-8 w-8 items-center justify-center rounded-xl border border-line bg-panel-soft text-frost-dim hover:text-white hover:bg-white/[0.1] transition"
                     >
                       <RefreshGlyph />

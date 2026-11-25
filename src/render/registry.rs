@@ -4,6 +4,61 @@
 use crate::types::TaskMode;
 
 #[derive(Debug, Clone, Copy)]
+pub struct CdnLibraryDef {
+    pub name: &'static str,
+    pub category: &'static str,
+    pub host: &'static str,
+    pub tag: &'static str,
+    pub description: &'static str,
+}
+
+/// Single source of truth for pinned CDN libraries allowed inside the Codex Canvas CSP.
+pub static LIBRARIES: &[CdnLibraryDef] = &[
+    CdnLibraryDef {
+        name: "Tailwind CSS",
+        category: "CSS",
+        host: "https://cdn.tailwindcss.com",
+        tag: r#"<script src="https://cdn.tailwindcss.com/3.4.17" crossorigin="anonymous"></script>"#,
+        description: "Utility-first CSS framework (v3.4.17)",
+    },
+    CdnLibraryDef {
+        name: "Font Awesome 6",
+        category: "Icons",
+        host: "https://cdnjs.cloudflare.com",
+        tag: r#"<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.7.2/css/all.min.css" crossorigin="anonymous" referrerpolicy="no-referrer">"#,
+        description: "Vector icons and social logos (v6.7.2)",
+    },
+    CdnLibraryDef {
+        name: "Chart.js",
+        category: "Charts",
+        host: "https://cdn.jsdelivr.net",
+        tag: r#"<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.9/dist/chart.umd.min.js" crossorigin="anonymous"></script>"#,
+        description: "Responsive HTML5 charts (v4.4.9)",
+    },
+    CdnLibraryDef {
+        name: "D3.js",
+        category: "Data Viz",
+        host: "https://cdn.jsdelivr.net",
+        tag: r#"<script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js" crossorigin="anonymous"></script>"#,
+        description: "Data-driven document visualizer (v7.9.0)",
+    },
+    CdnLibraryDef {
+        name: "Canvas Confetti",
+        category: "Effects",
+        host: "https://cdn.jsdelivr.net",
+        tag: r#"<script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/dist/confetti.browser.min.js" crossorigin="anonymous"></script>"#,
+        description: "Celebration confetti animation (v1.9.3)",
+    },
+    CdnLibraryDef {
+        name: "Lucide Icons",
+        category: "Icons",
+        host: "https://unpkg.com",
+        tag: r#"<script src="https://unpkg.com/lucide@0.475.0/dist/umd/lucide.min.js" crossorigin="anonymous"></script>"#,
+        description: "Clean open-source icon set (v0.475.0)",
+    },
+];
+
+#[derive(Debug, Clone, Copy)]
 pub struct RenderSlashDef {
     pub id: &'static str,
     pub name: &'static str,

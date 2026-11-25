@@ -439,7 +439,7 @@ Sandboxed live web preview (Desktop/Tablet/Mobile) + code viewer + versioned thr
   6. **Explicit HTML requests** ("generate a HTML page from the given data", "build a website/dashboard", "make a canvas").
 
 ## 2. Spec & Anti-Truncation
-- **Write HTML, CSS, and JavaScript ALL within the SAME single ````html code block** (`<!DOCTYPE html>` … `</html>`). Default offline (zero external CSS/JS deps — vanilla HTML5/CSS3/JS, inline SVG/Canvas).
+- **Write HTML, CSS, and JavaScript ALL within the SAME single ````html code block** (`<!DOCTYPE html>` … `</html>`). Default offline (zero external CSS/JS deps — vanilla HTML5/CSS3/JS, inline SVG/Canvas); use pinned CDN URLs only when explicitly requested.
 - **Visual-first**: responsive CSS Grid/Flex, dark/light theme support, interactive controls, KPI cards, tabs, and steppers.
 - **Follow-ups**: emit the **entire** updated file (`v1`→`v2`).
 - **CRITICAL ANTI-TRUNCATION DOCTRINE — Never Generate "Half of the Code"**: always emit 100% complete, runnable code with every `<style>`, `<script>`, `<div>`, `<body>`, `</html>` closed — never `<!-- rest -->`, `// ...`, or `TODO` stubs."#;

@@ -168,6 +168,13 @@ export const api = {
     request<{
       ok: boolean;
       visualFences: string[];
+      libraries?: Array<{
+        name: string;
+        category: string;
+        host?: string;
+        tag: string;
+        description: string;
+      }>;
     }>("/api/render/config"),
   renderTelemetry: (events: Array<{ provider: string; model: string; kind: string; outcome: string; ms: number }>) =>
     request<{ ok: boolean; accepted: number }>("/api/telemetry/render", {

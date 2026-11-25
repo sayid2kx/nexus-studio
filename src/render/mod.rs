@@ -6,8 +6,8 @@ pub mod schema;
 pub mod telemetry;
 
 pub use registry::{
-    REGISTRY, RenderKind, RenderSlashDef, find_by_fence, find_kind, render_section,
-    turn_contracts, visual_holdback_fences,
+    CdnLibraryDef, LIBRARIES, REGISTRY, RenderKind, RenderSlashDef, find_by_fence, find_kind,
+    render_section, turn_contracts, visual_holdback_fences,
 };
 pub use schema::{
     ChartSpec, FinanceSpec, KpiItemSpec, KpiSpec, MAX_POINTS, chart_json_schema, kpi_json_schema,

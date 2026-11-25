@@ -659,7 +659,10 @@ export function buildSandboxHtml(rawHtml: string): string {
   }
 
   // Inject a strict Content Security Policy + runtime console/error monitor.
-  const cspMeta = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://cdn.tailwindcss.com https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://d3js.org https://unpkg.com; style-src 'unsafe-inline' https://cdnjs.cloudflare.com; img-src data: blob:; font-src data: https://cdnjs.cloudflare.com; connect-src 'none';">`;
+  const allowedHosts = Array.from(
+    new Set(POPULAR_CDN_LIBRARIES.map((l) => l.host).filter(Boolean)),
+  ).join(" ");
+  const cspMeta = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' ${allowedHosts}; style-src 'unsafe-inline' https://cdnjs.cloudflare.com; img-src data: blob:; font-src data: https://cdnjs.cloudflare.com; connect-src 'none';">`;
   const monitorScript = `${cspMeta}
 <script>
 (function() {
@@ -740,6 +743,7 @@ export function buildSandboxHtml(rawHtml: string): string {
 export interface CdnLibrary {
   name: string;
   category: string;
+  host?: string;
   tag: string;
   description: string;
 }
@@ -748,40 +752,52 @@ export const POPULAR_CDN_LIBRARIES: CdnLibrary[] = [
   {
     name: "Tailwind CSS",
     category: "CSS",
-    tag: '<script src="https://cdn.tailwindcss.com"></script>',
-    description: "Utility-first CSS framework",
+    host: "https://cdn.tailwindcss.com",
+    tag: '<script src="https://cdn.tailwindcss.com/3.4.17" crossorigin="anonymous"></script>',
+    description: "Utility-first CSS framework (v3.4.17)",
   },
   {
     name: "Font Awesome 6",
     category: "Icons",
-    tag: '<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">',
-    description: "Vector icons and social logos",
+    host: "https://cdnjs.cloudflare.com",
+    tag: '<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.7.2/css/all.min.css" crossorigin="anonymous" referrerpolicy="no-referrer">',
+    description: "Vector icons and social logos (v6.7.2)",
   },
   {
     name: "Chart.js",
     category: "Charts",
-    tag: '<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>',
-    description: "Responsive HTML5 charts",
+    host: "https://cdn.jsdelivr.net",
+    tag: '<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.9/dist/chart.umd.min.js" crossorigin="anonymous"></script>',
+    description: "Responsive HTML5 charts (v4.4.9)",
   },
   {
     name: "D3.js",
     category: "Data Viz",
-    tag: '<script src="https://d3js.org/d3.v7.min.js"></script>',
-    description: "Data-driven document visualizer",
+    host: "https://cdn.jsdelivr.net",
+    tag: '<script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js" crossorigin="anonymous"></script>',
+    description: "Data-driven document visualizer (v7.9.0)",
   },
   {
     name: "Canvas Confetti",
     category: "Effects",
-    tag: '<script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js"></script>',
-    description: "Celebration confetti animation",
+    host: "https://cdn.jsdelivr.net",
+    tag: '<script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/dist/confetti.browser.min.js" crossorigin="anonymous"></script>',
+    description: "Celebration confetti animation (v1.9.3)",
   },
   {
     name: "Lucide Icons",
     category: "Icons",
-    tag: '<script src="https://unpkg.com/lucide@latest"></script>',
-    description: "Clean open-source icon set",
+    host: "https://unpkg.com",
+    tag: '<script src="https://unpkg.com/lucide@0.475.0/dist/umd/lucide.min.js" crossorigin="anonymous"></script>',
+    description: "Clean open-source icon set (v0.475.0)",
   },
 ];
+
+/** Sync pinned CDN libraries from GET /api/render/config at startup. */
+export function syncCdnLibraries(libs: CdnLibrary[]): void {
+  if (!Array.isArray(libs) || libs.length === 0) return;
+  POPULAR_CDN_LIBRARIES.splice(0, POPULAR_CDN_LIBRARIES.length, ...libs);
+}
 
 /** Injects a CDN script or link tag into an HTML document. */
 export function injectLibraryIntoHtml(html: string, tag: string): string {
