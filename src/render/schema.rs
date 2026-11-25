@@ -14,8 +14,12 @@ pub const MAX_POINTS: usize = 500;
 #[serde(rename_all = "lowercase")]
 pub enum ChartType {
     Bar,
+    Hbar,
+    Stacked,
     Line,
     Area,
+    Scatter,
+    Combo,
     Pie,
     Donut,
 }
@@ -320,7 +324,7 @@ pub fn chart_json_schema() -> Value {
             "version": { "type": "integer", "description": "Schema version (1)" },
             "type": {
                 "type": "string",
-                "enum": ["bar", "line", "area", "pie", "donut"],
+                "enum": ["bar", "hbar", "stacked", "line", "area", "scatter", "combo", "pie", "donut"],
                 "description": "Primary chart visualization type"
             },
             "title": { "type": "string", "description": "Chart headline" },

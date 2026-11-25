@@ -8,7 +8,7 @@ export interface ChartSeries {
 
 export interface ChartData {
   version?: 1;
-  type?: "bar" | "line" | "area" | "pie" | "donut";
+  type?: "bar" | "hbar" | "stacked" | "line" | "area" | "scatter" | "combo" | "pie" | "donut";
   title?: string;
   subtitle?: string;
   xAxis?: string;
@@ -17,7 +17,16 @@ export interface ChartData {
   series: ChartSeries[];
 }
 
-export type ChartViewType = "bar" | "line" | "area" | "donut" | "table";
+export type ChartViewType =
+  | "bar"
+  | "hbar"
+  | "stacked"
+  | "line"
+  | "area"
+  | "scatter"
+  | "combo"
+  | "donut"
+  | "table";
 
 export const MAX_RENDER_POINTS = 200;
 
@@ -52,8 +61,11 @@ export function getAvailableChartTypes(
   const hasNegative = visibleSeries.some((s) => s.values.some((v) => v < 0));
   const canDonut = !hasNegative && visibleSeries.length <= 1 && labels.length > 0;
   const canArea = labels.length >= 2;
-  const types: ChartViewType[] = ["bar", "line"];
+  const canMulti = visibleSeries.length >= 2;
+  const types: ChartViewType[] = ["bar", "hbar", "line"];
+  if (canMulti) types.push("stacked", "combo");
   if (canArea) types.push("area");
+  types.push("scatter");
   if (canDonut) types.push("donut");
   types.push("table");
   return types;

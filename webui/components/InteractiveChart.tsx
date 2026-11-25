@@ -37,12 +37,25 @@ const PALETTE = [
 ];
 
 function deriveDefaultView(language?: string, dataType?: ChartData["type"]): ChartViewType {
+  if (language?.includes("hbar")) return "hbar";
+  if (language?.includes("stacked")) return "stacked";
+  if (language?.includes("scatter")) return "scatter";
+  if (language?.includes("combo")) return "combo";
   if (language?.includes("line")) return "line";
   if (language?.includes("area")) return "area";
   if (language?.includes("donut") || language?.includes("pie")) return "donut";
   if (language?.includes("bar")) return "bar";
   if (dataType === "pie" || dataType === "donut") return "donut";
-  if (dataType === "line" || dataType === "area") return dataType;
+  if (
+    dataType === "hbar" ||
+    dataType === "stacked" ||
+    dataType === "line" ||
+    dataType === "area" ||
+    dataType === "scatter" ||
+    dataType === "combo"
+  ) {
+    return dataType;
+  }
   return "bar";
 }
 
@@ -405,7 +418,7 @@ export const InteractiveChart = memo(function InteractiveChart({
 
 interface CartesianProps {
   svgRef: React.MutableRefObject<SVGSVGElement | null>;
-  type: "bar" | "line" | "area";
+  type: "bar" | "hbar" | "stacked" | "line" | "area" | "scatter" | "combo";
   labels: string[];
   series: ChartSeries[];
   xAxis?: string;
@@ -438,47 +451,64 @@ function CartesianChartRenderer({
     return () => ro.disconnect();
   }, []);
 
+  const isHorizontal = type === "hbar";
   const width = Math.max(280, measuredWidth);
-  const height = width < 420 ? 240 : 270;
-  const padding = {
-    top: 20,
-    right: 20,
-    bottom: xAxis ? 52 : 38,
-    left: yAxis ? 58 : 48,
-  };
+  const height = isHorizontal
+    ? Math.max(220, Math.min(440, labels.length * 36 + 64))
+    : width < 420
+      ? 240
+      : 270;
+  const padding = isHorizontal
+    ? { top: 18, right: 24, bottom: xAxis ? 42 : 30, left: 112 }
+    : {
+        top: 20,
+        right: 20,
+        bottom: xAxis ? 52 : 38,
+        left: yAxis ? 58 : 48,
+      };
 
   const plotWidth = Math.max(80, width - padding.left - padding.right);
   const plotHeight = Math.max(80, height - padding.top - padding.bottom);
 
-  const allVals = series.flatMap((s) => s.values);
+  const allVals =
+    type === "stacked"
+      ? labels.map((_, i) =>
+          series.reduce((sum, s) => sum + Math.max(0, s.values[i] ?? 0), 0),
+        )
+      : series.flatMap((s) => s.values);
   const maxVal = allVals.length > 0 ? Math.max(...allVals, 1) : 10;
-  const minVal = Math.min(0, ...allVals);
+  const minVal = type === "stacked" ? 0 : Math.min(0, ...allVals);
   const valRange = maxVal - minVal || 1;
 
   const getY = (val: number) => {
     const ratio = (val - minVal) / valRange;
     return padding.top + plotHeight - ratio * plotHeight;
   };
+  const getXFromVal = (val: number) => {
+    const ratio = (val - minVal) / valRange;
+    return padding.left + ratio * plotWidth;
+  };
 
   const numTicks = height < 250 ? 3 : 4;
   const yTicks = Array.from({ length: numTicks + 1 }, (_, i) => {
     const val = minVal + (valRange * i) / numTicks;
-    return { val, y: getY(val) };
+    return { val, y: getY(val), x: getXFromVal(val) };
   });
 
   const numCategories = labels.length;
   const categoryWidth = plotWidth / Math.max(numCategories, 1);
+  const rowHeight = plotHeight / Math.max(numCategories, 1);
   const labelStep = Math.max(1, Math.ceil((numCategories * 54) / plotWidth));
   const rotateLabels = categoryWidth < 52 && labelStep === 1;
 
   const handleKeyDown = (e: React.KeyboardEvent, idx: number) => {
-    if (e.key === "ArrowRight") {
+    if (e.key === "ArrowRight" || e.key === "ArrowDown") {
       e.preventDefault();
       const next = (idx + 1) % numCategories;
       onSelectCategory(next);
       const target = wrapRef.current?.querySelector<HTMLElement>(`[data-cat-idx="${next}"]`);
       target?.focus();
-    } else if (e.key === "ArrowLeft") {
+    } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
       e.preventDefault();
       const prev = (idx - 1 + numCategories) % numCategories;
       onSelectCategory(prev);
@@ -490,9 +520,11 @@ function CartesianChartRenderer({
   };
 
   const activeX =
-    activeCatIdx !== null
+    !isHorizontal && activeCatIdx !== null
       ? padding.left + activeCatIdx * categoryWidth + categoryWidth / 2
-      : null;
+      : isHorizontal && activeCatIdx !== null
+        ? padding.left + plotWidth / 2
+        : null;
 
   return (
     <div
@@ -525,191 +557,334 @@ function CartesianChartRenderer({
           ))}
         </defs>
 
-        {/* Y Axis Grid lines */}
-        {yTicks.map(({ val, y }, i) => (
-          <g key={`${val}-${i}`}>
-            <line
-              x1={padding.left}
-              y1={y}
-              x2={width - padding.right}
-              y2={y}
-              stroke="currentColor"
-              strokeDasharray="3 3"
-              className="text-frost-faint/20"
-            />
-            <text
-              x={padding.left - 8}
-              y={y + 3.5}
-              textAnchor="end"
-              className="fill-frost-faint font-mono text-[10px]"
-            >
-              {formatCompact(val)}
-            </text>
-          </g>
-        ))}
-
-        {/* Y Axis Title */}
-        {yAxis && (
-          <text
-            x={12}
-            y={padding.top + plotHeight / 2}
-            textAnchor="middle"
-            transform={`rotate(-90, 12, ${padding.top + plotHeight / 2})`}
-            className="fill-fg-subtle font-sans text-[10.5px] font-medium"
-          >
-            {yAxis}
-          </text>
-        )}
-
-        {/* X Axis Labels */}
-        {labels.map((lbl, idx) => {
-          if (idx % labelStep !== 0 && idx !== numCategories - 1) return null;
-          const x = padding.left + idx * categoryWidth + categoryWidth / 2;
-          const y = height - padding.bottom + 16;
-          const shortLbl = lbl.length > 14 ? `${lbl.slice(0, 12)}…` : lbl;
-          return (
-            <text
-              key={`${lbl}-${idx}`}
-              x={x}
-              y={y}
-              textAnchor={rotateLabels ? "end" : "middle"}
-              transform={rotateLabels ? `rotate(-28, ${x}, ${y})` : undefined}
-              className="fill-frost-dim font-sans text-[10.5px] font-medium"
-            >
-              {shortLbl}
-            </text>
-          );
-        })}
-
-        {/* X Axis Title */}
-        {xAxis && (
-          <text
-            x={padding.left + plotWidth / 2}
-            y={height - 4}
-            textAnchor="middle"
-            className="fill-fg-subtle font-sans text-[10.5px] font-medium"
-          >
-            {xAxis}
-          </text>
-        )}
-
-        {/* Active Category Crosshair */}
-        {activeX !== null && (
-          <line
-            x1={activeX}
-            y1={padding.top}
-            x2={activeX}
-            y2={padding.top + plotHeight}
-            stroke="currentColor"
-            strokeDasharray="2 2"
-            className="text-live/60"
-          />
-        )}
-
-        {/* Render Bars */}
-        {type === "bar" &&
-          labels.map((lbl, catIdx) => {
-            const numSeries = Math.max(1, series.length);
-            const barGroupWidth = categoryWidth * 0.72;
-            const barWidth = Math.max(4, barGroupWidth / numSeries - 3);
-            const groupStartX =
-              padding.left +
-              catIdx * categoryWidth +
-              (categoryWidth - barGroupWidth) / 2;
-
-            return (
-              <g key={`bar-group-${catIdx}`}>
-                {series.map((s, sIdx) => {
-                  const val = s.values[catIdx] ?? 0;
-                  const barX = groupStartX + sIdx * (barWidth + 3);
-                  const barY = getY(Math.max(0, val));
-                  const zeroY = getY(0);
-                  const barHeight = Math.abs(zeroY - barY);
-
-                  return (
-                    <rect
-                      key={`${s.name}-${catIdx}`}
-                      x={barX}
-                      y={val >= 0 ? barY : zeroY}
-                      width={barWidth}
-                      height={Math.max(2, barHeight)}
-                      rx={3}
-                      fill={s.color}
-                      opacity={activeCatIdx === null || activeCatIdx === catIdx ? 1 : 0.45}
-                      className="transition-opacity duration-150"
-                    />
-                  );
-                })}
-              </g>
-            );
-          })}
-
-        {/* Render Area & Line Charts */}
-        {(type === "line" || type === "area") &&
-          series.map((s, sIdx) => {
-            const points = labels.map((_, i) => {
-              const x = padding.left + i * categoryWidth + categoryWidth / 2;
-              const y = getY(s.values[i] ?? 0);
-              return { x, y };
-            });
-
-            if (points.length === 0) return null;
-
-            const pathD = buildSmoothPath(points);
-            const zeroY = getY(0);
-            const areaD = `${pathD} L ${points[points.length - 1].x} ${zeroY} L ${points[0].x} ${zeroY} Z`;
-            const showMarkers = points.length <= 45;
-
-            return (
-              <g key={`series-${s.name}`}>
-                {type === "area" && (
-                  <path d={areaD} fill={`url(#area-grad-${sIdx})`} className="transition-all" />
-                )}
-                <path
-                  d={pathD}
-                  fill="none"
-                  stroke={s.color}
-                  strokeWidth={2.4}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
+        {isHorizontal ? (
+          <>
+            {/* X Value Grid lines for horizontal bars */}
+            {yTicks.map(({ val, x }, i) => (
+              <g key={`hx-${val}-${i}`}>
+                <line
+                  x1={x}
+                  y1={padding.top}
+                  x2={x}
+                  y2={padding.top + plotHeight}
+                  stroke="currentColor"
+                  strokeDasharray="3 3"
+                  className="text-frost-faint/20"
                 />
-                {showMarkers &&
-                  points.map((pt, pIdx) => (
-                    <circle
-                      key={pIdx}
-                      cx={pt.x}
-                      cy={pt.y}
-                      r={activeCatIdx === pIdx ? 5 : 3.2}
-                      fill={s.color}
-                      stroke="#ffffff"
-                      strokeWidth={1.5}
-                      className="transition-all"
-                    />
-                  ))}
+                <text
+                  x={x}
+                  y={height - padding.bottom + 14}
+                  textAnchor="middle"
+                  className="fill-frost-faint font-mono text-[10px]"
+                >
+                  {formatCompact(val)}
+                </text>
               </g>
-            );
-          })}
+            ))}
 
-        {/* Invisible per-category hit columns for pointer + keyboard accessibility */}
-        {labels.map((lbl, idx) => (
-          <rect
-            key={`hit-${idx}`}
-            data-cat-idx={idx}
-            tabIndex={idx === 0 || activeCatIdx === idx ? 0 : -1}
-            role="button"
-            aria-label={`${lbl}: ${series.map((s) => `${s.name} ${formatFull(s.values[idx] ?? 0)}`).join(", ")}`}
-            x={padding.left + idx * categoryWidth}
-            y={padding.top}
-            width={Math.max(1, categoryWidth)}
-            height={plotHeight}
-            fill="transparent"
-            className="cursor-pointer outline-none focus:stroke-live focus:stroke-1"
-            onPointerEnter={() => onSelectCategory(idx)}
-            onPointerDown={() => onSelectCategory(idx)}
-            onFocus={() => onSelectCategory(idx)}
-            onKeyDown={(e) => handleKeyDown(e, idx)}
-          />
-        ))}
+            {/* Y Category Labels */}
+            {labels.map((lbl, idx) => {
+              const y = padding.top + idx * rowHeight + rowHeight / 2;
+              const shortLbl = lbl.length > 15 ? `${lbl.slice(0, 13)}…` : lbl;
+              return (
+                <text
+                  key={`hlbl-${lbl}-${idx}`}
+                  x={padding.left - 8}
+                  y={y + 3.5}
+                  textAnchor="end"
+                  className="fill-frost-dim font-sans text-[10.5px] font-medium"
+                >
+                  {shortLbl}
+                </text>
+              );
+            })}
+
+            {/* Horizontal Bars */}
+            {labels.map((_lbl, catIdx) => {
+              const numSeries = Math.max(1, series.length);
+              const groupH = rowHeight * 0.72;
+              const barH = Math.max(4, groupH / numSeries - 2);
+              const groupY = padding.top + catIdx * rowHeight + (rowHeight - groupH) / 2;
+              const zeroX = getXFromVal(0);
+
+              return (
+                <g key={`hbar-${catIdx}`}>
+                  {series.map((s, sIdx) => {
+                    const val = s.values[catIdx] ?? 0;
+                    const valX = getXFromVal(val);
+                    const barW = Math.max(2, Math.abs(valX - zeroX));
+                    const barX = val >= 0 ? zeroX : valX;
+                    const barY = groupY + sIdx * (barH + 2);
+                    return (
+                      <rect
+                        key={`${s.name}-${catIdx}`}
+                        x={barX}
+                        y={barY}
+                        width={barW}
+                        height={barH}
+                        rx={3}
+                        fill={s.color}
+                        opacity={activeCatIdx === null || activeCatIdx === catIdx ? 1 : 0.45}
+                        className="transition-opacity duration-150"
+                      />
+                    );
+                  })}
+                </g>
+              );
+            })}
+
+            {/* Hit rows */}
+            {labels.map((lbl, idx) => (
+              <rect
+                key={`hhit-${idx}`}
+                data-cat-idx={idx}
+                tabIndex={idx === 0 || activeCatIdx === idx ? 0 : -1}
+                role="button"
+                aria-label={`${lbl}: ${series.map((s) => `${s.name} ${formatFull(s.values[idx] ?? 0)}`).join(", ")}`}
+                x={padding.left}
+                y={padding.top + idx * rowHeight}
+                width={plotWidth}
+                height={Math.max(1, rowHeight)}
+                fill="transparent"
+                className="cursor-pointer outline-none focus:stroke-live focus:stroke-1"
+                onPointerEnter={() => onSelectCategory(idx)}
+                onPointerDown={() => onSelectCategory(idx)}
+                onFocus={() => onSelectCategory(idx)}
+                onKeyDown={(e) => handleKeyDown(e, idx)}
+              />
+            ))}
+          </>
+        ) : (
+          <>
+            {/* Y Axis Grid lines */}
+            {yTicks.map(({ val, y }, i) => (
+              <g key={`${val}-${i}`}>
+                <line
+                  x1={padding.left}
+                  y1={y}
+                  x2={width - padding.right}
+                  y2={y}
+                  stroke="currentColor"
+                  strokeDasharray="3 3"
+                  className="text-frost-faint/20"
+                />
+                <text
+                  x={padding.left - 8}
+                  y={y + 3.5}
+                  textAnchor="end"
+                  className="fill-frost-faint font-mono text-[10px]"
+                >
+                  {formatCompact(val)}
+                </text>
+              </g>
+            ))}
+
+            {/* Y Axis Title */}
+            {yAxis && (
+              <text
+                x={12}
+                y={padding.top + plotHeight / 2}
+                textAnchor="middle"
+                transform={`rotate(-90, 12, ${padding.top + plotHeight / 2})`}
+                className="fill-fg-subtle font-sans text-[10.5px] font-medium"
+              >
+                {yAxis}
+              </text>
+            )}
+
+            {/* X Axis Labels */}
+            {labels.map((lbl, idx) => {
+              if (idx % labelStep !== 0 && idx !== numCategories - 1) return null;
+              const x = padding.left + idx * categoryWidth + categoryWidth / 2;
+              const y = height - padding.bottom + 16;
+              const shortLbl = lbl.length > 14 ? `${lbl.slice(0, 12)}…` : lbl;
+              return (
+                <text
+                  key={`${lbl}-${idx}`}
+                  x={x}
+                  y={y}
+                  textAnchor={rotateLabels ? "end" : "middle"}
+                  transform={rotateLabels ? `rotate(-28, ${x}, ${y})` : undefined}
+                  className="fill-frost-dim font-sans text-[10.5px] font-medium"
+                >
+                  {shortLbl}
+                </text>
+              );
+            })}
+
+            {/* X Axis Title */}
+            {xAxis && (
+              <text
+                x={padding.left + plotWidth / 2}
+                y={height - 4}
+                textAnchor="middle"
+                className="fill-fg-subtle font-sans text-[10.5px] font-medium"
+              >
+                {xAxis}
+              </text>
+            )}
+
+            {/* Active Category Crosshair */}
+            {activeX !== null && (
+              <line
+                x1={activeX}
+                y1={padding.top}
+                x2={activeX}
+                y2={padding.top + plotHeight}
+                stroke="currentColor"
+                strokeDasharray="2 2"
+                className="text-live/60"
+              />
+            )}
+
+            {/* Render Bars (standard or stacked or combo bar-series) */}
+            {(type === "bar" || type === "stacked" || type === "combo") &&
+              labels.map((_lbl, catIdx) => {
+                if (type === "stacked") {
+                  const barWidth = Math.max(8, categoryWidth * 0.56);
+                  const barX = padding.left + catIdx * categoryWidth + (categoryWidth - barWidth) / 2;
+                  let running = 0;
+                  return (
+                    <g key={`stacked-${catIdx}`}>
+                      {series.map((s) => {
+                        const val = Math.max(0, s.values[catIdx] ?? 0);
+                        const yBottom = getY(running);
+                        running += val;
+                        const yTop = getY(running);
+                        const barH = Math.max(1, yBottom - yTop);
+                        return (
+                          <rect
+                            key={`${s.name}-${catIdx}`}
+                            x={barX}
+                            y={yTop}
+                            width={barWidth}
+                            height={barH}
+                            rx={2}
+                            fill={s.color}
+                            opacity={activeCatIdx === null || activeCatIdx === catIdx ? 1 : 0.45}
+                            className="transition-opacity duration-150"
+                          />
+                        );
+                      })}
+                    </g>
+                  );
+                }
+
+                const barSeries = type === "combo" ? series.slice(0, 1) : series;
+                const numSeries = Math.max(1, barSeries.length);
+                const barGroupWidth = categoryWidth * 0.72;
+                const barWidth = Math.max(4, barGroupWidth / numSeries - 3);
+                const groupStartX =
+                  padding.left +
+                  catIdx * categoryWidth +
+                  (categoryWidth - barGroupWidth) / 2;
+
+                return (
+                  <g key={`bar-group-${catIdx}`}>
+                    {barSeries.map((s, sIdx) => {
+                      const val = s.values[catIdx] ?? 0;
+                      const barX = groupStartX + sIdx * (barWidth + 3);
+                      const barY = getY(Math.max(0, val));
+                      const zeroY = getY(0);
+                      const barHeight = Math.abs(zeroY - barY);
+
+                      return (
+                        <rect
+                          key={`${s.name}-${catIdx}`}
+                          x={barX}
+                          y={val >= 0 ? barY : zeroY}
+                          width={barWidth}
+                          height={Math.max(2, barHeight)}
+                          rx={3}
+                          fill={s.color}
+                          opacity={activeCatIdx === null || activeCatIdx === catIdx ? 1 : 0.45}
+                          className="transition-opacity duration-150"
+                        />
+                      );
+                    })}
+                  </g>
+                );
+              })}
+
+            {/* Render Area, Line, Scatter, or Combo Overlay Lines */}
+            {(type === "line" || type === "area" || type === "scatter" || type === "combo") &&
+              (type === "combo" ? series.slice(1) : series).map((s, sIdx) => {
+                const points = labels.map((_, i) => {
+                  const x = padding.left + i * categoryWidth + categoryWidth / 2;
+                  const y = getY(s.values[i] ?? 0);
+                  return { x, y };
+                });
+
+                if (points.length === 0) return null;
+
+                const pathD = buildSmoothPath(points);
+                const zeroY = getY(0);
+                const areaD = `${pathD} L ${points[points.length - 1].x} ${zeroY} L ${points[0].x} ${zeroY} Z`;
+                const showMarkers = type === "scatter" || points.length <= 45;
+
+                return (
+                  <g key={`series-${s.name}`}>
+                    {type === "area" && (
+                      <path d={areaD} fill={`url(#area-grad-${sIdx})`} className="transition-all" />
+                    )}
+                    {type !== "scatter" && (
+                      <path
+                        d={pathD}
+                        fill="none"
+                        stroke={s.color}
+                        strokeWidth={2.4}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    )}
+                    {showMarkers &&
+                      points.map((pt, pIdx) => (
+                        <circle
+                          key={pIdx}
+                          cx={pt.x}
+                          cy={pt.y}
+                          r={
+                            type === "scatter"
+                              ? activeCatIdx === pIdx
+                                ? 6.5
+                                : 4.5
+                              : activeCatIdx === pIdx
+                                ? 5
+                                : 3.2
+                          }
+                          fill={s.color}
+                          stroke="#ffffff"
+                          strokeWidth={1.5}
+                          opacity={activeCatIdx === null || activeCatIdx === pIdx ? 1 : 0.6}
+                          className="transition-all"
+                        />
+                      ))}
+                  </g>
+                );
+              })}
+
+            {/* Invisible per-category hit columns for pointer + keyboard accessibility */}
+            {labels.map((lbl, idx) => (
+              <rect
+                key={`hit-${idx}`}
+                data-cat-idx={idx}
+                tabIndex={idx === 0 || activeCatIdx === idx ? 0 : -1}
+                role="button"
+                aria-label={`${lbl}: ${series.map((s) => `${s.name} ${formatFull(s.values[idx] ?? 0)}`).join(", ")}`}
+                x={padding.left + idx * categoryWidth}
+                y={padding.top}
+                width={Math.max(1, categoryWidth)}
+                height={plotHeight}
+                fill="transparent"
+                className="cursor-pointer outline-none focus:stroke-live focus:stroke-1"
+                onPointerEnter={() => onSelectCategory(idx)}
+                onPointerDown={() => onSelectCategory(idx)}
+                onFocus={() => onSelectCategory(idx)}
+                onKeyDown={(e) => handleKeyDown(e, idx)}
+              />
+            ))}
+          </>
+        )}
       </svg>
 
       {/* Shared Multi-Series Tooltip */}

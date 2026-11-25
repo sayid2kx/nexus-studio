@@ -57,6 +57,10 @@ describe("parseChartData", () => {
     ]);
     expect(multi).not.toContain("donut");
     expect(multi).toContain("area");
+    expect(multi).toContain("stacked");
+    expect(multi).toContain("combo");
+    expect(multi).toContain("hbar");
+    expect(multi).toContain("scatter");
 
     const negative = getAvailableChartTypes(["A", "B"], [{ name: "Net", values: [10, -5] }]);
     expect(negative).not.toContain("donut");

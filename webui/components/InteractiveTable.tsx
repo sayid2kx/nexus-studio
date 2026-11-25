@@ -122,6 +122,25 @@ export const InteractiveTable = memo(function InteractiveTable({
     URL.revokeObjectURL(url);
   };
 
+  const markdownSource = useMemo(() => {
+    const hdr = `| ${headers.join(" | ")} |`;
+    const sep = `| ${headers.map((_, i) => (numericCols[i] ? "---:" : ":---")).join(" | ")} |`;
+    const body = rows.map((r) => `| ${r.join(" | ")} |`).join("\n");
+    return [hdr, sep, body].filter(Boolean).join("\n");
+  }, [headers, rows, numericCols]);
+
+  const [scrollTop, setScrollTop] = useState(0);
+  const ROW_H = 34;
+  const VIRTUALIZE_THRESHOLD = 300;
+  const isVirtualized = filteredRows.length > VIRTUALIZE_THRESHOLD;
+  const startRow = isVirtualized ? Math.max(0, Math.floor(scrollTop / ROW_H) - 10) : 0;
+  const endRow = isVirtualized
+    ? Math.min(filteredRows.length, startRow + 36)
+    : filteredRows.length;
+  const visibleRows = isVirtualized ? filteredRows.slice(startRow, endRow) : filteredRows;
+  const topPad = isVirtualized ? startRow * ROW_H : 0;
+  const bottomPad = isVirtualized ? Math.max(0, (filteredRows.length - endRow) * ROW_H) : 0;
+
   if (headers.length === 0 && rows.length === 0) {
     return (
       <div className="nexus-table-scroll" role="region" aria-label="Scrollable table" tabIndex={0}>
@@ -144,6 +163,12 @@ export const InteractiveTable = memo(function InteractiveTable({
           label: "Download CSV",
           icon: <Download className="h-3.5 w-3.5" />,
           run: downloadCsv,
+        },
+        {
+          id: "copy-markdown",
+          label: "Copy as Markdown",
+          icon: <Copy className="h-3.5 w-3.5" />,
+          run: () => void navigator.clipboard.writeText(markdownSource).catch(() => undefined),
         },
         {
           id: "copy-tsv",
@@ -202,7 +227,13 @@ export const InteractiveTable = memo(function InteractiveTable({
           <InteractiveChart initialData={chartData} embedded />
         </div>
       ) : (
-        <div className="nexus-table-scroll max-h-[60vh] border-0 rounded-none" role="region" aria-label="Scrollable data table" tabIndex={0}>
+        <div
+          onScroll={isVirtualized ? (e) => setScrollTop(e.currentTarget.scrollTop) : undefined}
+          className="nexus-table-scroll max-h-[60vh] border-0 rounded-none shadow-[inset_-12px_0_12px_-12px_rgba(0,0,0,0.18)]"
+          role="region"
+          aria-label="Scrollable data table"
+          tabIndex={0}
+        >
           <table className="w-full text-left">
             <thead className="sticky top-0 z-10 border-b border-line bg-surface-2 font-medium text-xs text-fg-subtle">
               <tr>
@@ -225,8 +256,13 @@ export const InteractiveTable = memo(function InteractiveTable({
               </tr>
             </thead>
             <tbody className="divide-y divide-line text-xs font-sans text-fg">
-              {filteredRows.map((row, rIdx) => (
-                <tr key={rIdx} className="hover:bg-surface-2/40 transition-colors">
+              {topPad > 0 && (
+                <tr aria-hidden="true">
+                  <td colSpan={Math.max(1, headers.length)} style={{ height: `${topPad}px`, padding: 0 }} />
+                </tr>
+              )}
+              {visibleRows.map((row, rIdx) => (
+                <tr key={startRow + rIdx} className="hover:bg-surface-2/40 transition-colors">
                   {row.map((cell, cIdx) => (
                     <td
                       key={cIdx}
@@ -239,6 +275,11 @@ export const InteractiveTable = memo(function InteractiveTable({
                   ))}
                 </tr>
               ))}
+              {bottomPad > 0 && (
+                <tr aria-hidden="true">
+                  <td colSpan={Math.max(1, headers.length)} style={{ height: `${bottomPad}px`, padding: 0 }} />
+                </tr>
+              )}
             </tbody>
           </table>
         </div>
