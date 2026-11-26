@@ -1,11 +1,12 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { AlertCircle, Check, Info, X } from "lucide-react";
 import { openNexusStream, closeNexusStream, resyncState } from "@/lib/sse";
 import { api, ensureAuthToken } from "@/lib/api";
 import { syncVisualLangs } from "@/lib/fences";
 import { syncCdnLibraries } from "@/lib/codex";
-import { pushToast, useNexus } from "@/lib/store";
+import { pauseToastTimer, pushToast, resumeToastTimer, useNexus } from "@/lib/store";
 import Spinner from "@/components/Spinner";
 
 import Rail from "@/components/Rail";
@@ -22,6 +23,8 @@ export default function NexusRoot() {
   const [connectionError, setConnectionError] = useState("");
   const conn = useNexus((s) => s.conn);
   const toast = useNexus((s) => s.toast);
+  const toastTone = useNexus((s) => s.toastTone);
+  const setToast = useNexus((s) => s.setToast);
   const sidebarOpen = useNexus((s) => s.sidebarOpen);
   const setSidebarOpen = useNexus((s) => s.setSidebarOpen);
 
@@ -290,36 +293,60 @@ export default function NexusRoot() {
       {/* Dialogs and Modals (Command Palette ⌘K, Destructive confirmations) */}
       <Modals />
 
-      {/* Transient Toasts */}
-      {toast && (
-        <FloatingPill className="text-err border-err/30 bg-err-soft" role="status">
-          {toast}
-        </FloatingPill>
-      )}
-      {conn === "reconnecting" && (
-        <FloatingPill className="text-attn border-attn/30 bg-attn-soft" role="status">
-          Reconnecting to workspace…
-        </FloatingPill>
+      {/* Notifications region: stacked so toast & reconnecting never collide */}
+      {(toast || conn === "reconnecting") && (
+        <div
+          className="pointer-events-none fixed left-1/2 top-14 z-50 flex w-full max-w-md -translate-x-1/2 flex-col items-center gap-2 px-3"
+          role="region"
+          aria-label="Notifications"
+        >
+          {toast && (
+            <div
+              role={toastTone === "error" ? "alert" : "status"}
+              onMouseEnter={pauseToastTimer}
+              onMouseLeave={resumeToastTimer}
+              onFocus={pauseToastTimer}
+              onBlur={resumeToastTimer}
+              className={`pointer-events-auto flex max-w-full items-center gap-2 rounded-full border bg-surface-1 px-3.5 py-1.5 text-xs font-medium shadow-float ${
+                toastTone === "error"
+                  ? "border-err/35 text-err"
+                  : toastTone === "success"
+                    ? "border-ok/35 text-ok"
+                    : "border-line-strong text-fg"
+              }`}
+            >
+              <span className="shrink-0" aria-hidden="true">
+                {toastTone === "error" ? (
+                  <AlertCircle size={13} />
+                ) : toastTone === "success" ? (
+                  <Check size={13} />
+                ) : (
+                  <Info size={13} className="text-live" />
+                )}
+              </span>
+              <span className="min-w-0 truncate">{toast}</span>
+              <button
+                type="button"
+                onClick={() => setToast(null)}
+                aria-label="Dismiss notification"
+                className="ml-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-fg-subtle hover:bg-surface-2 hover:text-fg transition"
+              >
+                <X size={12} />
+              </button>
+            </div>
+          )}
+          {conn === "reconnecting" && (
+            <div
+              role="status"
+              className="pointer-events-auto flex items-center gap-2 rounded-full border border-attn/35 bg-surface-1 px-4 py-1.5 text-xs font-medium text-attn shadow-float"
+            >
+              <span className="h-2 w-2 rounded-full bg-attn anim-live-pulse" aria-hidden="true" />
+              <span>Reconnecting to workspace…</span>
+            </div>
+          )}
+        </div>
       )}
     </main>
-  );
-}
-
-function FloatingPill({
-  children,
-  className = "",
-  role,
-}: {
-  children: React.ReactNode;
-  className?: string;
-  role?: "status" | "alert";
-}) {
-  return (
-    <div className="fixed left-1/2 top-4 z-50 -translate-x-1/2" role={role}>
-      <div className={`glass flex items-center gap-2 rounded-full px-4 py-1.5 text-xs font-medium border shadow-float ${className}`}>
-        {children}
-      </div>
-    </div>
   );
 }
 

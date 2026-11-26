@@ -8,7 +8,7 @@
 > Claude.ai clone. Browser is now the primary (and only) surface.
 >
 > Last updated: 2026-11-26 · Rust: **461 unit + 5 integration passed** · web:
-> `bun test` **101 passed** · `tsc --noEmit` **0 errors** · Playwright audit: **`audit:ux` 0 findings across all 8 device viewports (1920×1080 down to 360×740)** ·
+> `bun test` **115 passed** · `tsc --noEmit` **0 errors** · Playwright audit: **`audit:ux` 0 findings across all 8 device viewports (1920×1080 down to 360×740)** ·
 > `audit:visual` **0 contrast issues across 8 surfaces × 2 themes** · `audit:connecting` **PASS** · `audit:markdown` **PASS** ·
 > Full implementation of the Nexus Studio Design Guideline (Version 1.0, November 2026).
 
@@ -744,6 +744,23 @@ Complete implementation of the **Nexus Studio Design Guideline (Version 1.0, Nov
    - `tsc --noEmit`: **0 type errors**.
    - `cargo check`: **0 errors (0.16s)**.
    - `next build`: clean production build.
+
+---
+
+### 7.15 Web UI Error & No-Output Recovery UX (2026-11-26)
+
+Upgraded transcript error, empty-output, and notification UX purely in `webui/`:
+
+1. **Error & No-Output Classification (`webui/lib/errors.ts`):**
+   - `parseSystemNotice` classifies `Role::System` messages into inline error/warning cards (`high_demand`, `rate_limit`, `auth`, `context_limit`, `network`, `invalid_request`, `generic`), rich markdown cards (for multi-line diagnostics/command output), or compact status pills. Embedded Gemini JSON payloads (`{ "error": { "code", "message", "status" } }`) are extracted into plain summaries while keeping the formatted payload in an expandable disclosure.
+   - `parseNoOutputTurn` detects empty assistant turns (including tool-only turns that ended without a reply) and `⚠️ Response stopped early (\`finishReason: ...\`)` turns (`SAFETY`, `RECITATION`, `MALFORMED_FUNCTION_CALL`, `MAX_TOKENS`, etc.).
+   - `findRetryPrompt`, `fallbackModelFor`, and `inferToastTone` power turn recovery and toast styling.
+2. **Inline Recovery Cards (`webui/components/Turns.tsx`):**
+   - `InlineNoticeCard` (`role="alert"`/`"status"`) and `NoOutputCard` display semantic category icons, HTTP/`finishReason` badges, plain-language explanations, **Retry** / **Try Flash Lite** (or **Try Flash Latest**) / **Compact context** buttons, a `Copy details` control (`role="status"` feedback outside the button), and a native `<details>`/`<summary>` **Technical details** block.
+3. **Live-Turn Cleanup & Notifications (`webui/lib/store.ts`, `webui/app/page.tsx`):**
+   - `historyCommitted` (for `**Error:` system messages) and `turnFinished` clear residual `draft`, `thought`, `thinking`, and `liveTools` so failed turns never leave a stale live zone.
+   - Floating toasts and the reconnecting indicator share a stacked `role="region" aria-label="Notifications"` container positioned below the header (`top-14`), styled by tone (`error`/`success`/`info`), with an explicit dismiss button and hover/focus timer pause.
+4. **Verified:** `bun run check` (`cargo check`, `tsc --noEmit`, `bun test`: **115 passed** across 15 files), `cd webui && bun run build`, and headless Google Chrome visual verification (`errors-dark`/`errors-light`, 0 page errors, 0 horizontal overflow).
 
 ---
 

@@ -1,9 +1,18 @@
 "use client";
 
-import { memo, useState, useId } from "react";
+import { memo, useState } from "react";
 import type { MessageItem, ToolCallEntry, WelcomeInfo } from "@/types/wire";
 import { useNexus, pushToast } from "@/lib/store";
 import { api } from "@/lib/api";
+import {
+  fallbackModelFor,
+  findRetryPrompt,
+  parseNoOutputTurn,
+  parseSystemNotice,
+  type ErrorCategory,
+  type ParsedNoOutput,
+  type ParsedSystemNotice,
+} from "@/lib/errors";
 import { Markdown } from "./Markdown";
 import {
   Code,
@@ -20,8 +29,14 @@ import {
   ChevronDown,
   ChevronRight,
   Sparkles,
-  GitCommit,
   AlertCircle,
+  AlertTriangle,
+  Clock,
+  Gauge,
+  KeyRound,
+  WifiOff,
+  RotateCcw,
+  Database,
   Paperclip,
   GitBranch,
   Folder,
@@ -190,13 +205,306 @@ export const UserTurn = memo(function UserTurn({ m }: { m: MessageItem }) {
   );
 });
 
-/* ── System Notice ──────────────────────────────────────────────────────── */
+/* ── System Notice & Inline Errors ──────────────────────────────────────── */
+
+function categoryIcon(category?: ErrorCategory, isWarning?: boolean) {
+  if (isWarning) return <AlertTriangle size={15} strokeWidth={1.75} />;
+  switch (category) {
+    case "high_demand":
+      return <Gauge size={15} strokeWidth={1.75} />;
+    case "rate_limit":
+      return <Clock size={15} strokeWidth={1.75} />;
+    case "auth":
+      return <KeyRound size={15} strokeWidth={1.75} />;
+    case "network":
+      return <WifiOff size={15} strokeWidth={1.75} />;
+    case "context_limit":
+      return <Database size={15} strokeWidth={1.75} />;
+    default:
+      return <AlertCircle size={15} strokeWidth={1.75} />;
+  }
+}
+
+function useTurnRecovery(messageId: string) {
+  const busy = useNexus((x) =>
+    Boolean(x.session?.busy || x.session?.planRunning || x.session?.goal?.status === "running"),
+  );
+  const currentModel = useNexus((x) => x.session?.model);
+  const hasPrompt = useNexus((x) =>
+    Boolean(findRetryPrompt(x.session?.history ?? [], messageId)),
+  );
+  const fallback = fallbackModelFor(currentModel);
+
+  const retry = (modelOverride?: { id: string; fullName: string }) => {
+    const state = useNexus.getState();
+    const isBusy = Boolean(
+      state.session?.busy || state.session?.planRunning || state.session?.goal?.status === "running",
+    );
+    if (isBusy) return;
+    const prompt = findRetryPrompt(state.session?.history ?? [], messageId);
+    if (!prompt) {
+      pushToast("No previous prompt found to retry", "info");
+      return;
+    }
+    if (modelOverride) {
+      void api
+        .message(prompt, { model: modelOverride.id })
+        .then(() => {
+          useNexus.getState().patchSession({
+            model: modelOverride.id,
+            modelName: modelOverride.fullName,
+          });
+        })
+        .catch((err) => pushToast(err instanceof Error ? err.message : String(err), "error"));
+      return;
+    }
+    void api
+      .message(prompt)
+      .catch((err) => pushToast(err instanceof Error ? err.message : String(err), "error"));
+  };
+
+  const compact = () => {
+    const state = useNexus.getState();
+    if (state.session?.busy) return;
+    void api
+      .message("/compact")
+      .then(() => pushToast("Compacting session history…", "info"))
+      .catch((err) => pushToast(err instanceof Error ? err.message : String(err), "error"));
+  };
+
+  return { busy, hasPrompt, fallback, retry, compact };
+}
+
+function CopyDetailsControl({ text }: { text: string }) {
+  const [status, setStatus] = useState<"idle" | "copied" | "failed">("idle");
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setStatus("copied");
+    } catch {
+      setStatus("failed");
+    }
+    window.setTimeout(() => setStatus("idle"), 2000);
+  };
+
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <button
+        type="button"
+        onClick={() => void copy()}
+        aria-label="Copy error details"
+        className="inline-flex h-7 pointer-coarse:h-8 items-center gap-1.5 rounded-md border border-line bg-surface-2 px-2.5 text-xs font-medium text-fg-muted hover:bg-surface-3 hover:text-fg active:scale-[0.98] transition"
+      >
+        {status === "copied" ? <Check size={12} className="text-ok" /> : <Copy size={12} />}
+        <span>Copy details</span>
+      </button>
+      <span role="status" className="text-2xs text-fg-subtle">
+        {status === "copied" ? "Copied" : status === "failed" ? "Copy failed" : ""}
+      </span>
+    </span>
+  );
+}
+
+function InlineNoticeCard({ m, parsed }: { m: MessageItem; parsed: ParsedSystemNotice }) {
+  const { busy, hasPrompt, fallback, retry, compact } = useTurnRecovery(m.id);
+  const isError = parsed.kind === "error";
+  const showActions =
+    (parsed.retryable && hasPrompt) ||
+    parsed.suggestCompact ||
+    Boolean(parsed.rawDetails);
+
+  return (
+    <div
+      role={isError ? "alert" : "status"}
+      className={`rounded-xl border bg-surface-1 p-4 shadow-raised space-y-3 ${
+        isError ? "border-err/30" : "border-attn/35"
+      }`}
+    >
+      <div className="flex items-start gap-3">
+        <span
+          aria-hidden="true"
+          className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border ${
+            isError
+              ? "border-err/25 bg-err-soft text-err"
+              : "border-attn/25 bg-attn-soft text-attn"
+          }`}
+        >
+          {categoryIcon(parsed.category, !isError)}
+        </span>
+
+        <div className="min-w-0 flex-1 space-y-1.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-sm font-semibold leading-snug text-fg">
+              {parsed.title ?? (isError ? "Request failed" : "Attention")}
+            </span>
+            {parsed.badge && (
+              <span
+                className={`rounded-md border px-1.5 py-0.5 font-mono text-[10.5px] font-medium ${
+                  isError
+                    ? "border-err/25 bg-err-soft text-err"
+                    : "border-attn/25 bg-attn-soft text-attn"
+                }`}
+              >
+                {parsed.badge}
+              </span>
+            )}
+          </div>
+
+          {parsed.markdownBody ? (
+            <div className="text-xs leading-relaxed text-fg-muted">
+              <Markdown text={parsed.markdownBody} />
+            </div>
+          ) : parsed.summary ? (
+            <p className="text-xs leading-relaxed text-fg-muted break-words">
+              {parsed.summary}
+            </p>
+          ) : null}
+
+          {parsed.hint && (
+            <p className="text-xs leading-relaxed text-fg-subtle">{parsed.hint}</p>
+          )}
+        </div>
+      </div>
+
+      {showActions && (
+        <div className="flex flex-wrap items-center gap-2 pl-10">
+          {parsed.retryable && hasPrompt && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => retry()}
+              className="inline-flex h-7 pointer-coarse:h-8 items-center gap-1.5 rounded-md bg-primary px-3 text-xs font-medium text-primary-fg shadow-raised hover:opacity-90 active:scale-[0.98] transition disabled:opacity-40 disabled:pointer-events-none"
+            >
+              <RotateCcw size={12} />
+              <span>Retry</span>
+            </button>
+          )}
+
+          {parsed.retryable && parsed.suggestModelSwitch && hasPrompt && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => retry(fallback)}
+              className="inline-flex h-7 pointer-coarse:h-8 items-center gap-1.5 rounded-md border border-line bg-surface-2 px-2.5 text-xs font-medium text-fg hover:bg-surface-3 active:scale-[0.98] transition disabled:opacity-40 disabled:pointer-events-none"
+            >
+              <Sparkles size={12} className="text-live" />
+              <span>{fallback.label}</span>
+            </button>
+          )}
+
+          {parsed.suggestCompact && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={compact}
+              className="inline-flex h-7 pointer-coarse:h-8 items-center gap-1.5 rounded-md border border-line bg-surface-2 px-2.5 text-xs font-medium text-fg hover:bg-surface-3 active:scale-[0.98] transition disabled:opacity-40 disabled:pointer-events-none"
+            >
+              <Database size={12} />
+              <span>Compact context</span>
+            </button>
+          )}
+
+          {parsed.rawDetails && <CopyDetailsControl text={parsed.rawDetails} />}
+        </div>
+      )}
+
+      {parsed.rawDetails && (
+        <details className="group/details pl-10">
+          <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 rounded px-1 py-0.5 text-2xs font-medium text-fg-subtle hover:text-fg select-none [&::-webkit-details-marker]:hidden">
+            <ChevronRight
+              size={12}
+              className="shrink-0 transition-transform duration-150 group-open/details:rotate-90"
+            />
+            <span>Technical details</span>
+          </summary>
+          <pre className="mt-2 max-h-48 overflow-auto rounded-lg border border-line bg-surface-2 p-3 font-mono text-2xs leading-relaxed text-fg-muted whitespace-pre-wrap break-words">
+            {parsed.rawDetails}
+          </pre>
+        </details>
+      )}
+    </div>
+  );
+}
+
+function NoOutputCard({ m, info }: { m: MessageItem; info: ParsedNoOutput }) {
+  const { busy, hasPrompt, fallback, retry } = useTurnRecovery(m.id);
+
+  return (
+    <div
+      role="status"
+      className="rounded-xl border border-attn/35 bg-surface-1 p-4 shadow-raised space-y-3"
+    >
+      <div className="flex items-start gap-3">
+        <span
+          aria-hidden="true"
+          className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-attn/25 bg-attn-soft text-attn"
+        >
+          <AlertTriangle size={15} strokeWidth={1.75} />
+        </span>
+
+        <div className="min-w-0 flex-1 space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-sm font-semibold leading-snug text-fg">{info.title}</span>
+            {info.badge && (
+              <span className="rounded-md border border-attn/25 bg-attn-soft px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-attn">
+                {info.badge}
+              </span>
+            )}
+          </div>
+          <p className="text-xs leading-relaxed text-fg-muted">{info.summary}</p>
+          <p className="text-xs leading-relaxed text-fg-subtle">{info.hint}</p>
+        </div>
+      </div>
+
+      {info.retryable && hasPrompt && (
+        <div className="flex flex-wrap items-center gap-2 pl-10">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => retry()}
+            className="inline-flex h-7 pointer-coarse:h-8 items-center gap-1.5 rounded-md bg-primary px-3 text-xs font-medium text-primary-fg shadow-raised hover:opacity-90 active:scale-[0.98] transition disabled:opacity-40 disabled:pointer-events-none"
+          >
+            <RotateCcw size={12} />
+            <span>Retry</span>
+          </button>
+
+          {info.suggestModelSwitch && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => retry(fallback)}
+              className="inline-flex h-7 pointer-coarse:h-8 items-center gap-1.5 rounded-md border border-line bg-surface-2 px-2.5 text-xs font-medium text-fg hover:bg-surface-3 active:scale-[0.98] transition disabled:opacity-40 disabled:pointer-events-none"
+            >
+              <Sparkles size={12} className="text-live" />
+              <span>{fallback.label}</span>
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
 export const SystemNotice = memo(function SystemNotice({ m }: { m: MessageItem }) {
+  const parsed = parseSystemNotice(m.content);
+
+  if (parsed.kind === "error" || parsed.kind === "warning") {
+    return <InlineNoticeCard m={m} parsed={parsed} />;
+  }
+
+  if (parsed.kind === "rich") {
+    return (
+      <div className="rounded-xl border border-line bg-surface-1 px-4 py-3 shadow-raised">
+        <Markdown text={parsed.markdownBody ?? m.content} />
+      </div>
+    );
+  }
+
   return (
     <div className="flex justify-center my-2">
       <div className="rounded-full border border-line bg-surface-2 px-4 py-1 text-center text-xs font-medium text-fg-muted">
-        {m.content.replace(/^\*\*|\*\*$/g, "").replace(/\*\*/g, "")}
+        {parsed.pillText}
       </div>
     </div>
   );
@@ -206,26 +514,24 @@ export const SystemNotice = memo(function SystemNotice({ m }: { m: MessageItem }
 
 export const AssistantTurn = memo(function AssistantTurn({ m }: { m: MessageItem }) {
   const model = m.modelId ?? "";
-  const hasBody = Boolean(m.content.trim()) || (m.toolCalls && m.toolCalls.length > 0);
+  const noOutput = parseNoOutputTurn(m.content, m.toolCalls?.length ?? 0);
 
   return (
     <div className="space-y-3">
       {/* Turn Header */}
-      <TurnHeader model={model} mode={m.modeId} m={m} />
+      <TurnHeader model={model} mode={m.modeId} m={m} hideCopy={Boolean(noOutput)} />
 
       {/* The Thread: Tool Activity with signature hairline & step nodes */}
       {m.toolCalls && m.toolCalls.length > 0 && (
         <TheThread calls={m.toolCalls} live={false} />
       )}
 
-      {/* Assistant message: plain prose on the canvas, no bubble (Section 12) */}
-      {m.content.trim() ? (
+      {/* Assistant message: plain prose on the canvas, or structured NoOutputCard */}
+      {noOutput ? (
+        <NoOutputCard m={m} info={noOutput} />
+      ) : (
         <Markdown text={m.content} />
-      ) : (!m.toolCalls || m.toolCalls.length === 0) ? (
-        <div className="rounded-lg border border-line bg-surface-2 p-3 text-xs text-fg-muted">
-          Empty response received.
-        </div>
-      ) : null}
+      )}
 
       {/* Footer stats */}
       {turnFooter(m)}
@@ -237,10 +543,12 @@ export const TurnHeader = memo(function TurnHeader({
   m,
   model,
   mode,
+  hideCopy = false,
 }: {
   m: MessageItem;
   model: string;
   mode?: string;
+  hideCopy?: boolean;
 }) {
   const [copied, setCopied] = useState(false);
   const isPinned = m.isPinned ?? false;
@@ -293,7 +601,7 @@ export const TurnHeader = memo(function TurnHeader({
           <span>{isPinned ? "Pinned" : "Pin"}</span>
         </button>
 
-        {m.content.trim() && (
+        {!hideCopy && m.content.trim() && (
           <button
             type="button"
             onClick={copy}

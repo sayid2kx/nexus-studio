@@ -4,6 +4,7 @@
 
 import { create } from "zustand";
 import { api } from "./api";
+import { inferToastTone, type ToastTone } from "./errors";
 import { sounds } from "./sound";
 import {
   extractCodexArtifact,
@@ -109,8 +110,9 @@ interface NexusState {
   liveTools: ToolCallEntry[];
   permission: PermissionRequestWire | null;
   question: QuestionRequestWire | null;
-  /** transient UI error (composer POST failures etc.) — auto-cleared */
+  /** transient UI notification — auto-cleared (paused while hovered/focused) */
   toast: string | null;
+  toastTone: ToastTone;
   /** chats vault (sessions sheet) — opened via /sessions, the rail, or ⌘L */
   vault: boolean;
   /** unified right side panel: closed by default, slides in at 420 to 640 px */
@@ -167,7 +169,7 @@ interface NexusState {
   codexActiveFileIndex: number;
   codexThread: CodexThreadEntry[];
   setConn(c: ConnState): void;
-  setToast(t: string | null): void;
+  setToast(t: string | null, tone?: ToastTone): void;
   setVault(v: boolean): void;
   setExportModalOpen(open: boolean): void;
   setStatsModalOpen(open: boolean): void;
@@ -210,6 +212,7 @@ export const useNexus = create<NexusState>((set, get) => ({
   permission: null,
   question: null,
   toast: null,
+  toastTone: "info",
   vault: false,
   sidePanelTab: null,
   sidePanelWidth: 520,
@@ -272,7 +275,11 @@ export const useNexus = create<NexusState>((set, get) => ({
   setMobileTab: (mobileTab) => set({ mobileTab }),
   setSplitRatio: (splitRatio) => set({ splitRatio: Math.min(Math.max(splitRatio, 25), 75) }),
   setConn: (conn) => set({ conn }),
-  setToast: (toast) => set({ toast }),
+  setToast: (toast, tone) =>
+    set({
+      toast,
+      toastTone: toast ? (tone ?? inferToastTone(toast)) : "info",
+    }),
   setVault: (vault) => set((s) => ({ vault, sidePanelTab: vault ? "sessions" : s.sidePanelTab === "sessions" ? null : s.sidePanelTab })),
   setSidebarOpen: (sidebarOpen) => set({ sidebarOpen, railPinned: sidebarOpen }),
   toggleSidebar: () =>
@@ -676,9 +683,13 @@ The code editor and live preview in Codex require the COMPLETE, 100% FULL code.
         discardDeltas();
         if (e.item.type === "welcome") { set({ welcome: stripTag(e.item) }); break; }
         if (e.item.role !== "assistant") {
+          const clearsLive =
+            e.item.role === "system" &&
+            (e.item.content.includes("Response stopped") ||
+              e.item.content.startsWith("**Error:"));
           set({
             session: s ? { ...s, history: appendHistory(s.history, e.item) } : s,
-            ...(e.item.role === "system" && e.item.content.includes("Response stopped")
+            ...(clearsLive
               ? { stopping: false, thinking: false, draft: "", thought: "", liveTools: [] }
               : {}),
           });
@@ -784,8 +795,12 @@ The code editor and live preview in Codex require the COMPLETE, 100% FULL code.
         break;
       case "turnFinished":
       case "passthroughDone":
+        discardDeltas();
         set({
+          draft: "",
+          thought: "",
           thinking: false,
+          liveTools: [],
           ...(s?.planRunning || s?.goal?.status === "running" ? {} : { stopping: false }),
         });
         sounds.playTurnComplete();
@@ -843,12 +858,39 @@ export async function loadOlderHistory(sessionId: string, before: number): Promi
     historyLoads.delete(key);
   }
 }
-export function pushToast(t: string) {
-  useNexus.getState().setToast(t);
-  window.setTimeout(() => {
+let toastTimer: number | null = null;
+let toastPaused = false;
+
+function scheduleToastDismiss(message: string): void {
+  if (toastTimer !== null && typeof window !== "undefined") {
+    window.clearTimeout(toastTimer);
+    toastTimer = null;
+  }
+  if (typeof window === "undefined" || toastPaused) return;
+  toastTimer = window.setTimeout(() => {
+    toastTimer = null;
     const cur = useNexus.getState();
-    if (cur.toast === t) cur.setToast(null);
+    if (cur.toast === message) cur.setToast(null);
   }, 4200);
+}
+
+export function pauseToastTimer(): void {
+  toastPaused = true;
+  if (toastTimer !== null && typeof window !== "undefined") {
+    window.clearTimeout(toastTimer);
+    toastTimer = null;
+  }
+}
+
+export function resumeToastTimer(): void {
+  toastPaused = false;
+  const cur = useNexus.getState().toast;
+  if (cur) scheduleToastDismiss(cur);
+}
+
+export function pushToast(t: string, tone?: ToastTone) {
+  useNexus.getState().setToast(t, tone);
+  scheduleToastDismiss(t);
 }
 
 function historyOnly(items: HistoryItem[]): MessageItem[] {

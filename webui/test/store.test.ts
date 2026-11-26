@@ -89,4 +89,65 @@ describe("stop and cancellation state", () => {
     expect(useNexus.getState().stopping).toBe(false);
     expect(useNexus.getState().session?.busy).toBe(false);
   });
+
+  test("clears live draft, thought, and tools on system error and turnFinished", () => {
+    useNexus.setState({
+      session: {
+        sessionId: "s2",
+        sessionTitle: "Error cleanup",
+        cwd: "/tmp/test",
+        model: "gemini-4-hydrogen",
+        modelName: "Gemini 4 Hydrogen",
+        mode: "code",
+        modeName: "Coding",
+        tokensUsed: 0,
+        contextWindow: 1000000,
+        busy: true,
+        planRunning: false,
+        autoMode: false,
+        hasApiKey: true,
+        todos: [],
+        history: [],
+        historyBefore: 0,
+        historyHasMore: false,
+        sessions: [],
+      },
+      draft: "partial text",
+      thought: "thinking",
+      thinking: true,
+      liveTools: [
+        {
+          id: "t1",
+          name: "read_file",
+          args: { path: "a.rs" },
+          status: "done",
+        },
+      ],
+    });
+
+    useNexus.getState().applyEnvelope({
+      type: "historyCommitted",
+      item: {
+        type: "message",
+        id: "err-1",
+        role: "system",
+        content: "**Error:** HTTP 503 — high demand",
+        timestamp: "2026-11-26T00:00:00Z",
+        isStreaming: false,
+        toolCalls: [],
+        attachments: [],
+      },
+    });
+    expect(useNexus.getState().draft).toBe("");
+    expect(useNexus.getState().thought).toBe("");
+    expect(useNexus.getState().thinking).toBe(false);
+    expect(useNexus.getState().liveTools).toEqual([]);
+
+    // Also clears if turnFinished arrives directly after partial deltas
+    useNexus.setState({ draft: "stray", thought: "stray", thinking: true });
+    useNexus.getState().applyEnvelope({ type: "turnFinished" });
+    expect(useNexus.getState().draft).toBe("");
+    expect(useNexus.getState().thought).toBe("");
+    expect(useNexus.getState().thinking).toBe(false);
+  });
 });

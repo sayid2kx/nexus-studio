@@ -156,7 +156,7 @@ Open `http://localhost:3000` (or `http://localhost:3000/gallery` for the compone
 | `cargo check` | Compile Rust backend | 0 errors, 0 warnings |
 | `cargo test` | Run Rust unit & integration tests | 461 unit + 5 integration tests passing |
 | `bun run typecheck` | TypeScript compiler check | 0 type errors |
-| `bun test` | Run web unit tests (`bun:test`) | 101 tests passing across 14 files |
+| `bun test` | Run web unit tests (`bun:test`) | 115 tests passing across 15 files |
 | `bun run audit:ux` | Playwright Google Chrome UX audit (8 viewports) | 0 findings (1920×1080 down to 360×740) |
 | `bun run audit:visual` | Headless visual theme probe (light + dark) | 0 contrast issues across 8 major surfaces |
 | `bun run audit:connecting` | Connecting state resilience probe | Transcript renders connecting hero, never blank void |

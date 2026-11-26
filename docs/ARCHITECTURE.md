@@ -137,7 +137,7 @@ nexus-rs/
     │   ├── StatusLine.tsx        # 28px bottom status line (hidden md:flex, 28px touch targets)
     │   ├── Composer.tsx          # Floating 22px dock, model/mode/router chips, inverted primary Send
     │   ├── Transcript.tsx        # Left-aligned column, max-width 46rem, 24px turn gaps
-    │   ├── Turns.tsx             # The Thread, UserTurn, AssistantTurn, ToolGroup, InlineDecisionCard
+    │   ├── Turns.tsx             # The Thread, UserTurn, AssistantTurn, InlineNoticeCard, NoOutputCard, InlineDecisionCard
     │   ├── Modals.tsx            # PermissionModal, QuestionModal, PlanCard, export/compute/auth dialogs
     │   ├── Scratchpad.tsx        # Slide-over drafting sheet with auto-local storage
     │   ├── CommandPalette.tsx    # ⌘K dialog with search, arrow-key navigation, Esc dismissal
@@ -148,6 +148,7 @@ nexus-rs/
     └── lib/
         ├── api.ts                # REST client wrapper
         ├── commands.ts           # Palette command suggestions with monochrome glyphs
+        ├── errors.ts             # Error/no-output classification, model fallback & toast tone inference
         ├── highlighter.ts        # Shiki lazy loader with LRU HTML memoization
         ├── markdown.ts           # Compact table repair and GFM cleanup
         ├── sse.ts                # Auto-reconnecting SSE subscriber

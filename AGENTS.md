@@ -418,6 +418,13 @@ A comprehensive automated Playwright and Google Chrome audit pass across all 8 d
 - **End-to-end Stop / `Esc` cancellation**: added `stopping` + `requestStop()` in `webui/lib/store.ts` (clears buffered deltas, freezes incoming `streamDelta`/`thoughtDelta`/`thinking` updates, clears `pendingCodexAutoOpen`), made `Esc` in `webui/app/page.tsx` stop active turns/plans/goals before closing side panels, added a Header Stop pill next to `Composer`'s Stop button, added `ToolContext.cancel` so `run_command`/`search_files`/`grep`/`web_fetch` abort in-flight subprocesses/requests immediately, wrapped `GeminiClient` `.send()`/`.text()` and retry backoffs in `tokio::select!`, and cleared stale `goal_cancel` in `AppState::release_busy`.
 - **Verified**: `cargo check` clean; `cargo test`: **461 unit + 5 integration passed**; `cd webui && bun test`: **101 passed**; `tsc --noEmit`: **0 errors**.
 
+### Web UI error & no-output recovery UX (2026-11-26)
+
+- **Error/no-output classification (`webui/lib/errors.ts`)**: `parseSystemNotice`, `parseNoOutputTurn`, `inferToastTone`, `fallbackModelFor`, and `findRetryPrompt` parse raw Gemini HTTP/JSON payloads (HTTP 503 high demand, HTTP 429 rate limits/quotas, 401/403/missing `GEMINI_API_KEY`, context limits, network drops), `finishReason` early stops (`SAFETY`, `RECITATION`, `MALFORMED_FUNCTION_CALL`, `MAX_TOKENS`), and empty/tool-only no-reply turns.
+- **Inline recovery cards (`webui/components/Turns.tsx`)**: replaced the `rounded-full` pill for errors/warnings/multi-line notices with `InlineNoticeCard` and `NoOutputCard` featuring category icons, status badges, **Retry** / **Try Flash Lite** (or **Try Flash Latest**) / **Compact context** actions, `Copy details` (`role="status"` feedback outside the button), and a collapsed `<details>` **Technical details** disclosure.
+- **Live cleanup & notifications (`webui/lib/store.ts`, `webui/app/page.tsx`)**: cleared stale `draft`/`thought`/`thinking`/`liveTools` on `turnFinished` and system `**Error:` commits; stacked tone-aware toasts (`error`/`success`/`info`) with dismiss button and hover/focus timer pause below the header (`top-14`).
+- **Verified**: `bun run check` (`cargo check`, `tsc --noEmit`, `bun test`: **115 passed**), `cd webui && bun run build`, and headless Google Chrome visual verification.
+
 ## Benchmarks
 
 `cargo bench --bench hot_paths` (dependency-free, `harness = false`; also
