@@ -59,18 +59,18 @@ TS shapes:
 
 - `Message { id, role, content, model_prompt, timestamp: DateTime<Utc>, is_streaming, tool_calls: Vec<ToolCallEntry>, attachments, turn_started_at, thinking_ms, total_ms, model_id, mode_id }` — serde `camelCase` (Mongo parity).
 - `HistoryItem` enum: `Welcome(WelcomeInfo) | Message(Message)`; serde tag `type` = `welcome|message`.
-- `GeminiModel` (`FlashLiteLatest` default, `as_str()`, `parse()` accepts ids + `lite`/`flash`) · `TaskMode` (`Code` default).
+- `GeminiModel` (`FlashLiteLatest` default, `FlashLatest`, `Hydrogen4`, `as_str()`, `parse()` accepts ids + `lite`/`flash`/`hydrogen`) · `TaskMode` (`Code` default).
 - `ContentBlock` enum ↔ TS flat object (variant fields documented in types.rs).
 - `InlineSegment`, `Token { token_type, text }`, `TokenType`, `LanguageProfile`.
 - `PermissionRequest { id, tool, action, target, preview }`, `PermissionDecision { Once, Always, No }`, `trait PermissionGate { async fn request(&self, PermissionRequest) -> PermissionDecision }`.
-- `ToolContext { cwd: PathBuf, prompt: Arc<dyn PermissionGate> }`, `ToolCall { name, args }`, `ToolResult { success, output, error, duration_ms }` (+ `model_output()`).
+- `ToolContext { cwd: PathBuf, prompt: Arc<dyn PermissionGate>, questions: Option<Arc<dyn QuestionGate>>, cancel: Option<CancellationToken> }`, `ToolCall { name, args }`, `ToolResult { success, output, error, duration_ms }` (+ `model_output()`).
 - `StoredSession`, `StoredSessionSummary`, `GitReviewData/Target`, `GoalState/Step`, `PickerOption`, `Suggestion` — all in types.rs.
 
-`src/gemini/types.rs` (locked): `FunctionDeclaration` (serde `name/description/parameters`),
-`FunctionCall { name: String, args: Value }`, `Part` (text/function_call/function_response),
+`src/gemini/types.rs`: `FunctionDeclaration` (serde `name/description/parameters`),
+`FunctionCall { name: String, args: Value }`, `Part` (text/function_call/function_response/thought_signature),
 `Content { role, parts }` + helpers `user_text/model_text/function_responses`,
-`GenerateRequest { model, system_instruction, tools, temperature, top_p, max_output_tokens }`,
-`GenerateRound { text, function_calls, total_tokens }`.
+`GenerateRequest { model, system_instruction, tools, temperature, top_p, max_output_tokens, thinking }`,
+`GenerateRound { text, function_calls, total_tokens, thought_chars, text_signature, finish_reason }`.
 
 Key function signatures you implement or consume (from the compiled stubs):
 
@@ -409,6 +409,14 @@ A comprehensive automated Playwright and Google Chrome audit pass across all 8 d
   - `bun run test:canvas`: **51 passed, 0 failed** in real Google Chrome.
   - `bun test`: **67 passed, 0 failed**.
   - `cargo test`: **438 passed, 0 failed**.
+
+### Tool calling, Gemini 4 Hydrogen & Stop/Esc cancellation pass (2026-11-26)
+
+- **Workspace tool classification (`src/tools/need.rs`)**: added `strip_router_prefix` for leading `[Router: ...]` directives and expanded `WORD_CUES` / `PHRASE_CUES` so natural-language project overview, planning, debugging, documentation, and code review workflows retain tool declarations while trivia/creative prompts still run toolless.
+- **Focused chat tools & iteration wrap-up (`src/tools/definitions.rs`, `src/chat.rs`, `src/gemini/client.rs`)**: added `tool_declarations_for_chat(mode)` (omits `complete_goal` on interactive turns and scopes specialist tools to their home modes), added `stream_generate_text_only` (`toolConfig.functionCallingConfig.mode = "NONE"` while keeping `tools` in the wire payload) at `TOOL_LOOP_MAX_ITERATIONS` (`10`) so deep debug runs always synthesize a final answer, and updated `modes.rs` + `project_context.rs` so repo overview/review queries inspect live files and `git log` rather than running `cargo test`. Fixed leftover `/run-plan`, `/discard-plan`, `/review`, and legacy tool names in `Transcript.tsx`, `GitDiffModal.tsx`, and `Turns.tsx`.
+- **Gemini 4 Hydrogen & thinking/reasoning tuning (`src/types.rs`, `src/config/gemini.rs`, `src/utils/context_bridge.rs`, `webui/`)**: added `GeminiModel::Hydrogen4` (`gemini-4-hydrogen`), `ThinkingLevel` (`low`/`medium`/`high`/`xhigh`), adaptive `thinkingConfig` (`includeThoughts: true` on user turns; `low` for compaction/distill), `optimal_temperature` (`1.0` for thinking/reasoning turns), parallel multi-tool batching in `TOOL_POLICY`, `finishReason` retry/reporting, and `thoughtSignature` preservation on `thought: true` and empty-text parts.
+- **End-to-end Stop / `Esc` cancellation**: added `stopping` + `requestStop()` in `webui/lib/store.ts` (clears buffered deltas, freezes incoming `streamDelta`/`thoughtDelta`/`thinking` updates, clears `pendingCodexAutoOpen`), made `Esc` in `webui/app/page.tsx` stop active turns/plans/goals before closing side panels, added a Header Stop pill next to `Composer`'s Stop button, added `ToolContext.cancel` so `run_command`/`search_files`/`grep`/`web_fetch` abort in-flight subprocesses/requests immediately, wrapped `GeminiClient` `.send()`/`.text()` and retry backoffs in `tokio::select!`, and cleared stale `goal_cancel` in `AppState::release_busy`.
+- **Verified**: `cargo check` clean; `cargo test`: **461 unit + 5 integration passed**; `cd webui && bun test`: **101 passed**; `tsc --noEmit`: **0 errors**.
 
 ## Benchmarks
 

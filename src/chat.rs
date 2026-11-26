@@ -8,9 +8,7 @@
 //! validated alternating builder; prompts/responses/tool results survive
 //! model & mode switches verbatim.
 
-use crate::config::gemini::{
-    DEFAULT_MAX_OUTPUT_TOKENS, DEFAULT_TEMPERATURE, DEFAULT_TOP_P, get_api_key,
-};
+use crate::config::gemini::{DEFAULT_MAX_OUTPUT_TOKENS, DEFAULT_TOP_P, get_api_key};
 use crate::config::modes::{EnvironmentContext, get_mode_config, get_system_prompt};
 use crate::gemini::client::{GeminiClient, StreamChunk};
 use crate::gemini::history::build_gemini_history_opts;
@@ -1134,6 +1132,7 @@ impl ChatEngine {
     /// tool sees "dismissed" and the model is told to proceed.
     pub fn cancel_turn(&self) {
         self.turn_cancel.lock().cancel();
+        let _ = self.events.send(ChatEvent::Thinking(false));
         if let Some(tx) = self.gate.resolver.lock().take() {
             let _ = tx.send(PermissionDecision::No);
         }
@@ -1677,13 +1676,18 @@ impl ChatEngine {
         // `format_previous_context` already budgets the transcript (20k
         // chars / 2k per tool output) — exactly the summarizer input we want.
         let transcript = crate::utils::context_bridge::format_previous_context(&raw);
+        let model = *self.model.read();
         let req = GenerateRequest {
-            model: *self.model.read(),
+            model,
             system_instruction: COMPACT_SYSTEM_PROMPT.to_string(),
             tools: Vec::new(),
             temperature: Some(0.2),
             top_p: Some(DEFAULT_TOP_P),
             max_output_tokens: Some(DEFAULT_MAX_OUTPUT_TOKENS),
+            thinking: Some(crate::types::ThinkingConfig {
+                thinking_level: Some(crate::types::ThinkingLevel::Low),
+                include_thoughts: Some(false),
+            }),
         };
         let client = self.client_for_key(&api_key);
         let mut text = String::new();
@@ -1888,6 +1892,10 @@ impl ChatEngine {
             temperature: Some(0.2),
             top_p: Some(DEFAULT_TOP_P),
             max_output_tokens: Some(DEFAULT_MAX_OUTPUT_TOKENS),
+            thinking: Some(crate::types::ThinkingConfig {
+                thinking_level: Some(crate::types::ThinkingLevel::Low),
+                include_thoughts: Some(false),
+            }),
         };
         let client = self.client_for_key(&api_key);
         // The digest round obeys the turn's Esc token — a user who pressed
@@ -2241,19 +2249,27 @@ impl ChatEngine {
         // surface exactly as before. (`supply_tools` was decided once at
         // the top, before auto-compaction could roll the session.)
         let tools = if supply_tools {
-            crate::tools::definitions::tool_declarations_with_control()
+            crate::tools::definitions::tool_declarations_for_chat(target_mode)
         } else {
             Vec::new()
         };
+        let mode_temp = get_mode_config(target_mode).temperature;
+        let temperature = crate::config::gemini::optimal_temperature(target_model, target_mode, mode_temp);
+        let thinking = crate::config::gemini::thinking_config_for_turn(
+            target_model,
+            target_mode,
+            &effective_prompt,
+            supply_tools,
+            options.plan_objective.is_some(),
+        );
         let req = GenerateRequest {
             model: target_model,
             system_instruction,
             tools,
-            temperature: get_mode_config(target_mode)
-                .temperature
-                .or(Some(DEFAULT_TEMPERATURE)),
+            temperature: Some(temperature),
             top_p: Some(DEFAULT_TOP_P),
             max_output_tokens: Some(DEFAULT_MAX_OUTPUT_TOKENS),
+            thinking: Some(thinking),
         };
 
         // ── Validated alternating contents (excludes the just-pushed user
@@ -2292,6 +2308,7 @@ impl ChatEngine {
                 cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
                 prompt: self.gate.clone(),
                 questions: Some(self.question_gate.clone()),
+                cancel: Some(cancel.clone()),
             },
             cancel: cancel.clone(),
         };
@@ -2434,7 +2451,7 @@ impl ChatEngine {
             let mut slots = engine.live_tools.write();
             let slot = &mut slots[idx];
             slot.status = ToolStatus::Error;
-            slot.error = Some("Mutating tools are blocked in Architect mode. Architect mode is strictly read-only for system architecture exploration and planning. Switch to Code mode with `/mode code` or run `/go` to execute changes.".to_string());
+            slot.error = Some("Mutating tools are blocked in Architect mode. Architect mode is strictly read-only for system architecture exploration and planning. Switch to Code mode or run an approved execution plan to apply changes.".to_string());
             slot.duration_ms = Some(0);
             let snapshot = Arc::new(slots.clone());
             drop(slots);
@@ -2699,7 +2716,14 @@ impl ChatEngine {
                 .skip(base)
                 .map(|e| (e.name.clone(), model_output_value(e)))
                 .collect();
-            conversation.push(Content::function_responses(responses));
+            let mut fn_turn = Content::function_responses(responses);
+            let at_iteration_cap = iteration >= TOOL_LOOP_MAX_ITERATIONS && !req.tools.is_empty();
+            if at_iteration_cap {
+                fn_turn.parts.push(crate::gemini::types::Part::text(
+                    "Maximum tool iterations reached. Do not call additional tools; provide your complete final answer now using only the tool outputs gathered above.",
+                ));
+            }
+            conversation.push(fn_turn);
 
             // Esc-to-stop: skip the next model round once the interrupt
             // landed (tool results stay in the history builder's shape —
@@ -2708,10 +2732,16 @@ impl ChatEngine {
                 break;
             }
 
-            // Next model round with the tool results fed back.
-            let rep = self
-                .stream_round_with_retry(client, req, conversation)
-                .await?;
+            // Next model round with the tool results fed back. When hitting the
+            // iteration cap, disable further function calling (`mode: "NONE"`)
+            // while retaining `tools` declarations for valid conversation history.
+            let rep = if at_iteration_cap {
+                self.stream_round_retry_inner(client, req, conversation, false)
+                    .await?
+            } else {
+                self.stream_round_with_retry(client, req, conversation)
+                    .await?
+            };
             if let Some(t) = round_total_tokens_opt(&rep.round) {
                 tokens = Some(t);
             }
@@ -2729,11 +2759,12 @@ impl ChatEngine {
     /// measures network + queueing). Bound to the engine's per-turn token so
     /// an Esc interrupt reaches the SSE stream (client returns the partial
     /// round; caller sees the cancel).
-    async fn stream_round(
+    async fn stream_round_inner(
         &self,
         client: &GeminiClient,
         req: &GenerateRequest,
         contents: &[Content],
+        allow_tool_calls: bool,
     ) -> Result<RoundReport> {
         let cancel = self.turn_cancel.lock().clone();
         let events = self.events.clone();
@@ -2742,37 +2773,48 @@ impl ChatEngine {
         let started = std::time::Instant::now();
         let text_ref = first_text.clone();
         let thought_ref = first_thought.clone();
-        let round = client
-            .stream_generate(req, contents, &cancel, &mut move |chunk: StreamChunk| {
-                match chunk {
-                    StreamChunk::Thought(s) => {
-                        let mut t = thought_ref.lock();
-                        if t.is_none() {
-                            *t = Some(std::time::Instant::now());
-                        }
-                        drop(t);
-                        self.append_live_thought(s);
-                        let _ = events.send(ChatEvent::ThoughtDelta(s.to_string()));
+        let cancel_cb = cancel.clone();
+        let mut on_chunk = move |chunk: StreamChunk| {
+            if cancel_cb.is_cancelled() {
+                return;
+            }
+            match chunk {
+                StreamChunk::Thought(s) => {
+                    let mut t = thought_ref.lock();
+                    if t.is_none() {
+                        *t = Some(std::time::Instant::now());
                     }
-                    StreamChunk::Text(s) => {
-                        let mut f = text_ref.lock();
-                        let is_first = f.is_none();
-                        if is_first {
-                            *f = Some(std::time::Instant::now());
-                        }
-                        drop(f);
-                        if is_first {
-                            // First answer token: the thinking phase is over.
-                            let _ = events.send(ChatEvent::Thinking(false));
-                        }
-                        // Mirror the stream into the reconnect snapshot before
-                        // handing the delta to the (lossy) presentation queue.
-                        self.append_live_delta(s);
-                        let _ = events.send(ChatEvent::StreamDelta(s.to_string()));
-                    }
+                    drop(t);
+                    self.append_live_thought(s);
+                    let _ = events.send(ChatEvent::ThoughtDelta(s.to_string()));
                 }
-            })
-            .await?;
+                StreamChunk::Text(s) => {
+                    let mut f = text_ref.lock();
+                    let is_first = f.is_none();
+                    if is_first {
+                        *f = Some(std::time::Instant::now());
+                    }
+                    drop(f);
+                    if is_first {
+                        // First answer token: the thinking phase is over.
+                        let _ = events.send(ChatEvent::Thinking(false));
+                    }
+                    // Mirror the stream into the reconnect snapshot before
+                    // handing the delta to the (lossy) presentation queue.
+                    self.append_live_delta(s);
+                    let _ = events.send(ChatEvent::StreamDelta(s.to_string()));
+                }
+            }
+        };
+        let round = if allow_tool_calls {
+            client
+                .stream_generate(req, contents, &cancel, &mut on_chunk)
+                .await?
+        } else {
+            client
+                .stream_generate_text_only(req, contents, &cancel, &mut on_chunk)
+                .await?
+        };
         let ended = std::time::Instant::now();
         let thinking_ms = match (&*first_thought.lock(), &*first_text.lock()) {
             // Real thinking phase: first reasoning byte → first answer token.
@@ -2798,6 +2840,17 @@ impl ChatEngine {
         req: &GenerateRequest,
         contents: &[Content],
     ) -> Result<RoundReport> {
+        self.stream_round_retry_inner(client, req, contents, true)
+            .await
+    }
+
+    async fn stream_round_retry_inner(
+        &self,
+        client: &GeminiClient,
+        req: &GenerateRequest,
+        contents: &[Content],
+        allow_tool_calls: bool,
+    ) -> Result<RoundReport> {
         let mut attempt = 0usize;
         loop {
             // A queued interrupt never waits out a retry backoff.
@@ -2808,16 +2861,54 @@ impl ChatEngine {
                 });
             }
             attempt += 1;
-            match self.stream_round(client, req, contents).await {
-                Ok(r) => return Ok(r),
+            match self
+                .stream_round_inner(client, req, contents, allow_tool_calls)
+                .await
+            {
+                Ok(mut r) => {
+                    let empty_malformed = r.round.text.is_empty()
+                        && r.round.function_calls.is_empty()
+                        && r.round.finish_reason.as_deref() == Some("MALFORMED_FUNCTION_CALL");
+                    if empty_malformed && !self.turn_cancelled() && attempt <= TRANSIENT_RETRY_ATTEMPTS {
+                        let cancel = self.turn_cancel.lock().clone();
+                        tokio::select! {
+                            _ = cancel.cancelled() => {
+                                return Ok(RoundReport {
+                                    round: GenerateRound::default(),
+                                    thinking_ms: None,
+                                });
+                            }
+                            _ = tokio::time::sleep(std::time::Duration::from_millis(400)) => {}
+                        }
+                        continue;
+                    }
+                    if r.round.text.is_empty()
+                        && r.round.function_calls.is_empty()
+                        && let Some(reason) = r.round.finish_reason.as_deref()
+                        && !matches!(reason, "STOP" | "MAX_TOKENS")
+                    {
+                        r.round.text = format!(
+                            "⚠️ Response stopped early (`finishReason: {reason}`)."
+                        );
+                    }
+                    return Ok(r);
+                }
                 Err(e) => {
                     let msg = format!("{e:#}");
                     let transient = ["503", "429", "high demand", "Service Unavailable"]
                         .iter()
                         .any(|m| msg.contains(m));
                     if attempt <= TRANSIENT_RETRY_ATTEMPTS && transient {
-                        tokio::time::sleep(std::time::Duration::from_millis(1000 * attempt as u64))
-                            .await;
+                        let cancel = self.turn_cancel.lock().clone();
+                        tokio::select! {
+                            _ = cancel.cancelled() => {
+                                return Ok(RoundReport {
+                                    round: GenerateRound::default(),
+                                    thinking_ms: None,
+                                });
+                            }
+                            _ = tokio::time::sleep(std::time::Duration::from_millis(1000 * attempt as u64)) => {}
+                        }
                         continue;
                     }
                     return Err(e);
@@ -3053,6 +3144,7 @@ mod tests {
                     temperature: None,
                     top_p: None,
                     max_output_tokens: None,
+                    thinking: None,
                 },
                 &[],
             )
@@ -3061,6 +3153,43 @@ mod tests {
         assert!(rep.round.text.is_empty());
         assert!(rep.thinking_ms.is_none());
         assert!(started.elapsed().as_millis() < 500);
+    }
+
+    #[tokio::test]
+    async fn cancel_turn_aborts_running_command_via_tool_context() {
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let engine = Arc::new(ChatEngine::new(tx));
+        engine.refresh_turn_cancel();
+        let cancel = engine.turn_cancel.lock().clone();
+        let ctx = crate::types::ToolContext {
+            cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+            prompt: engine.gate.clone(),
+            questions: None,
+            cancel: Some(cancel),
+        };
+        engine.set_auto_approve(true);
+
+        let started = std::time::Instant::now();
+        let job = tokio::spawn(async move {
+            execute_tool(
+                &crate::types::ToolCall {
+                    name: "run_command".into(),
+                    args: json!({ "command": "sleep 10" }),
+                },
+                &ctx,
+            )
+            .await
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+        engine.cancel_turn();
+        let res = job.await.expect("tool task completes");
+        assert!(!res.success);
+        assert!(
+            res.error.as_deref().unwrap_or_default().contains("aborted"),
+            "unexpected error: {:?}",
+            res.error
+        );
+        assert!(started.elapsed().as_secs() < 4);
     }
 
     #[tokio::test]
@@ -4045,6 +4174,18 @@ fn model_turn_content(round: &GenerateRound) -> Content {
     if !round.text.is_empty() {
         parts.push(Part {
             text: Some(round.text.as_str().into()),
+            function_call: None,
+            function_response: None,
+            thought_signature: round.text_signature.clone(),
+        });
+    } else if round.text_signature.is_some()
+        && !round
+            .function_calls
+            .iter()
+            .any(|fc| fc.thought_signature.is_some())
+    {
+        parts.push(Part {
+            text: None,
             function_call: None,
             function_response: None,
             thought_signature: round.text_signature.clone(),

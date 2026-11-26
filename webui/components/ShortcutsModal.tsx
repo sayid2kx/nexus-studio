@@ -38,7 +38,7 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
         { kbd: ["⇧ Shift", "↵ Enter"], desc: "Insert line break in prompt" },
         { kbd: ["Tab"], desc: "Autocomplete highlighted symbol (#)" },
         { kbd: ["Alt", "M"], desc: "Open Agent Mode picker (press 1-7 to select)" },
-        { kbd: ["Alt", "L"], desc: "Toggle model (Flash Lite ↔ Flash)" },
+        { kbd: ["Alt", "L"], desc: "Cycle model (Flash Lite → Flash → 4 Hydrogen)" },
         { kbd: ["Alt", "R"], desc: "Open Cognitive Router strategy" },
         { kbd: ["Alt", "X"], desc: "Inspect Context Window & token headroom" },
         { kbd: ["⌘ / Ctrl", "/"], desc: "Open the Shortcuts Sheet" },

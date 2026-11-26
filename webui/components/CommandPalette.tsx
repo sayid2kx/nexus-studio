@@ -297,6 +297,16 @@ export function CommandPalette() {
         void api.setModel("gemini-flash-latest").finally(() => resyncState().catch(() => undefined));
       },
     },
+    {
+      id: "model-hydrogen",
+      category: "Modes and models",
+      title: "Model: Gemini 4 Hydrogen",
+      description: "High-efficiency workhorse with adaptive depth (up to xhigh)",
+      icon: <Sparkles size={16} strokeWidth={1.5} />,
+      action: () => {
+        void api.setModel("gemini-4-hydrogen").finally(() => resyncState().catch(() => undefined));
+      },
+    },
   ], [openSidePanel, setComputeModalOpen, setShortcutsModalOpen]);
 
   const filtered = useMemo(() => {

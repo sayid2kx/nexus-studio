@@ -127,8 +127,8 @@ export function GitDiffModal({ open, onClose }: GitDiffModalProps) {
 
   const sendReviewToChat = () => {
     const prompt = selectedFile
-      ? `/review ${selectedFile}`
-      : "/review";
+      ? `Review my git changes in ${selectedFile} for bugs, security risks, and regressions.`
+      : "Review my current git changes for bugs, security risks, and regressions.";
     window.dispatchEvent(new CustomEvent("nexus-insert-text", { detail: prompt }));
     onClose();
   };

@@ -13,21 +13,27 @@ use std::path::PathBuf;
 // Models & task modes
 // ─────────────────────────────────────────────
 
-/// The two supported Gemini models (see `config/gemini.ts`).
+/// Supported Gemini models across backend and UI pickers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum GeminiModel {
     #[default]
     FlashLiteLatest,
     FlashLatest,
+    Hydrogen4,
 }
 
 impl GeminiModel {
-    pub const ALL: [GeminiModel; 2] = [GeminiModel::FlashLiteLatest, GeminiModel::FlashLatest];
+    pub const ALL: [GeminiModel; 3] = [
+        GeminiModel::FlashLiteLatest,
+        GeminiModel::FlashLatest,
+        GeminiModel::Hydrogen4,
+    ];
 
     pub const fn as_str(self) -> &'static str {
         match self {
             GeminiModel::FlashLiteLatest => "gemini-flash-lite-latest",
             GeminiModel::FlashLatest => "gemini-flash-latest",
+            GeminiModel::Hydrogen4 => "gemini-4-hydrogen",
         }
     }
 
@@ -35,22 +41,45 @@ impl GeminiModel {
         match self {
             GeminiModel::FlashLiteLatest => "Gemini Flash Lite Latest",
             GeminiModel::FlashLatest => "Gemini Flash Latest",
+            GeminiModel::Hydrogen4 => "Gemini 4 Hydrogen",
         }
     }
 
     pub fn parse(s: &str) -> Option<GeminiModel> {
-        // Accept full ids and the `/model` shorthands (`lite`, `flash`).
+        // Accept full ids and shorthands (`lite`, `flash`, `hydrogen`).
         for m in Self::ALL {
             if s.eq_ignore_ascii_case(m.as_str()) {
                 return Some(m);
             }
         }
         match s.to_ascii_lowercase().as_str() {
-            "lite" => Some(GeminiModel::FlashLiteLatest),
-            "flash" => Some(GeminiModel::FlashLatest),
+            "lite" | "flash-lite" | "flash-lite-latest" => Some(GeminiModel::FlashLiteLatest),
+            "flash" | "flash-latest" => Some(GeminiModel::FlashLatest),
+            "hydrogen" | "4-hydrogen" | "hydrogen-4" | "gemini-4" => Some(GeminiModel::Hydrogen4),
             _ => None,
         }
     }
+}
+
+/// Adaptive internal reasoning depth for Gemini thinking models.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThinkingLevel {
+    Low,
+    Medium,
+    High,
+    #[serde(rename = "xhigh")]
+    XHigh,
+}
+
+/// Wire `thinkingConfig` attached to `generationConfig`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThinkingConfig {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thinking_level: Option<ThinkingLevel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub include_thoughts: Option<bool>,
 }
 
 impl fmt::Display for GeminiModel {
@@ -539,7 +568,7 @@ impl ToolResult {
     }
 }
 
-/// Context handed to tool execution (workspace root + permission gate).
+/// Context handed to tool execution (workspace root + permission gate + Esc cancel).
 #[derive(Clone)]
 pub struct ToolContext {
     pub cwd: PathBuf,
@@ -547,6 +576,9 @@ pub struct ToolContext {
     /// Optional interactive question gate (`ask_user` pauses on it). `None`
     /// in headless / goal-engine contexts — the tool degrades gracefully.
     pub questions: Option<std::sync::Arc<dyn QuestionGate>>,
+    /// Per-turn Esc-to-stop cancellation token propagated to running tools
+    /// (`run_command`, `search_files`, `grep`, `web_fetch`) so Stop interrupts immediately.
+    pub cancel: Option<tokio_util::sync::CancellationToken>,
 }
 
 // ─────────────────────────────────────────────

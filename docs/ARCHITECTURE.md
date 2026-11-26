@@ -34,7 +34,7 @@ flowchart TD
     subgraph Storage["External Storage & Environment"]
         Mongo[(MongoDB 3.0: sessions collection)]
         FS[Workspace Filesystem & Git]
-        GeminiAPI[Google Gemini 2.5/3.0 REST SSE API]
+        GeminiAPI[Google Gemini REST SSE API (Flash Lite / Flash Latest / 4 Hydrogen)]
     end
 
     UI --> Store
@@ -91,13 +91,13 @@ nexus-rs/
 │   │   └── nexus-server.rs       # HTTP/SSE sidecar binary (127.0.0.1:7421)
 │   ├── chat.rs                   # Turn orchestration, lifecycle, and multi-round loops
 │   ├── config/
-│   │   ├── commands.rs           # 32 slash commands catalog and lookup ladder
-│   │   ├── gemini.rs             # Gemini models, API keys, temperature/topP defaults
+│   │   ├── commands.rs           # Slash commands catalog and lookup ladder
+│   │   ├── gemini.rs             # Gemini models (Flash Lite, Flash Latest, 4 Hydrogen), thinkingConfig & temp tuning
 │   │   └── modes.rs              # 7 Task Modes (Coding, Architect, Debug, Medical...)
 │   ├── gemini/
-│   │   ├── client.rs             # Direct reqwest SSE parser, request builder, client pooling
+│   │   ├── client.rs             # Direct reqwest SSE parser, thinkingConfig, thoughtSignature & cancel-aware HTTP
 │   │   ├── history.rs            # Alternating history compiler with tool output truncation
-│   │   └── types.rs              # Wire models, function declarations, and round types
+│   │   └── types.rs              # Wire models, ThinkingConfig, function declarations, and round types
 │   ├── services/
 │   │   ├── checkpoints.rs        # Git/file rollback checkpoints
 │   │   ├── git_review.rs         # Deep commit, branch, and diff reviews
@@ -108,9 +108,9 @@ nexus-rs/
 │   │   ├── todo.rs               # Checklist and progress tracker
 │   │   └── web_fetch.rs          # Safe HTTP reader with HTML-to-markdown extraction
 │   ├── tools/
-│   │   ├── definitions.rs        # 20 Gemini tool schemas and parameter definitions
-│   │   ├── executor.rs           # Tool dispatcher and process group manager
-│   │   └── need.rs               # Tool necessity analyzer
+│   │   ├── definitions.rs        # 22 Gemini tool schemas and mode-scoped chat declarations
+│   │   ├── executor.rs           # Cancel-aware tool dispatcher and process group manager
+│   │   └── need.rs               # Tool necessity analyzer (strips router headers, matches workspace/workflow cues)
 │   ├── utils/
 │   │   ├── calc.rs               # Scientific math, clinical equations (CrCl, BMI, GFR)
 │   │   ├── content.rs            # Readability analytics (Flesch, Fog), word counts
@@ -178,7 +178,7 @@ sequenceDiagram
     Axum-->>Browser: SSE push (coalesced 50ms batch)
     Browser->>Browser: Render live draft & thinking spinner
 
-    loop Multi-round Tool Loop (max 20 iterations)
+    loop Multi-round Tool Loop (max 10 iterations + mode=NONE synthesis wrap-up)
         Engine->>Gemini: Stream request (prompt + history)
         Gemini-->>Engine: FunctionCall parts received
         alt Mutating Tool (write_file, edit_file, destructive command)

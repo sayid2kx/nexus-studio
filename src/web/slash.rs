@@ -1453,8 +1453,8 @@ pub(crate) fn help_text() -> String {
          - `/sessions` — Interactive session browser (stored in MongoDB)\n\
          - `/sessions [new|list|load|delete|clear]` — Manage persistent chat sessions\n\
          - `/commands` or `/` — Browse commands in the composer suggestions\n\
-         - `/model` — Interactive model selector (choose **gemini-flash-lite-latest** or **gemini-flash-latest**)\n\
-         - `/model [lite|flash] [prompt]` — Switch model directly and optionally run prompt with session context preserved\n\
+         - `/model` — Interactive model selector (choose **gemini-flash-lite-latest**, **gemini-flash-latest**, or **gemini-4-hydrogen**)\n\
+         - `/model [lite|flash|hydrogen] [prompt]` — Switch model directly and optionally run prompt with session context preserved\n\
          - `/mode` — Interactive task harness selector\n\
          - `/mode [code|debug|creative|architect|general|medical|tutor]` — Switch mode directly and optionally run prompt with session context preserved\n\
          - `/quiz <topic>` — Interactive active-recall diagnostic quiz, flashcard deck, and progressive hints\n\
@@ -1480,7 +1480,8 @@ pub(crate) fn help_text() -> String {
          - Run `/init` to generate one, `/memory` to inspect the loaded file\n\n\
          ### ♊ Gemini Models\n\
          - **gemini-flash-lite-latest** — Ultra-lightweight, lowest latency & maximum throughput (Default)\n\
-         - **gemini-flash-latest** — High-speed, multimodal, intelligent model for coding & complex tasks\n\n",
+         - **gemini-flash-latest** — High-speed, multimodal, intelligent model for coding & complex tasks\n\
+         - **gemini-4-hydrogen** — High-efficiency workhorse with adaptive depth (up to `xhigh`) for coding & agentic tasks\n\n",
     );
     for mode in TaskMode::ALL {
         let cfg = get_mode_config(mode);

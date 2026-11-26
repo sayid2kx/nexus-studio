@@ -399,6 +399,10 @@ function groupThreadCalls(calls: ToolCallEntry[]): ThreadStep[] {
     const isRead =
       c.name === "read_file" ||
       c.name === "list_directory" ||
+      c.name === "file_tree" ||
+      c.name === "code_symbols" ||
+      c.name === "grep" ||
+      c.name === "glob" ||
       c.name === "glob_search" ||
       c.name === "search_files";
 
@@ -424,6 +428,8 @@ function groupThreadCalls(calls: ToolCallEntry[]): ThreadStep[] {
 function getCallPath(c: ToolCallEntry): string | undefined {
   const args = (c.args ?? {}) as Record<string, unknown>;
   if (typeof args.path === "string") return args.path;
+  if (typeof args.pattern === "string") return args.pattern;
+  if (typeof args.url === "string") return args.url;
   if (typeof args.command === "string") return args.command.slice(0, 50);
   return undefined;
 }

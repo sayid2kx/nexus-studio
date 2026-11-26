@@ -5,7 +5,6 @@
 
 import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
-import { resyncState } from "@/lib/sse";
 import { useNexus, pushToast } from "@/lib/store";
 import { isHtmlPrompt, isCodingPrompt } from "@/lib/codex";
 import type { SymbolItem } from "@/types/wire";
@@ -54,6 +53,7 @@ const MODES = [
 const MODELS = [
   { id: "gemini-flash-lite-latest", label: "Flash Lite", full: "Gemini Flash Lite Latest" },
   { id: "gemini-flash-latest", label: "Flash Latest", full: "Gemini Flash Latest" },
+  { id: "gemini-4-hydrogen", label: "4 Hydrogen", full: "Gemini 4 Hydrogen" },
 ];
 
 export default function Composer() {
@@ -81,7 +81,8 @@ export default function Composer() {
   const pickerRef = useRef<HTMLDivElement>(null);
   const symbolListRef = useRef<HTMLDivElement>(null);
 
-  const busy = s?.busy ?? false;
+  const busy = Boolean(s?.busy || s?.planRunning || s?.goal?.status === "running");
+  const stopping = useNexus((x) => x.stopping);
 
   // autogrow
   useEffect(() => {
@@ -248,11 +249,11 @@ export default function Composer() {
 
   const toggleModel = () => {
     const current = s?.model ?? "gemini-flash-lite-latest";
-    const nextId = current.includes("lite") ? "gemini-flash-latest" : "gemini-flash-lite-latest";
-    const nextLabel = nextId.includes("lite") ? "Gemini Flash Lite Latest" : "Gemini Flash Latest";
+    const idx = MODELS.findIndex((m) => m.id === current);
+    const next = MODELS[(idx >= 0 ? idx + 1 : 1) % MODELS.length];
     void api
-      .setModel(nextId)
-      .then(() => useNexus.getState().patchSession({ model: nextId, modelName: nextLabel }))
+      .setModel(next.id)
+      .then(() => useNexus.getState().patchSession({ model: next.id, modelName: next.full }))
       .catch((e) => pushToast(e instanceof Error ? e.message : String(e)));
   };
 
@@ -418,7 +419,13 @@ export default function Composer() {
             onChange={(e) => setValue(e.target.value)}
             onKeyDown={onKeyDown}
             aria-label="Message Nexus"
-            placeholder={busy ? "Nexus is working… (Esc to stop)" : "Ask Nexus to plan, build or review"}
+            placeholder={
+              stopping
+                ? "Stopping response…"
+                : busy
+                  ? "Nexus is working… (Esc to stop)"
+                  : "Ask Nexus to plan, build or review"
+            }
             className="block max-h-[220px] min-h-[44px] w-full resize-none bg-transparent px-1 text-sm leading-relaxed outline-none placeholder:text-fg-subtle focus-visible:outline-none"
           />
 
@@ -513,17 +520,17 @@ export default function Composer() {
             {busy ? (
               <button
                 type="button"
-                aria-label="Stop current response"
-                title="Stop response (Escape)"
-                onClick={() =>
-                  void api
-                    .cancel()
-                    .catch(() => undefined)
-                    .finally(() => resyncState().catch(() => undefined))
-                }
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-err-soft text-err border border-err/30 hover:bg-err/20 active:scale-95 transition"
+                aria-label={stopping ? "Stopping current response" : "Stop current response"}
+                title={stopping ? "Stopping response… (click again to retry)" : "Stop response (Escape)"}
+                onClick={() => void useNexus.getState().requestStop()}
+                className={`flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium active:scale-95 transition ${
+                  stopping
+                    ? "bg-err/15 text-err border-err/50 animate-pulse"
+                    : "bg-err-soft text-err border-err/30 hover:bg-err/20"
+                }`}
               >
-                <Square size={12} fill="currentColor" />
+                <Square size={11} fill="currentColor" />
+                <span className="hidden sm:inline">{stopping ? "Stopping" : "Stop"}</span>
               </button>
             ) : (
               <button
@@ -659,6 +666,7 @@ export default function Composer() {
 
 function shortModel(name: string): string {
   if (!name) return "Model";
+  if (/hydrogen/i.test(name)) return "4 Hydrogen";
   if (/lite/i.test(name)) return "Flash Lite";
   if (/flash/i.test(name)) return "Flash";
   return name.replace(/^Gemini\s*/i, "").trim() || name;

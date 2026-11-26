@@ -208,7 +208,7 @@ pub fn invalidate_all() {
 /// memory file is loaded. Wrapped in an explicit fenced block so the model
 /// treats it as project ground truth, not user chatter.
 pub fn system_prompt_section(ctx: &ProjectContext) -> String {
-    let mut out = String::with_capacity(ctx.content.len() + 160);
+    let mut out = String::with_capacity(ctx.content.len() + 420);
     out.push_str("---\n# Project Memory (auto-loaded from ");
     out.push_str(&ctx.path.display().to_string());
     out.push_str(")\n");
@@ -216,7 +216,7 @@ pub fn system_prompt_section(ctx: &ProjectContext) -> String {
     if ctx.truncated {
         out.push_str("\n... [project memory truncated]");
     }
-    out.push_str("\n---\nTreat the project memory above as authoritative context about this repository (build commands, conventions, architecture). It may be edited by the user at any time.");
+    out.push_str("\n---\nTreat the project memory above as authoritative context about this repository (conventions, architecture, and build/test commands for verifying code edits or when asked to test). Because it may be truncated or older than recent commits, when asked about the project, its architecture, current state, or recent activity, read key files (`README.md`, `Cargo.toml`/`package.json`), check `file_tree`, and run `git log --oneline -15` first—never run test suites for an overview or read-only review.");
     out
 }
 

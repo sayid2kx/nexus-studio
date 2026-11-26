@@ -94,12 +94,19 @@ pub fn resolve_model_and_prompt(s: &str) -> Option<(GeminiModel, Option<String>)
         "gemini-flash-latest" | "flash" | "flash-latest"
     ) {
         GeminiModel::FlashLatest
+    } else if matches!(
+        lower_first.as_str(),
+        "gemini-4-hydrogen" | "hydrogen" | "4-hydrogen" | "hydrogen-4" | "gemini-4"
+    ) {
+        GeminiModel::Hydrogen4
     } else if lower_first.starts_with("lite") {
         // (covers the TS `MODEL_IDS` exact match too — the ids are the first
-        // two patterns above)
+        // three patterns above)
         GeminiModel::FlashLiteLatest
     } else if lower_first.starts_with("flash") {
         GeminiModel::FlashLatest
+    } else if lower_first.starts_with("hydrogen") || lower_first.starts_with("gemini-4") {
+        GeminiModel::Hydrogen4
     } else {
         return None;
     };
@@ -407,6 +414,14 @@ mod tests {
         assert_eq!(
             resolve_model_and_prompt("gemini-flash-lite-latest"),
             Some((GeminiModel::FlashLiteLatest, None))
+        );
+        assert_eq!(
+            resolve_model_and_prompt("hydrogen"),
+            Some((GeminiModel::Hydrogen4, None))
+        );
+        assert_eq!(
+            resolve_model_and_prompt("gemini-4-hydrogen"),
+            Some((GeminiModel::Hydrogen4, None))
         );
     }
 

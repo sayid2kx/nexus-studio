@@ -197,9 +197,15 @@ impl StepStatus {
 /// temperature falls back to the mode config, then the global 0.2 default;
 /// topP 0.95 and 8192 output tokens fixed).
 fn make_request(model_id: GeminiModel, mode: TaskMode) -> GenerateRequest {
-    let temperature = crate::config::modes::get_mode_config(mode)
-        .temperature
-        .unwrap_or(0.2);
+    let mode_temp = crate::config::modes::get_mode_config(mode).temperature;
+    let temperature = crate::config::gemini::optimal_temperature(model_id, mode, mode_temp);
+    let thinking = crate::config::gemini::thinking_config_for_turn(
+        model_id,
+        mode,
+        "[Router: Deep Reasoning]",
+        true,
+        true,
+    );
     GenerateRequest {
         model: model_id,
         system_instruction: GOAL_SYSTEM_PROMPT.to_string(),
@@ -209,6 +215,7 @@ fn make_request(model_id: GeminiModel, mode: TaskMode) -> GenerateRequest {
         temperature: Some(temperature),
         top_p: Some(0.95),
         max_output_tokens: Some(8192),
+        thinking: Some(thinking),
     }
 }
 
@@ -483,6 +490,7 @@ pub async fn run_goal_engine(options: RunGoalOptions) -> GoalState {
                 // Autonomous goal rounds have no browser question gate — `ask_user` degrades
                 // to "proceed on assumptions" instead of hanging.
                 questions: None,
+                cancel: Some(cancel.clone()),
             };
 
             while !current_calls.is_empty() && tool_rounds < MAX_TOOL_ROUNDS {

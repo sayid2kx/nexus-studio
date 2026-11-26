@@ -71,31 +71,30 @@ export default function NexusRoot() {
 
       // Escape key hierarchy
       if (e.key === "Escape") {
+        // Close top-most blocking modal overlays first
         if (state.paletteOpen) { state.setPaletteOpen(false); return; }
-        if (state.codexFullscreen) { state.setCodexFullscreen(false); return; }
-        if (state.codexOpen) { state.setCodexOpen(false); return; }
-        if (state.vault) { state.setVault(false); return; }
         if (state.shortcutsModalOpen) { state.setShortcutsModalOpen(false); return; }
-        if (state.scratchpadOpen) { state.setScratchpadOpen(false); return; }
+        if (state.codexFullscreen) { state.setCodexFullscreen(false); return; }
         if (state.exportModalOpen) { state.setExportModalOpen(false); return; }
-        if (state.statsModalOpen) { state.setStatsModalOpen(false); return; }
-        if (state.fileExplorerOpen) { state.setFileExplorerOpen(false); return; }
         if (state.templatesModalOpen) { state.setTemplatesModalOpen(false); return; }
         if (state.computeModalOpen) { state.setComputeModalOpen(false); return; }
-        if (state.searchBarOpen) { state.setSearchBarOpen(false); return; }
-        if (state.workspacePanelOpen) { state.setWorkspacePanelOpen(false); return; }
         if (state.permission || state.question) return;
 
-        // Cancel running turn if busy
-        if (state.session?.busy || state.session?.planRunning) {
+        // Cancel running turn/plan/goal BEFORE closing non-blocking side panels
+        // (prevents auto-opening Codex Canvas or sidebars from swallowing Esc)
+        if (state.session?.busy || state.session?.planRunning || state.session?.goal?.status === "running") {
           e.preventDefault();
-          void api.cancel()
-            .catch((err: unknown) =>
-              pushToast(err instanceof Error ? err.message : String(err)),
-            )
-            .finally(() => resyncState().catch(() => undefined));
+          void state.requestStop();
           return;
         }
+
+        if (state.codexOpen) { state.setCodexOpen(false); return; }
+        if (state.vault) { state.setVault(false); return; }
+        if (state.scratchpadOpen) { state.setScratchpadOpen(false); return; }
+        if (state.statsModalOpen) { state.setStatsModalOpen(false); return; }
+        if (state.fileExplorerOpen) { state.setFileExplorerOpen(false); return; }
+        if (state.searchBarOpen) { state.setSearchBarOpen(false); return; }
+        if (state.workspacePanelOpen) { state.setWorkspacePanelOpen(false); return; }
 
         // Blur input if focused
         if (isInputActive) {

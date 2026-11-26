@@ -1466,9 +1466,7 @@ async fn post_message(
 }
 
 async fn post_cancel(State(st): State<Arc<AppState>>) -> ConsoleResult {
-    if st.cancel_goal() {
-        return ConsoleResult::ok();
-    }
+    let _ = st.cancel_goal();
     // Esc priority parity: a running plan stops the whole task loop; a
     // plain turn interrupts gracefully (partial text committed).
     if st.engine.plan_running() {

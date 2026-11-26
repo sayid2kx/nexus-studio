@@ -251,13 +251,19 @@ export default function Transcript() {
                     secondaryLabel="Refine"
                     ghostLabel="Discard"
                     onPrimary={() => {
-                      void api.message("/run-plan").finally(() => resyncState());
+                      useNexus.setState((st) => ({
+                        session: st.session ? { ...st.session, pendingPlan: undefined } : st.session,
+                      }));
+                      void api.plan("execute").finally(() => resyncState());
                     }}
                     onSecondary={() => {
                       window.dispatchEvent(new CustomEvent("nexus-insert-text", { detail: "Refine plan: " }));
                     }}
                     onGhost={() => {
-                      void api.message("/discard-plan").finally(() => resyncState());
+                      useNexus.setState((st) => ({
+                        session: st.session ? { ...st.session, pendingPlan: undefined } : st.session,
+                      }));
+                      void api.plan("discard").finally(() => resyncState());
                     }}
                   />
                 </div>

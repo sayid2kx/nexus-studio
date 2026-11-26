@@ -38,7 +38,7 @@ pub enum ToolNeed {
 /// Fail-open: anything matching a cue → [`ToolNeed::Workspace`]; only a
 /// cue-free message → [`ToolNeed::Knowledge`].
 pub fn classify_tool_need(prompt: &str) -> ToolNeed {
-    let trimmed = prompt.trim();
+    let trimmed = strip_router_prefix(prompt);
     if trimmed.is_empty() {
         return ToolNeed::Workspace; // fail open
     }
@@ -62,6 +62,19 @@ pub fn classify_tool_need(prompt: &str) -> ToolNeed {
     } else {
         ToolNeed::Knowledge
     }
+}
+
+/// Strip an optional leading `[Router: ...]` directive injected by the web
+/// composer so router labels do not skew workspace-cue classification.
+fn strip_router_prefix(prompt: &str) -> &str {
+    let trimmed = prompt.trim();
+    if let Some(rest) = trimmed.strip_prefix("[Router:")
+        && let Some(close) = rest.find(']')
+        && !rest[..close].contains('\n')
+    {
+        return rest[close + 1..].trim();
+    }
+    trimmed
 }
 
 /// True when the fragment carries any workspace cue.
@@ -126,6 +139,10 @@ static WORD_CUES: Lazy<Regex> = Lazy::new(|| {
         r"file\w*|folder\w*|directory|directories|dir\b|path\w*|repo\w*|codebase|code\w*|",
         r"script\w*|package\w*|module\w*|workspace|documents|downloads|src\b|lib\b|bug\w*|",
         r"desktop|disk|query\w*|sql\b|db\b|config\w*|readme|logs?\b|project\b|database\b|",
+        r"webui\b|endpoints?\b|milestones?\b|checkpoints?\b|symbols?\b|stacktrace\w*|traceback\w*|",
+        // tool names & inspection/debug verbs
+        r"debug\w*|inspect\w*|grep\b|glob\b|file_tree\b|read_file\b|list_directory\b|",
+        r"code_symbols\b|run_command\b|web_fetch\b|",
         // language/ecosystem plumbing (package managers, build tools, VCS)
         r"build\w*|compile\w*|rebuild\w*|lint\w*|test\w*|spec\b|git\b|commit\w*|branch\w*|",
         r"merge\w*|rebase\w*|stash\b|diff\b|push\w*|pull\w*|clone\w*|checkout\w*|",
@@ -185,6 +202,53 @@ const PHRASE_CUES: &[&str] = &[
     "the app",
     "the codebase",
     "in the project",
+    "this app",
+    "this system",
+    "this tool",
+    "this software",
+    "this backend",
+    "this frontend",
+    "this ui",
+    "this cli",
+    "this architecture",
+    "this feature",
+    "this implementation",
+    "this endpoint",
+    "this component",
+    "this handler",
+    "this route",
+    "the repo",
+    "the repository",
+    "the project",
+    "the backend",
+    "the frontend",
+    "the ui",
+    "the cli",
+    "the architecture",
+    "the docs",
+    "git history",
+    "commit history",
+    "recent changes",
+    "recent commits",
+    "recent work",
+    "recent activity",
+    "what changed",
+    "last commit",
+    "latest commit",
+    "review my",
+    "review the",
+    "review changes",
+    "review current",
+    "architectural plan",
+    "implementation plan",
+    "following issue",
+    "technical documentation",
+    "read-only",
+    "read only",
+    "goal checklist",
+    "project structure",
+    "folder structure",
+    "directory tree",
 ];
 
 /// `notes.txt`, `src/main.rs`, `package.json` — any dotted filename token.
@@ -397,5 +461,27 @@ mod tests {
         // An earlier workspace-cue message engages the workspace.
         let task = crate::types::Message::new(crate::types::Role::User, "create a html file");
         assert!(workspace_context_in(&[chat, task]));
+    }
+
+    #[test]
+    fn natural_language_workflows_and_project_queries_need_tools() {
+        workspace("what you know about this project");
+        workspace("what does this app do?");
+        workspace("tell me about this system");
+        workspace("Analyze read-only and design a scalable architectural plan for adding Redis caching");
+        workspace("Debug the following issue: SSE reconnect drops messages");
+        workspace("Draft comprehensive technical documentation for the REST API");
+        workspace("Review my current git changes for bugs, security risks, and regressions.");
+        workspace("what changed in the recent commits");
+        workspace("show me the project structure");
+        workspace("inspect how the frontend handles streaming");
+    }
+
+    #[test]
+    fn router_tag_does_not_skew_classification() {
+        knowledge("[Router: Fast Response]\nwhat is the capital of bangladesh");
+        knowledge("[Router: Codex Canvas]\nwrite a poem about the sea");
+        workspace("[Router: Deep Analysis]\nwhat you know about this project");
+        workspace("[Router: Auto]");
     }
 }

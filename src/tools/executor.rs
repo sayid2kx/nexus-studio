@@ -921,7 +921,10 @@ fn format_dual_boundary(text: &str, max_chars: usize) -> String {
     format!("{head}\n\n[... {omitted} characters omitted to preserve failure diagnostics ...]\n\n{tail}")
 }
 
-pub(crate) async fn exec_run_command(args: &Value) -> ToolResult {
+pub(crate) async fn exec_run_command(
+    args: &Value,
+    cancel: Option<CancellationToken>,
+) -> ToolResult {
     let start = Instant::now();
     let dur = || start.elapsed().as_millis() as u64;
     let command = str_arg(args, "command");
@@ -945,6 +948,7 @@ pub(crate) async fn exec_run_command(args: &Value) -> ToolResult {
         &ProcessOpts {
             cwd,
             timeout_ms: timeout,
+            cancel,
             ..ProcessOpts::default()
         },
     )
@@ -992,7 +996,10 @@ pub(crate) async fn exec_run_command(args: &Value) -> ToolResult {
     }
 }
 
-pub(crate) async fn exec_search_files(args: &Value) -> ToolResult {
+pub(crate) async fn exec_search_files(
+    args: &Value,
+    cancel: Option<CancellationToken>,
+) -> ToolResult {
     let start = Instant::now();
     let dur = || start.elapsed().as_millis() as u64;
     let pattern = str_arg(args, "pattern").trim().to_string();
@@ -1032,6 +1039,7 @@ pub(crate) async fn exec_search_files(args: &Value) -> ToolResult {
             &ProcessOpts {
                 timeout_ms: 60_000,
                 max_stdout: 100_000,
+                cancel,
                 ..ProcessOpts::default()
             },
         )
@@ -1041,6 +1049,9 @@ pub(crate) async fn exec_search_files(args: &Value) -> ToolResult {
             Ok(r) => r,
             Err(e) => return ToolResult::err(format!("Search failed: {e}"), dur()),
         };
+        if result.aborted {
+            return ToolResult::err("Search aborted by user", dur());
+        }
         if result.exit_code > 1 {
             // grep exit code 2 = real error (bad option, unreadable dir...)
             let stderr_head = take_chars(result.stderr.trim(), 300);
@@ -1168,6 +1179,7 @@ pub(crate) async fn exec_search_files(args: &Value) -> ToolResult {
         &ProcessOpts {
             timeout_ms: 60_000,
             max_stdout: 100_000,
+            cancel,
             ..ProcessOpts::default()
         },
     )
@@ -1176,6 +1188,9 @@ pub(crate) async fn exec_search_files(args: &Value) -> ToolResult {
         Ok(r) => r,
         Err(e) => return ToolResult::err(format!("Search failed: {e}"), dur()),
     };
+    if proc_result.aborted {
+        return ToolResult::err("Search aborted by user", dur());
+    }
     // find exits 0 normally; 1 means error during traversal — still surface
     // what we got if we collected matches.
     let files: Vec<&str> = proc_result
@@ -1525,7 +1540,7 @@ pub(crate) async fn exec_edit_file(args: &Value) -> ToolResult {
     )
 }
 
-pub(crate) async fn exec_grep(args: &Value) -> ToolResult {
+pub(crate) async fn exec_grep(args: &Value, cancel: Option<CancellationToken>) -> ToolResult {
     let start = Instant::now();
     let dur = || start.elapsed().as_millis() as u64;
     let pattern = str_arg(args, "pattern").trim().to_string();
@@ -1618,6 +1633,7 @@ pub(crate) async fn exec_grep(args: &Value) -> ToolResult {
         &ProcessOpts {
             timeout_ms: 60_000,
             max_stdout: 100_000,
+            cancel,
             ..ProcessOpts::default()
         },
     )
@@ -1626,6 +1642,9 @@ pub(crate) async fn exec_grep(args: &Value) -> ToolResult {
         Ok(r) => r,
         Err(e) => return ToolResult::err(format!("grep failed: {e}"), dur()),
     };
+    if result.aborted {
+        return ToolResult::err("grep aborted by user", dur());
+    }
 
     if result.exit_code > 1 {
         let stderr_head = take_chars(result.stderr.trim(), 300);
@@ -1846,12 +1865,28 @@ pub async fn execute_tool(call: &ToolCall, ctx: &ToolContext) -> ToolResult {
     crate::tools::registry::DEFAULT_REGISTRY.execute(call, ctx).await
 }
 
-pub(crate) async fn exec_web_fetch(args: &serde_json::Value) -> ToolResult {
+pub(crate) async fn exec_web_fetch(
+    args: &serde_json::Value,
+    cancel: Option<CancellationToken>,
+) -> ToolResult {
     let start = Instant::now();
     let Some(url) = args.get("url").and_then(|v| v.as_str()) else {
         return ToolResult::err("Missing required argument 'url'", 0);
     };
-    match crate::services::web_fetch::fetch_url(url).await {
+    if cancel.as_ref().is_some_and(CancellationToken::is_cancelled) {
+        return ToolResult::err("Fetch aborted by user", start.elapsed().as_millis() as u64);
+    }
+    let fetch = crate::services::web_fetch::fetch_url(url);
+    let outcome = match cancel {
+        Some(tok) => tokio::select! {
+            _ = tok.cancelled() => {
+                return ToolResult::err("Fetch aborted by user", start.elapsed().as_millis() as u64);
+            }
+            res = fetch => res,
+        },
+        None => fetch.await,
+    };
+    match outcome {
         Ok(res) => ToolResult::ok(
             format!("Fetched {} (HTTP {}):\n\n{}", res.url, res.status, res.content),
             start.elapsed().as_millis() as u64,

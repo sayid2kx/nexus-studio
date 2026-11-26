@@ -35,7 +35,7 @@ Nexus Studio features a calm, distraction-free interface engineered for deep wor
   - 100% of emojis in chrome have been eliminated. All actions, modes, router paths, and commands use Lucide SVG icons (stroke width 1.5) with sentence-case labels.
 - **Welcome Screen & Composer Redesign**:
   - **Unboxed Welcome Canvas**: Replaced 2×2 card grid with The Thread suggestions list (1. Build a feature, 2. Design a system, 3. Find a root cause, 4. Write documentation) with keys `1` to `4` keyboard shortcuts to fill composer. Removed boxed card container, all-caps "WORKSPACE" label, and chip row.
-  - **Floating Composer Dock**: Centered 22px dock with quiet chip row (`Flash Lite ⌵`, `Coding ⌵`, `Auto ⌵`), action chips (`/`, `#`, `📎`), single send button (`↑` / stop square), and placeholder "Ask Nexus to plan, build or review".
+  - **Floating Composer Dock**: Centered 22px dock with quiet chip row (`Flash Lite ⌵`, `Flash Latest ⌵`, `4 Hydrogen ⌵`, `Coding ⌵`, `Auto ⌵`), action chips (`#`, `📎`, Context menu), single send button (`↑` / stop square), header quick-stop button, and placeholder "Ask Nexus to plan, build or review".
   - **12px Status Line & API Indicator**: Clean 12px status line with API connected indicator dot, context token ratio bar, and permissions state.
   - **Avatar Clearance & Mode Sync**: Guaranteed 10px vertical clearance between rail avatar and window baseline; Header segmented control Chat tab maps to Coding (`code`), ensuring 100% mode chip synchronization.
 - **Interactive Component Gallery**:
@@ -57,7 +57,9 @@ Nexus Studio features a calm, distraction-free interface engineered for deep wor
 
 ---
 
-## Slash Command Catalog
+## Workflows & Server Slash Endpoints
+
+Browser users drive planning, code review, goals, compaction, and diagnostics directly through **natural-language prompts**, the **UI panels** (Context menu, Diff Viewer, Tasks, Stats), or **`⌘K` Command Palette** (`src/tools/need.rs` detects workspace/repo/debug/plan cues automatically). Server-side slash dispatch remains available in `src/web/slash.rs` for internal UI actions:
 
 | Command | Syntax | Description |
 |---|---|---|
@@ -79,7 +81,7 @@ Nexus Studio features a calm, distraction-free interface engineered for deep wor
 | `/compact` | `/compact` | Summarize session history to preserve context-window space |
 | `/todo` | `/todo [clear]` | Live task checklist management |
 | `/sessions` | `/sessions` | Interactive chat sessions vault stored in MongoDB |
-| `/model` | `/model [name]` | Switch between Gemini models (`flash-lite`, `flash`) |
+| `/model` | `/model [name]` | Switch between models (`flash-lite`, `flash`, `hydrogen` / `gemini-4-hydrogen`) |
 | `/mode` | `/mode [name]` | Switch between the 7 task harness modes |
 | `/new` | `/new` | Start a fresh conversation session |
 | `/clear` | `/clear` | Wipe the visible transcript |
@@ -87,15 +89,15 @@ Nexus Studio features a calm, distraction-free interface engineered for deep wor
 
 ---
 
-## Autonomous Tool Architecture (20 Tools)
+## Autonomous Tool Architecture (22 Tools)
 
-Nexus Studio equips Gemini with a suite of 20 secure, schema-validated tools:
+Nexus Studio equips the assistant with a 22-tool schema-validated registry (`tool_declarations_for_chat` scopes domain tools by mode and reserves `complete_goal` for autonomous G-Engine turns):
 
 ### Workspace & Core Engineering
 - `read_file`: Line-offset sliced reads with automatic binary/large file protections.
 - `write_file`: Atomic, verified workspace file creation.
 - `edit_file`: Exact surgical pattern-matching replacement with multi-occurrence guard.
-- `run_command`: Sandboxed shell execution with execution timeouts, output truncation, and kill switches.
+- `run_command`: Sandboxed shell execution with timeouts, output truncation, and `Esc`/Stop process-group termination.
 - `list_directory`: Directory contents inspection with entry counts.
 - `search_files`: Workspace file search with glob pattern filtering.
 - `grep`: Regex-powered content search across source files.
@@ -104,18 +106,20 @@ Nexus Studio equips Gemini with a suite of 20 secure, schema-validated tools:
 - `code_symbols`: Multi-language code symbol extractor (Rust, TS/JS, Python, Go, Java).
 
 ### Domain Intelligence
-- `web_fetch`: Size-bounded, timeout-capped safe HTTP fetcher with automated HTML-to-markdown text cleanup.
-- `calc_eval`: Precision arithmetic evaluator, unit conversions, and clinical formulas (CrCl, BMI, BSA, MAP, GFR, CHA₂DS₂-VASc).
+- `web_fetch`: Size-bounded, timeout-capped safe HTTP fetcher with cancellation and HTML-to-markdown text cleanup.
+- `calc_eval`: Precision arithmetic evaluator, unit conversions, and clinical formulas (CrCl, BMI, GFR, CHA₂DS₂-VASc).
 - `content_metrics`: Reading ease (Flesch, Fog), grade level, reading/speaking time, social limits, and keyword analysis.
 - `clinical_reference`: Standard lab reference ranges (CBC, CMP, Cardiac, Coagulation), 80+ abbreviations, and drug interaction checker.
 - `quiz_generator`: Socratic active-recall quiz builder with distractor rationales and expandable disclosure widgets.
 - `flashcard_builder`: Spaced-repetition Leitner flashcard deck generator with progressive hints.
 - `prompt_templates`: Curated domain prompt library across Software, Content, Clinical Medicine, and Education.
+- `data_visualize`: Interactive chart and tabular visualization builder.
 
 ### Agentic Control
 - `think_again`: Chain-of-thought scratchpad for complex multi-turn deliberation.
 - `ask_user`: Interactive multi-choice clarifying questions with UI radio/checkbox sheets.
 - `todo_write`: Real-time task checklist updater with live progress bar.
+- `complete_goal`: Verification-gated completion signal reserved for autonomous G-Engine milestones.
 
 ---
 
@@ -150,9 +154,9 @@ Open `http://localhost:3000` (or `http://localhost:3000/gallery` for the compone
 | Command | Purpose | Verification Standard |
 |---|---|---|
 | `cargo check` | Compile Rust backend | 0 errors, 0 warnings |
-| `cargo test` | Run Rust unit & integration tests | 444 tests passing |
+| `cargo test` | Run Rust unit & integration tests | 461 unit + 5 integration tests passing |
 | `bun run typecheck` | TypeScript compiler check | 0 type errors |
-| `bun run test` | Run web unit tests (`bun:test`) | 67 tests passing |
+| `bun test` | Run web unit tests (`bun:test`) | 101 tests passing across 14 files |
 | `bun run audit:ux` | Playwright Google Chrome UX audit (8 viewports) | 0 findings (1920×1080 down to 360×740) |
 | `bun run audit:visual` | Headless visual theme probe (light + dark) | 0 contrast issues across 8 major surfaces |
 | `bun run audit:connecting` | Connecting state resilience probe | Transcript renders connecting hero, never blank void |

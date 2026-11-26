@@ -122,7 +122,7 @@ static TOOL_DEFINITIONS: Lazy<Vec<ToolDefinition>> = Lazy::new(|| {
         ToolDefinition {
             declaration: FunctionDeclaration {
                 name: "run_command".into(),
-                description: "Execute a shell command and return its output. Use for running builds, tests, linters, git commands, package managers (e.g. npm install, cargo add, pip install), or project CLI tools. Commands run in a bash shell. NEVER use to answer general knowledge questions, calculations, geography, or lookups that can be answered from model knowledge.".into(),
+                description: "Execute a shell command and return its output. Use for running builds, tests, linters, git commands, package managers (e.g. npm install, cargo add, pip install), or project CLI tools. Commands run in a bash shell. Prefer read-only git (git log/status/diff) and file tools for exploration; do NOT run builds or test suites (e.g. cargo test, cargo check, npm test) for project overviews or read-only reviews unless explicitly asked. NEVER use to answer general knowledge questions, calculations, geography, or lookups that can be answered from model knowledge.".into(),
                 parameters: Some(schema_object(
                     &[
                         ("command", string_prop("The shell command to execute (e.g., \"npm test\", \"git status\", \"ls -la\")")),
@@ -506,6 +506,40 @@ pub fn tool_declarations_with_control() -> Vec<FunctionDeclaration> {
     decls
 }
 
+/// Interactive `ChatEngine` declaration set for `mode`.
+///
+/// Omits `complete_goal` (an autonomous `goal_engine`-only completion signal
+/// whose description instructs running test suites as a quality gate) and
+/// keeps domain-only tools scoped to their relevant modes so general/coding
+/// turns carry a focused, high-signal tool surface.
+pub fn tool_declarations_for_chat(mode: crate::types::TaskMode) -> Vec<FunctionDeclaration> {
+    use crate::types::TaskMode;
+
+    let allow_extended = |name: &str| -> bool {
+        match name {
+            "complete_goal" => false,
+            "clinical_reference" => matches!(mode, TaskMode::Medical | TaskMode::General),
+            "quiz_generator" | "flashcard_builder" => {
+                matches!(mode, TaskMode::Tutor | TaskMode::General)
+            }
+            "content_metrics" | "prompt_templates" => {
+                matches!(mode, TaskMode::Creative | TaskMode::Tutor | TaskMode::General)
+            }
+            _ => true,
+        }
+    };
+
+    let mut decls = tool_declarations();
+    decls.extend(CONTROL_TOOLS.iter().map(|t| t.declaration.clone()));
+    decls.extend(
+        EXTENDED_TOOLS
+            .iter()
+            .filter(|t| allow_extended(&t.declaration.name))
+            .map(|t| t.declaration.clone()),
+    );
+    decls
+}
+
 /// Get tool info by name (TS map + control tools + extended tools).
 pub fn get_tool_info(name: &str) -> Option<ToolDefinition> {
     TOOL_DEFINITIONS
@@ -695,5 +729,43 @@ mod tests {
                 .description
                 .starts_with("Record and maintain the structured todo list")
         );
+    }
+
+    #[test]
+    fn chat_declarations_omit_complete_goal_and_scope_domain_tools() {
+        use crate::types::TaskMode;
+
+        let code = tool_declarations_for_chat(TaskMode::Code);
+        fn names(decls: &[FunctionDeclaration]) -> Vec<&str> {
+            decls.iter().map(|d| d.name.as_str()).collect()
+        }
+        let code_names = names(&code);
+        assert!(!code_names.contains(&"complete_goal"));
+        assert!(!code_names.contains(&"clinical_reference"));
+        assert!(!code_names.contains(&"quiz_generator"));
+        assert!(!code_names.contains(&"flashcard_builder"));
+        assert!(!code_names.contains(&"content_metrics"));
+        assert!(code_names.contains(&"read_file"));
+        assert!(code_names.contains(&"file_tree"));
+        assert!(code_names.contains(&"code_symbols"));
+        assert!(code_names.contains(&"data_visualize"));
+
+        let med = tool_declarations_for_chat(TaskMode::Medical);
+        let med_names = names(&med);
+        assert!(med_names.contains(&"clinical_reference"));
+        assert!(!med_names.contains(&"complete_goal"));
+
+        let tutor = tool_declarations_for_chat(TaskMode::Tutor);
+        let tutor_names = names(&tutor);
+        assert!(tutor_names.contains(&"quiz_generator"));
+        assert!(tutor_names.contains(&"flashcard_builder"));
+        assert!(!tutor_names.contains(&"complete_goal"));
+
+        let general = tool_declarations_for_chat(TaskMode::General);
+        let gen_names = names(&general);
+        assert!(gen_names.contains(&"clinical_reference"));
+        assert!(gen_names.contains(&"quiz_generator"));
+        assert!(gen_names.contains(&"content_metrics"));
+        assert!(!gen_names.contains(&"complete_goal"));
     }
 }

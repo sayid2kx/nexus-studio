@@ -63,6 +63,32 @@ impl GeminiClient {
         cancel: &CancellationToken,
         on_chunk: &mut (dyn FnMut(StreamChunk) + Send),
     ) -> Result<GenerateRound> {
+        self.stream_generate_inner(req, contents, true, cancel, on_chunk)
+            .await
+    }
+
+    /// Streams one round with tool calling disabled via `toolConfig` (`mode: "NONE"`)
+    /// while keeping tool declarations intact so prior `functionCall`/`functionResponse`
+    /// history remains schema-valid.
+    pub async fn stream_generate_text_only(
+        &self,
+        req: &GenerateRequest,
+        contents: &[Content],
+        cancel: &CancellationToken,
+        on_chunk: &mut (dyn FnMut(StreamChunk) + Send),
+    ) -> Result<GenerateRound> {
+        self.stream_generate_inner(req, contents, false, cancel, on_chunk)
+            .await
+    }
+
+    async fn stream_generate_inner(
+        &self,
+        req: &GenerateRequest,
+        contents: &[Content],
+        allow_tool_calls: bool,
+        cancel: &CancellationToken,
+        on_chunk: &mut (dyn FnMut(StreamChunk) + Send),
+    ) -> Result<GenerateRound> {
         let url = format!(
             "{BASE_URL}/models/{}:streamGenerateContent?alt=sse",
             req.model.as_str()
@@ -70,17 +96,18 @@ impl GeminiClient {
         // Single-pass typed serialization (no Value DOM) — directly the
         // bytes reqwest would otherwise build by re-serializing a
         // `build_request_body` tree.
-        let body = request_body_bytes(req, contents)?;
+        let body = request_body_bytes_with_mode(req, contents, allow_tool_calls)?;
 
-        let response = self
-            .http
-            .post(&url)
-            .header("x-goog-api-key", &self.api_key)
-            .header(reqwest::header::CONTENT_TYPE, "application/json")
-            .body(body)
-            .send()
-            .await
-            .map_err(|e| anyhow!("Gemini request failed: {e}"))?;
+        let response = tokio::select! {
+            _ = cancel.cancelled() => return Ok(GenerateRound::default()),
+            res = self
+                .http
+                .post(&url)
+                .header("x-goog-api-key", &self.api_key)
+                .header(reqwest::header::CONTENT_TYPE, "application/json")
+                .body(body)
+                .send() => res.map_err(|e| anyhow!("Gemini request failed: {e}"))?,
+        };
 
         // Non-2xx: surface the HTTP status code AND the body detail so the
         // chat layer retry matcher (503 / 429 / "high demand" /
@@ -89,7 +116,10 @@ impl GeminiClient {
             let status = response.status();
             let code = status.as_u16();
             let reason = status.canonical_reason().unwrap_or("Unknown");
-            let detail = response.text().await.unwrap_or_default();
+            let detail = tokio::select! {
+                _ = cancel.cancelled() => return Ok(GenerateRound::default()),
+                txt = response.text() => txt.unwrap_or_default(),
+            };
             let detail = detail.trim();
             if detail.is_empty() {
                 bail!("Gemini request failed: HTTP {code} — {reason}");
@@ -114,12 +144,19 @@ impl GeminiClient {
         let mut usage: i64 = 0;
 
         loop {
-            // Drain every event already buffered before waiting on the socket.
+            // Drain every event already buffered before waiting on the socket,
+            // stopping immediately if Esc/Stop landed mid-chunk.
             while parser.next_payload(&mut scratch) {
+                if cancel.is_cancelled() {
+                    break;
+                }
                 if scratch.is_empty() {
                     continue;
                 }
                 apply_payload(&mut round, &mut usage, &scratch, on_chunk)?;
+            }
+            if cancel.is_cancelled() {
+                break;
             }
 
             // Cancellation drops the response (stream) the moment we return.
@@ -199,6 +236,8 @@ struct GenerationConfigWire<'a> {
     top_p: Option<f32>,
     #[serde(rename = "maxOutputTokens", skip_serializing_if = "Option::is_none")]
     max_output_tokens: Option<&'a u32>,
+    #[serde(rename = "thinkingConfig", skip_serializing_if = "Option::is_none")]
+    thinking_config: Option<&'a crate::types::ThinkingConfig>,
 }
 
 /// DOM builder for the wire body — kept for the wire-shape tests
@@ -211,6 +250,7 @@ fn build_request_body(req: &GenerateRequest, contents: &[Content]) -> Value {
         temperature: req.temperature,
         top_p: req.top_p,
         max_output_tokens: req.max_output_tokens.as_ref(),
+        thinking_config: req.thinking.as_ref(),
     };
     let mut body = json!({
         "contents": contents,
@@ -236,6 +276,19 @@ struct RequestBodyWire<'a> {
     generation_config: GenerationConfigWire<'a>,
     #[serde(skip_serializing_if = "Option::is_none")]
     tools: Option<[ToolsWire<'a>; 1]>,
+    #[serde(rename = "toolConfig", skip_serializing_if = "Option::is_none")]
+    tool_config: Option<ToolConfigWire>,
+}
+
+#[derive(Serialize)]
+struct ToolConfigWire {
+    #[serde(rename = "functionCallingConfig")]
+    function_calling_config: FunctionCallingConfigWire,
+}
+
+#[derive(Serialize)]
+struct FunctionCallingConfigWire {
+    mode: &'static str,
 }
 
 #[derive(Serialize)]
@@ -255,10 +308,21 @@ struct ToolsWire<'a> {
 }
 
 pub fn request_body_bytes(req: &GenerateRequest, contents: &[Content]) -> Result<Vec<u8>> {
+    request_body_bytes_with_mode(req, contents, true)
+}
+
+pub fn request_body_bytes_with_mode(
+    req: &GenerateRequest,
+    contents: &[Content],
+    allow_tool_calls: bool,
+) -> Result<Vec<u8>> {
     let tools = (!req.tools.is_empty()).then(|| {
         [ToolsWire {
             function_declarations: &req.tools,
         }]
+    });
+    let tool_config = (!allow_tool_calls && !req.tools.is_empty()).then_some(ToolConfigWire {
+        function_calling_config: FunctionCallingConfigWire { mode: "NONE" },
     });
     serde_json::to_vec(&RequestBodyWire {
         contents,
@@ -271,8 +335,10 @@ pub fn request_body_bytes(req: &GenerateRequest, contents: &[Content]) -> Result
             temperature: req.temperature,
             top_p: req.top_p,
             max_output_tokens: req.max_output_tokens.as_ref(),
+            thinking_config: req.thinking.as_ref(),
         },
         tools,
+        tool_config,
     })
     .map_err(|e| anyhow!("request body serialization failed: {e}"))
 }
@@ -448,6 +514,14 @@ pub fn apply_payload(
         *usage = total;
     }
 
+    if let Some(reason) = chunk
+        .pointer("/candidates/0/finishReason")
+        .and_then(Value::as_str)
+        && !reason.is_empty()
+    {
+        round.finish_reason = Some(reason.to_string());
+    }
+
     let Some(parts) = chunk
         .pointer("/candidates/0/content/parts")
         .and_then(Value::as_array)
@@ -482,10 +556,8 @@ pub fn apply_payload(
             }
         }
 
-        // Thought parts are reasoning summaries — the SDK's `.text` getter
-        // never exposes them, so they must not reach on_chunk as answer text
-        // either. They stream to the caller as `Thought` chunks so the engine
-        // can measure (and preview) the real thinking phase.
+        // Thought parts are reasoning summaries — preserve any `thoughtSignature`
+        // before skipping answer-text aggregation.
         if part
             .get("thought")
             .and_then(Value::as_bool)
@@ -498,18 +570,19 @@ pub fn apply_payload(
                     on_chunk(StreamChunk::Thought(&safe));
                 }
             }
+            if thought_signature.is_some() {
+                round.text_signature = thought_signature;
+            }
             continue;
+        }
+        if part.get("text").is_some() && thought_signature.is_some() {
+            round.text_signature = thought_signature.clone();
         }
         if let Some(t) = part.get("text").and_then(Value::as_str) {
             let safe = sanitize_model_text(t);
             if !safe.is_empty() {
                 round.text.push_str(&safe);
                 on_chunk(StreamChunk::Text(&safe));
-                // The signature (room-bound) rides on the part that produced
-                // it; the last text-part signature wins for this round.
-                if thought_signature.is_some() {
-                    round.text_signature = thought_signature;
-                }
             }
         }
     }
@@ -927,6 +1000,7 @@ mod tests {
             temperature: Some(0.2),
             top_p: Some(0.95),
             max_output_tokens: Some(8192),
+            thinking: None,
         };
         let contents = vec![Content {
             role: "user".to_string(),
@@ -979,6 +1053,7 @@ mod tests {
             temperature: None,
             top_p: None,
             max_output_tokens: None,
+            thinking: None,
         };
         let body = build_request_body(&req, &[]);
         assert_eq!(body["contents"], json!([]));
@@ -990,6 +1065,7 @@ mod tests {
             temperature: Some(0.2),
             top_p: None,
             max_output_tokens: Some(&8192),
+            thinking_config: None,
         })
         .unwrap();
         assert_eq!(
@@ -1018,6 +1094,7 @@ mod tests {
             temperature: Some(0.2),
             top_p: None,
             max_output_tokens: Some(8192),
+            thinking: None,
         };
         let contents = vec![Content {
             role: "user".to_string(),
@@ -1051,11 +1128,65 @@ mod tests {
             temperature: None,
             top_p: None,
             max_output_tokens: None,
+            thinking: None,
         };
         let dom = build_request_body(&bare, &[]);
         assert_eq!(
             request_body_bytes(&bare, &[]).unwrap(),
             serde_json::to_vec(&dom).unwrap(),
         );
+        assert!(!direct.as_object().unwrap().contains_key("toolConfig"));
+
+        let text_only: Value = serde_json::from_slice(
+            &request_body_bytes_with_mode(&full, &contents, false).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(text_only["tools"], direct["tools"]);
+        assert_eq!(
+            text_only["toolConfig"]["functionCallingConfig"]["mode"],
+            "NONE"
+        );
+
+        let with_thinking = GenerateRequest {
+            model: crate::types::GeminiModel::Hydrogen4,
+            system_instruction: "SYS".to_string(),
+            tools: Vec::new(),
+            temperature: Some(1.0),
+            top_p: Some(0.95),
+            max_output_tokens: Some(65536),
+            thinking: Some(crate::types::ThinkingConfig {
+                thinking_level: Some(crate::types::ThinkingLevel::XHigh),
+                include_thoughts: Some(true),
+            }),
+        };
+        let th: Value =
+            serde_json::from_slice(&request_body_bytes(&with_thinking, &contents).unwrap()).unwrap();
+        assert_eq!(
+            th["generationConfig"]["thinkingConfig"]["thinkingLevel"],
+            "xhigh"
+        );
+        assert_eq!(
+            th["generationConfig"]["thinkingConfig"]["includeThoughts"],
+            true
+        );
+    }
+
+    #[test]
+    fn apply_payload_captures_finish_reason_and_thought_signature_on_thoughts() {
+        let payload = json!({
+            "candidates": [{
+                "finishReason": "STOP",
+                "content": { "role": "model", "parts": [
+                    { "thought": true, "text": "Reasoning...", "thoughtSignature": "sig-thought-1" },
+                    { "text": "", "thoughtSignature": "sig-empty-2" }
+                ]}
+            }]
+        });
+        let mut round = GenerateRound::default();
+        let mut usage = 0;
+        apply_payload(&mut round, &mut usage, payload.to_string().as_bytes(), &mut |_| {}).unwrap();
+        assert_eq!(round.finish_reason.as_deref(), Some("STOP"));
+        assert_eq!(round.text_signature.as_deref(), Some("sig-empty-2"));
+        assert!(round.thought_chars > 0);
     }
 }

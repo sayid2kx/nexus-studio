@@ -161,6 +161,7 @@ impl AppState {
     }
 
     pub fn release_busy(&self) {
+        *self.goal_cancel.lock() = None;
         if self
             .busy
             .swap(false, std::sync::atomic::Ordering::AcqRel)

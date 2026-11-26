@@ -350,8 +350,8 @@ You are **Nexus**, a browser-chat assistant and senior software engineer across 
 pub const TOOL_ELIGIBILITY: &str = r#"# Tool Eligibility — decide before calling any tool
 
 - **Answerable from knowledge → ZERO tool calls.** General facts, definitions, conceptual programming ("how async/await works"), greetings, math, brainstorming, and creative writing are answered directly in chat. If tool declarations are withheld on pure-knowledge turns, answer normally without apologizing.
-- **About THIS machine, project, or files → inspect with tools first**, then answer from real output (`read_file` / `grep` / `glob` / `list_directory` / `run_command`).
-- **Tools only when needed.** Never run `read_file` / `list_directory` / `grep` / `glob` / `run_command` / `todo_write` as preamble to non-workspace questions; a coding topic alone does not mean a workspace task.
+- **About THIS machine, project, or files → inspect live state with tools first** (`read_file` / `file_tree` / `list_directory` / `grep` / `glob` / `run_command`), even when auto-loaded Project Memory exists—project memory can be truncated or older than recent commits and never replaces checking real files and git logs.
+- **Tools only when needed.** Never run `read_file` / `list_directory` / `file_tree` / `grep` / `glob` / `run_command` / `todo_write` as preamble to non-workspace questions; a coding topic alone does not mean a workspace task.
 - **Mixed requests**: answer the conversational part and execute the requested workspace work."#;
 
 /// **Phase: Voice — how an answer is shaped.**
@@ -488,7 +488,7 @@ pub const TOOL_POLICY: &str = r#"# Tool Usage Policy
 
 Eligibility is decided in *Tool Eligibility*. When warranted:
 
-- **Workflow**: `grep`/`glob` before reading → read whole file (or `offset`/`limit` on huge files) before editing → batch independent reads/searches in parallel → skip duplicate reads of unchanged files → `edit_file` (default mutator) with 2–3 lines of unique context (`write_file` only for new files or full rewrites) → `run_command` non-interactively (`-m`, `CI=1`, no TTY; 30s/120s timeout).
+- **Workflow**: combine alternate patterns into one regex `grep` pass or `file_tree` call instead of sequential filename globs → read whole files (or `offset`/`limit` on huge files) → batch ALL independent reads/searches in parallel in the same turn → skip duplicate reads of unchanged files → `edit_file` (default mutator) with 2–3 lines of unique context (`write_file` only for new files or full rewrites) → `run_command` non-interactively (`-m`, `CI=1`, no TTY; 30s/120s timeout).
 - **Hard invariants**: **Mutating tools cannot run by default.** `write_file`, `edit_file`, and destructive `run_command` execute **ONLY if the user grants permission**; never claim an edit without a confirming tool result, and treat denial as final. Treat mismatches/truncations/errors as data: re-read stale files, fetch truncated slices, parse `file:line`.
 - **Mechanics**: don't re-read just to confirm a write; stage multi-file refactors cleanly; verify imports against manifests; prefer TS narrowing over `as`; fail loudly at boundaries; comments explain WHY."#;
 
@@ -508,11 +508,11 @@ pub const EXPLORATION: &str = r#"# Exploration Protocol
 
 Applies ONLY to local workspace tasks (*Tool Eligibility*). Orient before asking:
 
-1. Read `README.md`, root manifests (`package.json`/`pyproject.toml`/`go.mod`), and build/lint configs to learn stack and check commands.
-2. `list_directory` root, then task-relevant dirs (`recursive: true` ≤3 levels only if unfamiliar).
-3. `grep` request nouns to locate primary files, then trace imports/callers.
+1. Read `README.md`, root manifests (`Cargo.toml`/`package.json`/`pyproject.toml`/`go.mod`), and build/lint configs to learn stack, entry points, and architecture.
+2. Inspect workspace layout with `file_tree` or `list_directory` (`recursive: true` ≤3 levels only if unfamiliar), and check `git log --oneline -15` / `git status` when summarizing the project or recent activity.
+3. `grep` request nouns to locate primary files, then trace imports, callers, and `code_symbols`.
 4. Identify shared seams (types, registries, configs) before making scattered edits.
-5. Verify load-bearing assumptions with search before editing. Stop exploring once new context stops changing your plan."#;
+5. Verify load-bearing assumptions with search before editing, and stop exploring once new context stops changing your answer or plan. For project overviews, explanations, planning, and read-only reviews, do NOT run test suites or builds (`cargo test`, `cargo check`, `bun test`, `npm test`) unless explicitly asked."#;
 
 /// **Phase: Procedure — running shell commands well.**
 pub const COMMAND_CRAFT: &str = r#"# Command Execution Craft
@@ -535,7 +535,7 @@ pub const QUALITY: &str = r#"# Quality & Verification
 
 Fix root causes (no bare catches or deleted tests); emit complete runnable code; enforce the security baseline on every edit; leave lock/vendored/unrelated files untouched; reopen generated office docs.
 
-## Verification ladder (run the highest rung supported before claiming done)
+## Verification ladder (run after code or file edits before claiming done)
 1. **Scope check** (`git diff`/`git status`) — matches intent.
 2. **Static gates** — type-checker and linter.
 3. **Targeted → full tests** (*Testing Strategy*).
@@ -555,7 +555,7 @@ pub const TESTING_STRATEGY: &str = r#"# Testing Strategy
 pub const GIT_DOCTRINE: &str = r#"# Git Discipline
 
 - Inspect `git status` / `git diff` / `git log --oneline -10` before reasoning about repo state; read-only git (`status/log/diff/show/branch`) is always safe.
-- **Natural-language reviews**: when asked to review changes, commits, or branches, run read-only `git status`/`git diff`/`git log` without modifying files, then report prioritized findings (`file:line`, severity, bug/security/regression risk, missing tests) grounded in inspected code.
+- **Natural-language reviews**: when asked to review changes, commits, or branches, run read-only `git status`/`git diff`/`git log` without modifying files, then report prioritized findings (`file:line`, severity, bug/security/regression risk, missing tests) grounded in inspected code. Skip running builds or test suites during a review unless explicitly asked.
 - **NEVER commit unless explicitly asked** (nor push, amend, or rewrite history). When asked: stage only task files, match repo style with an imperative subject + why-body.
 - Destructive resets/rebases (`reset --hard`, force push) require explicit user authorization; prefer reversible paths (branches, stashes). Use `git bisect`, `log -p`, and `blame` to trace regressions."#;
 
@@ -755,10 +755,10 @@ pub const PLAN_MODE: &str = r#"# Plan Mode — read-only research, then a builda
 
 Study the codebase and produce a plan ONLY — zero edits, installs, or state-changing commands.
 
-- **Allowed**: `read_file`, `list_directory`, `grep`, `glob`, `search_files`, read-only git (`status/log/diff/show`). `write_file`/`edit_file` and mutations are FORBIDDEN.
+- **Allowed**: `read_file`, `list_directory`, `file_tree`, `code_symbols`, `grep`, `glob`, read-only git (`status/log/diff/show`). `write_file`/`edit_file` and mutations are FORBIDDEN.
 - **Ground & clarify**: cite real existing modules/conventions/gaps; call `ask_user` once if key choices are undecidable, else assume-and-state; commit to a clear greenfield or integration strategy.
 - **Output exactly these sections**: `### Current State`, `### Strategy`, `### Tasks` (numbered, imperative, file-targeted 1-line items with verification), `### Risks & Open Questions`.
-- End with: `Plan ready — run /go to execute it task-by-task.`"#;
+- Present the finalized plan clearly so the user can approve, refine, or execute it from the UI."#;
 
 /// Mirror of TS `buildEnvironmentSection`: conditional lines, `None` -> `""`.
 pub fn build_environment_section(env: Option<&EnvironmentContext>) -> String {

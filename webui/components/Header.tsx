@@ -4,11 +4,12 @@ import { useState } from "react";
 import { useNexus, pushToast } from "@/lib/store";
 import { api } from "@/lib/api";
 import { resyncState } from "@/lib/sse";
-import { MessageSquare, LayoutTemplate, Hammer, Command } from "lucide-react";
+import { MessageSquare, LayoutTemplate, Hammer, Command, Square } from "lucide-react";
 
 export default function WorkspaceHeader() {
   const s = useNexus((x) => x.session);
-  const busy = s?.busy ?? false;
+  const busy = Boolean(s?.busy || s?.planRunning || s?.goal?.status === "running");
+  const stopping = useNexus((x) => x.stopping);
   const permission = useNexus((x) => x.permission);
   const question = useNexus((x) => x.question);
   const setPaletteOpen = useNexus((x) => x.setPaletteOpen);
@@ -129,12 +130,18 @@ export default function WorkspaceHeader() {
 
         {/* Right: Run state & Palette hint (⌘K) */}
         <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-          {/* Run state indicator */}
+          {/* Run state indicator / quick Stop button */}
           {busy ? (
-            <div className="flex items-center gap-1.5 text-xs text-live font-medium">
-              <span className="h-2 w-2 rounded-full bg-live anim-live-pulse" />
-              <span className="hidden sm:inline">Working</span>
-            </div>
+            <button
+              type="button"
+              onClick={() => void useNexus.getState().requestStop()}
+              title={stopping ? "Stopping response…" : "Stop current response (Esc)"}
+              aria-label="Stop response"
+              className="flex h-7 pointer-coarse:h-8 items-center gap-1.5 rounded-md border border-err/30 bg-err-soft px-2 text-xs text-err font-medium hover:bg-err/20 active:scale-95 transition"
+            >
+              <Square size={10} fill="currentColor" />
+              <span className="hidden sm:inline">{stopping ? "Stopping…" : "Stop"}</span>
+            </button>
           ) : isWaitingDecision ? (
             <div className="flex items-center gap-1.5 text-xs text-attn font-medium">
               <span className="h-2 w-2 rounded-full border-2 border-attn bg-surface-1" />

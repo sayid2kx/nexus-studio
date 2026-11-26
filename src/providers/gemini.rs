@@ -131,6 +131,7 @@ impl LlmProvider for GeminiProvider {
             temperature: req.temperature,
             top_p: None,
             max_output_tokens: req.max_tokens,
+            thinking: None,
         };
 
         let mut round_thought = String::new();

@@ -37,6 +37,11 @@ function flushDeltas(): void {
     flushTimer = null;
   }
   if (!pendingDraft && !pendingThought) return;
+  if (useNexus.getState().stopping) {
+    pendingDraft = "";
+    pendingThought = "";
+    return;
+  }
   const draft = pendingDraft;
   const thought = pendingThought;
   pendingDraft = "";
@@ -100,6 +105,7 @@ interface NexusState {
   draft: string;
   thought: string;
   thinking: boolean;
+  stopping: boolean;
   liveTools: ToolCallEntry[];
   permission: PermissionRequestWire | null;
   question: QuestionRequestWire | null;
@@ -187,6 +193,7 @@ interface NexusState {
   sendCodexThreadPrompt(prompt: string): Promise<void>;
   closeCodex(): void;
   toggleMessagePin(id: string): void;
+  requestStop(): Promise<void>;
   applyEnvelope(e: Envelope): void;
   patchSession(s: Partial<SessionState>): void;
 }
@@ -198,6 +205,7 @@ export const useNexus = create<NexusState>((set, get) => ({
   draft: "",
   thought: "",
   thinking: false,
+  stopping: false,
   liveTools: [],
   permission: null,
   question: null,
@@ -284,7 +292,12 @@ export const useNexus = create<NexusState>((set, get) => ({
   setComputeModalOpen: (computeModalOpen) => set({ computeModalOpen }),
   setPaletteOpen: (paletteOpen) => set({ paletteOpen }),
   setAuthRequired: (authRequired) => set({ authRequired }),
-  setCodexOpen: (codexOpen) => set((s) => ({ codexOpen, sidePanelTab: codexOpen ? "canvas" : s.sidePanelTab === "canvas" ? null : s.sidePanelTab })),
+  setCodexOpen: (codexOpen) =>
+    set((s) => ({
+      codexOpen,
+      pendingCodexAutoOpen: codexOpen ? s.pendingCodexAutoOpen : false,
+      sidePanelTab: codexOpen ? "canvas" : s.sidePanelTab === "canvas" ? null : s.sidePanelTab,
+    })),
   setCodexFiles: (codexFiles) => set({ codexFiles }),
   setCodexActiveFileIndex: (codexActiveFileIndex) => set({ codexActiveFileIndex }),
   updateCodexActiveFileContent: (newContent) =>
@@ -435,7 +448,7 @@ The code editor and live preview in Codex require the COMPLETE, 100% FULL code.
     }),
   setCodexFullscreen: (codexFullscreen) => set({ codexFullscreen }),
   setPendingCodexAutoOpen: (pendingCodexAutoOpen) => set({ pendingCodexAutoOpen }),
-  closeCodex: () => set({ codexOpen: false, codexFullscreen: false }),
+  closeCodex: () => set({ codexOpen: false, codexFullscreen: false, pendingCodexAutoOpen: false }),
   toggleMessagePin: (id) =>
     set((st) => {
       if (!st.session) return st;
@@ -448,6 +461,33 @@ The code editor and live preview in Codex require the COMPLETE, 100% FULL code.
   patchSession: (s) =>
     set((st) => ({ session: st.session ? { ...st.session, ...s } : st.session })),
 
+  requestStop: async () => {
+    discardDeltas();
+    set({
+      stopping: true,
+      thinking: false,
+      pendingCodexAutoOpen: false,
+      permission: null,
+      question: null,
+    });
+    const timer =
+      typeof window !== "undefined"
+        ? window.setTimeout(() => {
+            if (useNexus.getState().stopping) {
+              void resyncState().catch(() => undefined);
+            }
+          }, 1200)
+        : null;
+    try {
+      await api.cancel();
+    } catch (err: unknown) {
+      if (timer !== null) clearTimeout(timer);
+      set({ stopping: false });
+      pushToast(err instanceof Error ? err.message : String(err));
+      void resyncState().catch(() => undefined);
+    }
+  },
+
   applyEnvelope: (e) => {
     // Deltas are buffered; anything else is a barrier and must see them
     // applied first (a commit clears the draft, a reset replaces it, …).
@@ -457,7 +497,14 @@ The code editor and live preview in Codex require the COMPLETE, 100% FULL code.
     const s = st.session;
     switch (e.type) {
       case "busy":
-        if (s) set({ session: { ...s, busy: e.busy, ...(e.busy ? {} : { planRunning: false }) } });
+        if (s) {
+          set({
+            session: { ...s, busy: e.busy, ...(e.busy ? {} : { planRunning: false }) },
+            ...(e.busy ? {} : { stopping: false }),
+          });
+        } else if (!e.busy) {
+          set({ stopping: false });
+        }
         break;
       case "state": {
         const state = stripTag(e as unknown as SessionState & { type: string });
@@ -479,10 +526,23 @@ The code editor and live preview in Codex require the COMPLETE, 100% FULL code.
         // `liveTools`) because SSE has no replay. Prefer it when this tab has
         // not been watching the turn (fresh tab, reload); otherwise keep the
         // local copy, which is strictly further along and cannot rewind.
+        const isActive = Boolean(state.busy || state.planRunning || state.goal?.status === "running");
         const watched = sameSession && (st.draft.length > 0 || st.liveTools.length > 0);
-        const draft = state.busy ? (watched ? st.draft : state.liveDraft ?? "") : "";
-        const thought = state.busy ? (watched ? st.thought : state.liveThought ?? "") : "";
-        const liveTools = state.busy ? (watched ? st.liveTools : state.liveTools ?? []) : [];
+        const draft = isActive
+          ? st.stopping
+            ? st.draft
+            : watched
+              ? st.draft
+              : state.liveDraft ?? ""
+          : "";
+        const thought = isActive
+          ? st.stopping
+            ? st.thought
+            : watched
+              ? st.thought
+              : state.liveThought ?? ""
+          : "";
+        const liveTools = isActive ? (watched ? st.liveTools : state.liveTools ?? []) : [];
         const awaitingUser = !!(st.permission || st.question);
         const restoredArt = !st.codexCode ? findLatestCodexInHistory(history) : null;
         const codexRestore = restoredArt ? {
@@ -515,7 +575,8 @@ The code editor and live preview in Codex require the COMPLETE, 100% FULL code.
           welcome,
           draft,
           thought,
-          thinking: state.busy && !draft && !awaitingUser,
+          thinking: isActive && !st.stopping && !draft && !awaitingUser,
+          stopping: isActive ? st.stopping : false,
           liveTools,
           // The snapshot is authoritative for prompts parked server-side:
           // re-attach them for fresh tabs, clear them once resolved.
@@ -542,6 +603,7 @@ The code editor and live preview in Codex require the COMPLETE, 100% FULL code.
           draft: "",
           thought: "",
           thinking: false,
+          stopping: false,
           liveTools: [],
           codexOpen: false,
           codexCode: "",
@@ -569,6 +631,7 @@ The code editor and live preview in Codex require the COMPLETE, 100% FULL code.
           draft: "",
           thought: "",
           thinking: false,
+          stopping: false,
           liveTools: [],
         });
         break;
@@ -613,7 +676,12 @@ The code editor and live preview in Codex require the COMPLETE, 100% FULL code.
         discardDeltas();
         if (e.item.type === "welcome") { set({ welcome: stripTag(e.item) }); break; }
         if (e.item.role !== "assistant") {
-          set({ session: s ? { ...s, history: appendHistory(s.history, e.item) } : s });
+          set({
+            session: s ? { ...s, history: appendHistory(s.history, e.item) } : s,
+            ...(e.item.role === "system" && e.item.content.includes("Response stopped")
+              ? { stopping: false, thinking: false, draft: "", thought: "", liveTools: [] }
+              : {}),
+          });
         } else {
           // Assistant turn finalizes: replace draft, clear live zone.
           const final: MessageItem = { ...stripTag(e.item), isStreaming: false };
@@ -674,20 +742,24 @@ The code editor and live preview in Codex require the COMPLETE, 100% FULL code.
 
           set({
             session: s ? { ...s, history: appendHistory(s.history, final) } : s,
-            draft: "", thought: "", thinking: false, liveTools: [],
+            draft: "", thought: "", thinking: false, stopping: false, liveTools: [],
             ...codexUpdates,
           });
         }
         break;
       }
       case "streamDelta":
-        queueDelta("draft", e.text);
+        if (!st.stopping) queueDelta("draft", e.text);
         break;
       case "thoughtDelta":
-        queueDelta("thought", e.text);
+        if (!st.stopping) queueDelta("thought", e.text);
         break;
       case "thinking":
-        set({ thinking: e.active, ...(e.active ? { thought: "" } : {}) });
+        if (st.stopping) {
+          if (st.thinking) set({ thinking: false });
+        } else {
+          set({ thinking: e.active, ...(e.active ? { thought: "" } : {}) });
+        }
         break;
       case "toolCalls":
         set({ liveTools: e.calls });
@@ -712,7 +784,10 @@ The code editor and live preview in Codex require the COMPLETE, 100% FULL code.
         break;
       case "turnFinished":
       case "passthroughDone":
-        set({ thinking: false });
+        set({
+          thinking: false,
+          ...(s?.planRunning || s?.goal?.status === "running" ? {} : { stopping: false }),
+        });
         sounds.playTurnComplete();
         break;
       case "lagged": {

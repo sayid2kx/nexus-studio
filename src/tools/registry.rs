@@ -215,8 +215,8 @@ impl Tool for RunCommandTool {
         let def = get_tool_info("run_command").expect("run_command defined");
         spec_from_def(&def, ToolRisk::Exec)
     }
-    async fn run(&self, args: Value, _ctx: &ToolContext) -> ToolResult {
-        exec_run_command(&args).await
+    async fn run(&self, args: Value, ctx: &ToolContext) -> ToolResult {
+        exec_run_command(&args, ctx.cancel.clone()).await
     }
 }
 
@@ -227,8 +227,8 @@ impl Tool for SearchFilesTool {
         let def = get_tool_info("search_files").expect("search_files defined");
         spec_from_def(&def, ToolRisk::Read)
     }
-    async fn run(&self, args: Value, _ctx: &ToolContext) -> ToolResult {
-        exec_search_files(&args).await
+    async fn run(&self, args: Value, ctx: &ToolContext) -> ToolResult {
+        exec_search_files(&args, ctx.cancel.clone()).await
     }
 }
 
@@ -251,8 +251,8 @@ impl Tool for GrepTool {
         let def = get_tool_info("grep").expect("grep defined");
         spec_from_def(&def, ToolRisk::Read)
     }
-    async fn run(&self, args: Value, _ctx: &ToolContext) -> ToolResult {
-        exec_grep(&args).await
+    async fn run(&self, args: Value, ctx: &ToolContext) -> ToolResult {
+        exec_grep(&args, ctx.cancel.clone()).await
     }
 }
 
@@ -311,8 +311,8 @@ impl Tool for WebFetchTool {
         let def = get_tool_info("web_fetch").expect("web_fetch defined");
         spec_from_def(&def, ToolRisk::Network)
     }
-    async fn run(&self, args: Value, _ctx: &ToolContext) -> ToolResult {
-        exec_web_fetch(&args).await
+    async fn run(&self, args: Value, ctx: &ToolContext) -> ToolResult {
+        exec_web_fetch(&args, ctx.cancel.clone()).await
     }
 }
 
@@ -469,6 +469,7 @@ mod tests {
             cwd: PathBuf::from("."),
             prompt: Arc::new(TestGate),
             questions: None,
+            cancel: None,
         };
 
         // write_file requires "content"
@@ -488,6 +489,7 @@ mod tests {
             cwd: PathBuf::from("."),
             prompt: Arc::new(TestGate),
             questions: None,
+            cancel: None,
         };
 
         let call = ToolCall {

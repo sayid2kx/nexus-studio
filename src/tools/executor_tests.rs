@@ -67,6 +67,7 @@ fn gate_ctx(cwd: &Path, decision: u8) -> (ToolContext, Arc<AtomicUsize>) {
             prompt: Arc::new(gate),
             // Control-tool tests never surface questions (no gate needed).
             questions: None,
+            cancel: None,
         },
         prompted,
     )
@@ -202,6 +203,7 @@ async fn ask_user_formats_answer_sheet_from_gate() {
         cwd: Path::new("/tmp").to_path_buf(),
         prompt: Arc::new(AlwaysGate),
         questions: Some(Arc::new(ParkedGate)),
+        cancel: None,
     };
     let result = execute_tool(
         &ToolCall {
@@ -248,6 +250,7 @@ async fn ask_user_validates_shapes_and_clips_headers() {
         cwd: Path::new("/tmp").to_path_buf(),
         prompt: Arc::new(AlwaysGate),
         questions: None,
+        cancel: None,
     };
 
     // No gate at all (headless) → graceful degrade, never a hang.
@@ -344,6 +347,7 @@ async fn ask_user_validates_shapes_and_clips_headers() {
         cwd: Path::new("/tmp").to_path_buf(),
         prompt: Arc::new(AlwaysGate),
         questions: Some(Arc::new(CaptureGate(captured.clone()))),
+        cancel: None,
     };
     let long_header = "This header is way too long for a chip";
     let clipped = execute_tool(

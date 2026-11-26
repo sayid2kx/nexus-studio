@@ -39,7 +39,7 @@ the full interactive command picker (paged, 10 per page).
 | **`/compact`** | `/compact` | Compact the transcript into a summary; auto-runs at 85% context usage. |
 | **`/init`** | `/init` | Ask the model to generate a `NEXUS.md` project-memory file and write it on approval. |
 | **`/memory`** | `/memory` | Open `NEXUS.md` in `$EDITOR`; the cache reloads when saved. |
-| **`/model`** | `/model [model-id]` | Switch Gemini model (`gemini-flash-lite-latest` default, `gemini-flash-latest`); context preserved. |
+| **`/model`** | `/model [model-id]` | Switch model (`gemini-flash-lite-latest` default, `gemini-flash-latest`, `gemini-4-hydrogen`); context preserved. |
 | **`/mode`** | `/mode [mode-name]` | Switch task harness mode (`Coding`, `Architect`, `Debugger`, `General`, `Creative`, `Medical`, `Tutor`); context preserved. |
 | **`/clear`** | `/clear` (or `Ctrl+L`) | Clear transcript and start fresh. |
 | **`/help`** | `/help` | Full documentation for commands, modes, tools, attachments. |
@@ -224,13 +224,9 @@ Same persona overlays, prompt cores, icons and descriptions as the TS app
 Pasted text is handled via bracketed paste (`\x1b[?2004h/l`) — newlines inside a
 paste stay literal instead of submitting the draft.
 
-### Turn interrupt (`Esc`)
+### Turn interrupt (`Esc` / Stop button)
 
-Pressing `Esc` while a turn is running stops it cleanly: everything already
-streamed is committed as the assistant message (a `⏹ Response stopped.`
-notice if nothing arrived), a pending permission prompt resolves to *No*, and
-input re-enables immediately — never rendered as a pipeline error, never
-waiting on a retry backoff.
+Pressing `Esc` (which prioritizes stopping active generation over closing non-modal side drawers like Codex Canvas) or clicking Stop in the Composer/Header immediately enters `stopping` state in the browser (`store.ts` clears buffered deltas and ignores late stream chunks), sends `POST /api/cancel`, aborts in-flight HTTP connects, retry backoffs, and running tool subprocesses/fetches via `ToolContext.cancel`, commits any partial streamed text (or a `⏹ Response stopped.` notice if nothing arrived), resolves pending permission prompts to *No*, and re-enables input cleanly.
 
 ### Real thinking time & long-code collapse
 

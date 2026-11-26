@@ -2,7 +2,7 @@
 // Gemini REST types (port of @google/genai shapes used by nexus-cli)
 // ─────────────────────────────────────────────
 
-use crate::types::GeminiModel;
+use crate::types::{GeminiModel, ThinkingConfig};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -130,6 +130,7 @@ pub struct GenerateRequest {
     pub temperature: Option<f32>,
     pub top_p: Option<f32>,
     pub max_output_tokens: Option<u32>,
+    pub thinking: Option<ThinkingConfig>,
 }
 
 /// Aggregated result of one streamed round.
@@ -141,7 +142,10 @@ pub struct GenerateRound {
     /// Char count of the reasoning summaries streamed this round
     /// (`thought: true` parts) — > 0 proves the model actually thought.
     pub thought_chars: usize,
-    /// `thoughtSignature` of the last text part carrying one in this round —
-    /// replayed on this round's text Part when the turn is continued.
+    /// `thoughtSignature` of the last text/thought part carrying one in this
+    /// round — replayed on continuation turns to preserve reasoning context.
     pub text_signature: Option<String>,
+    /// Last seen `candidates[0].finishReason` (`"STOP"`, `"MAX_TOKENS"`,
+    /// `"MALFORMED_FUNCTION_CALL"`, `"SAFETY"`, etc.).
+    pub finish_reason: Option<String>,
 }
