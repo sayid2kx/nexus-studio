@@ -149,3 +149,52 @@ pub struct GenerateRound {
     /// `"MALFORMED_FUNCTION_CALL"`, `"SAFETY"`, etc.).
     pub finish_reason: Option<String>,
 }
+
+impl GenerateRound {
+    /// Build the model [`Content`] turn representing this round so subsequent
+    /// rounds preserve text, function calls, and Gemini `thoughtSignature`s
+    /// verbatim.
+    ///
+    /// When `text` is empty and no `functionCall` carries its own
+    /// `thought_signature`, an empty-string text `Part` carries `text_signature`
+    /// so every serialized `Part` retains a valid protobuf `data` field while
+    /// preserving the reasoning signature.
+    pub fn to_model_content(&self) -> Content {
+        let mut parts: Vec<Part> = Vec::with_capacity(self.function_calls.len() + 1);
+        if !self.text.is_empty() {
+            parts.push(Part {
+                text: Some(self.text.clone()),
+                function_call: None,
+                function_response: None,
+                thought_signature: self.text_signature.clone(),
+            });
+        } else if self.text_signature.is_some()
+            && !self
+                .function_calls
+                .iter()
+                .any(|fc| fc.thought_signature.is_some())
+        {
+            parts.push(Part {
+                text: Some(String::new()),
+                function_call: None,
+                function_response: None,
+                thought_signature: self.text_signature.clone(),
+            });
+        }
+        for fc in &self.function_calls {
+            parts.push(Part {
+                text: None,
+                function_call: Some(FunctionCallWire {
+                    name: fc.name.clone(),
+                    args: fc.args.clone(),
+                }),
+                function_response: None,
+                thought_signature: fc.thought_signature.clone(),
+            });
+        }
+        Content {
+            role: "model".into(),
+            parts,
+        }
+    }
+}

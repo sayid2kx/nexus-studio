@@ -5,7 +5,6 @@
 //! and automated post-edit verification feedback.
 
 use std::collections::HashMap;
-use std::path::Path;
 use std::sync::Arc;
 use once_cell::sync::Lazy;
 use serde_json::Value;
@@ -15,9 +14,9 @@ use crate::tools::executor::{
     exec_ask_user, exec_calc_eval, exec_clinical_reference, exec_code_symbols,
     exec_complete_goal, exec_content_metrics, exec_data_visualize, exec_edit_file,
     exec_file_tree, exec_flashcard_builder, exec_glob, exec_grep, exec_list_directory,
-    exec_prompt_templates, exec_quiz_generator, exec_read_file, exec_run_command,
-    exec_search_files, exec_think_again, exec_todo_write, exec_web_fetch, exec_write_file,
-    permission_service,
+    exec_manage_process, exec_prompt_templates, exec_quiz_generator, exec_read_file,
+    exec_run_command, exec_search_files, exec_think_again, exec_todo_write, exec_web_fetch,
+    exec_write_file, permission_service, resolve_path_in,
 };
 use crate::tools::traits::{Tool, ToolRisk, ToolSpec};
 use crate::tools::verify::run_post_edit_verification;
@@ -83,6 +82,7 @@ impl ToolRegistry {
         reg.register(Arc::new(FlashcardBuilderTool));
         reg.register(Arc::new(PromptTemplatesTool));
         reg.register(Arc::new(DataVisualizeTool));
+        reg.register(Arc::new(ManageProcessTool));
         reg.register(Arc::new(CompleteGoalTool));
         reg
     }
@@ -136,11 +136,11 @@ impl ToolRegistry {
         // 4. Automated Post-Edit Verification for mutating file edits
         if result.success && risk == ToolRisk::Write {
             if let Some(path_str) = call.args.get("path").and_then(Value::as_str) {
-                let target_path = Path::new(path_str);
-                if let Some(verif) = run_post_edit_verification(&ctx.cwd, target_path).await {
+                let target_path = resolve_path_in(&ctx.cwd, path_str);
+                if let Some(verif) = run_post_edit_verification(&ctx.cwd, &target_path).await {
                     if !verif.passed {
                         let notice = format!(
-                            "\n\n⚠️ [Automated Post-Edit Verification: `{}` failed]\n{}\nPlease inspect and correct these compiler/diagnostic errors before completing your turn.",
+                            "\n\n⚠️ [Automated Post-Edit Verification: `{}` failed]\n{}\nIf this stems from an in-progress multi-file change, finish applying your remaining edits first; otherwise inspect and resolve these diagnostics before completing your turn.",
                             verif.command,
                             verif.output.trim()
                         );
@@ -179,8 +179,8 @@ impl Tool for ReadFileTool {
         let def = get_tool_info("read_file").expect("read_file defined");
         spec_from_def(&def, ToolRisk::Read)
     }
-    async fn run(&self, args: Value, _ctx: &ToolContext) -> ToolResult {
-        exec_read_file(&args).await
+    async fn run(&self, args: Value, ctx: &ToolContext) -> ToolResult {
+        exec_read_file(&args, &ctx.cwd).await
     }
 }
 
@@ -191,8 +191,8 @@ impl Tool for WriteFileTool {
         let def = get_tool_info("write_file").expect("write_file defined");
         spec_from_def(&def, ToolRisk::Write)
     }
-    async fn run(&self, args: Value, _ctx: &ToolContext) -> ToolResult {
-        exec_write_file(&args).await
+    async fn run(&self, args: Value, ctx: &ToolContext) -> ToolResult {
+        exec_write_file(&args, &ctx.cwd).await
     }
 }
 
@@ -203,8 +203,8 @@ impl Tool for ListDirectoryTool {
         let def = get_tool_info("list_directory").expect("list_directory defined");
         spec_from_def(&def, ToolRisk::Read)
     }
-    async fn run(&self, args: Value, _ctx: &ToolContext) -> ToolResult {
-        exec_list_directory(&args).await
+    async fn run(&self, args: Value, ctx: &ToolContext) -> ToolResult {
+        exec_list_directory(&args, &ctx.cwd).await
     }
 }
 
@@ -216,7 +216,7 @@ impl Tool for RunCommandTool {
         spec_from_def(&def, ToolRisk::Exec)
     }
     async fn run(&self, args: Value, ctx: &ToolContext) -> ToolResult {
-        exec_run_command(&args, ctx.cancel.clone()).await
+        exec_run_command(&args, &ctx.cwd, ctx.cancel.clone()).await
     }
 }
 
@@ -228,7 +228,7 @@ impl Tool for SearchFilesTool {
         spec_from_def(&def, ToolRisk::Read)
     }
     async fn run(&self, args: Value, ctx: &ToolContext) -> ToolResult {
-        exec_search_files(&args, ctx.cancel.clone()).await
+        exec_search_files(&args, &ctx.cwd, ctx.cancel.clone()).await
     }
 }
 
@@ -239,8 +239,8 @@ impl Tool for EditFileTool {
         let def = get_tool_info("edit_file").expect("edit_file defined");
         spec_from_def(&def, ToolRisk::Write)
     }
-    async fn run(&self, args: Value, _ctx: &ToolContext) -> ToolResult {
-        exec_edit_file(&args).await
+    async fn run(&self, args: Value, ctx: &ToolContext) -> ToolResult {
+        exec_edit_file(&args, &ctx.cwd).await
     }
 }
 
@@ -252,7 +252,7 @@ impl Tool for GrepTool {
         spec_from_def(&def, ToolRisk::Read)
     }
     async fn run(&self, args: Value, ctx: &ToolContext) -> ToolResult {
-        exec_grep(&args, ctx.cancel.clone()).await
+        exec_grep(&args, &ctx.cwd, ctx.cancel.clone()).await
     }
 }
 
@@ -263,8 +263,8 @@ impl Tool for GlobTool {
         let def = get_tool_info("glob").expect("glob defined");
         spec_from_def(&def, ToolRisk::Read)
     }
-    async fn run(&self, args: Value, _ctx: &ToolContext) -> ToolResult {
-        exec_glob(&args).await
+    async fn run(&self, args: Value, ctx: &ToolContext) -> ToolResult {
+        exec_glob(&args, &ctx.cwd).await
     }
 }
 
@@ -424,6 +424,18 @@ impl Tool for DataVisualizeTool {
     }
 }
 
+pub struct ManageProcessTool;
+#[async_trait::async_trait]
+impl Tool for ManageProcessTool {
+    fn spec(&self) -> ToolSpec {
+        let def = get_tool_info("manage_process").expect("manage_process defined");
+        spec_from_def(&def, ToolRisk::Exec)
+    }
+    async fn run(&self, args: Value, ctx: &ToolContext) -> ToolResult {
+        exec_manage_process(&args, &ctx.cwd).await
+    }
+}
+
 pub struct CompleteGoalTool;
 #[async_trait::async_trait]
 impl Tool for CompleteGoalTool {
@@ -456,10 +468,11 @@ mod tests {
         let reg = ToolRegistry::default_registry();
         assert!(reg.get("read_file").is_some());
         assert!(reg.get("write_file").is_some());
+        assert!(reg.get("manage_process").is_some());
         assert!(reg.get("complete_goal").is_some());
         assert!(reg.get("web_fetch").is_some());
         assert!(reg.get("data_visualize").is_some());
-        assert_eq!(reg.all().len(), 22);
+        assert_eq!(reg.all().len(), 23);
     }
 
     #[tokio::test]

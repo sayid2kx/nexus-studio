@@ -55,17 +55,13 @@ pub fn get_model_detail(model: GeminiModel) -> &'static ModelDetail {
 }
 
 /// Effective sampling temperature tuned for Gemini thinking models:
-/// modern thinking/reasoning architectures (Gemini 4 Hydrogen and Flash Latest/Lite)
-/// perform best at `1.0` without low-temperature looping; legacy Creative tuning stays expressive.
+/// modern Gemini thinking/reasoning architectures (Gemini 4 Hydrogen and
+/// Flash Latest/Lite) perform best at `1.0` — lower temperatures can cause
+/// repetition loops or degraded reasoning.
 pub fn optimal_temperature(model: GeminiModel, mode: TaskMode, mode_temp: Option<f32>) -> f32 {
+    let _ = (mode, mode_temp);
     match model {
-        GeminiModel::Hydrogen4 | GeminiModel::FlashLatest | GeminiModel::FlashLiteLatest => {
-            if mode == TaskMode::Creative {
-                mode_temp.unwrap_or(1.0).max(0.8)
-            } else {
-                1.0
-            }
-        }
+        GeminiModel::Hydrogen4 | GeminiModel::FlashLatest | GeminiModel::FlashLiteLatest => 1.0,
     }
 }
 
@@ -80,22 +76,40 @@ pub fn thinking_config_for_turn(
     let trimmed = prompt.trim_start();
     let fast_route = trimmed.starts_with("[Router: Fast Response]");
     let deep_route = trimmed.starts_with("[Router: Deep Reasoning]") || is_plan;
+    let codex_route = trimmed.starts_with("[Router: Codex Canvas]");
+    let chart_route = trimmed.starts_with("[Router: Interactive Chart]");
 
     let level = match model {
         GeminiModel::Hydrogen4 => {
-            if fast_route || (!supply_tools && !deep_route && !matches!(mode, TaskMode::Architect | TaskMode::Debug | TaskMode::Medical)) {
+            if fast_route {
                 ThinkingLevel::Low
             } else if deep_route || matches!(mode, TaskMode::Architect | TaskMode::Debug) {
                 ThinkingLevel::XHigh
+            } else if codex_route {
+                ThinkingLevel::High
+            } else if chart_route {
+                ThinkingLevel::Medium
+            } else if !supply_tools && !matches!(mode, TaskMode::Medical) {
+                ThinkingLevel::Low
             } else {
                 ThinkingLevel::High
             }
         }
         GeminiModel::FlashLatest | GeminiModel::FlashLiteLatest => {
-            if fast_route || (!supply_tools && !deep_route && !matches!(mode, TaskMode::Architect | TaskMode::Debug | TaskMode::Medical)) {
+            if fast_route {
                 ThinkingLevel::Low
             } else if deep_route || matches!(mode, TaskMode::Architect | TaskMode::Debug | TaskMode::Medical) {
                 ThinkingLevel::High
+            } else if codex_route {
+                if matches!(model, GeminiModel::FlashLatest) {
+                    ThinkingLevel::High
+                } else {
+                    ThinkingLevel::Medium
+                }
+            } else if chart_route {
+                ThinkingLevel::Medium
+            } else if !supply_tools {
+                ThinkingLevel::Low
             } else {
                 ThinkingLevel::Medium
             }
@@ -106,6 +120,42 @@ pub fn thinking_config_for_turn(
         thinking_level: Some(level),
         include_thoughts: Some(true),
     }
+}
+
+/// Convert a provider-neutral reasoning effort label (`"low"`, `"medium"`,
+/// `"high"`, `"xhigh"`) into a model-appropriate Gemini [`ThinkingConfig`].
+pub fn thinking_effort_to_config(model: GeminiModel, effort: Option<&str>) -> Option<ThinkingConfig> {
+    let effort = effort?.trim().to_ascii_lowercase();
+    if effort.is_empty() {
+        return None;
+    }
+    let level = match effort.as_str() {
+        "low" | "minimal" => ThinkingLevel::Low,
+        "medium" => ThinkingLevel::Medium,
+        "high" => ThinkingLevel::High,
+        "xhigh" => match model {
+            GeminiModel::Hydrogen4 => ThinkingLevel::XHigh,
+            GeminiModel::FlashLatest | GeminiModel::FlashLiteLatest => ThinkingLevel::High,
+        },
+        _ => return None,
+    };
+    Some(ThinkingConfig {
+        thinking_level: Some(level),
+        include_thoughts: Some(true),
+    })
+}
+
+/// True when a Gemini HTTP 400 error indicates the endpoint or model alias
+/// rejected `thinkingConfig` / `thinkingLevel` so callers can retry cleanly
+/// without `thinkingLevel`.
+pub fn is_thinking_config_unsupported_error(err_msg: &str) -> bool {
+    let lower = err_msg.to_ascii_lowercase();
+    (lower.contains("400") || lower.contains("invalid_argument"))
+        && (lower.contains("thinkinglevel")
+            || lower.contains("thinking_level")
+            || lower.contains("thinkingconfig")
+            || lower.contains("thinking_config")
+            || lower.contains("includethoughts"))
 }
 
 /// Default generation config values used when a mode doesn't override them
@@ -219,6 +269,39 @@ mod tests {
             false,
         );
         assert_eq!(flash_code.thinking_level, Some(ThinkingLevel::Medium));
+
+        let codex = thinking_config_for_turn(
+            GeminiModel::Hydrogen4,
+            TaskMode::Code,
+            "[Router: Codex Canvas]\nbuild a dashboard",
+            false,
+            false,
+        );
+        assert_eq!(codex.thinking_level, Some(ThinkingLevel::High));
+
+        let chart = thinking_config_for_turn(
+            GeminiModel::FlashLiteLatest,
+            TaskMode::General,
+            "[Router: Interactive Chart]\ncompare latency",
+            false,
+            false,
+        );
+        assert_eq!(chart.thinking_level, Some(ThinkingLevel::Medium));
+
+        assert_eq!(
+            thinking_effort_to_config(GeminiModel::Hydrogen4, Some("xhigh")).unwrap().thinking_level,
+            Some(ThinkingLevel::XHigh)
+        );
+        assert_eq!(
+            thinking_effort_to_config(GeminiModel::FlashLatest, Some("xhigh")).unwrap().thinking_level,
+            Some(ThinkingLevel::High)
+        );
+        assert!(is_thinking_config_unsupported_error(
+            "Gemini request failed: HTTP 400 — Invalid JSON payload: Unknown name \"thinkingLevel\""
+        ));
+        assert!(!is_thinking_config_unsupported_error(
+            "Gemini request failed: HTTP 503 — Service Unavailable"
+        ));
     }
 
     /// Port parity: the legacy prompt must match TS `SYSTEM_PROMPT` verbatim.

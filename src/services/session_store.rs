@@ -610,14 +610,26 @@ impl Default for SessionStore {
     }
 }
 
-/// Smart first-prompt title: first line, cut to 47 chars + "…".
+/// Smart first-prompt title: strips internal studio routing wrappers and cuts
+/// the first meaningful line to 47 chars + "…".
 pub fn smart_title_from(content: &str) -> String {
-    let first = content.lines().next().unwrap_or("").trim();
-    let first = if first.is_empty() {
-        content.trim()
-    } else {
-        first
-    };
+    let stripped = content
+        .trim_start()
+        .strip_prefix("[Router:")
+        .and_then(|rest| rest.find(']').map(|idx| rest[idx + 1..].trim_start()))
+        .or_else(|| {
+            content
+                .trim_start()
+                .lines()
+                .find(|line| line.trim_start().starts_with("User instruction:"))
+                .and_then(|line| line.split_once("User instruction:").map(|(_, s)| s.trim()))
+        })
+        .unwrap_or(content);
+    let first = stripped
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("");
     if first.chars().count() > 50 {
         let cut: String = first.chars().take(47).collect();
         return cut + "...";
@@ -794,6 +806,22 @@ mod tests {
     #[test]
     fn smart_title_blank_content_is_empty() {
         assert_eq!(smart_title_from("   "), "");
+    }
+
+    #[test]
+    fn smart_title_strips_router_and_codex_directives() {
+        assert_eq!(
+            smart_title_from("[Router: Deep Reasoning]\nDesign an SSE queue"),
+            "Design an SSE queue"
+        );
+        assert_eq!(
+            smart_title_from("[Router: Fast Response]\nping"),
+            "ping"
+        );
+        assert_eq!(
+            smart_title_from("[Codex Workspace Directive: Following up on App (html, v1)]\nUser instruction: Add dark toggle\n\nCRITICAL..."),
+            "Add dark toggle"
+        );
     }
 
     #[test]

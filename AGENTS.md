@@ -425,6 +425,20 @@ A comprehensive automated Playwright and Google Chrome audit pass across all 8 d
 - **Live cleanup & notifications (`webui/lib/store.ts`, `webui/app/page.tsx`)**: cleared stale `draft`/`thought`/`thinking`/`liveTools` on `turnFinished` and system `**Error:` commits; stacked tone-aware toasts (`error`/`success`/`info`) with dismiss button and hover/focus timer pause below the header (`top-14`).
 - **Verified**: `bun run check` (`cargo check`, `tsc --noEmit`, `bun test`: **115 passed**), `cd webui && bun run build`, and headless Google Chrome visual verification.
 
+### Model execution optimization & studio UI/runtime guidance pass (2026-11-27)
+
+- **Gemini wire, thinking & sampling hardening (`src/gemini/types.rs`, `src/gemini/client.rs`, `src/config/gemini.rs`, `src/providers/gemini.rs`, `src/chat.rs`, `src/services/goal_engine.rs`)**:
+  - Unified `GenerateRound::to_model_content()` across chat and autonomous goal rounds so replayed `thoughtSignature` parts always carry a valid `text` or `functionCall` protobuf field.
+  - Tuned `optimal_temperature` to `1.0` across `gemini-flash-lite-latest`, `gemini-flash-latest`, and `gemini-4-hydrogen` (including compaction/distillation rounds) and expanded `thinking_config_for_turn` for `[Router: Codex Canvas]` / `[Router: Interactive Chart]` using raw prompt routing prior to context-bridge wrapping.
+  - Added strict turn-alternation / part-count guards (`append_user_turn_merged`, `append_iteration_cap_notice` inside `functionResponse`, and `stream_once_mode(..., false)` wrap-up at `MAX_TOOL_ROUNDS` in `goal_engine.rs`), raised `goal_engine` `max_output_tokens` to `DEFAULT_MAX_OUTPUT_TOKENS` (`65536`), and expanded retry handling (`thinkingConfig` 400 fallback, 1x empty `STOP` retry, inline SSE `"error"` / `promptFeedback.blockReason` surfacing, and `500`/`502`/`504`/`INTERNAL`/`DEADLINE_EXCEEDED`).
+- **23-tool registry, `ctx.cwd` threading & polyglot verification (`src/tools/`, `src/services/fingerprint.rs`, `src/services/permission.rs`)**:
+  - Added `manage_process` (`ManageProcessTool` / `exec_manage_process`) backed by `PROCESS_MANAGER` with permission gating on `start` only (`cmd::<target>`), and updated `data_visualize` to validate `chart`/`kpi`/`finance`/`mermaid` schemas up front via `crate::render::schema`.
+  - Threaded `&ctx.cwd` through all 8 core filesystem/command/search tools (`resolve_path_in` with `~/` expansion), added identical `old_text == new_text` edit guards, added `detect_cached` polyglot companion workspace detection, and fixed `verify.rs` (`py_compile <file>`, ancestor subproject root lookup, `bunx tsc --noEmit`).
+- **Studio runtime guidance & Web UI alignment (`src/chat.rs`, `src/config/modes.rs`, `src/services/session_store.rs`, `webui/`)**:
+  - Added `build_studio_runtime_context` into `system_instruction` (cached project tooling, `Architect` read-only reminder, live UI todos, pending plan notice, running processes, `[Router: ...]` directive, and on-demand `turn_contracts`), tuned `modes.rs` provider-agnostically within the 28 KB budget, synced `[Router: Fast Response]` across Composer/chat.rs, and stripped router/Codex directive wrappers in `smart_title_from` + `parseUserTurn` (`UserTurn`).
+  - Wired `/api/process/list|logs|stop` into `TasksView` (`Background processes` accordion + Stop controls), classified `manage_process` in `risk.ts`/`Modals.tsx`, updated `Turns.tsx` thread summaries & `StatsView.tsx` sampling info, connected Composer Plan/Goal modal actions to `{ planObjective }` and `/goal`, and added HTTP `500`/`504` recovery in `errors.ts`.
+- **Verified**: `cargo test` (**473 unit + 5 integration passed**), `tsc --noEmit` (**0 errors**), `bun test` (**117 passed** across 15 files), targeted `eslint` on modified files (**0 errors**), and `bun run build` clean.
+
 ## Benchmarks
 
 `cargo bench --bench hot_paths` (dependency-free, `harness = false`; also

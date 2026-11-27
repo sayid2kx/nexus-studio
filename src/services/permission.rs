@@ -58,7 +58,7 @@ impl PermissionService {
 
     /// Grant key: files collapse write/edit into one path-level grant.
     pub fn key_for(&self, tool: &str, target: &str) -> String {
-        if tool == "run_command" {
+        if tool == "run_command" || tool == "manage_process" {
             format!("cmd::{}", target.trim())
         } else {
             let resolved = resolve_target(target);
@@ -204,6 +204,23 @@ impl PermissionService {
                     id: uuid::Uuid::new_v4().to_string(),
                     tool: tool.into(),
                     action: "run command".into(),
+                    target: command,
+                    preview: None,
+                })
+            }
+            "manage_process" => {
+                let action = str_field(args, "action").trim().to_ascii_lowercase();
+                if action != "start" {
+                    return None;
+                }
+                let command = str_field(args, "command").trim().to_string();
+                if command.is_empty() {
+                    return None;
+                }
+                Some(PermissionRequest {
+                    id: uuid::Uuid::new_v4().to_string(),
+                    tool: tool.into(),
+                    action: "start background process".into(),
                     target: command,
                     preview: None,
                 })
@@ -588,6 +605,18 @@ mod tests {
         assert!(
             svc.find_permission_request("run_command", &json!({"command":"rm -rf build"}))
                 .is_some()
+        );
+        assert!(
+            svc.find_permission_request("manage_process", &json!({"action":"start","command":"npm run dev"}))
+                .is_some()
+        );
+        assert!(
+            svc.find_permission_request("manage_process", &json!({"action":"list"}))
+                .is_none()
+        );
+        assert!(
+            svc.find_permission_request("manage_process", &json!({"action":"logs","id":"123"}))
+                .is_none()
         );
     }
 

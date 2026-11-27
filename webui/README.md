@@ -96,7 +96,7 @@ bun run start
 | `bun run dev` | Local development server with Turbopack | Hot reload on port 3000 |
 | `bun run build` | Next.js production build | Prerenders `/`, `/_not-found`, `/gallery` |
 | `bun run typecheck` | TypeScript compiler (`tsc --noEmit`) | 0 type errors |
-| `bun run test` | Unit tests (`bun:test`) | 67 tests passed (tables, shiki, codex, router, store) |
+| `bun test` | Unit tests (`bun:test`) | 117 tests passed across 15 files |
 | `bun run audit:ux` | Playwright Google Chrome UX audit (8 viewports) | 0 findings across 1920×1080 down to 360×740 |
 | `bun run audit:visual` | Headless visual theme probe (light + dark) | 0 contrast issues across 8 major surfaces |
 | `bun run audit:connecting` | Connecting state resilience test | Transcript renders connecting hero, never blank void |
@@ -122,7 +122,9 @@ webui/
 │   ├── StatusLine.tsx     # 28px bottom status line (hidden md:flex, 28px touch targets)
 │   ├── Composer.tsx       # Floating 22px dock, model/mode/router chips, inverted primary Send
 │   ├── Transcript.tsx     # Left-aligned column, max-width 46rem, 24px turn gaps
-│   ├── Turns.tsx          # The Thread, UserTurn, AssistantTurn, ToolGroup, InlineDecisionCard
+│   ├── Turns.tsx          # The Thread, UserTurn (route badge parsing), AssistantTurn, InlineNoticeCard, NoOutputCard
+│   ├── TasksView.tsx      # Goal milestones, live todo checklist, background process logs & stop monitor
+│   ├── StatsView.tsx      # Session metrics, active mode, and sampling profile
 │   ├── Modals.tsx         # PermissionModal, QuestionModal, PlanCard, export/compute/auth dialogs
 │   ├── Scratchpad.tsx     # Slide-over drafting sheet with auto-local storage
 │   ├── CommandPalette.tsx # ⌘K dialog with search, arrow-key navigation, Esc dismissal
@@ -132,8 +134,10 @@ webui/
 ├── lib/
 │   ├── store.ts           # Zustand store, delta batching (50ms window), history merge by id
 │   ├── sse.ts             # SSE EventSource lifecycle, auto-reconnect, state re-sync
-│   ├── api.ts             # Typed REST API client (15s timeout)
+│   ├── api.ts             # Typed REST API client (15s timeout, including /api/process/*)
 │   ├── commands.ts        # 36 slash command catalog with clean monochrome glyphs
+│   ├── errors.ts          # Error/no-output/user-route parsing, model fallback & toast tone inference
+│   ├── risk.ts            # Tool risk & permission classification (writes, shell, background processes)
 │   ├── highlighter.ts     # On-demand lazy Shiki syntax highlighter (JS regex engine)
 │   └── markdown.ts        # Compact GFM pipe-table auto-repair
 └── test/                  # Test suites and Playwright Google Chrome audit harnesses

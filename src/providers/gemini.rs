@@ -4,14 +4,18 @@ use super::types::{
     CanonicalChunk, CanonicalGenerateRequest, CanonicalMessage, CanonicalPart, CanonicalRole,
     CanonicalRound, CanonicalToolCall, CanonicalToolDef, LlmProvider, ProviderKind,
 };
+use crate::config::gemini::{
+    DEFAULT_MAX_OUTPUT_TOKENS, DEFAULT_TOP_P, optimal_temperature, thinking_effort_to_config,
+};
 use crate::gemini::client::{GeminiClient, StreamChunk};
 use crate::gemini::types::{
     Content, FunctionCall, FunctionCallWire, FunctionDeclaration, FunctionResponseWire,
     GenerateRequest, Part,
 };
-use crate::types::GeminiModel;
+use crate::types::{GeminiModel, TaskMode};
 use anyhow::Result;
 use serde_json::json;
+use std::collections::HashMap;
 use tokio_util::sync::CancellationToken;
 
 pub struct GeminiProvider {
@@ -33,7 +37,18 @@ impl GeminiProvider {
     }
 
     pub fn to_gemini_contents(messages: &[CanonicalMessage]) -> Vec<Content> {
-        let mut out = Vec::with_capacity(messages.len());
+        // Map tool_call_id -> tool name so FunctionResponseWire uses the actual
+        // declared tool name (required by Gemini's function-calling schema).
+        let mut tool_names: HashMap<&str, &str> = HashMap::new();
+        for msg in messages {
+            for part in &msg.parts {
+                if let CanonicalPart::ToolCall { id, name, .. } = part {
+                    tool_names.insert(id.as_str(), name.as_str());
+                }
+            }
+        }
+
+        let mut out: Vec<Content> = Vec::with_capacity(messages.len());
         for msg in messages {
             let role = match msg.role {
                 CanonicalRole::User => "user",
@@ -49,7 +64,12 @@ impl GeminiProvider {
                         parts.push(Part::text(text));
                     }
                     CanonicalPart::Thought { thought } => {
-                        parts.push(Part::text(thought));
+                        // Thought parts from other providers or history are skipped
+                        // unless empty — keep non-empty only as text fallback when
+                        // no other parts exist, otherwise omit internal reasoning.
+                        if msg.parts.len() == 1 {
+                            parts.push(Part::text(thought));
+                        }
                     }
                     CanonicalPart::ToolCall { name, arguments, .. } => {
                         parts.push(Part {
@@ -62,19 +82,34 @@ impl GeminiProvider {
                             thought_signature: None,
                         });
                     }
-                    CanonicalPart::ToolResult { output, .. } => {
+                    CanonicalPart::ToolResult {
+                        tool_call_id,
+                        output,
+                        is_error,
+                    } => {
+                        let name = tool_names
+                            .get(tool_call_id.as_str())
+                            .copied()
+                            .unwrap_or("tool_result");
+                        let value = if *is_error && !output.starts_with("Error:") {
+                            format!("Error: {output}")
+                        } else {
+                            output.clone()
+                        };
                         parts.push(Part {
                             text: None,
                             function_call: None,
                             function_response: Some(FunctionResponseWire {
-                                name: "tool_result".to_string(),
-                                response: json!({ "output": output }),
+                                name: name.to_string(),
+                                response: json!({ "output": value }),
                             }),
                             thought_signature: None,
                         });
                     }
-                    CanonicalPart::Opaque { raw, .. } => {
-                        if let Ok(p) = serde_json::from_value::<Part>(raw.clone()) {
+                    CanonicalPart::Opaque { provider, raw } => {
+                        if provider == "gemini"
+                            && let Ok(p) = serde_json::from_value::<Part>(raw.clone())
+                        {
                             parts.push(p);
                         }
                     }
@@ -82,10 +117,16 @@ impl GeminiProvider {
             }
 
             if !parts.is_empty() {
-                out.push(Content {
-                    role: role.to_string(),
-                    parts,
-                });
+                if let Some(last) = out.last_mut()
+                    && last.role == role
+                {
+                    last.parts.extend(parts);
+                } else {
+                    out.push(Content {
+                        role: role.to_string(),
+                        parts,
+                    });
+                }
             }
         }
         out
@@ -123,15 +164,19 @@ impl LlmProvider for GeminiProvider {
 
         let tools = Self::to_gemini_tools(&req.tools);
         let contents = Self::to_gemini_contents(&req.messages);
+        let thinking = thinking_effort_to_config(model, req.reasoning_effort.as_deref());
+        let temperature = req
+            .temperature
+            .unwrap_or_else(|| optimal_temperature(model, TaskMode::General, None));
 
         let gemini_req = GenerateRequest {
             model,
             system_instruction: req.system_prompt.clone().unwrap_or_default(),
             tools,
-            temperature: req.temperature,
-            top_p: None,
-            max_output_tokens: req.max_tokens,
-            thinking: None,
+            temperature: Some(temperature),
+            top_p: Some(DEFAULT_TOP_P),
+            max_output_tokens: req.max_tokens.or(Some(DEFAULT_MAX_OUTPUT_TOKENS)),
+            thinking,
         };
 
         let mut round_thought = String::new();
@@ -163,7 +208,7 @@ impl LlmProvider for GeminiProvider {
             thought: round_thought,
             tool_calls,
             total_tokens: gen_round.total_tokens,
-            finish_reason: Some("stop".to_string()),
+            finish_reason: gen_round.finish_reason.or_else(|| Some("stop".to_string())),
         };
         if self.kind().supports_strict_schema() {
             super::normalize_round_render_tools(&mut round);

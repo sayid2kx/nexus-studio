@@ -8,7 +8,7 @@
 //! call instead of the TS SDK's stateful `Chat`.
 
 use crate::gemini::client::{GeminiClient, StreamChunk};
-use crate::gemini::types::{Content, FunctionCallWire, GenerateRequest, GenerateRound, Part};
+use crate::gemini::types::{Content, GenerateRequest, GenerateRound};
 use crate::types::{
     GeminiModel, GoalState, GoalStatus, GoalStep, PermissionDecision, PermissionGate,
     PermissionRequest, StepStatus, TaskMode, ToolCall, ToolCallEntry, ToolContext, ToolStatus,
@@ -193,9 +193,9 @@ impl StepStatus {
     }
 }
 
-/// The per-mode generate request (TS `createChat(modelId, apiKey, 'code', …)`:
-/// temperature falls back to the mode config, then the global 0.2 default;
-/// topP 0.95 and 8192 output tokens fixed).
+/// The per-mode generate request configured with model-optimal temperature,
+/// full thinking budget, and full output token headroom so thinking tokens
+/// never starve final answers or tool arguments.
 fn make_request(model_id: GeminiModel, mode: TaskMode) -> GenerateRequest {
     let mode_temp = crate::config::modes::get_mode_config(mode).temperature;
     let temperature = crate::config::gemini::optimal_temperature(model_id, mode, mode_temp);
@@ -213,8 +213,8 @@ fn make_request(model_id: GeminiModel, mode: TaskMode) -> GenerateRequest {
         // an extra self-review round on a milestone it is unsure about.
         tools: crate::tools::definitions::tool_declarations_with_control(),
         temperature: Some(temperature),
-        top_p: Some(0.95),
-        max_output_tokens: Some(8192),
+        top_p: Some(crate::config::gemini::DEFAULT_TOP_P),
+        max_output_tokens: Some(crate::config::gemini::DEFAULT_MAX_OUTPUT_TOKENS),
         thinking: Some(thinking),
     }
 }
@@ -229,6 +229,18 @@ async fn stream_once(
     callbacks: &mut GoalRunnerCallbacks,
     iteration_text: &mut String,
 ) -> anyhow::Result<GenerateRound> {
+    stream_once_mode(client, req, history, cancel, callbacks, iteration_text, true).await
+}
+
+async fn stream_once_mode(
+    client: &GeminiClient,
+    req: &GenerateRequest,
+    history: &[Content],
+    cancel: &CancellationToken,
+    callbacks: &mut GoalRunnerCallbacks,
+    iteration_text: &mut String,
+    allow_tool_calls: bool,
+) -> anyhow::Result<GenerateRound> {
     let mut on_chunk = |chunk: StreamChunk| match chunk {
         StreamChunk::Text(text) => {
             iteration_text.push_str(text);
@@ -240,41 +252,24 @@ async fn stream_once(
         // (mirrors the chat engine's Text/Thought split).
         StreamChunk::Thought(_) => {}
     };
-    client
-        .stream_generate(req, history, cancel, &mut on_chunk)
-        .await
+    if allow_tool_calls {
+        client
+            .stream_generate(req, history, cancel, &mut on_chunk)
+            .await
+    } else {
+        client
+            .stream_generate_text_only(req, history, cancel, &mut on_chunk)
+            .await
+    }
 }
 
 /// Append the model's turn (text part + one functionCall part per call) so the
 /// history stays strictly alternating. Streamed `thoughtSignature`s are
-/// echoed verbatim (Gemini ≥3 rejects replayed functionCall parts without
-/// them).
+/// echoed verbatim via [`GenerateRound::to_model_content`].
 fn record_model_turn(history: &mut Vec<Content>, round: &GenerateRound) {
-    let mut parts: Vec<Part> = Vec::with_capacity(round.function_calls.len() + 1);
-    if !round.text.is_empty() {
-        parts.push(Part {
-            text: Some(round.text.as_str().into()),
-            function_call: None,
-            function_response: None,
-            thought_signature: round.text_signature.clone(),
-        });
-    }
-    for fc in &round.function_calls {
-        parts.push(Part {
-            text: None,
-            function_call: Some(FunctionCallWire {
-                name: fc.name.clone(),
-                args: fc.args.clone(),
-            }),
-            function_response: None,
-            thought_signature: fc.thought_signature.clone(),
-        });
-    }
-    if !parts.is_empty() {
-        history.push(Content {
-            role: "model".into(),
-            parts,
-        });
+    let content = round.to_model_content();
+    if !content.parts.is_empty() {
+        history.push(content);
     }
 }
 
@@ -335,7 +330,24 @@ pub async fn run_goal_engine(options: RunGoalOptions) -> GoalState {
     );
     emit_state(&state, &mut callbacks);
 
-    let req = make_request(model_id, mode);
+    let cwd_path = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let mut req = make_request(model_id, mode);
+    if let Some(mem) = tokio::task::spawn_blocking({
+        let cwd = cwd_path.clone();
+        move || crate::services::project_context::load(&cwd)
+    })
+    .await
+    .unwrap_or(None)
+    {
+        req.system_instruction.push_str("\n\n");
+        req.system_instruction
+            .push_str(&crate::services::project_context::system_prompt_section(&mem));
+    }
+    let fp = crate::services::fingerprint::detect_cached(&cwd_path).await;
+    if fp.is_known() {
+        req.system_instruction.push_str("\n\n");
+        req.system_instruction.push_str(&fp.format_prompt_block());
+    }
 
     // Step 1: Formulate execution plan
     {
@@ -485,7 +497,7 @@ pub async fn run_goal_engine(options: RunGoalOptions) -> GoalState {
 
             let mut tool_rounds: u32 = 0;
             let ctx = ToolContext {
-                cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+                cwd: cwd_path.clone(),
                 prompt: Arc::new(AllowAllGate) as Arc<dyn PermissionGate>,
                 // Autonomous goal rounds have no browser question gate — `ask_user` degrades
                 // to "proceed on assumptions" instead of hanging.
@@ -641,16 +653,26 @@ pub async fn run_goal_engine(options: RunGoalOptions) -> GoalState {
                 }
 
                 // Send the function responses back as the next user turn.
-                let responses = tool_responses(&current_calls, &round_results);
+                let mut responses = tool_responses(&current_calls, &round_results);
+                let at_tool_cap = tool_rounds >= MAX_TOOL_ROUNDS;
+                if at_tool_cap
+                    && let Some((_, last_val)) = responses.last_mut()
+                    && let Some(out) = last_val.get_mut("output").and_then(|v| v.as_str().map(str::to_string))
+                {
+                    last_val["output"] = Value::String(format!(
+                        "{out}\n\n[Studio Notice: Maximum tool rounds reached for this iteration. Do not call more tools; summarize your progress and either output [GOAL_COMPLETE] if verified or state your next milestone.]"
+                    ));
+                }
                 history.push(Content::function_responses(responses));
 
-                let round = match stream_once(
+                let round = match stream_once_mode(
                     &client,
                     &req,
                     &history,
                     &cancel,
                     &mut callbacks,
                     &mut iteration_text,
+                    !at_tool_cap,
                 )
                 .await
                 {
@@ -698,18 +720,26 @@ pub async fn run_goal_engine(options: RunGoalOptions) -> GoalState {
         // the final round is text-only, so the marker must be honored now.
         if RE_GOAL_COMPLETE.is_match(&iteration_text) {
             // Quality Gate: verify before declaring complete if automated tests exist
-            let verify_cmd = if std::path::Path::new("Cargo.toml").exists() {
-                Some("cargo test")
-            } else if std::path::Path::new("package.json").exists() {
-                Some("npm test")
-            } else {
-                None
-            };
+            let fp_check = crate::services::fingerprint::detect_cached(&cwd_path).await;
+            let verify_cmd = fp_check.test_command.as_deref().or_else(|| {
+                if cwd_path.join("Cargo.toml").exists() {
+                    Some("cargo test")
+                } else if cwd_path.join("package.json").exists() {
+                    Some("npm test")
+                } else {
+                    None
+                }
+            });
             if let Some(cmd) = verify_cmd {
                 let mut parts = cmd.split_whitespace();
                 let prog = parts.next().unwrap();
                 let args: Vec<&str> = parts.collect();
-                if let Ok(out) = tokio::process::Command::new(prog).args(&args).output().await {
+                if let Ok(out) = tokio::process::Command::new(prog)
+                    .args(&args)
+                    .current_dir(&cwd_path)
+                    .output()
+                    .await
+                {
                     if !out.status.success() {
                         let stdout = String::from_utf8_lossy(&out.stdout);
                         let stderr = String::from_utf8_lossy(&out.stderr);

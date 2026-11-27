@@ -5,6 +5,7 @@ import {
   inferToastTone,
   parseNoOutputTurn,
   parseSystemNotice,
+  parseUserTurn,
 } from "../lib/errors";
 
 describe("parseSystemNotice", () => {
@@ -144,5 +145,47 @@ describe("retry helpers & toast tone", () => {
     expect(inferToastTone("Compacting session history…")).toBe("info");
     expect(inferToastTone("A turn is already running")).toBe("error");
     expect(inferToastTone("Commit failed: nothing to commit")).toBe("error");
+  });
+
+  test("parses transient HTTP 500 and DEADLINE_EXCEEDED errors with retry + model switch", () => {
+    const err500 = parseSystemNotice(
+      `**Error:** Gemini request failed: HTTP 500 — {"error":{"code":500,"message":"Internal error encountered.","status":"INTERNAL"}}`,
+    );
+    expect(err500.kind).toBe("error");
+    expect(err500.badge).toBe("HTTP 500");
+    expect(err500.retryable).toBe(true);
+    expect(err500.suggestModelSwitch).toBe(true);
+
+    const errTimeout = parseSystemNotice(
+      `**Error:** Gemini request failed: HTTP 504 — {"error":{"code":504,"message":"Deadline expired.","status":"DEADLINE_EXCEEDED"}}`,
+    );
+    expect(errTimeout.kind).toBe("error");
+    expect(errTimeout.category).toBe("network");
+    expect(errTimeout.retryable).toBe(true);
+    expect(errTimeout.suggestModelSwitch).toBe(true);
+  });
+
+  test("parseUserTurn extracts router badges and codex follow-up instructions cleanly", () => {
+    expect(parseUserTurn("plain prompt")).toEqual({ body: "plain prompt" });
+
+    expect(parseUserTurn("[Router: Fast Response]\nexplain mutex")).toEqual({
+      routeLabel: "Fast Response",
+      body: "explain mutex",
+    });
+
+    expect(parseUserTurn("[Router: Deep Reasoning]\nrefactor sse pump")).toEqual({
+      routeLabel: "Deep Reasoning",
+      body: "refactor sse pump",
+    });
+
+    const codexWrapped = `[Codex Workspace Directive: Following up on App (html, v2)]
+User instruction: Make the sidebar collapsible
+
+CRITICAL CODEX FULL-CODE ENFORCEMENT CONTRACT:
+1. You MUST output the entire code file`;
+    expect(parseUserTurn(codexWrapped)).toEqual({
+      routeLabel: "Codex Follow-up",
+      body: "Make the sidebar collapsible",
+    });
   });
 });

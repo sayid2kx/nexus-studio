@@ -89,18 +89,19 @@ Browser users drive planning, code review, goals, compaction, and diagnostics di
 
 ---
 
-## Autonomous Tool Architecture (22 Tools)
+## Autonomous Tool Architecture (23 Tools)
 
-Nexus Studio equips the assistant with a 22-tool schema-validated registry (`tool_declarations_for_chat` scopes domain tools by mode and reserves `complete_goal` for autonomous G-Engine turns):
+Nexus Studio equips the assistant with a 23-tool schema-validated registry (`tool_declarations_for_chat` scopes domain tools by mode and reserves `complete_goal` for autonomous G-Engine turns):
 
 ### Workspace & Core Engineering
 - `read_file`: Line-offset sliced reads with automatic binary/large file protections.
 - `write_file`: Atomic, verified workspace file creation.
-- `edit_file`: Exact surgical pattern-matching replacement with multi-occurrence guard.
+- `edit_file`: Exact surgical pattern-matching replacement with multi-occurrence guard and no-op detection.
 - `run_command`: Sandboxed shell execution with timeouts, output truncation, and `Esc`/Stop process-group termination.
+- `manage_process`: Managed background process runner (`start`, `logs`, `stop`, `list`) for dev servers and watchers with permission-gated `start`.
 - `list_directory`: Directory contents inspection with entry counts.
 - `search_files`: Workspace file search with glob pattern filtering.
-- `grep`: Regex-powered content search across source files.
+- `grep`: Regex-powered content search across source files (`content`, `files_with_matches`, `count` modes).
 - `glob`: Fast globbing across directory hierarchies.
 - `file_tree`: Full workspace directory tree generator with depth limits and ignore rules.
 - `code_symbols`: Multi-language code symbol extractor (Rust, TS/JS, Python, Go, Java).
@@ -113,7 +114,7 @@ Nexus Studio equips the assistant with a 22-tool schema-validated registry (`too
 - `quiz_generator`: Socratic active-recall quiz builder with distractor rationales and expandable disclosure widgets.
 - `flashcard_builder`: Spaced-repetition Leitner flashcard deck generator with progressive hints.
 - `prompt_templates`: Curated domain prompt library across Software, Content, Clinical Medicine, and Education.
-- `data_visualize`: Interactive chart and tabular visualization builder.
+- `data_visualize`: Schema-validated interactive chart (`bar`, `hbar`, `stacked`, `line`, `area`, `scatter`, `combo`, `pie`, `donut`), KPI scorecard, Mermaid diagram, and financial DCF builder.
 
 ### Agentic Control
 - `think_again`: Chain-of-thought scratchpad for complex multi-turn deliberation.
@@ -154,13 +155,13 @@ Open `http://localhost:3000` (or `http://localhost:3000/gallery` for the compone
 | Command | Purpose | Verification Standard |
 |---|---|---|
 | `cargo check` | Compile Rust backend | 0 errors, 0 warnings |
-| `cargo test` | Run Rust unit & integration tests | 461 unit + 5 integration tests passing |
+| `cargo test` | Run Rust unit & integration tests | 473 unit + 5 integration tests passing |
 | `bun run typecheck` | TypeScript compiler check | 0 type errors |
-| `bun test` | Run web unit tests (`bun:test`) | 115 tests passing across 15 files |
+| `bun test` | Run web unit tests (`bun:test`) | 117 tests passing across 15 files |
 | `bun run audit:ux` | Playwright Google Chrome UX audit (8 viewports) | 0 findings (1920×1080 down to 360×740) |
 | `bun run audit:visual` | Headless visual theme probe (light + dark) | 0 contrast issues across 8 major surfaces |
 | `bun run audit:connecting` | Connecting state resilience probe | Transcript renders connecting hero, never blank void |
 | `bun run audit:markdown` | GFM table syntax parser test | Valid 5-column delimiter rows parsed into `<table>` |
-| `bun run build` | Next.js production build | Prerenders `/`, `/_not-found`, `/gallery` |
+| `bun run build` | Next.js production build | Prerenders `/`, `/_not-found`, `/api/auth-token`, `/gallery` |
 
 See [docs/WEB_UI.md](docs/WEB_UI.md) for detailed UI architecture and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for full system topology.

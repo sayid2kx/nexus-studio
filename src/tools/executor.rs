@@ -492,14 +492,34 @@ fn normalize_lexical(p: &Path) -> PathBuf {
     out
 }
 
-/// Port of `path.resolve` for single string paths.
-pub fn resolve_path(p: &str) -> PathBuf {
-    let path = Path::new(p);
+/// Resolve a user/model-supplied path string relative to `cwd`, expanding
+/// leading `~` / `~/` to the user's home directory (matching `PermissionService`).
+pub fn resolve_path_in(cwd: &Path, p: &str) -> PathBuf {
+    let trimmed = p.trim();
+    if trimmed.is_empty() {
+        return normalize_lexical(cwd);
+    }
+    if trimmed == "~"
+        && let Some(home) = dirs::home_dir()
+    {
+        return normalize_lexical(&home);
+    }
+    if let Some(rest) = trimmed.strip_prefix("~/")
+        && let Some(home) = dirs::home_dir()
+    {
+        return normalize_lexical(&home.join(rest));
+    }
+    let path = Path::new(trimmed);
     if path.is_absolute() {
         return normalize_lexical(path);
     }
-    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     normalize_lexical(&cwd.join(path))
+}
+
+/// Port of `path.resolve` for single string paths (relative to `current_dir`).
+pub fn resolve_path(p: &str) -> PathBuf {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    resolve_path_in(&cwd, p)
 }
 
 /// Lexical `path.relative(from, to)` (both are expected absolute, same root).
@@ -588,13 +608,6 @@ fn locale_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     la.cmp(&lb).then_with(|| a.cmp(b))
 }
 
-/// `resolve(String(args.path ?? process.cwd()))`/`|| '.'` fallback helper.
-fn cwd_fallback() -> String {
-    std::env::current_dir()
-        .map(|d| d.to_string_lossy().into_owned())
-        .unwrap_or_else(|_| ".".to_string())
-}
-
 fn line_count_text(s: &str) -> usize {
     s.split('\n').count()
 }
@@ -650,10 +663,10 @@ fn sanitize_tool_bytes(text: &str) -> String {
 // Tool implementations
 // ─────────────────────────────────────────────
 
-pub(crate) async fn exec_read_file(args: &Value) -> ToolResult {
+pub(crate) async fn exec_read_file(args: &Value, cwd: &Path) -> ToolResult {
     let start = Instant::now();
     let dur = || start.elapsed().as_millis() as u64;
-    let file_path = resolve_path(&str_arg(args, "path"));
+    let file_path = resolve_path_in(cwd, &str_arg(args, "path"));
     let path_str = file_path.to_string_lossy().into_owned();
 
     let stat = match tokio::fs::metadata(&file_path).await {
@@ -739,12 +752,14 @@ pub(crate) async fn exec_read_file(args: &Value) -> ToolResult {
     // Cap the returned text so one read cannot blow the model context window
     const RETURN_CAP: usize = 64_000;
     let mut output_content = range_text;
+    let mut was_capped = false;
     if output_content.chars().count() > RETURN_CAP {
+        was_capped = true;
         let head = take_chars(&output_content, RETURN_CAP / 2);
         let tail = tail_chars(&output_content, RETURN_CAP.div_ceil(4));
         let total = output_content.chars().count();
         output_content = format!(
-            "{head}\n... [file truncated — showing first {} and last {} characters of {total}] ...\n{tail}",
+            "{head}\n... [file truncated — showing first {} and last {} characters of {total}; use read_file with offset and limit to inspect specific line ranges] ...\n{tail}",
             RETURN_CAP / 2,
             RETURN_CAP.div_ceil(4),
         );
@@ -753,6 +768,8 @@ pub(crate) async fn exec_read_file(args: &Value) -> ToolResult {
     let range_note = if has_offset || has_limit {
         let shown_to = end_line.min(displayed_start + slice.len() as i64 - 1);
         format!(" (showing {displayed_start}–{shown_to} of {total_lines})")
+    } else if was_capped {
+        " (truncated; use offset/limit for targeted line ranges)".to_string()
     } else {
         String::new()
     };
@@ -765,10 +782,10 @@ pub(crate) async fn exec_read_file(args: &Value) -> ToolResult {
     )
 }
 
-pub(crate) async fn exec_write_file(args: &Value) -> ToolResult {
+pub(crate) async fn exec_write_file(args: &Value, cwd: &Path) -> ToolResult {
     let start = Instant::now();
     let dur = || start.elapsed().as_millis() as u64;
-    let file_path = resolve_path(&str_arg(args, "path"));
+    let file_path = resolve_path_in(cwd, &str_arg(args, "path"));
     let path_str = file_path.to_string_lossy().into_owned();
     let content = match args.get("content") {
         Some(Value::String(s)) => s.clone(),
@@ -878,15 +895,18 @@ fn list_dir_walk<'a>(
     })
 }
 
-pub(crate) async fn exec_list_directory(args: &Value) -> ToolResult {
+pub(crate) async fn exec_list_directory(args: &Value, cwd: &Path) -> ToolResult {
     let start = Instant::now();
     let dur = || start.elapsed().as_millis() as u64;
     let path_arg = str_arg(args, "path");
-    let dir_path = resolve_path(if path_arg.is_empty() {
-        "."
-    } else {
-        path_arg.as_str()
-    });
+    let dir_path = resolve_path_in(
+        cwd,
+        if path_arg.trim().is_empty() {
+            "."
+        } else {
+            path_arg.as_str()
+        },
+    );
     let dir_str = dir_path.to_string_lossy().into_owned();
     let recursive = truthy(args.get("recursive"));
 
@@ -921,8 +941,29 @@ fn format_dual_boundary(text: &str, max_chars: usize) -> String {
     format!("{head}\n\n[... {omitted} characters omitted to preserve failure diagnostics ...]\n\n{tail}")
 }
 
+fn looks_like_server_command(command: &str) -> bool {
+    let lower = command.to_ascii_lowercase();
+    [
+        " dev",
+        ":dev",
+        " serve",
+        " server",
+        "watch",
+        "nodemon",
+        "http.server",
+        "uvicorn",
+        "next start",
+        "vite",
+        "cargo run",
+        "nexus-server",
+    ]
+    .iter()
+    .any(|kw| lower.contains(kw))
+}
+
 pub(crate) async fn exec_run_command(
     args: &Value,
+    default_cwd: &Path,
     cancel: Option<CancellationToken>,
 ) -> ToolResult {
     let start = Instant::now();
@@ -936,10 +977,10 @@ pub(crate) async fn exec_run_command(
     }
 
     let cwd_arg = str_arg(args, "cwd");
-    let cwd = if cwd_arg.is_empty() {
-        None
+    let cwd = if cwd_arg.trim().is_empty() {
+        default_cwd.exists().then(|| default_cwd.to_path_buf())
     } else {
-        Some(resolve_path(&cwd_arg))
+        Some(resolve_path_in(default_cwd, &cwd_arg))
     };
     let timeout = num_or(args.get("timeout"), 30_000.0) as u64;
     let argv = ["bash", "-c", command.as_str()];
@@ -964,10 +1005,15 @@ pub(crate) async fn exec_run_command(
     let stdout = sanitize_tool_bytes(&result.stdout);
     let stderr = sanitize_tool_bytes(&result.stderr);
 
+    let server_hint = result.timed_out && looks_like_server_command(&command);
     let mut sections: Vec<String> = vec![
         format!("$ {command}"),
         if result.timed_out {
-            "TIMED OUT after timeout limit (process group terminated)".to_string()
+            if server_hint {
+                "TIMED OUT after timeout limit (process group terminated). Tip: this looks like a long-running server or watcher — use `manage_process` with action=\"start\" to run it in the background and inspect logs with action=\"logs\".".to_string()
+            } else {
+                "TIMED OUT after timeout limit (process group terminated)".to_string()
+            }
         } else {
             format!("Exit code: {}", result.exit_code)
         },
@@ -986,7 +1032,11 @@ pub(crate) async fn exec_run_command(
         error: if result.aborted {
             Some("Command aborted by user".to_string())
         } else if result.timed_out {
-            Some("Command timed out and was terminated".to_string())
+            if server_hint {
+                Some("Command timed out and was terminated (use `manage_process` with action=\"start\" for persistent servers/watchers)".to_string())
+            } else {
+                Some("Command timed out and was terminated".to_string())
+            }
         } else if result.exit_code != 0 {
             Some(format!("Command exited with code {}", result.exit_code))
         } else {
@@ -998,17 +1048,21 @@ pub(crate) async fn exec_run_command(
 
 pub(crate) async fn exec_search_files(
     args: &Value,
+    cwd: &Path,
     cancel: Option<CancellationToken>,
 ) -> ToolResult {
     let start = Instant::now();
     let dur = || start.elapsed().as_millis() as u64;
     let pattern = str_arg(args, "pattern").trim().to_string();
     let path_arg = str_arg(args, "path");
-    let search_path = resolve_path(if path_arg.is_empty() {
-        "."
-    } else {
-        path_arg.as_str()
-    });
+    let search_path = resolve_path_in(
+        cwd,
+        if path_arg.trim().is_empty() {
+            "."
+        } else {
+            path_arg.as_str()
+        },
+    );
     let search_str = search_path.to_string_lossy().into_owned();
     let content_search = truthy(args.get("content_search"));
 
@@ -1025,10 +1079,15 @@ pub(crate) async fn exec_search_files(
             "3",
             "--exclude-dir=node_modules",
             "--exclude-dir=.git",
+            "--exclude-dir=target",
             "--exclude-dir=dist",
+            "--exclude-dir=build",
             "--exclude-dir=.next",
             "--exclude-dir=.cache",
             "--exclude-dir=coverage",
+            "--exclude-dir=venv",
+            "--exclude-dir=.venv",
+            "--exclude-dir=__pycache__",
             "-e",
             pattern.as_str(),
             "--",
@@ -1159,7 +1218,17 @@ pub(crate) async fn exec_search_files(
     // Supports glob patterns like "*.ts", "**/*.ts", "src/**/*.tsx", and
     // fuzzy names like "executor"
     let clean_pattern = pattern.strip_prefix("**/").unwrap_or(&pattern);
-    let excluded = ["*/node_modules/*", "*/.git/*", "*/dist/*"];
+    let excluded = [
+        "*/node_modules/*",
+        "*/.git/*",
+        "*/target/*",
+        "*/dist/*",
+        "*/build/*",
+        "*/.next/*",
+        "*/venv/*",
+        "*/.venv/*",
+        "*/__pycache__/*",
+    ];
     let path_glob = format!("*{}*", clean_pattern.replace("**/", ""));
     let fuzzy = format!("*{clean_pattern}*");
     let mut find_args: Vec<&str> = vec!["find", search_str.as_str()];
@@ -1236,14 +1305,21 @@ pub(crate) async fn exec_search_files(
     )
 }
 
-pub(crate) async fn exec_edit_file(args: &Value) -> ToolResult {
+pub(crate) async fn exec_edit_file(args: &Value, cwd: &Path) -> ToolResult {
     let start = Instant::now();
     let dur = || start.elapsed().as_millis() as u64;
-    let file_path = resolve_path(&str_arg(args, "path"));
+    let file_path = resolve_path_in(cwd, &str_arg(args, "path"));
     let path_str = file_path.to_string_lossy().into_owned();
     let old_text = str_arg(args, "old_text");
     let new_text = str_arg(args, "new_text");
     let replace_all = truthy(args.get("replace_all"));
+
+    if old_text == new_text {
+        return ToolResult::err(
+            "`old_text` and `new_text` are identical — no edit needed.",
+            dur(),
+        );
+    }
 
     if tokio::fs::metadata(&file_path).await.is_err() {
         return ToolResult::err(format!("File not found: {path_str}"), dur());
@@ -1256,13 +1332,9 @@ pub(crate) async fn exec_edit_file(args: &Value) -> ToolResult {
     let raw_content = String::from_utf8_lossy(&bytes).into_owned();
     let is_crlf = raw_content.contains("\r\n");
     let format_blast = || -> String {
-        if let Ok(cwd) = std::env::current_dir() {
-            let rep = crate::utils::symbols::calculate_blast_radius(&cwd, &file_path, None);
-            if rep.total_callers > 0 {
-                format!("\n{}", rep.summary_line())
-            } else {
-                String::new()
-            }
+        let rep = crate::utils::symbols::calculate_blast_radius(cwd, &file_path, None);
+        if rep.total_callers > 0 {
+            format!("\n{}", rep.summary_line())
         } else {
             String::new()
         }
@@ -1540,7 +1612,11 @@ pub(crate) async fn exec_edit_file(args: &Value) -> ToolResult {
     )
 }
 
-pub(crate) async fn exec_grep(args: &Value, cancel: Option<CancellationToken>) -> ToolResult {
+pub(crate) async fn exec_grep(
+    args: &Value,
+    cwd: &Path,
+    cancel: Option<CancellationToken>,
+) -> ToolResult {
     let start = Instant::now();
     let dur = || start.elapsed().as_millis() as u64;
     let pattern = str_arg(args, "pattern").trim().to_string();
@@ -1548,12 +1624,14 @@ pub(crate) async fn exec_grep(args: &Value, cancel: Option<CancellationToken>) -
         return ToolResult::err("grep requires a non-empty `pattern` argument.", dur());
     }
     let path_arg = str_arg(args, "path");
-    let search_input = if path_arg.is_empty() {
-        cwd_fallback()
-    } else {
-        path_arg
-    };
-    let search_path = resolve_path(&search_input);
+    let search_path = resolve_path_in(
+        cwd,
+        if path_arg.trim().is_empty() {
+            "."
+        } else {
+            path_arg.as_str()
+        },
+    );
     let search_str = search_path.to_string_lossy().into_owned();
     let output_mode = {
         let m = str_arg(args, "output_mode");
@@ -1601,9 +1679,16 @@ pub(crate) async fn exec_grep(args: &Value, cancel: Option<CancellationToken>) -
         Some(Value::Array(arr)) => arr
             .iter()
             .filter_map(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
             .map(String::from)
             .collect(),
-        Some(Value::String(s)) if !s.is_empty() => vec![s.clone()],
+        Some(Value::String(s)) if !s.trim().is_empty() => s
+            .split(',')
+            .map(str::trim)
+            .filter(|part| !part.is_empty())
+            .map(String::from)
+            .collect(),
         _ => Vec::new(),
     };
     for inc in &includes {
@@ -1613,10 +1698,16 @@ pub(crate) async fn exec_grep(args: &Value, cancel: Option<CancellationToken>) -
     for dir in [
         "node_modules",
         ".git",
+        "target",
         "dist",
+        "build",
         ".next",
         ".cache",
         "coverage",
+        "venv",
+        ".venv",
+        "__pycache__",
+        ".turbo",
     ] {
         flags.push(format!("--exclude-dir={dir}"));
     }
@@ -1764,7 +1855,7 @@ pub(crate) async fn exec_grep(args: &Value, cancel: Option<CancellationToken>) -
     )
 }
 
-pub(crate) async fn exec_glob(args: &Value) -> ToolResult {
+pub(crate) async fn exec_glob(args: &Value, cwd: &Path) -> ToolResult {
     let start = Instant::now();
     let dur = || start.elapsed().as_millis() as u64;
     let pattern = str_arg(args, "pattern").trim().to_string();
@@ -1775,12 +1866,14 @@ pub(crate) async fn exec_glob(args: &Value) -> ToolResult {
         );
     }
     let path_arg = str_arg(args, "path");
-    let search_input = if path_arg.is_empty() {
-        cwd_fallback()
-    } else {
-        path_arg
-    };
-    let search_path = resolve_path(&search_input);
+    let search_path = resolve_path_in(
+        cwd,
+        if path_arg.trim().is_empty() {
+            "."
+        } else {
+            path_arg.as_str()
+        },
+    );
     let search_str = search_path.to_string_lossy().into_owned();
     if tokio::fs::metadata(&search_path).await.is_err() {
         return ToolResult::err(format!("Directory not found: {search_str}"), dur());
@@ -1792,14 +1885,41 @@ pub(crate) async fn exec_glob(args: &Value) -> ToolResult {
     };
 
     // Port of `glob.scanSync({ cwd, dot: false, onlyFiles: true })`:
-    // files only, hidden files skipped, capped just past MAX_RESULTS.
+    // files only, hidden files & build artifact dirs skipped, capped just past MAX_RESULTS.
     // WalkDir is sync I/O — run it on the blocking pool.
     const MAX_RESULTS: usize = 200;
+    const IGNORED_DIRS: &[&str] = &[
+        "node_modules",
+        "target",
+        ".git",
+        "dist",
+        "build",
+        ".next",
+        ".cache",
+        "coverage",
+        "venv",
+        ".venv",
+        "__pycache__",
+        ".turbo",
+    ];
     let walk_root = search_path.clone();
     let walk_matcher = matcher;
     let mut matched: Vec<String> = tokio::task::spawn_blocking(move || {
         let mut matched: Vec<String> = Vec::new();
-        for entry in walkdir::WalkDir::new(&walk_root) {
+        let walker = walkdir::WalkDir::new(&walk_root).into_iter().filter_entry(|e| {
+            if e.depth() == 0 {
+                return true;
+            }
+            let name = e.file_name().to_string_lossy();
+            if name.starts_with('.') {
+                return false;
+            }
+            if e.file_type().is_dir() && IGNORED_DIRS.contains(&name.as_ref()) {
+                return false;
+            }
+            true
+        });
+        for entry in walker {
             let Ok(entry) = entry else { continue };
             if !entry.file_type().is_file() {
                 continue;
@@ -1808,12 +1928,6 @@ pub(crate) async fn exec_glob(args: &Value) -> ToolResult {
                 Ok(r) => r,
                 Err(_) => continue,
             };
-            let components_ok = rel
-                .components()
-                .all(|c| !c.as_os_str().to_string_lossy().starts_with('.'));
-            if !components_ok {
-                continue; // dot: false
-            }
             let rel_text = rel.to_string_lossy().into_owned();
             if walk_matcher.is_match(&rel_text) {
                 matched.push(rel_text);
@@ -1897,11 +2011,8 @@ pub(crate) async fn exec_web_fetch(
 
 pub(crate) async fn exec_file_tree(args: &serde_json::Value, cwd: &Path) -> ToolResult {
     let start = Instant::now();
-    let path = args
-        .get("path")
-        .and_then(|v| v.as_str())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| cwd.to_path_buf());
+    let path_str = str_arg(args, "path");
+    let path = resolve_path_in(cwd, if path_str.trim().is_empty() { "." } else { &path_str });
     let max_depth = args
         .get("max_depth")
         .and_then(|v| v.as_u64())
@@ -1937,14 +2048,10 @@ pub(crate) async fn exec_file_tree(args: &serde_json::Value, cwd: &Path) -> Tool
 
 pub(crate) async fn exec_code_symbols(args: &serde_json::Value, cwd: &Path) -> ToolResult {
     let start = Instant::now();
-    let Some(path_str) = args.get("path").and_then(|v| v.as_str()) else {
+    let Some(path_str) = args.get("path").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()) else {
         return ToolResult::err("Missing required argument 'path'", 0);
     };
-    let path = if Path::new(path_str).is_absolute() {
-        PathBuf::from(path_str)
-    } else {
-        cwd.join(path_str)
-    };
+    let path = resolve_path_in(cwd, path_str);
 
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
     match tokio::fs::read_to_string(&path).await {
@@ -2152,27 +2259,126 @@ pub(crate) fn exec_prompt_templates(args: &serde_json::Value) -> ToolResult {
 
 pub(crate) fn exec_data_visualize(args: &serde_json::Value) -> ToolResult {
     let start = Instant::now();
+    let elapsed = || start.elapsed().as_millis() as u64;
     let chart_type = args
         .get("chart_type")
         .and_then(|v| v.as_str())
         .unwrap_or("bar")
-        .to_lowercase();
+        .trim()
+        .to_ascii_lowercase();
     let title = args
         .get("title")
         .and_then(|v| v.as_str())
-        .unwrap_or("Data Visualization");
+        .unwrap_or("Data Visualization")
+        .trim();
     let subtitle = args
         .get("subtitle")
         .and_then(|v| v.as_str())
-        .unwrap_or("");
-    let Some(data) = args.get("data").and_then(|v| v.as_str()) else {
-        return ToolResult::err(
-            "Missing required argument 'data'",
-            start.elapsed().as_millis() as u64,
-        );
+        .unwrap_or("")
+        .trim();
+
+    let raw_data = match args.get("data") {
+        Some(serde_json::Value::String(s)) => s.clone(),
+        Some(v @ (serde_json::Value::Object(_) | serde_json::Value::Array(_))) => {
+            serde_json::to_string_pretty(v).unwrap_or_else(|_| v.to_string())
+        }
+        _ => return ToolResult::err("Missing required argument 'data'", elapsed()),
+    };
+    let trimmed_data = raw_data.trim();
+    if trimmed_data.is_empty() && !matches!(chart_type.as_str(), "financial" | "scenario" | "finance")
+    {
+        return ToolResult::err("Argument 'data' cannot be empty.", elapsed());
+    }
+
+    let (fence, body) = match chart_type.as_str() {
+        "mermaid" => {
+            if let Some(kind) = crate::render::find_kind("mermaid")
+                && let Err(code) = (kind.validate)(trimmed_data)
+            {
+                return ToolResult::err(
+                    format!(
+                        "Invalid Mermaid diagram ({code}). Start with a Mermaid diagram header (e.g. `flowchart TD`, `sequenceDiagram`, `classDiagram`, `stateDiagram-v2`, `erDiagram`, `gantt`, `pie`, `mindmap`, `timeline`)."
+                    ),
+                    elapsed(),
+                );
+            }
+            ("mermaid", trimmed_data.to_string())
+        }
+        "kpi" | "metric" => {
+            if let Err(code) = crate::render::validate_kpi(trimmed_data) {
+                return ToolResult::err(
+                    format!(
+                        "Invalid KPI scorecard payload ({code}). Provide a JSON array of `{{\"label\":\"...\",\"value\":...}}` items, `{{\"metrics\":[...]}}`, or a flat JSON metric map."
+                    ),
+                    elapsed(),
+                );
+            }
+            ("kpi", trimmed_data.to_string())
+        }
+        "financial" | "scenario" | "finance" => {
+            if let Err(code) = crate::render::validate_finance(trimmed_data) {
+                return ToolResult::err(
+                    format!(
+                        "Invalid financial scenario payload ({code}). Provide a JSON object with optional numeric fields (`revenue`, `growth`, `margin`, `discount`, `terminal`) or `{{}}`."
+                    ),
+                    elapsed(),
+                );
+            }
+            let body = if trimmed_data.is_empty() {
+                "{}".to_string()
+            } else {
+                trimmed_data.to_string()
+            };
+            ("finance", body)
+        }
+        "bar" | "hbar" | "stacked" | "line" | "area" | "scatter" | "combo" | "pie" | "donut" => {
+            let formatted = match crate::render::schema::parse_loose_value(trimmed_data) {
+                Ok(serde_json::Value::Object(mut obj)) => {
+                    obj.entry("type".to_string())
+                        .or_insert_with(|| serde_json::Value::String(chart_type.clone()));
+                    if !title.is_empty() {
+                        obj.entry("title".to_string())
+                            .or_insert_with(|| serde_json::Value::String(title.to_string()));
+                    }
+                    if !subtitle.is_empty() {
+                        obj.entry("subtitle".to_string())
+                            .or_insert_with(|| serde_json::Value::String(subtitle.to_string()));
+                    }
+                    serde_json::to_string_pretty(&serde_json::Value::Object(obj))
+                        .unwrap_or_else(|_| trimmed_data.to_string())
+                }
+                _ => trimmed_data.to_string(),
+            };
+            if let Err(code) = crate::render::validate_chart(&formatted) {
+                let reason = match code {
+                    "parse" => "data is not valid JSON",
+                    "length_mismatch" => "each series.values array length must equal labels.length",
+                    "too_many_points" => "chart exceeds the 500-point UI limit",
+                    _ => "provide non-empty `labels` + `series:[{\"name\":\"...\",\"values\":[...]}]` or row-object `data:[{...}]`",
+                };
+                return ToolResult::err(
+                    format!(
+                        "Invalid chart payload ({code}): {reason}. Expected JSON shape: {{\"type\":\"{chart_type}\",\"title\":\"...\",\"labels\":[\"A\",\"B\"],\"series\":[{{\"name\":\"Series\",\"values\":[1,2]}}]}}."
+                    ),
+                    elapsed(),
+                );
+            }
+            ("chart", formatted)
+        }
+        other => {
+            return ToolResult::err(
+                format!(
+                    "Unsupported chart_type '{other}'. Use one of: bar, hbar, stacked, line, area, scatter, combo, pie, donut, kpi, mermaid, financial."
+                ),
+                elapsed(),
+            );
+        }
     };
 
-    let mut out = String::with_capacity(data.len() + 256);
+    let mut out = String::with_capacity(body.len() + 256);
+    out.push_str(
+        "Validated and formatted. Include the fenced block below verbatim in your final markdown response so the studio UI renders it interactively:\n\n",
+    );
     out.push_str("### 📊 ");
     out.push_str(title);
     out.push('\n');
@@ -2182,36 +2388,182 @@ pub(crate) fn exec_data_visualize(args: &serde_json::Value) -> ToolResult {
     } else {
         out.push('\n');
     }
+    out.push_str("```");
+    out.push_str(fence);
+    out.push('\n');
+    out.push_str(&body);
+    out.push_str("\n```\n");
 
-    if chart_type == "mermaid" {
-        out.push_str("```mermaid\n");
-        out.push_str(data.trim());
-        out.push_str("\n```\n");
-    } else if chart_type == "kpi" || chart_type == "metric" {
-        out.push_str("```kpi\n");
-        out.push_str(data.trim());
-        out.push_str("\n```\n");
-    } else if chart_type == "financial" || chart_type == "scenario" {
-        out.push_str("```finance\n");
-        out.push_str(data.trim());
-        out.push_str("\n```\n");
-    } else {
-        out.push_str("```chart\n");
-        if serde_json::from_str::<serde_json::Value>(data).is_ok() {
-            out.push_str(data.trim());
-        } else {
-            let wrapped = serde_json::json!({
-                "type": chart_type,
-                "title": title,
-                "subtitle": subtitle,
-                "raw": data.trim(),
-            });
-            out.push_str(&wrapped.to_string());
+    ToolResult::ok(out, elapsed())
+}
+
+pub(crate) async fn exec_manage_process(args: &serde_json::Value, cwd: &Path) -> ToolResult {
+    use crate::services::background_process::{PROCESS_MANAGER, ProcessStatus};
+
+    let start = Instant::now();
+    let elapsed = || start.elapsed().as_millis() as u64;
+    let action = args
+        .get("action")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_ascii_lowercase())
+        .unwrap_or_default();
+
+    match action.as_str() {
+        "start" => {
+            let Some(command) = args
+                .get("command")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            else {
+                return ToolResult::err(
+                    "manage_process(action=\"start\") requires a non-empty 'command' argument.",
+                    elapsed(),
+                );
+            };
+            let target_cwd = match args
+                .get("cwd")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                Some(raw) => resolve_path_in(cwd, raw),
+                None => cwd.to_path_buf(),
+            };
+            if !target_cwd.is_dir() {
+                return ToolResult::err(
+                    format!(
+                        "Working directory does not exist: {}",
+                        target_cwd.display()
+                    ),
+                    elapsed(),
+                );
+            }
+            match PROCESS_MANAGER.spawn(command, &target_cwd).await {
+                Ok(info) => {
+                    tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+                    let initial_logs = PROCESS_MANAGER
+                        .get_logs(&info.id, Some(10))
+                        .unwrap_or_default();
+                    let mut out = format!(
+                        "Started background process id={} pid={} cwd={}\nCommand: {}\nNext: use manage_process(action=\"logs\", id=\"{}\") to inspect output or manage_process(action=\"stop\", id=\"{}\") to terminate.",
+                        info.id,
+                        info.pid,
+                        target_cwd.display(),
+                        info.command,
+                        info.id,
+                        info.id
+                    );
+                    if !initial_logs.is_empty() {
+                        out.push_str("\n\nInitial output:\n");
+                        out.push_str(&initial_logs.join("\n"));
+                    }
+                    ToolResult::ok(out, elapsed())
+                }
+                Err(e) => ToolResult::err(e, elapsed()),
+            }
         }
-        out.push_str("\n```\n");
+        "logs" => {
+            let Some(id) = args
+                .get("id")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            else {
+                return ToolResult::err(
+                    "manage_process(action=\"logs\") requires an 'id' argument.",
+                    elapsed(),
+                );
+            };
+            let tail = args
+                .get("tail")
+                .and_then(|v| v.as_u64())
+                .map(|n| (n as usize).clamp(1, 2000))
+                .or(Some(100));
+            let Some(lines) = PROCESS_MANAGER.get_logs(id, tail) else {
+                return ToolResult::err(
+                    format!(
+                        "Unknown process id '{id}'. Call manage_process(action=\"list\") to inspect active processes."
+                    ),
+                    elapsed(),
+                );
+            };
+            let status_label = PROCESS_MANAGER
+                .list()
+                .into_iter()
+                .find(|p| p.id == id)
+                .map(|p| match p.status {
+                    ProcessStatus::Running => format!("running (pid {})", p.pid),
+                    ProcessStatus::Exited(code) => format!("exited ({code})"),
+                    ProcessStatus::Killed => "killed".to_string(),
+                })
+                .unwrap_or_else(|| "unknown".to_string());
+            if lines.is_empty() {
+                ToolResult::ok(
+                    format!("Process {id} [{status_label}]: (no output captured yet)"),
+                    elapsed(),
+                )
+            } else {
+                ToolResult::ok(
+                    format!(
+                        "Process {id} [{status_label}] — last {} line(s):\n{}",
+                        lines.len(),
+                        lines.join("\n")
+                    ),
+                    elapsed(),
+                )
+            }
+        }
+        "stop" => {
+            let Some(id) = args
+                .get("id")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            else {
+                return ToolResult::err(
+                    "manage_process(action=\"stop\") requires an 'id' argument.",
+                    elapsed(),
+                );
+            };
+            match PROCESS_MANAGER.stop(id).await {
+                Ok(()) => ToolResult::ok(format!("Stopped process {id}."), elapsed()),
+                Err(e) => ToolResult::err(e, elapsed()),
+            }
+        }
+        "list" => {
+            let mut procs = PROCESS_MANAGER.list();
+            if procs.is_empty() {
+                return ToolResult::ok("(no managed background processes)", elapsed());
+            }
+            procs.sort_by(|a, b| b.started_at.cmp(&a.started_at));
+            let lines: Vec<String> = procs
+                .into_iter()
+                .map(|p| {
+                    let st = match p.status {
+                        ProcessStatus::Running => "running".to_string(),
+                        ProcessStatus::Exited(code) => format!("exited({code})"),
+                        ProcessStatus::Killed => "killed".to_string(),
+                    };
+                    format!(
+                        "- id={} | status={} | pid={} | started={} | cmd=`{}`",
+                        p.id,
+                        st,
+                        p.pid,
+                        p.started_at.format("%H:%M:%S UTC"),
+                        p.command
+                    )
+                })
+                .collect();
+            ToolResult::ok(lines.join("\n"), elapsed())
+        }
+        other => ToolResult::err(
+            format!(
+                "Invalid manage_process action '{other}'. Use 'start', 'logs', 'stop', or 'list'."
+            ),
+            elapsed(),
+        ),
     }
-
-    ToolResult::ok(out, start.elapsed().as_millis() as u64)
 }
 
 /// `think_again` — self-review control tool: grants the model one more agent

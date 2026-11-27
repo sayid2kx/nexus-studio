@@ -99,7 +99,9 @@ nexus-rs/
 │   │   ├── history.rs            # Alternating history compiler with tool output truncation
 │   │   └── types.rs              # Wire models, ThinkingConfig, function declarations, and round types
 │   ├── services/
+│   │   ├── background_process.rs # Detached background process manager (spawn, logs, stop, list)
 │   │   ├── checkpoints.rs        # Git/file rollback checkpoints
+│   │   ├── fingerprint.rs        # Cached polyglot stack & workspace tooling detector
 │   │   ├── git_review.rs         # Deep commit, branch, and diff reviews
 │   │   ├── goal_engine.rs        # Multi-step autonomous G-Engine
 │   │   ├── permission.rs         # Interactive tool permission grants and persistence
@@ -108,9 +110,10 @@ nexus-rs/
 │   │   ├── todo.rs               # Checklist and progress tracker
 │   │   └── web_fetch.rs          # Safe HTTP reader with HTML-to-markdown extraction
 │   ├── tools/
-│   │   ├── definitions.rs        # 22 Gemini tool schemas and mode-scoped chat declarations
-│   │   ├── executor.rs           # Cancel-aware tool dispatcher and process group manager
-│   │   └── need.rs               # Tool necessity analyzer (strips router headers, matches workspace/workflow cues)
+│   │   ├── definitions.rs        # 23 schema-validated tool declarations and mode-scoped chat sets
+│   │   ├── executor.rs           # Cancel-aware, cwd-anchored tool dispatcher & validated visualizer
+│   │   ├── need.rs               # Tool necessity analyzer (strips router headers, matches workspace/workflow cues)
+│   │   └── verify.rs             # Post-edit compiler/typecheck verifier (Rust, TS/Bun, Python, Go)
 │   ├── utils/
 │   │   ├── calc.rs               # Scientific math, clinical equations (CrCl, BMI, GFR)
 │   │   ├── content.rs            # Readability analytics (Flesch, Fog), word counts
@@ -138,19 +141,21 @@ nexus-rs/
     │   ├── Composer.tsx          # Floating 22px dock, model/mode/router chips, inverted primary Send
     │   ├── Transcript.tsx        # Left-aligned column, max-width 46rem, 24px turn gaps
     │   ├── Turns.tsx             # The Thread, UserTurn, AssistantTurn, InlineNoticeCard, NoOutputCard, InlineDecisionCard
+    │   ├── TasksView.tsx         # Goal milestones, live todo checklist, background process logs/stop monitor
+    │   ├── StatsView.tsx         # Session metrics and active sampling profile
     │   ├── Modals.tsx            # PermissionModal, QuestionModal, PlanCard, export/compute/auth dialogs
     │   ├── Scratchpad.tsx        # Slide-over drafting sheet with auto-local storage
     │   ├── CommandPalette.tsx    # ⌘K dialog with search, arrow-key navigation, Esc dismissal
     │   ├── InteractiveTable.tsx  # 12px radius, tabular numbers, CSV/Table toggle
     │   ├── InteractiveChart.tsx  # Constrained palette (Cool Tide, Warm Brass, Mint, Coral)
-    │   ├── MetricCards.tsx       # 12px radius KPI metric cards
     │   └── ui/                   # ShadCN UI primitives (Button, Badge, Card, Dialog, Tabs, etc.)
     └── lib/
-        ├── api.ts                # REST client wrapper
+        ├── api.ts                # REST client wrapper (including /api/process/*)
         ├── commands.ts           # Palette command suggestions with monochrome glyphs
-        ├── errors.ts             # Error/no-output classification, model fallback & toast tone inference
+        ├── errors.ts             # Error/no-output/user-route parsing, model fallback & toast tone inference
         ├── highlighter.ts        # Shiki lazy loader with LRU HTML memoization
         ├── markdown.ts           # Compact table repair and GFM cleanup
+        ├── risk.ts               # Tool safety risk & permission kicker classification
         ├── sse.ts                # Auto-reconnecting SSE subscriber
         └── store.ts              # Zustand global application store
 ```

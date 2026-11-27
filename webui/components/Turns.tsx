@@ -9,6 +9,7 @@ import {
   findRetryPrompt,
   parseNoOutputTurn,
   parseSystemNotice,
+  parseUserTurn,
   type ErrorCategory,
   type ParsedNoOutput,
   type ParsedSystemNotice,
@@ -177,12 +178,19 @@ export function WelcomeHero({ w }: { w: WelcomeInfo }) {
 /* ── User Turn ──────────────────────────────────────────────────────────── */
 
 export const UserTurn = memo(function UserTurn({ m }: { m: MessageItem }) {
+  const parsed = parseUserTurn(m.content);
   return (
     <div className="group flex flex-col items-end gap-1.5 self-end max-w-[85%]">
       {/* User message: surface-2 block with 12px radius, no avatar (Section 12) */}
       <div className="rounded-xl border border-line bg-surface-2 px-4 py-3 text-fg shadow-raised">
+        {parsed.routeLabel && (
+          <div className="mb-1.5 inline-flex items-center gap-1 rounded border border-line bg-surface-1 px-2 py-0.5 text-[10.5px] font-medium text-fg-muted">
+            <Sparkles size={10} className="text-live" aria-hidden="true" />
+            <span>{parsed.routeLabel}</span>
+          </div>
+        )}
         <p className="whitespace-pre-wrap text-sm leading-relaxed text-fg selection:bg-live-soft">
-          {m.content}
+          {parsed.body}
         </p>
         {m.attachments && m.attachments.length > 0 && (
           <div className="mt-2.5 flex flex-wrap gap-1.5">
@@ -735,8 +743,28 @@ function groupThreadCalls(calls: ToolCallEntry[]): ThreadStep[] {
 
 function getCallPath(c: ToolCallEntry): string | undefined {
   const args = (c.args ?? {}) as Record<string, unknown>;
+  if (c.name === "manage_process") {
+    const action = typeof args.action === "string" ? args.action : "list";
+    const cmd = typeof args.command === "string" ? args.command.slice(0, 48) : "";
+    const id = typeof args.id === "string" ? args.id.slice(0, 8) : "";
+    if (cmd) return `${action}: ${cmd}`;
+    if (id) return `${action} (${id})`;
+    return action;
+  }
+  if (c.name === "data_visualize") {
+    const kind = typeof args.chart_type === "string" ? args.chart_type : "chart";
+    const title = typeof args.title === "string" ? args.title.slice(0, 42) : "";
+    return title ? `${kind}: ${title}` : kind;
+  }
+  if (c.name === "todo_write" && Array.isArray(args.todos)) {
+    return `${args.todos.length} task${args.todos.length === 1 ? "" : "s"}`;
+  }
+  if (c.name === "calc_eval" && typeof args.expression === "string") {
+    return args.expression.slice(0, 48);
+  }
   if (typeof args.path === "string") return args.path;
   if (typeof args.pattern === "string") return args.pattern;
+  if (typeof args.query === "string") return args.query.slice(0, 48);
   if (typeof args.url === "string") return args.url;
   if (typeof args.command === "string") return args.command.slice(0, 50);
   return undefined;
@@ -751,7 +779,7 @@ function ThreadStepCard({ step, live }: { step: ThreadStep; live: boolean }) {
   return (
     <div className="relative group">
       {/* Node shape & color (Section 9) */}
-      <div className="absolute -left-[19px] top-1">
+      <div className="absolute -left-[19px] top-1.5">
         {isWait ? (
           <div className="h-2.5 w-2.5 rounded-full border-2 border-attn bg-surface-1" />
         ) : isRunning ? (
@@ -766,8 +794,9 @@ function ThreadStepCard({ step, live }: { step: ThreadStep; live: boolean }) {
       {/* Step Header: one line (title, detail, meta) */}
       <button
         type="button"
+        aria-expanded={open}
         onClick={() => setOpen(!open)}
-        className="flex h-6 w-full items-center gap-2 text-left text-xs hover:bg-surface-2/40 px-1 rounded transition select-none"
+        className="flex min-h-7 pointer-coarse:min-h-8 w-full items-center gap-2 text-left text-xs hover:bg-surface-2/40 px-1.5 py-0.5 rounded transition select-none"
       >
         <span
           className={`font-mono text-xs ${

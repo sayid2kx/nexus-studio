@@ -12,7 +12,7 @@ use crate::config::gemini::{DEFAULT_MAX_OUTPUT_TOKENS, DEFAULT_TOP_P, get_api_ke
 use crate::config::modes::{EnvironmentContext, get_mode_config, get_system_prompt};
 use crate::gemini::client::{GeminiClient, StreamChunk};
 use crate::gemini::history::build_gemini_history_opts;
-use crate::gemini::types::{Content, FunctionCallWire, GenerateRequest, GenerateRound, Part};
+use crate::gemini::types::{Content, GenerateRequest, GenerateRound, Part};
 use crate::services::permission::PermissionService;
 use crate::services::session_store::{SessionStore, smart_title_from};
 use crate::tools::executor::execute_tool;
@@ -1681,7 +1681,11 @@ impl ChatEngine {
             model,
             system_instruction: COMPACT_SYSTEM_PROMPT.to_string(),
             tools: Vec::new(),
-            temperature: Some(0.2),
+            temperature: Some(crate::config::gemini::optimal_temperature(
+                model,
+                TaskMode::General,
+                None,
+            )),
             top_p: Some(DEFAULT_TOP_P),
             max_output_tokens: Some(DEFAULT_MAX_OUTPUT_TOKENS),
             thinking: Some(crate::types::ThinkingConfig {
@@ -1885,11 +1889,16 @@ impl ChatEngine {
             return; // history still short of the window cut
         };
         let existing = self.compact_summary.read().clone();
+        let model = *self.model.read();
         let req = GenerateRequest {
-            model: *self.model.read(),
+            model,
             system_instruction: DIGEST_SYSTEM_PROMPT.to_string(),
             tools: Vec::new(),
-            temperature: Some(0.2),
+            temperature: Some(crate::config::gemini::optimal_temperature(
+                model,
+                TaskMode::General,
+                None,
+            )),
             top_p: Some(DEFAULT_TOP_P),
             max_output_tokens: Some(DEFAULT_MAX_OUTPUT_TOKENS),
             thinking: Some(crate::types::ThinkingConfig {
@@ -2145,23 +2154,27 @@ impl ChatEngine {
         let should_bridge = options.force_context_bridge
             || change.from_model.is_some()
             || change.from_mode.is_some();
+        let mut forced_contracts: Vec<&str> = Vec::new();
+        let router_directive = if content.starts_with("[Router: Interactive Chart]") {
+            forced_contracts.push("chart");
+            Some("[Router: Interactive Chart] — Prefer `data_visualize` (or validated ```chart / ```kpi / ```finance / ```mermaid fences) with accurate series data and include the validated fenced block in your final markdown response.")
+        } else if content.starts_with("[Router: Codex Canvas]") {
+            forced_contracts.push("codex");
+            Some("[Router: Codex Canvas] — Deliver a complete, self-contained single ````html document with rich interactivity inside ONE code fence.")
+        } else if content.starts_with("[Router: Deep Reasoning]") {
+            Some("[Router: Deep Reasoning] — Reason carefully from first principles before answering or committing to edits.")
+        } else if content.starts_with("[Router: Fast Response]") || content.starts_with("[Router: Fast Path]") {
+            Some("[Router: Fast Response] — Answer concisely and directly without redundant ceremony.")
+        } else {
+            None
+        };
+        let render_contracts =
+            crate::render::turn_contracts(target_mode, &content, &forced_contracts);
+
         let mut effective_prompt = options
             .prompt_for_model
             .clone()
-            .unwrap_or_else(|| {
-                let mut forced: Vec<&str> = Vec::new();
-                if content.starts_with("[Router: Interactive Chart]") {
-                    forced.push("chart");
-                } else if content.starts_with("[Router: Codex Canvas]") {
-                    forced.push("codex");
-                }
-                let contracts = crate::render::turn_contracts(target_mode, &content, &forced);
-                if contracts.is_empty() {
-                    content.to_string()
-                } else {
-                    format!("{content}\n\n{contracts}")
-                }
-            });
+            .unwrap_or_else(|| content.to_string());
         if should_bridge && !self.raw_history.read().is_empty() {
             effective_prompt = crate::utils::context_bridge::compose_prompt_with_previous_context(
                 &effective_prompt,
@@ -2217,7 +2230,7 @@ impl ChatEngine {
         })
         .await
         .unwrap_or(None);
-        let system_instruction = match memory {
+        let mut system_instruction = match memory {
             Some(ctx) => format!(
                 "{base_system}\n\n{}",
                 crate::services::project_context::system_prompt_section(&ctx)
@@ -2226,23 +2239,42 @@ impl ChatEngine {
         };
         // Compacted-session summary (from `/compact` / auto-compaction)
         // rides on the system prompt — never pruned by the history builder.
-        let compact_summary = self.compact_summary.read().clone();
-        let system_instruction = match compact_summary {
-            Some(summary) => format!(
-                "{system_instruction}\n\n{}",
-                compact_summary_section(&summary)
-            ),
-            None => system_instruction,
-        };
+        if let Some(summary) = self.compact_summary.read().clone() {
+            system_instruction.push_str("\n\n");
+            system_instruction.push_str(&compact_summary_section(&summary));
+        }
         // `/plan` turns switch to the read-only planning doctrine.
-        let system_instruction = if options.plan_objective.is_some() {
-            format!(
-                "{system_instruction}\n\n{}",
-                crate::config::modes::PLAN_MODE
-            )
+        if options.plan_objective.is_some() {
+            system_instruction.push_str("\n\n");
+            system_instruction.push_str(crate::config::modes::PLAN_MODE);
+        }
+        let fingerprint = if supply_tools
+            || matches!(
+                target_mode,
+                TaskMode::Code | TaskMode::Architect | TaskMode::Debug
+            ) {
+            Some(crate::services::fingerprint::detect_cached(&cwd_path).await)
         } else {
-            system_instruction
+            None
         };
+        let runtime_todos = self.todos.read().clone();
+        let runtime_pending_plan = self.pending_plan.read().clone();
+        let runtime_procs = crate::services::background_process::PROCESS_MANAGER.list();
+        let studio_runtime = build_studio_runtime_context(
+            fingerprint.as_ref(),
+            &runtime_todos,
+            runtime_pending_plan.as_ref(),
+            options.plan_objective.is_some(),
+            &runtime_procs,
+            target_mode,
+            router_directive,
+            &render_contracts,
+        );
+        if !studio_runtime.is_empty() {
+            system_instruction.push_str("\n\n");
+            system_instruction.push_str(&studio_runtime);
+        }
+
         // Knowledge turns ship zero tool declarations — the model cannot
         // call what it was not offered, and we stop paying the schema
         // tokens on every trivia turn. Workspace turns keep the full
@@ -2254,11 +2286,12 @@ impl ChatEngine {
             Vec::new()
         };
         let mode_temp = get_mode_config(target_mode).temperature;
-        let temperature = crate::config::gemini::optimal_temperature(target_model, target_mode, mode_temp);
+        let temperature =
+            crate::config::gemini::optimal_temperature(target_model, target_mode, mode_temp);
         let thinking = crate::config::gemini::thinking_config_for_turn(
             target_model,
             target_mode,
-            &effective_prompt,
+            &user_msg.content,
             supply_tools,
             options.plan_objective.is_some(),
         );
@@ -2284,7 +2317,7 @@ impl ChatEngine {
             .model_window_start(&raw)
             .min(raw.len().saturating_sub(1));
         let mut conversation = build_gemini_history_opts(&raw[window_start..raw.len() - 1], true);
-        conversation.push(Content::user_text(&effective_prompt));
+        append_user_turn_merged(&mut conversation, &effective_prompt);
 
         let client = self.client_for_key(&api_key);
 
@@ -2295,7 +2328,7 @@ impl ChatEngine {
         } = self
             .stream_round_with_retry(&client, &req, &conversation)
             .await?;
-        conversation.push(model_turn_content(&round));
+        conversation.push(round.to_model_content());
 
         // Token accounting only resets on real usage data — a cancelled turn
         // (no usage chunk streamed) keeps the previous count.
@@ -2305,19 +2338,23 @@ impl ChatEngine {
         // ── Multi-round tool loop for the draft (port of executeToolCalls) ──
         let env = ToolLoopEnv {
             tool_ctx: crate::types::ToolContext {
-                cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+                cwd: cwd_path,
                 prompt: self.gate.clone(),
                 questions: Some(self.question_gate.clone()),
                 cancel: Some(cancel.clone()),
             },
             cancel: cancel.clone(),
         };
-        let (draft_extra, draft_tokens) = self
+        let (draft_extra, draft_tokens, loop_thinking_ms) = self
             .continue_with_tools(&client, &req, &mut conversation, &mut round, &env)
             .await?;
         if let Some(t) = draft_tokens {
             context_tokens = t;
         }
+        let combined_thinking_ms = match (first_thinking_ms, loop_thinking_ms) {
+            (Some(a), Some(b)) => Some(a + b),
+            (a, b) => a.or(b),
+        };
 
         // Draft chat canvas (TS finalize rule): with tool rounds, the
         // committed draft starts at the first post-tool round (round-1
@@ -2346,7 +2383,7 @@ impl ChatEngine {
                 &draft_canvas,
                 &identity,
                 turn_started,
-                first_thinking_ms,
+                combined_thinking_ms,
                 self.live_tools.read().clone(),
                 true,
             );
@@ -2578,14 +2615,15 @@ impl ChatEngine {
         conversation: &mut Vec<Content>,
         round: &mut GenerateRound,
         env: &ToolLoopEnv,
-    ) -> Result<(Vec<String>, Option<i64>)> {
+    ) -> Result<(Vec<String>, Option<i64>, Option<i64>)> {
         let tool_ctx = env.tool_ctx.clone();
         let cancel = env.cancel.clone();
         let mut extra_texts: Vec<String> = Vec::new();
         let mut tokens: Option<i64> = None;
+        let mut extra_thinking_ms: Option<i64> = None;
         let mut fcs = std::mem::take(&mut round.function_calls);
         if fcs.is_empty() {
-            return Ok((extra_texts, tokens));
+            return Ok((extra_texts, tokens, extra_thinking_ms));
         }
 
         let mut iteration = 0usize;
@@ -2719,9 +2757,7 @@ impl ChatEngine {
             let mut fn_turn = Content::function_responses(responses);
             let at_iteration_cap = iteration >= TOOL_LOOP_MAX_ITERATIONS && !req.tools.is_empty();
             if at_iteration_cap {
-                fn_turn.parts.push(crate::gemini::types::Part::text(
-                    "Maximum tool iterations reached. Do not call additional tools; provide your complete final answer now using only the tool outputs gathered above.",
-                ));
+                append_iteration_cap_notice(&mut fn_turn);
             }
             conversation.push(fn_turn);
 
@@ -2745,11 +2781,14 @@ impl ChatEngine {
             if let Some(t) = round_total_tokens_opt(&rep.round) {
                 tokens = Some(t);
             }
+            if let Some(ms) = rep.thinking_ms {
+                extra_thinking_ms = Some(extra_thinking_ms.unwrap_or(0) + ms);
+            }
             extra_texts.push(rep.round.text.clone());
-            conversation.push(model_turn_content(&rep.round));
+            conversation.push(rep.round.to_model_content());
             fcs = rep.round.function_calls;
         }
-        Ok((extra_texts, tokens))
+        Ok((extra_texts, tokens, extra_thinking_ms))
     }
 
     /// Streams one round; forwards chunks to the UI. Answer text flips the
@@ -2852,6 +2891,7 @@ impl ChatEngine {
         allow_tool_calls: bool,
     ) -> Result<RoundReport> {
         let mut attempt = 0usize;
+        let mut fallback_req: Option<GenerateRequest> = None;
         loop {
             // A queued interrupt never waits out a retry backoff.
             if self.turn_cancelled() {
@@ -2861,15 +2901,26 @@ impl ChatEngine {
                 });
             }
             attempt += 1;
+            let active_req = fallback_req.as_ref().unwrap_or(req);
+            let draft_len_before = self.live_draft.read().len();
             match self
-                .stream_round_inner(client, req, contents, allow_tool_calls)
+                .stream_round_inner(client, active_req, contents, allow_tool_calls)
                 .await
             {
                 Ok(mut r) => {
+                    let no_text_emitted = self.live_draft.read().len() == draft_len_before;
                     let empty_malformed = r.round.text.is_empty()
                         && r.round.function_calls.is_empty()
                         && r.round.finish_reason.as_deref() == Some("MALFORMED_FUNCTION_CALL");
-                    if empty_malformed && !self.turn_cancelled() && attempt <= TRANSIENT_RETRY_ATTEMPTS {
+                    let empty_stop = attempt == 1
+                        && no_text_emitted
+                        && r.round.text.is_empty()
+                        && r.round.function_calls.is_empty()
+                        && r.round.finish_reason.as_deref() == Some("STOP");
+                    if (empty_malformed || empty_stop)
+                        && !self.turn_cancelled()
+                        && attempt <= TRANSIENT_RETRY_ATTEMPTS
+                    {
                         let cancel = self.turn_cancel.lock().clone();
                         tokio::select! {
                             _ = cancel.cancelled() => {
@@ -2895,9 +2946,31 @@ impl ChatEngine {
                 }
                 Err(e) => {
                     let msg = format!("{e:#}");
-                    let transient = ["503", "429", "high demand", "Service Unavailable"]
-                        .iter()
-                        .any(|m| msg.contains(m));
+                    if active_req.thinking.is_some()
+                        && crate::config::gemini::is_thinking_config_unsupported_error(&msg)
+                    {
+                        let mut stripped = active_req.clone();
+                        stripped.thinking = None;
+                        fallback_req = Some(stripped);
+                        continue;
+                    }
+                    let no_text_emitted = self.live_draft.read().len() == draft_len_before;
+                    let transient = [
+                        "503",
+                        "502",
+                        "504",
+                        "500",
+                        "429",
+                        "high demand",
+                        "Service Unavailable",
+                        "RESOURCE_EXHAUSTED",
+                        "UNAVAILABLE",
+                        "INTERNAL",
+                        "DEADLINE_EXCEEDED",
+                    ]
+                    .iter()
+                    .any(|m| msg.contains(m))
+                        || (no_text_emitted && msg.contains("Gemini stream error"));
                     if attempt <= TRANSIENT_RETRY_ATTEMPTS && transient {
                         let cancel = self.turn_cancel.lock().clone();
                         tokio::select! {
@@ -4162,49 +4235,199 @@ mod tests {
             &SendMessageOptions::default()
         ));
     }
+
+    #[test]
+    fn studio_runtime_context_surfaces_todos_plan_processes_and_architect_gate() {
+        let todos = vec![
+            TodoItem {
+                content: "Wire manage_process".into(),
+                active_form: "Wiring manage_process".into(),
+                status: TodoStatus::InProgress,
+            },
+            TodoItem {
+                content: "Add schema tests".into(),
+                active_form: "Adding schema tests".into(),
+                status: TodoStatus::Pending,
+            },
+        ];
+        let pending = PlanProposal {
+            objective: "Refactor SSE pump".into(),
+            plan_text: "1. Audit\n2. Implement".into(),
+        };
+        let procs = vec![crate::services::background_process::ProcessInfo {
+            id: "proc-123".into(),
+            command: "bun run dev".into(),
+            pid: 4242,
+            started_at: chrono::Utc::now(),
+            status: crate::services::background_process::ProcessStatus::Running,
+        }];
+        let rendered = build_studio_runtime_context(
+            None,
+            &todos,
+            Some(&pending),
+            false,
+            &procs,
+            TaskMode::Architect,
+            Some("[Router: Deep Reasoning] — Reason carefully."),
+            "",
+        );
+        assert!(rendered.contains("Architect mode disables file mutations"));
+        assert!(rendered.contains("`[in_progress]` Wire manage_process"));
+        assert!(rendered.contains("Refactor SSE pump"));
+        assert!(rendered.contains("id=`proc-123`"));
+        assert!(rendered.contains("bun run dev"));
+        assert!(rendered.contains("[Router: Deep Reasoning]"));
+    }
+
+    #[test]
+    fn append_user_turn_merged_coalesces_consecutive_user_entries() {
+        let mut conv = vec![Content::user_text("[Command output from `! echo hi`: hi]")];
+        append_user_turn_merged(&mut conv, "what did it print?");
+        assert_eq!(conv.len(), 1);
+        assert_eq!(conv[0].role, "user");
+        assert_eq!(conv[0].parts.len(), 2);
+        assert_eq!(
+            conv[0].parts[1].text.as_deref(),
+            Some("what did it print?")
+        );
+    }
+
+    #[test]
+    fn append_iteration_cap_notice_preserves_strict_function_response_parts() {
+        let mut fn_turn = Content::function_responses(vec![(
+            "read_file".to_string(),
+            json!({ "output": "file body" }),
+        )]);
+        append_iteration_cap_notice(&mut fn_turn);
+        assert_eq!(fn_turn.parts.len(), 1);
+        assert!(fn_turn.parts[0].function_response.is_some());
+        let out = fn_turn.parts[0]
+            .function_response
+            .as_ref()
+            .unwrap()
+            .response["output"]
+            .as_str()
+            .unwrap();
+        assert!(out.contains("file body"));
+        assert!(out.contains("Maximum tool iterations reached"));
+    }
 }
 
-/// Build the model `Content` for a streamed round (text part + any
-/// function-call parts) so subsequent rounds see it in `contents`.
-/// Per-part `thoughtSignature`s collected during streaming are echoed
-/// verbatim here — Gemini ≥3 rejects replayed functionCall parts without
-/// them (HTTP 400 `INVALID_ARGUMENT`).
-fn model_turn_content(round: &GenerateRound) -> Content {
-    let mut parts: Vec<Part> = Vec::with_capacity(round.function_calls.len() + 1);
-    if !round.text.is_empty() {
-        parts.push(Part {
-            text: Some(round.text.as_str().into()),
-            function_call: None,
-            function_response: None,
-            thought_signature: round.text_signature.clone(),
-        });
-    } else if round.text_signature.is_some()
-        && !round
-            .function_calls
-            .iter()
-            .any(|fc| fc.thought_signature.is_some())
+/// Assemble per-turn dynamic studio guidance for `system_instruction`:
+/// detected project tooling, Architect read-only reminder, live UI todos,
+/// pending unapproved plan notice, running background processes, cognitive
+/// router directive, and on-demand visual contracts.
+#[allow(clippy::too_many_arguments)]
+fn build_studio_runtime_context(
+    fingerprint: Option<&crate::services::fingerprint::ProjectFingerprint>,
+    todos: &[TodoItem],
+    pending_plan: Option<&PlanProposal>,
+    in_plan_turn: bool,
+    processes: &[crate::services::background_process::ProcessInfo],
+    mode: TaskMode,
+    router_directive: Option<&str>,
+    render_contracts: &str,
+) -> String {
+    let mut blocks: Vec<String> = Vec::new();
+
+    if let Some(fp) = fingerprint
+        && fp.is_known()
     {
-        parts.push(Part {
-            text: None,
-            function_call: None,
-            function_response: None,
-            thought_signature: round.text_signature.clone(),
-        });
+        blocks.push(fp.format_prompt_block().trim().to_string());
     }
-    for fc in &round.function_calls {
-        parts.push(Part {
-            text: None,
-            function_call: Some(FunctionCallWire {
-                name: fc.name.clone(),
-                args: fc.args.clone(),
-            }),
-            function_response: None,
-            thought_signature: fc.thought_signature.clone(),
-        });
+
+    if mode == TaskMode::Architect {
+        blocks.push(
+            "## Mode Constraint (Read-Only)\n\
+             - Architect mode disables file mutations (`write_file`, `edit_file`). Use read/search tools to analyze architecture and propose changes without calling mutating file tools."
+                .to_string(),
+        );
     }
-    Content {
-        role: "model".into(),
-        parts,
+
+    if !todos.is_empty() {
+        let mut s = String::from("## Active Studio Task Checklist\n");
+        for item in todos.iter().take(12) {
+            let tag = match item.status {
+                TodoStatus::Completed => "completed",
+                TodoStatus::InProgress => "in_progress",
+                TodoStatus::Pending => "pending",
+            };
+            s.push_str(&format!("- `[{tag}]` {}\n", item.content));
+        }
+        s.push_str("Keep these tasks synchronized via `todo_write` as work progresses.");
+        blocks.push(s);
+    }
+
+    if !in_plan_turn
+        && let Some(plan) = pending_plan
+    {
+        blocks.push(format!(
+            "## Pending Execution Plan\n\
+             A draft plan for **\"{}\"** is currently awaiting user approval in the studio Plan panel. Do not start executing its steps unless the user explicitly instructs you to proceed.",
+            plan.objective
+        ));
+    }
+
+    let running: Vec<_> = processes
+        .iter()
+        .filter(|p| p.status == crate::services::background_process::ProcessStatus::Running)
+        .take(6)
+        .collect();
+    if !running.is_empty() {
+        let mut s = String::from("## Running Background Processes\n");
+        for p in running {
+            s.push_str(&format!(
+                "- id=`{}` pid={} cmd=`{}`\n",
+                p.id, p.pid, p.command
+            ));
+        }
+        s.push_str("Inspect output via `manage_process(action=\"logs\", id=...)` or terminate with `manage_process(action=\"stop\", id=...)`.");
+        blocks.push(s);
+    }
+
+    if let Some(directive) = router_directive {
+        blocks.push(format!("## Active Studio Routing\n{directive}"));
+    }
+
+    if !render_contracts.trim().is_empty() {
+        blocks.push(render_contracts.trim().to_string());
+    }
+
+    if blocks.is_empty() {
+        String::new()
+    } else {
+        format!("# Live Studio Runtime Context\n\n{}", blocks.join("\n\n"))
+    }
+}
+
+/// Append the next user prompt while merging into an immediately preceding
+/// `user` turn (e.g. a `!` shell carrier or compaction marker) so the wire
+/// `contents` array never contains adjacent same-role entries.
+fn append_user_turn_merged(conversation: &mut Vec<Content>, prompt: &str) {
+    if let Some(last) = conversation.last_mut()
+        && last.role == "user"
+    {
+        last.parts.push(Part::text(prompt));
+        return;
+    }
+    conversation.push(Content::user_text(prompt));
+}
+
+/// Embed the max-iteration wrap-up notice inside the last `functionResponse`
+/// payload so `fn_turn` maintains an exact `N functionCalls == N functionResponses`
+/// match with zero stray text parts.
+fn append_iteration_cap_notice(fn_turn: &mut Content) {
+    const NOTICE: &str = "\n\n[Studio Notice: Maximum tool iterations reached for this turn. Do not call additional tools; provide your complete final answer now using only the tool outputs gathered above.]";
+    if let Some(last_part) = fn_turn.parts.last_mut()
+        && let Some(ref mut fr) = last_part.function_response
+    {
+        match fr.response.get_mut("output") {
+            Some(serde_json::Value::String(s)) => s.push_str(NOTICE),
+            _ => {
+                fr.response["studioNotice"] =
+                    serde_json::Value::String(NOTICE.trim().to_string());
+            }
+        }
     }
 }
 

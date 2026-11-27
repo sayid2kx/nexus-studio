@@ -47,6 +47,9 @@ pub const TOOL_NAMES: [&str; 8] = [
 fn string_prop(description: &str) -> Value {
     json!({ "type": "STRING", "description": description })
 }
+fn string_enum_prop(description: &str, values: &[&str]) -> Value {
+    json!({ "type": "STRING", "enum": values, "description": description })
+}
 fn number_prop(description: &str) -> Value {
     json!({ "type": "NUMBER", "description": description })
 }
@@ -179,12 +182,12 @@ static TOOL_DEFINITIONS: Lazy<Vec<ToolDefinition>> = Lazy::new(|| {
                     &[
                         ("pattern", string_prop("Regular expression to search for (grep-compatible). Example: \"useChat|useTerminal\"")),
                         ("path", string_prop("Directory (or file) to search. Defaults to current working directory.")),
-                        ("output_mode", string_prop("\"content\" = matching lines with file:lineNo prefix; \"files_with_matches\" = matching file paths only; \"count\" = match counts per file. Default: files_with_matches.")),
+                        ("output_mode", string_enum_prop("\"content\" = matching lines with file:lineNo prefix; \"files_with_matches\" = matching file paths only; \"count\" = match counts per file. Default: files_with_matches.", &["content", "files_with_matches", "count"])),
                         ("ignore_case", boolean_prop("Case-insensitive matching. Default: false.")),
                         ("context", number_prop("Lines of context around each match (content mode only).")),
                         ("before_context", number_prop("Lines of context BEFORE each match (content mode only).")),
                         ("after_context", number_prop("Lines of context AFTER each match (content mode only).")),
-                        ("glob", string_prop("Filter searched files by glob (e.g. \"*.ts\", or pass an array for several). Applies to file names, not paths.")),
+                        ("glob", string_prop("Filter searched files by filename glob (e.g. \"*.rs\", or comma-separated \"*.ts,*.tsx\"). Applies to file names, not paths.")),
                         ("head_limit", number_prop("Maximum entries returned (default 200).")),
                     ],
                     &["pattern"],
@@ -305,7 +308,7 @@ pub static CONTROL_TOOLS: Lazy<Vec<ToolDefinition>> = Lazy::new(|| {
                             "items": schema_object(
                                 &[
                                     ("content", string_prop("Imperative task statement, e.g. \"Fix SSE parser null handling\"")),
-                                    ("status", string_prop("pending | in_progress | completed — exactly one task may be in_progress while working")),
+                                    ("status", string_enum_prop("pending | in_progress | completed — exactly one task may be in_progress while working", &["pending", "in_progress", "completed"])),
                                     ("activeForm", string_prop("Present-continuous form shown while the task runs, e.g. \"Fixing SSE parser null handling\". Defaults to content when omitted.")),
                                 ],
                                 &["content", "status"],
@@ -418,7 +421,7 @@ pub static EXTENDED_TOOLS: Lazy<Vec<ToolDefinition>> = Lazy::new(|| {
                     &[
                         ("topic", string_prop("The subject or concept to generate quiz questions for")),
                         ("num_questions", number_prop("Number of questions to generate (default 3, max 10)")),
-                        ("difficulty", string_prop("Difficulty level: 'Beginner', 'Intermediate', or 'Advanced'")),
+                        ("difficulty", string_enum_prop("Difficulty level: 'Beginner', 'Intermediate', or 'Advanced'", &["Beginner", "Intermediate", "Advanced"])),
                     ],
                     &["topic"],
                 )),
@@ -449,7 +452,7 @@ pub static EXTENDED_TOOLS: Lazy<Vec<ToolDefinition>> = Lazy::new(|| {
                 description: "List or search curated domain prompt templates across Software Engineering, Content Creation, Medicine, and Education to scaffold high-quality multi-disciplinary tasks.".into(),
                 parameters: Some(schema_object(
                     &[
-                        ("category", string_prop("Filter by category: 'coding', 'content', 'medical', 'education', or 'all'")),
+                        ("category", string_enum_prop("Filter by category: 'coding', 'content', 'medical', 'education', or 'all'", &["coding", "content", "medical", "education", "all"])),
                         ("query", string_prop("Optional search query across titles and descriptions")),
                     ],
                     &[],
@@ -462,10 +465,10 @@ pub static EXTENDED_TOOLS: Lazy<Vec<ToolDefinition>> = Lazy::new(|| {
         ToolDefinition {
             declaration: FunctionDeclaration {
                 name: "data_visualize".into(),
-                description: "Generate interactive visual diagrams, charts, or financial scenario models for business, analytics, architecture, or finance queries. Returns clean formatted visualization blocks (markdown chart specifications, KPI metric grids, or mermaid diagrams) rendered interactively in the web UI. Supports: 'bar', 'line', 'area', 'pie', 'donut', 'kpi', 'mermaid', 'financial'.".into(),
+                description: "Validate and format an interactive chart, KPI scorecard, Mermaid diagram, or financial DCF block for the studio UI. Supports: 'bar', 'hbar', 'stacked', 'line', 'area', 'scatter', 'combo', 'pie', 'donut', 'kpi', 'mermaid', 'financial'. Returns a validated fenced block — include that returned block verbatim in your final markdown response so the UI renders it interactively.".into(),
                 parameters: Some(schema_object(
                     &[
-                        ("chart_type", string_prop("Type of visualization: 'bar', 'line', 'area', 'pie', 'donut', 'kpi', 'mermaid', or 'financial'")),
+                        ("chart_type", string_enum_prop("Visualization type", &["bar", "hbar", "stacked", "line", "area", "scatter", "combo", "pie", "donut", "kpi", "mermaid", "financial"])),
                         ("title", string_prop("Display title for the chart or diagram")),
                         ("data", string_prop("JSON data string or Mermaid syntax. For charts: JSON with labels and series/values. For mermaid: valid diagram syntax. For financial: scenario assumptions.")),
                         ("subtitle", string_prop("Optional subtitle, unit, or currency description (e.g. 'In Millions USD', 'Q1-Q4 2025')")),
@@ -476,6 +479,25 @@ pub static EXTENDED_TOOLS: Lazy<Vec<ToolDefinition>> = Lazy::new(|| {
             category: ToolCategory::Code,
             icon: "📊",
             danger_level: DangerLevel::Safe,
+        },
+        ToolDefinition {
+            declaration: FunctionDeclaration {
+                name: "manage_process".into(),
+                description: "Manage long-running background processes (dev servers, watchers, preview servers) in the studio backend without blocking turn execution. Use action=\"start\" to spawn a background server, action=\"logs\" to read recent output lines, action=\"list\" to inspect active/exited processes, and action=\"stop\" to terminate a process group.".into(),
+                parameters: Some(schema_object(
+                    &[
+                        ("action", string_enum_prop("Lifecycle operation to perform", &["start", "logs", "stop", "list"])),
+                        ("command", string_prop("Shell command to run when action=\"start\" (e.g. \"bun run dev\", \"cargo run --bin nexus-server\")")),
+                        ("cwd", string_prop("Working directory when action=\"start\". Defaults to workspace root.")),
+                        ("id", string_prop("Process UUID returned by start/list, required for action=\"logs\" or \"stop\".")),
+                        ("tail", number_prop("Recent log line count to return for action=\"logs\" (default 100).")),
+                    ],
+                    &["action"],
+                )),
+            },
+            category: ToolCategory::System,
+            icon: "🖥️",
+            danger_level: DangerLevel::Moderate,
         },
         ToolDefinition {
             declaration: FunctionDeclaration {
@@ -518,6 +540,10 @@ pub fn tool_declarations_for_chat(mode: crate::types::TaskMode) -> Vec<FunctionD
     let allow_extended = |name: &str| -> bool {
         match name {
             "complete_goal" => false,
+            "manage_process" => matches!(
+                mode,
+                TaskMode::Code | TaskMode::Architect | TaskMode::Debug | TaskMode::General
+            ),
             "clinical_reference" => matches!(mode, TaskMode::Medical | TaskMode::General),
             "quiz_generator" | "flashcard_builder" => {
                 matches!(mode, TaskMode::Tutor | TaskMode::General)
@@ -662,9 +688,9 @@ mod tests {
         assert!(!decls.iter().any(|d| d.name == "ask_user"));
         assert!(!decls.iter().any(|d| d.name == "todo_write"));
 
-        // Control-and-extension augmented surface: 8 + 3 + 11 = 22, in catalog order.
+        // Control-and-extension augmented surface: 8 + 3 + 12 = 23, in catalog order.
         let with_control = tool_declarations_with_control();
-        assert_eq!(with_control.len(), 22);
+        assert_eq!(with_control.len(), 23);
         assert_eq!(with_control[8].name, "think_again");
         assert_eq!(with_control[9].name, "ask_user");
         assert_eq!(with_control[10].name, "todo_write");
@@ -678,7 +704,8 @@ mod tests {
         assert_eq!(with_control[18].name, "flashcard_builder");
         assert_eq!(with_control[19].name, "prompt_templates");
         assert_eq!(with_control[20].name, "data_visualize");
-        assert_eq!(with_control[21].name, "complete_goal");
+        assert_eq!(with_control[21].name, "manage_process");
+        assert_eq!(with_control[22].name, "complete_goal");
 
         let viz = get_tool_info("data_visualize").expect("data_visualize resolvable");
         assert_eq!(viz.icon, "📊");
@@ -749,16 +776,19 @@ mod tests {
         assert!(code_names.contains(&"file_tree"));
         assert!(code_names.contains(&"code_symbols"));
         assert!(code_names.contains(&"data_visualize"));
+        assert!(code_names.contains(&"manage_process"));
 
         let med = tool_declarations_for_chat(TaskMode::Medical);
         let med_names = names(&med);
         assert!(med_names.contains(&"clinical_reference"));
+        assert!(!med_names.contains(&"manage_process"));
         assert!(!med_names.contains(&"complete_goal"));
 
         let tutor = tool_declarations_for_chat(TaskMode::Tutor);
         let tutor_names = names(&tutor);
         assert!(tutor_names.contains(&"quiz_generator"));
         assert!(tutor_names.contains(&"flashcard_builder"));
+        assert!(!tutor_names.contains(&"manage_process"));
         assert!(!tutor_names.contains(&"complete_goal"));
 
         let general = tool_declarations_for_chat(TaskMode::General);
@@ -766,6 +796,14 @@ mod tests {
         assert!(gen_names.contains(&"clinical_reference"));
         assert!(gen_names.contains(&"quiz_generator"));
         assert!(gen_names.contains(&"content_metrics"));
+        assert!(gen_names.contains(&"manage_process"));
         assert!(!gen_names.contains(&"complete_goal"));
+
+        let proc_def = get_tool_info("manage_process").expect("manage_process resolvable");
+        let proc_params = proc_def.declaration.parameters.unwrap();
+        let action_enum = proc_params["properties"]["action"]["enum"]
+            .as_array()
+            .expect("action enum");
+        assert_eq!(action_enum.len(), 4);
     }
 }

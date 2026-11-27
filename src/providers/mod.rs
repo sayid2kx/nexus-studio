@@ -118,7 +118,11 @@ mod tests {
         assert_eq!(gemini_contents[1].parts.len(), 2);
         assert!(gemini_contents[1].parts[1].function_call.is_some());
         assert_eq!(gemini_contents[2].role, "user");
-        assert!(gemini_contents[2].parts[0].function_response.is_some());
+        let fr = gemini_contents[2].parts[0]
+            .function_response
+            .as_ref()
+            .expect("functionResponse part");
+        assert_eq!(fr.name, "read_file");
     }
 
     #[test]

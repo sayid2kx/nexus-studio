@@ -1,13 +1,15 @@
 "use client";
 
 import { useNexus } from "@/lib/store";
-import { BarChart2, Cpu, Zap, Clock } from "lucide-react";
+import { BarChart2 } from "lucide-react";
 
 export default function StatsView() {
   const session = useNexus((x) => x.session);
   const totalTokens = session?.tokensUsed ?? 0;
+  const maxTokens = session?.contextWindow || 1_048_576;
   const turnsCount = session?.history?.length ?? 0;
   const model = session?.model ?? "gemini-flash-lite-latest";
+  const modeLabel = session?.modeName || session?.mode || "code";
 
   return (
     <div className="flex flex-col gap-5 p-4 select-none">
@@ -35,17 +37,21 @@ export default function StatsView() {
 
       {/* Model Spec */}
       <div className="rounded-lg border border-line bg-surface-1 p-3.5 space-y-2">
-        <div className="flex items-center justify-between text-xs">
+        <div className="flex items-center justify-between text-xs gap-3">
           <span className="text-fg-muted">Active model</span>
-          <span className="font-mono text-fg">{model}</span>
+          <span className="font-mono text-fg truncate">{model}</span>
         </div>
-        <div className="flex items-center justify-between text-xs">
+        <div className="flex items-center justify-between text-xs gap-3">
+          <span className="text-fg-muted">Active mode</span>
+          <span className="font-mono text-fg capitalize">{modeLabel}</span>
+        </div>
+        <div className="flex items-center justify-between text-xs gap-3">
           <span className="text-fg-muted">Context limit</span>
-          <span className="font-mono text-fg">1,048,576 tokens</span>
+          <span className="font-mono text-fg tabular-nums">{maxTokens.toLocaleString()} tokens</span>
         </div>
-        <div className="flex items-center justify-between text-xs">
-          <span className="text-fg-muted">Temperature</span>
-          <span className="font-mono text-fg">0.2</span>
+        <div className="flex items-center justify-between text-xs gap-3">
+          <span className="text-fg-muted">Sampling profile</span>
+          <span className="font-mono text-fg">1.0 · adaptive thinking</span>
         </div>
       </div>
     </div>

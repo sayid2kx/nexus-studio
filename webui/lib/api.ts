@@ -342,6 +342,20 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ data, mode }),
     }),
+
+  processList: () =>
+    request<{ ok: boolean; processes: import("@/types/wire").ProcessInfoWire[] }>("/api/process/list"),
+
+  processLogs: (id: string, tail = 100) =>
+    request<{ ok: boolean; id: string; lines: string[] }>(
+      `/api/process/logs?id=${encodeURIComponent(id)}&tail=${tail}`,
+    ),
+
+  processStop: (id: string) =>
+    request<{ ok: boolean; id: string }>("/api/process/stop", {
+      method: "POST",
+      body: JSON.stringify({ id }),
+    }),
 };
 
 export function eventSourceUrl(): string {

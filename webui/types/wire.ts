@@ -154,6 +154,17 @@ export interface GoalStateWire {
   finalSummary?: string | null;
 }
 
+export type ProcessStatusWire = "running" | { exited: number } | "killed";
+
+export interface ProcessInfoWire {
+  id: string;
+  command: string;
+  pid: number;
+  startedAt?: string;
+  started_at?: string;
+  status: ProcessStatusWire;
+}
+
 export interface SessionState {
   sessionId: string;
   sessionTitle: string;

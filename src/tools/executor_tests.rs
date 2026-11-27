@@ -825,8 +825,17 @@ async fn read_file_caps_very_long_text_output() {
 
 #[tokio::test]
 async fn list_directory_defaults_to_cwd() {
-    // cwd at test time is the nexus-rs crate root.
-    let res = run_tool("list_directory", json!({})).await;
+    // When `path` is omitted, `list_directory` uses `ctx.cwd`.
+    let repo_root = std::env::current_dir().unwrap();
+    let (ctx, _) = gate_ctx(&repo_root, ONCE);
+    let res = execute_tool(
+        &ToolCall {
+            name: "list_directory".into(),
+            args: json!({}),
+        },
+        &ctx,
+    )
+    .await;
     assert!(res.success, "{:?}", res.error);
     let out = res.output.as_deref().unwrap_or("");
     assert!(out.contains("Directory:"));
@@ -1401,4 +1410,151 @@ async fn run_command_preserves_head_and_tail_on_truncation() {
     let out = res.output.unwrap_or_default();
     assert!(out.contains("START_MARKER"));
     assert!(out.contains("END_FAILURE_SUMMARY"));
+}
+
+#[test]
+fn resolve_path_in_expands_tilde_and_joins_cwd() {
+    let cwd = Path::new("/tmp/workspace-a");
+    assert_eq!(resolve_path_in(cwd, "src/lib.rs"), cwd.join("src/lib.rs"));
+    let home = dirs::home_dir().expect("home dir available");
+    assert_eq!(resolve_path_in(cwd, "~"), home);
+    assert_eq!(resolve_path_in(cwd, "~/proj/file.rs"), home.join("proj/file.rs"));
+}
+
+#[tokio::test]
+async fn edit_file_rejects_identical_old_and_new_text() {
+    let file = tmp_dir("edit-noop").join("noop.rs");
+    run_tool("write_file", json!({ "path": file, "content": "fn a() {}\n" })).await;
+    let res = run_tool(
+        "edit_file",
+        json!({
+            "path": file,
+            "old_text": "fn a() {}",
+            "new_text": "fn a() {}",
+        }),
+    )
+    .await;
+    assert!(!res.success);
+    assert!(
+        res.error
+            .as_deref()
+            .unwrap_or("")
+            .contains("identical")
+    );
+}
+
+#[tokio::test]
+async fn data_visualize_validates_schemas_and_returns_interactive_fences() {
+    // Valid chart without embedded `type`/`title` in data JSON gets enriched & validated.
+    let valid = run_tool(
+        "data_visualize",
+        json!({
+            "chart_type": "bar",
+            "title": "Latency",
+            "data": r#"{"labels":["P50","P95"],"series":[{"name":"ms","values":[12,48]}]}"#,
+        }),
+    )
+    .await;
+    assert!(valid.success, "{:?}", valid.error);
+    let out = valid.output.as_deref().unwrap_or("");
+    assert!(out.contains("Include the fenced block below verbatim"));
+    assert!(out.contains("```chart"));
+    assert!(out.contains("\"type\": \"bar\""));
+
+    // Invalid series length returns actionable self-healing error.
+    let bad_chart = run_tool(
+        "data_visualize",
+        json!({
+            "chart_type": "line",
+            "title": "Mismatch",
+            "data": r#"{"labels":["A","B"],"series":[{"name":"S","values":[1]}]}"#,
+        }),
+    )
+    .await;
+    assert!(!bad_chart.success);
+    assert!(
+        bad_chart
+            .error
+            .as_deref()
+            .unwrap_or("")
+            .contains("length_mismatch")
+    );
+
+    // Invalid mermaid header rejected cleanly.
+    let bad_mermaid = run_tool(
+        "data_visualize",
+        json!({
+            "chart_type": "mermaid",
+            "title": "Flow",
+            "data": "not a valid mermaid diagram",
+        }),
+    )
+    .await;
+    assert!(!bad_mermaid.success);
+    assert!(
+        bad_mermaid
+            .error
+            .as_deref()
+            .unwrap_or("")
+            .contains("Mermaid")
+    );
+}
+
+#[tokio::test]
+async fn manage_process_starts_logs_lists_and_stops_cleanly() {
+    let dir = tmp_dir("proc-mgr");
+    let (ctx, prompted) = gate_ctx(&dir, ONCE);
+
+    // `start` is permission-gated (once)
+    let started = execute_tool(
+        &ToolCall {
+            name: "manage_process".into(),
+            args: json!({ "action": "start", "command": "echo managed_ok; sleep 5" }),
+        },
+        &ctx,
+    )
+    .await;
+    assert!(started.success, "{:?}", started.error);
+    assert_eq!(prompted.load(Ordering::SeqCst), 1);
+    let out = started.output.unwrap_or_default();
+    let id = out
+        .split("id=")
+        .nth(1)
+        .and_then(|s| s.split_whitespace().next())
+        .expect("process id printed")
+        .to_string();
+
+    // `logs` and `list` do not re-trigger the permission gate
+    let logs = execute_tool(
+        &ToolCall {
+            name: "manage_process".into(),
+            args: json!({ "action": "logs", "id": id, "tail": 10 }),
+        },
+        &ctx,
+    )
+    .await;
+    assert!(logs.success, "{:?}", logs.error);
+    assert!(logs.output.as_deref().unwrap_or("").contains("managed_ok"));
+
+    let list = execute_tool(
+        &ToolCall {
+            name: "manage_process".into(),
+            args: json!({ "action": "list" }),
+        },
+        &ctx,
+    )
+    .await;
+    assert!(list.success, "{:?}", list.error);
+    assert!(list.output.as_deref().unwrap_or("").contains(&id));
+
+    let stopped = execute_tool(
+        &ToolCall {
+            name: "manage_process".into(),
+            args: json!({ "action": "stop", "id": id }),
+        },
+        &ctx,
+    )
+    .await;
+    assert!(stopped.success, "{:?}", stopped.error);
+    assert_eq!(prompted.load(Ordering::SeqCst), 1, "only start is gated");
 }

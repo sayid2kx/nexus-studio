@@ -92,6 +92,7 @@ const PERMISSION_TITLE: Record<string, string> = {
   "write file": "Write this file?",
   "edit file": "Apply this edit?",
   "run command": "Run this command?",
+  "start background process": "Start this background process?",
 };
 
 function PermissionModal({ req }: { req: ReturnType<typeof useNexus.getState>["permission"] }) {
@@ -124,7 +125,7 @@ function PermissionModal({ req }: { req: ReturnType<typeof useNexus.getState>["p
 
   if (!req) return null;
 
-  const isCommand = req.tool === "run_command";
+  const isCommand = req.tool === "run_command" || req.tool === "manage_process";
   const headline = PERMISSION_TITLE[req.action] ?? `Allow ${req.tool}?`;
   const previewLabel = req.tool === "write_file"
     ? "First lines of new file"
@@ -152,7 +153,7 @@ function PermissionModal({ req }: { req: ReturnType<typeof useNexus.getState>["p
         aria-modal="true"
         aria-labelledby="permission-title"
         aria-describedby="permission-detail"
-        className="w-full max-w-lg rounded-2xl border border-line-strong bg-surface-1 p-6 shadow-modal anim-sheet outline-none"
+        className="w-full max-w-lg overscroll-contain rounded-2xl border border-line-strong bg-surface-1 p-6 shadow-modal anim-sheet outline-none"
       >
         {/* Action-first headline */}
         <div className="flex items-start gap-3.5">
@@ -172,7 +173,7 @@ function PermissionModal({ req }: { req: ReturnType<typeof useNexus.getState>["p
               {isCommand && (
                 <span className="select-none pt-px font-mono text-xs text-fg-subtle" aria-hidden="true">$</span>
               )}
-              <code className="max-h-28 min-w-0 flex-1 overflow-y-auto whitespace-pre-wrap break-all font-mono text-xs leading-relaxed text-fg">
+              <code className="max-h-28 min-w-0 flex-1 overflow-y-auto overscroll-contain whitespace-pre-wrap break-all font-mono text-xs leading-relaxed text-fg">
                 {req.target}
               </code>
               <Button
@@ -191,7 +192,7 @@ function PermissionModal({ req }: { req: ReturnType<typeof useNexus.getState>["p
                 <div className="mb-1.5 text-[11px] font-medium text-fg-subtle">
                   {previewLabel} <span className="opacity-70">· first 4 lines</span>
                 </div>
-                <pre className="max-h-36 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-line bg-surface-2 px-3 py-2 font-mono text-[11.5px] leading-relaxed text-fg-muted">
+                <pre className="max-h-36 overflow-auto overscroll-contain whitespace-pre-wrap break-words rounded-lg border border-line bg-surface-2 px-3 py-2 font-mono text-[11.5px] leading-relaxed text-fg-muted">
                   {req.preview}
                 </pre>
               </div>
@@ -257,6 +258,9 @@ function PermissionModal({ req }: { req: ReturnType<typeof useNexus.getState>["p
 function ToolKindGlyph({ tool }: { tool: string }) {
   if (tool === "run_command") {
     return <Terminal className="h-3.5 w-3.5" />;
+  }
+  if (tool === "manage_process") {
+    return <Play className="h-3.5 w-3.5" />;
   }
   if (tool === "write_file") {
     return <FilePlus className="h-3.5 w-3.5" />;
@@ -345,7 +349,7 @@ function QuestionModal({ request }: { request: ReturnType<typeof useNexus.getSta
         role="dialog"
         aria-modal="true"
         aria-labelledby="question-title"
-        className="w-full max-w-xl rounded-2xl border border-line bg-surface-1 p-6 shadow-modal anim-sheet outline-none"
+        className="w-full max-w-xl max-h-[85vh] overflow-y-auto overscroll-contain rounded-2xl border border-line bg-surface-1 p-6 shadow-modal anim-sheet outline-none"
       >
         {/* Question header */}
         <div className="mb-5">

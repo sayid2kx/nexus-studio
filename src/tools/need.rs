@@ -142,7 +142,7 @@ static WORD_CUES: Lazy<Regex> = Lazy::new(|| {
         r"webui\b|endpoints?\b|milestones?\b|checkpoints?\b|symbols?\b|stacktrace\w*|traceback\w*|",
         // tool names & inspection/debug verbs
         r"debug\w*|inspect\w*|grep\b|glob\b|file_tree\b|read_file\b|list_directory\b|",
-        r"code_symbols\b|run_command\b|web_fetch\b|",
+        r"code_symbols\b|run_command\b|web_fetch\b|manage_process\b|data_visualize\b|todo_write\b|",
         // language/ecosystem plumbing (package managers, build tools, VCS)
         r"build\w*|compile\w*|rebuild\w*|lint\w*|test\w*|spec\b|git\b|commit\w*|branch\w*|",
         r"merge\w*|rebase\w*|stash\b|diff\b|push\w*|pull\w*|clone\w*|checkout\w*|",
@@ -249,6 +249,13 @@ const PHRASE_CUES: &[&str] = &[
     "project structure",
     "folder structure",
     "directory tree",
+    "blast radius",
+    "dev server",
+    "background process",
+    "start the server",
+    "stop the server",
+    "code symbols",
+    "dependency tree",
 ];
 
 /// `notes.txt`, `src/main.rs`, `package.json` — any dotted filename token.
@@ -475,6 +482,8 @@ mod tests {
         workspace("what changed in the recent commits");
         workspace("show me the project structure");
         workspace("inspect how the frontend handles streaming");
+        workspace("start the dev server and check the logs");
+        workspace("check the blast radius before editing");
     }
 
     #[test]

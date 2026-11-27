@@ -51,9 +51,24 @@ const MODES = [
 ];
 
 const MODELS = [
-  { id: "gemini-flash-lite-latest", label: "Flash Lite", full: "Gemini Flash Lite Latest" },
-  { id: "gemini-flash-latest", label: "Flash Latest", full: "Gemini Flash Latest" },
-  { id: "gemini-4-hydrogen", label: "4 Hydrogen", full: "Gemini 4 Hydrogen" },
+  {
+    id: "gemini-flash-lite-latest",
+    label: "Flash Lite",
+    full: "Gemini Flash Lite Latest",
+    desc: "Fastest responses & lightweight tool loops",
+  },
+  {
+    id: "gemini-flash-latest",
+    label: "Flash Latest",
+    full: "Gemini Flash Latest",
+    desc: "Balanced coding, verification & multimodal tasks",
+  },
+  {
+    id: "gemini-4-hydrogen",
+    label: "4 Hydrogen",
+    full: "Gemini 4 Hydrogen",
+    desc: "Deepest reasoning (up to xhigh) for architecture",
+  },
 ];
 
 export default function Composer() {
@@ -196,12 +211,16 @@ export default function Composer() {
     const content = objective.trim();
     if (!content || !objectiveKind || busy) return;
     const kind = objectiveKind;
+    setObjective("");
     closePickers();
-    const prompt =
-      kind === "plan"
-        ? `Analyze the codebase read-only and propose a step-by-step implementation plan for: ${content}`
-        : `Achieve this goal end-to-end with verified milestones: ${content}`;
-    submitCommand(prompt);
+    if (kind === "plan") {
+      const prompt = `Analyze the codebase read-only and propose a step-by-step implementation plan for: ${content}`;
+      void api
+        .message(prompt, { planObjective: content })
+        .catch((e) => pushToast(e instanceof Error ? e.message : String(e)));
+    } else {
+      submitCommand(`/goal ${content}`);
+    }
   };
 
   useEffect(() => {
@@ -319,18 +338,18 @@ export default function Composer() {
       {/* Symbol Quick-Inject Suggestions */}
       {isSymbolOpen && symbolResults.length > 0 && (
         <div className="glass absolute bottom-[calc(100%+8px)] left-4 right-4 sm:left-4 sm:right-auto sm:w-[28rem] z-40 overflow-hidden rounded-[20px] shadow-2xl anim-rise border border-line">
-          <div className="flex items-center justify-between border-b border-line px-3.5 py-2 text-[11px] font-semibold text-frost-dim">
-            <span className="flex items-center gap-1.5 text-teal-bright">
+          <div className="flex items-center justify-between border-b border-line px-3.5 py-2 text-[11px] font-semibold text-fg-muted">
+            <span className="flex items-center gap-1.5 text-live">
               <span className="font-mono text-sm">#</span>
               <span>Workspace Symbols</span>
             </span>
-            <span className="text-[10px] text-frost-faint">{symbolResults.length} found</span>
+            <span className="text-[10px] text-fg-subtle">{symbolResults.length} found</span>
           </div>
           <div
             ref={symbolListRef}
             role="listbox"
             aria-label="Workspace symbols"
-            className="max-h-[18rem] overflow-y-auto p-1.5 no-scrollbar"
+            className="max-h-[18rem] overflow-y-auto overscroll-contain p-1.5 no-scrollbar"
           >
             {symbolResults.map((item, i) => (
               <button
@@ -342,30 +361,30 @@ export default function Composer() {
                 onClick={() => selectSymbol(item)}
                 className={`flex w-full items-center justify-between gap-3 rounded-[12px] px-3 py-2 text-left text-[12.5px] transition ${
                   i === symbolIndex
-                    ? "bg-teal-bright/15 text-frost font-medium"
-                    : "text-frost-dim hover:bg-panel-soft hover:text-frost"
+                    ? "bg-live-soft text-fg font-medium"
+                    : "text-fg-muted hover:bg-surface-2 hover:text-fg"
                 }`}
               >
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
-                    <span className="rounded bg-teal-bright/20 px-1.5 py-0.5 font-mono text-[10px] text-teal-bright uppercase">
+                    <span className="rounded bg-live-soft px-1.5 py-0.5 font-mono text-[10px] text-live uppercase">
                       {item.kind}
                     </span>
-                    <span className="font-mono font-medium text-frost truncate">{item.name}</span>
+                    <span className="font-mono font-medium text-fg truncate">{item.name}</span>
                   </div>
-                  <div className="mt-0.5 truncate font-mono text-[11px] text-frost-faint">
+                  <div className="mt-0.5 truncate font-mono text-[11px] text-fg-subtle">
                     {item.file}:{item.line}
                   </div>
                 </div>
                 {item.signature && (
-                  <span className="hidden sm:inline-block max-w-[160px] truncate font-mono text-[10.5px] text-frost-faint/70">
+                  <span className="hidden sm:inline-block max-w-[160px] truncate font-mono text-[10.5px] text-fg-subtle/80">
                     {item.signature}
                   </span>
                 )}
               </button>
             ))}
           </div>
-          <div className="flex items-center justify-between border-t border-line px-3.5 py-1.5 text-[10.5px] text-frost-faint">
+          <div className="flex items-center justify-between border-t border-line px-3.5 py-1.5 text-[10.5px] text-fg-subtle">
             <span>↑↓ navigate</span>
             <span>↵ or ⇥ inject</span>
             <span>⎋ dismiss</span>
@@ -565,19 +584,20 @@ export default function Composer() {
             <Popover title="Code Review Scope">
               <Row active={false} onClick={() => { setReviewOpen(false); submitCommand("/review staged"); }}>
                 <span className="text-[12.5px] font-medium">Staged changes</span>
-                <span className="text-[10px] text-frost-faint">staged</span>
+                <span className="text-[10px] text-fg-subtle">staged</span>
               </Row>
               <Row active={false} onClick={() => { setReviewOpen(false); submitCommand("/review last 3"); }}>
                 <span className="text-[12.5px] font-medium">Last 3 commits</span>
-                <span className="text-[10px] text-frost-faint">last 3</span>
+                <span className="text-[10px] text-fg-subtle">last 3</span>
               </Row>
               <Row active={false} onClick={() => { setReviewOpen(false); submitCommand("/review last 5"); }}>
                 <span className="text-[12.5px] font-medium">Last 5 commits</span>
-                <span className="text-[10px] text-frost-faint">last 5</span>
+                <span className="text-[10px] text-fg-subtle">last 5</span>
               </Row>
               <div className="border-t border-line p-2">
                 <input
                   value={reviewTarget}
+                  aria-label="Custom code review target"
                   onChange={(e) => setReviewTarget(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && reviewTarget.trim()) {
@@ -587,7 +607,7 @@ export default function Composer() {
                     }
                   }}
                   placeholder="commit ref, branch name, or file…"
-                  className="w-full rounded-[10px] border border-line bg-surface-inset px-2.5 py-1.5 text-[11.5px] outline-none placeholder:text-frost-faint focus:border-teal-bright/50"
+                  className="w-full rounded-[10px] border border-line bg-surface-2 px-2.5 py-1.5 text-[11.5px] text-fg outline-none placeholder:text-fg-subtle focus:border-live/50"
                 />
               </div>
             </Popover>
@@ -596,14 +616,16 @@ export default function Composer() {
           {objectiveKind && (
             <Popover title={objectiveKind === "plan" ? "Plan Implementation" : "Autonomous Goal"}>
               <div className="p-3">
-                <p className="mb-2 text-[11px] leading-relaxed text-frost-faint">
+                <p id="objective-hint" className="mb-2 text-[11px] leading-relaxed text-fg-subtle">
                   {objectiveKind === "plan"
-                    ? "Analyze the repository and formulate an implementation plan."
-                    : "Nexus will use workspace tools autonomously. Press Escape any time to stop."}
+                    ? "Analyze the repository read-only and formulate an approval-gated plan."
+                    : "Nexus will run verified workspace iterations autonomously. Press Escape any time to stop."}
                 </p>
                 <textarea
                   autoFocus
                   value={objective}
+                  aria-label={objectiveKind === "plan" ? "Implementation plan objective" : "Autonomous goal objective"}
+                  aria-describedby="objective-hint"
                   onChange={(e) => setObjective(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
@@ -612,15 +634,15 @@ export default function Composer() {
                     }
                   }}
                   placeholder={objectiveKind === "plan" ? "What should Nexus plan?" : "What goal should Nexus accomplish?"}
-                  className="min-h-20 w-full resize-y rounded-[12px] border border-line bg-surface-inset px-3 py-2 text-[12.5px] leading-relaxed outline-none placeholder:text-frost-faint focus:border-teal-bright/50"
+                  className="min-h-20 w-full resize-y rounded-[12px] border border-line bg-surface-2 px-3 py-2 text-[12.5px] leading-relaxed text-fg outline-none placeholder:text-fg-subtle focus:border-live/50"
                 />
                 <div className="mt-2.5 flex items-center justify-between gap-2">
-                  <span className="text-[10px] text-frost-faint">⌘/Ctrl + ↵ to begin</span>
+                  <span className="text-[10px] text-fg-subtle">⌘/Ctrl + ↵ to begin</span>
                   <button
                     type="button"
                     disabled={!objective.trim() || busy}
                     onClick={submitObjective}
-                    className="spring-press rounded-full bg-teal-bright px-3.5 py-1.5 text-[11.5px] font-medium text-white shadow-send transition hover:brightness-110 active:scale-95 disabled:opacity-40"
+                    className="spring-press rounded-full bg-primary px-3.5 py-1.5 text-[11.5px] font-medium text-primary-fg shadow-raised transition hover:opacity-90 active:scale-95 disabled:opacity-40"
                   >
                     {objectiveKind === "plan" ? "Generate Plan" : "Start Goal"}
                   </button>
@@ -631,11 +653,11 @@ export default function Composer() {
 
           {clearOpen && (
             <Popover title="Clear Conversation">
-              <p className="px-3.5 py-2 text-[11.5px] leading-relaxed text-frost-faint">
+              <p className="px-3.5 py-2 text-[11.5px] leading-relaxed text-fg-subtle">
                 Start a clean session and clear the transcript view.
               </p>
               <Row active={false} onClick={() => { closePickers(); submitCommand("/clear"); }}>
-                <span className="text-[12.5px] font-medium text-ember">Clear Chat</span>
+                <span className="text-[12.5px] font-medium text-err">Clear Chat</span>
               </Row>
               <Row active={false} onClick={closePickers}>
                 <span className="text-[12.5px] font-medium">Keep Current</span>
@@ -645,11 +667,11 @@ export default function Composer() {
 
           {compactOpen && (
             <Popover title="Compact Context">
-              <p className="px-3.5 py-2 text-[11.5px] leading-relaxed text-frost-faint">
+              <p className="px-3.5 py-2 text-[11.5px] leading-relaxed text-fg-subtle">
                 Condense older messages into a summary to reclaim token space.
               </p>
               <Row active={false} onClick={() => { closePickers(); submitCommand("/compact"); }}>
-                <span className="text-[12.5px] font-medium text-teal-bright">Compact Now</span>
+                <span className="text-[12.5px] font-medium text-live">Compact Now</span>
               </Row>
               <Row active={false} onClick={closePickers}>
                 <span className="text-[12.5px] font-medium">Cancel</span>
@@ -708,7 +730,7 @@ function ModelChip({
           side="top"
           align="start"
           sideOffset={8}
-          className="w-64 max-w-[calc(100vw-2rem)] glass border border-line p-1 shadow-2xl rounded-xl z-50 anim-rise"
+          className="w-72 max-w-[calc(100vw-2rem)] glass border border-line p-1 shadow-2xl rounded-xl z-50 anim-rise"
         >
           <DropdownMenuLabel className="px-2.5 py-1.5 text-2xs font-semibold uppercase tracking-wider text-fg-subtle">
             Model Architecture
@@ -720,12 +742,15 @@ function ModelChip({
               <DropdownMenuItem
                 key={m.id}
                 onClick={() => onPick(m.id)}
-                className={`flex items-center justify-between rounded-md px-2.5 py-1.5 text-xs cursor-pointer transition ${
+                className={`flex items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-xs cursor-pointer transition ${
                   active ? "bg-surface-2 text-fg font-medium" : "text-fg-muted hover:bg-surface-2 hover:text-fg"
                 }`}
               >
-                <span>{m.full}</span>
-                {active && <span className="text-xs text-live font-bold">✓</span>}
+                <div className="min-w-0 flex-1">
+                  <div className="font-medium truncate">{m.full}</div>
+                  <div className="text-2xs text-fg-subtle truncate">{m.desc}</div>
+                </div>
+                {active && <span className="text-xs text-live font-bold shrink-0">✓</span>}
               </DropdownMenuItem>
             );
           })}
@@ -933,7 +958,7 @@ function ContextChip({
             </div>
             {contextFile && (
               <span
-                className="h-1.5 w-1.5 rounded-full bg-teal-bright shrink-0"
+                className="h-1.5 w-1.5 rounded-full bg-live shrink-0"
                 title={`Active project context: ${contextFile}`}
               />
             )}
@@ -976,7 +1001,7 @@ function ContextChip({
           </div>
 
           {/* Active Context Memory (NEXUS.md / AGENTS.md / Git Branch) */}
-          <div className="my-1 rounded-lg border border-line bg-surface-inset p-2 space-y-1.5 text-2xs">
+          <div className="my-1 rounded-lg border border-line bg-surface-2 p-2 space-y-1.5 text-2xs">
             {contextFile ? (
               <div className="flex items-center justify-between text-fg-muted">
                 <span className="flex items-center gap-1.5 text-fg">
@@ -990,7 +1015,7 @@ function ContextChip({
             ) : (
               <div className="flex items-center justify-between text-fg-subtle">
                 <span>Project Memory</span>
-                <span className="font-mono text-fg-faint">None</span>
+                <span className="font-mono text-fg-subtle">None</span>
               </div>
             )}
             {gitBranch && (
@@ -1012,7 +1037,7 @@ function ContextChip({
               className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-xs text-fg-muted hover:bg-surface-2 hover:text-fg transition disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
             >
               <div className="flex items-center gap-2">
-                <span className="text-teal-bright font-mono text-xs">⇥</span>
+                <span className="text-live font-mono text-xs">⇥</span>
                 <div className="text-left">
                   <div className="font-medium text-fg">Compact Context</div>
                   <div className="text-[10px] text-fg-subtle">Condense history to free space</div>
@@ -1027,9 +1052,9 @@ function ContextChip({
               className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-xs text-fg-muted hover:bg-surface-2 hover:text-fg transition disabled:opacity-40 cursor-pointer"
             >
               <div className="flex items-center gap-2">
-                <span className="text-ember font-mono text-xs">✕</span>
+                <span className="text-err font-mono text-xs">✕</span>
                 <div className="text-left">
-                  <div className="font-medium text-ember">Clear Session</div>
+                  <div className="font-medium text-err">Clear Session</div>
                   <div className="text-[10px] text-fg-subtle">Start fresh with 0 tokens</div>
                 </div>
               </div>
@@ -1062,7 +1087,7 @@ function Popover({ title, children }: { title: string; children: React.ReactNode
       aria-label={title}
       className="glass absolute bottom-[calc(100%+10px)] left-4 z-40 w-72 overflow-hidden rounded-[20px] shadow-2xl anim-rise border border-line"
     >
-      <div className="border-b border-line bg-panel-soft/60 px-3.5 py-2 text-[10.5px] font-semibold uppercase tracking-[0.1em] text-frost-faint">
+      <div className="border-b border-line bg-surface-2/60 px-3.5 py-2 text-[10.5px] font-semibold uppercase tracking-[0.1em] text-fg-subtle">
         {title}
       </div>
       <div className="p-1 space-y-0.5">{children}</div>
@@ -1078,11 +1103,11 @@ function Row({ active, onClick, children }: { active: boolean; onClick: () => vo
       aria-checked={active}
       onClick={onClick}
       className={`flex w-full items-center justify-between rounded-[10px] px-3 py-2 text-left transition ${
-        active ? "bg-teal-bright/12 text-frost font-medium" : "text-frost-dim hover:bg-panel-soft hover:text-frost"
+        active ? "bg-live-soft text-fg font-medium" : "text-fg-muted hover:bg-surface-2 hover:text-fg"
       }`}
     >
       {children}
-      {active && <span className="text-teal-bright text-[13px] font-bold" aria-hidden="true">✓</span>}
+      {active && <span className="text-live text-[13px] font-bold" aria-hidden="true">✓</span>}
     </button>
   );
 }

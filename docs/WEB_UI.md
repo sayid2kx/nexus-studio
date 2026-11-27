@@ -7,8 +7,8 @@
 > **Owner mandate:** premium + unique design language — *not* a ChatGPT or
 > Claude.ai clone. Browser is now the primary (and only) surface.
 >
-> Last updated: 2026-11-26 · Rust: **461 unit + 5 integration passed** · web:
-> `bun test` **115 passed** · `tsc --noEmit` **0 errors** · Playwright audit: **`audit:ux` 0 findings across all 8 device viewports (1920×1080 down to 360×740)** ·
+> Last updated: 2026-11-27 · Rust: **473 unit + 5 integration passed** · web:
+> `bun test` **117 passed** · `tsc --noEmit` **0 errors** · `next build` clean · Playwright audit: **`audit:ux` 0 findings across all 8 device viewports (1920×1080 down to 360×740)** ·
 > `audit:visual` **0 contrast issues across 8 surfaces × 2 themes** · `audit:connecting` **PASS** · `audit:markdown` **PASS** ·
 > Full implementation of the Nexus Studio Design Guideline (Version 1.0, November 2026).
 
@@ -761,6 +761,20 @@ Upgraded transcript error, empty-output, and notification UX purely in `webui/`:
    - `historyCommitted` (for `**Error:` system messages) and `turnFinished` clear residual `draft`, `thought`, `thinking`, and `liveTools` so failed turns never leave a stale live zone.
    - Floating toasts and the reconnecting indicator share a stacked `role="region" aria-label="Notifications"` container positioned below the header (`top-14`), styled by tone (`error`/`success`/`info`), with an explicit dismiss button and hover/focus timer pause.
 4. **Verified:** `bun run check` (`cargo check`, `tsc --noEmit`, `bun test`: **115 passed** across 15 files), `cd webui && bun run build`, and headless Google Chrome visual verification (`errors-dark`/`errors-light`, 0 page errors, 0 horizontal overflow).
+
+---
+
+### 7.16 Studio Runtime, Background Processes & Route Alignment (2026-11-27)
+
+1. **Background Process Monitor (`webui/components/TasksView.tsx`, `webui/lib/api.ts`, `webui/types/wire.ts`):**
+   - Connected `api.processList`, `api.processLogs`, and `api.processStop` to `/api/process/*` endpoints for servers/watchers launched via `manage_process`.
+   - Added a `Background processes` section in `TasksView` with status badges (`Running`, `Exited`, `Stopped`), conditional 4s polling while active processes run, one-click `Stop`, and lazy native `<details>`/`<summary>` stdout inspection.
+2. **Permission & Thread Parity (`webui/lib/risk.ts`, `webui/components/Modals.tsx`, `webui/components/Turns.tsx`):**
+   - Classified `manage_process` as `"dangerous"` (`"Background process"`) and handled `"start background process"` in `PermissionModal` (`$ ` command block + `"this exact command"` grant note + `overscroll-contain` on scrollable modal regions).
+   - Updated `UserTurn` (`parseUserTurn` in `webui/lib/errors.ts`) to surface `[Router: ...]` and `[Codex Workspace Directive: ...]` wrappers cleanly as route badges, expanded `getCallPath` summaries in `TheThread` for `manage_process`, `data_visualize`, `todo_write`, `calc_eval`, and query tools, and added `aria-expanded` on step toggles.
+3. **Composer, Error Recovery & Stats Sync (`webui/components/Composer.tsx`, `webui/components/StatsView.tsx`, `webui/lib/errors.ts`):**
+   - Wired `Composer` Plan/Goal popovers to `{ planObjective }` and `/goal`, added model capability subtitles in `ModelChip`, normalized legacy tokens to OKLCH semantic tokens, updated `StatsView` sampling info (`1.0 · adaptive thinking`), and added HTTP `500`/`502`/`504` (`INTERNAL`/`DEADLINE_EXCEEDED`) recovery cards.
+4. **Verified:** `cargo test` (**473 unit + 5 integration passed**), `tsc --noEmit` (**0 errors**), `bun test` (**117 passed** across 15 files), targeted `eslint` on modified files (**0 errors**), and `bun run build` clean.
 
 ---
 

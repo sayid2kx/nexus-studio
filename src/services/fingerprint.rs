@@ -1,10 +1,41 @@
 //! Project fingerprinting and stack detection.
 //!
 //! Detects language, stack, package managers, and exact commands for build,
-//! test, lint, format, and dev server execution. Caches results in `.nexus/project.json`.
+//! test, lint, format, and dev server execution. Supports polyglot workspaces
+//! (root + companion sub-workspaces like `webui/`) and in-memory TTL caching.
 
+use once_cell::sync::Lazy;
+use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+const FINGERPRINT_CACHE_TTL: Duration = Duration::from_secs(60);
+const COMPANION_DIRS: &[&str] = &[
+    "webui",
+    "frontend",
+    "client",
+    "web",
+    "app",
+    "backend",
+    "server",
+    "api",
+];
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CompanionWorkspace {
+    pub dir: String,
+    pub stack: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub package_manager: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build_command: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub test_command: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lint_command: Option<String>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectFingerprint {
@@ -24,9 +55,16 @@ pub struct ProjectFingerprint {
     pub dev_command: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub detected_frameworks: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub companion_workspaces: Vec<CompanionWorkspace>,
 }
 
 impl ProjectFingerprint {
+    /// True when at least one concrete stack or companion workspace was detected.
+    pub fn is_known(&self) -> bool {
+        self.language != "unknown" || !self.companion_workspaces.is_empty()
+    }
+
     /// Formats the auto-detected stack and commands into an instruction block
     /// for system prompt injection.
     pub fn format_prompt_block(&self) -> String {
@@ -57,6 +95,28 @@ impl ProjectFingerprint {
                 self.detected_frameworks.join(", ")
             ));
         }
+        for sub in &self.companion_workspaces {
+            let mut cmds = Vec::new();
+            if let Some(ref c) = sub.build_command {
+                cmds.push(format!("build: `{c}`"));
+            }
+            if let Some(ref c) = sub.test_command {
+                cmds.push(format!("test: `{c}`"));
+            }
+            if let Some(ref c) = sub.lint_command {
+                cmds.push(format!("lint: `{c}`"));
+            }
+            let pm = sub.package_manager.as_deref().unwrap_or("default");
+            let cmd_note = if cmds.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", cmds.join(", "))
+            };
+            out.push_str(&format!(
+                "- **Sub-workspace `{}/`**: {} [pm: `{pm}`]{cmd_note}\n",
+                sub.dir, sub.stack
+            ));
+        }
         out.push_str(
             "Use these verified commands directly for tests and builds. \
              Do NOT ask the user how to run tests or build the project.\n",
@@ -65,8 +125,37 @@ impl ProjectFingerprint {
     }
 }
 
-/// Detect project stack and commands by inspecting files in the workspace.
+/// Detect project stack and commands by inspecting files in the workspace
+/// (plus immediate companion sub-workspaces such as `webui/` or `frontend/`).
 pub async fn detect_project(workspace: &Path) -> ProjectFingerprint {
+    let mut root = detect_single_workspace(workspace).await;
+    let mut companions = Vec::new();
+    for dir_name in COMPANION_DIRS {
+        let sub = workspace.join(dir_name);
+        if sub.is_dir()
+            && (sub.join("Cargo.toml").exists()
+                || sub.join("package.json").exists()
+                || sub.join("pyproject.toml").exists()
+                || sub.join("go.mod").exists())
+        {
+            let fp = detect_single_workspace(&sub).await;
+            if fp.language != "unknown" {
+                companions.push(CompanionWorkspace {
+                    dir: (*dir_name).to_string(),
+                    stack: fp.stack,
+                    package_manager: fp.package_manager,
+                    build_command: fp.build_command,
+                    test_command: fp.test_command,
+                    lint_command: fp.lint_command,
+                });
+            }
+        }
+    }
+    root.companion_workspaces = companions;
+    root
+}
+
+async fn detect_single_workspace(workspace: &Path) -> ProjectFingerprint {
     // 1. Rust project
     if workspace.join("Cargo.toml").exists() {
         let mut frameworks = Vec::new();
@@ -87,6 +176,7 @@ pub async fn detect_project(workspace: &Path) -> ProjectFingerprint {
             format_command: Some("cargo fmt --check".into()),
             dev_command: Some("cargo run".into()),
             detected_frameworks: frameworks,
+            companion_workspaces: Vec::new(),
         };
     }
 
@@ -158,6 +248,7 @@ pub async fn detect_project(workspace: &Path) -> ProjectFingerprint {
             format_command: Some(format!("{pm} run format")),
             dev_command: dev_cmd,
             detected_frameworks: frameworks,
+            companion_workspaces: Vec::new(),
         };
     }
 
@@ -179,6 +270,7 @@ pub async fn detect_project(workspace: &Path) -> ProjectFingerprint {
             format_command: Some("black --check .".into()),
             dev_command: Some("python3 main.py".into()),
             detected_frameworks: Vec::new(),
+            companion_workspaces: Vec::new(),
         };
     }
 
@@ -194,6 +286,7 @@ pub async fn detect_project(workspace: &Path) -> ProjectFingerprint {
             format_command: Some("gofmt -l .".into()),
             dev_command: Some("go run .".into()),
             detected_frameworks: Vec::new(),
+            companion_workspaces: Vec::new(),
         };
     }
 
@@ -208,7 +301,48 @@ pub async fn detect_project(workspace: &Path) -> ProjectFingerprint {
         format_command: None,
         dev_command: None,
         detected_frameworks: Vec::new(),
+        companion_workspaces: Vec::new(),
     }
+}
+
+/// Fast in-memory TTL-cached project detector for per-turn system prompt
+/// injection (avoids writing `.nexus/project.json` into arbitrary git repos).
+pub async fn detect_cached(workspace: &Path) -> ProjectFingerprint {
+    struct CachedEntry {
+        at: Instant,
+        fp: ProjectFingerprint,
+    }
+    static MEMORY_CACHE: Lazy<RwLock<HashMap<PathBuf, CachedEntry>>> =
+        Lazy::new(|| RwLock::new(HashMap::new()));
+
+    {
+        let cache = MEMORY_CACHE.read();
+        if let Some(hit) = cache.get(workspace)
+            && hit.at.elapsed() < FINGERPRINT_CACHE_TTL
+        {
+            return hit.fp.clone();
+        }
+    }
+
+    let fp = detect_project(workspace).await;
+    let mut cache = MEMORY_CACHE.write();
+    if cache.len() >= 16 && !cache.contains_key(workspace) {
+        if let Some(oldest) = cache
+            .iter()
+            .min_by_key(|(_, v)| v.at)
+            .map(|(k, _)| k.clone())
+        {
+            cache.remove(&oldest);
+        }
+    }
+    cache.insert(
+        workspace.to_path_buf(),
+        CachedEntry {
+            at: Instant::now(),
+            fp: fp.clone(),
+        },
+    );
+    fp
 }
 
 /// Load cached fingerprint from `.nexus/project.json`, or detect and save.
@@ -244,9 +378,14 @@ mod tests {
         assert_eq!(fp.build_command.as_deref(), Some("cargo build"));
         assert_eq!(fp.test_command.as_deref(), Some("cargo test"));
         assert!(fp.detected_frameworks.contains(&"tokio".to_string()));
+        assert!(
+            fp.companion_workspaces.iter().any(|c| c.dir == "webui"),
+            "polyglot workspace should detect companion webui/"
+        );
 
         let block = fp.format_prompt_block();
         assert!(block.contains("Project Tooling & Commands (Auto-Detected)"));
         assert!(block.contains("cargo test"));
+        assert!(block.contains("Sub-workspace `webui/`"));
     }
 }

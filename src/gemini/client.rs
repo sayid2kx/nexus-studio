@@ -507,6 +507,15 @@ pub fn apply_payload(
     let chunk: Value = serde_json::from_slice(payload)
         .map_err(|e| anyhow!("Gemini stream: malformed SSE payload: {e}"))?;
 
+    if let Some(err_obj) = chunk.get("error") {
+        let code = err_obj.get("code").and_then(Value::as_i64);
+        let detail = String::from_utf8_lossy(payload);
+        if let Some(code) = code {
+            bail!("Gemini request failed: HTTP {code} — {}", detail.trim());
+        }
+        bail!("Gemini request failed: {}", detail.trim());
+    }
+
     if let Some(total) = chunk
         .pointer("/usageMetadata/totalTokenCount")
         .and_then(Value::as_i64)
@@ -520,6 +529,13 @@ pub fn apply_payload(
         && !reason.is_empty()
     {
         round.finish_reason = Some(reason.to_string());
+    } else if round.finish_reason.is_none()
+        && let Some(block_reason) = chunk
+            .pointer("/promptFeedback/blockReason")
+            .and_then(Value::as_str)
+        && !block_reason.is_empty()
+    {
+        round.finish_reason = Some(format!("PROMPT_BLOCKED:{block_reason}"));
     }
 
     let Some(parts) = chunk
@@ -1188,5 +1204,66 @@ mod tests {
         assert_eq!(round.finish_reason.as_deref(), Some("STOP"));
         assert_eq!(round.text_signature.as_deref(), Some("sig-empty-2"));
         assert!(round.thought_chars > 0);
+    }
+
+    #[test]
+    fn apply_payload_surfaces_inline_sse_error_and_prompt_block_reason() {
+        let mut round = GenerateRound::default();
+        let err_payload = json!({
+            "error": {
+                "code": 503,
+                "message": "The model is currently experiencing high demand.",
+                "status": "UNAVAILABLE"
+            }
+        });
+        let err = apply_payload(
+            &mut round,
+            &mut 0,
+            err_payload.to_string().as_bytes(),
+            &mut |_| {},
+        )
+        .unwrap_err();
+        let msg = format!("{err:#}");
+        assert!(msg.contains("HTTP 503"), "{msg}");
+        assert!(msg.contains("high demand"), "{msg}");
+
+        let blocked_payload = json!({
+            "promptFeedback": {
+                "blockReason": "SAFETY"
+            }
+        });
+        apply_payload(
+            &mut round,
+            &mut 0,
+            blocked_payload.to_string().as_bytes(),
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(round.finish_reason.as_deref(), Some("PROMPT_BLOCKED:SAFETY"));
+    }
+
+    #[test]
+    fn to_model_content_preserves_signature_with_valid_part_data() {
+        let round = GenerateRound {
+            text: String::new(),
+            function_calls: vec![FunctionCall {
+                name: "read_file".into(),
+                args: json!({ "path": "Cargo.toml" }),
+                thought_signature: None,
+            }],
+            total_tokens: None,
+            thought_chars: 12,
+            text_signature: Some("sig-thought".into()),
+            finish_reason: Some("STOP".into()),
+        };
+        let content = round.to_model_content();
+        assert_eq!(content.role, "model");
+        assert_eq!(content.parts.len(), 2);
+        assert_eq!(content.parts[0].text.as_deref(), Some(""));
+        assert_eq!(content.parts[0].thought_signature.as_deref(), Some("sig-thought"));
+        assert_eq!(
+            content.parts[1].function_call.as_ref().unwrap().name,
+            "read_file"
+        );
     }
 }

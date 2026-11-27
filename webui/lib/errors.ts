@@ -205,10 +205,36 @@ function buildErrorNotice(trimmed: string, isTurnError: boolean): ParsedSystemNo
       badge: httpCode ? `HTTP ${httpCode}` : "High Demand",
       summary:
         apiMsg ||
-        "The selected Gemini model is currently experiencing a spike in traffic.",
+        "The selected model is currently experiencing a spike in traffic.",
       hint: mentionsTemporary
         ? "Retry in a moment or switch to another model."
         : "Demand spikes are usually temporary. Retry in a moment or switch to another model.",
+      rawDetails,
+      retryable: isTurnError,
+      suggestModelSwitch: isTurnError,
+    };
+  }
+
+  // 2b. Transient upstream server errors / gateway timeouts (500 / 502 / 504 / INTERNAL / DEADLINE_EXCEEDED)
+  if (
+    httpCode === 500 ||
+    httpCode === 502 ||
+    httpCode === 504 ||
+    apiStatus === "INTERNAL" ||
+    apiStatus === "DEADLINE_EXCEEDED"
+  ) {
+    const isTimeout = httpCode === 504 || apiStatus === "DEADLINE_EXCEEDED";
+    return {
+      kind: "error",
+      category: isTimeout ? "network" : "high_demand",
+      title: isTimeout ? "Model request timed out" : "Temporary model server error",
+      badge: httpCode ? `HTTP ${httpCode}` : apiStatus,
+      summary:
+        apiMsg ||
+        (isTimeout
+          ? "The upstream model service timed out before finishing the response."
+          : "The upstream model service encountered a temporary internal error."),
+      hint: "Retry in a moment or switch to another model.",
       rawDetails,
       retryable: isTurnError,
       suggestModelSwitch: isTurnError,
@@ -273,7 +299,7 @@ function buildErrorNotice(trimmed: string, isTurnError: boolean): ParsedSystemNo
       summary: apiMsg || stripMarkdownEmphasis(stripPrefixes(trimmed)),
       hint:
         httpCode === 404
-          ? "Try switching to another Gemini model."
+          ? "Try switching to another model."
           : "Check the technical details below for the exact API validation message.",
       rawDetails,
       retryable: isTurnError,
@@ -477,7 +503,7 @@ export interface FallbackModel {
   fullName: string;
 }
 
-/** Suggest an alternative Gemini model when the current one hits high demand, rate limits, or fails to output. */
+/** Suggest an alternative model when the current one hits high demand, rate limits, or fails to output. */
 export function fallbackModelFor(currentModelId?: string): FallbackModel {
   if (currentModelId === "gemini-flash-lite-latest") {
     return {
@@ -491,6 +517,49 @@ export function fallbackModelFor(currentModelId?: string): FallbackModel {
     label: "Try Flash Lite",
     fullName: "Gemini Flash Lite Latest",
   };
+}
+
+export interface ParsedUserTurn {
+  routeLabel?: string;
+  body: string;
+}
+
+/**
+ * Strip internal studio prompt prefixes (`[Router: ...]` or `[Codex Workspace Directive: ...]`)
+ * so the transcript renders the clean user prompt with a subtle badge.
+ */
+export function parseUserTurn(content: string): ParsedUserTurn {
+  const trimmed = content.trimStart();
+  const routerMatch = trimmed.match(/^\[Router:\s*([^\]\n]+)\]\s*\n?([\s\S]*)$/);
+  if (routerMatch) {
+    const label = routerMatch[1].trim();
+    const rest = routerMatch[2].trimStart();
+    return {
+      routeLabel: label,
+      body: rest || content,
+    };
+  }
+
+  if (trimmed.startsWith("[Codex Workspace Directive:")) {
+    const marker = "\nUser instruction:";
+    const startIdx = trimmed.indexOf(marker);
+    if (startIdx >= 0) {
+      let body = trimmed.slice(startIdx + marker.length);
+      const contractIdx = body.indexOf("\n\nCRITICAL CODEX");
+      if (contractIdx >= 0) {
+        body = body.slice(0, contractIdx);
+      }
+      const cleanBody = body.trim();
+      if (cleanBody) {
+        return {
+          routeLabel: "Codex Follow-up",
+          body: cleanBody,
+        };
+      }
+    }
+  }
+
+  return { body: content };
 }
 
 /** Walk backward from a failed/empty message to find the user prompt that triggered it. */
