@@ -1,18 +1,18 @@
 "use client";
 
-// OpenAI Codex / Canvas Modal Workspace with Threaded Follow-up Iteration.
+// Studio Canvas workspace; follow-up iteration stays in the main composer.
 // Supports complete HTML live preview, multi-file projects (Django, Next.js, etc.),
-// zero-drift syntax-highlighted code editor for 1000+ lines with active search highlighting,
-// in-place code editing with instant live-preview reactivity, version history, and thread pane.
+// long source files with active search highlighting,
+// in-place code editing with instant live-preview reactivity and version history.
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNexus, pushToast } from "@/lib/store";
 import { appendCappedLog, useSandboxBridge, type SandboxEvent } from "@/lib/useSandboxBridge";
 import {
   buildSandboxHtml,
+  detectCanvasProjectType,
   getFileExtension,
   getLanguageDisplayName,
-  getLanguageColor,
   normalizeLanguage,
   type ProjectFile,
   POPULAR_CDN_LIBRARIES,
@@ -36,7 +36,6 @@ import {
   Package,
   Pin,
   Save,
-  MessageSquare,
   Folder,
   FileText,
   Monitor,
@@ -59,19 +58,17 @@ export function CodexModal() {
   const codexVersions = useNexus((s) => s.codexVersions);
   const codexVersionIndex = useNexus((s) => s.codexVersionIndex);
   const codexFullscreen = useNexus((s) => s.codexFullscreen);
+  const canvasWidthRatio = useNexus((s) => s.canvasWidthRatio);
   const codexFiles = useNexus((s) => s.codexFiles);
   const codexActiveFileIndex = useNexus((s) => s.codexActiveFileIndex);
-  const codexThread = useNexus((s) => s.codexThread);
-  const sessionBusy = useNexus((s) => s.session?.busy);
 
   const setCodexOpen = useNexus((s) => s.setCodexOpen);
   const setCodexView = useNexus((s) => s.setCodexView);
   const setCodexViewport = useNexus((s) => s.setCodexViewport);
   const setCodexVersionIndex = useNexus((s) => s.setCodexVersionIndex);
   const setCodexFullscreen = useNexus((s) => s.setCodexFullscreen);
+  const setSidePanelWidth = useNexus((s) => s.setSidePanelWidth);
   const setCodexActiveFileIndex = useNexus((s) => s.setCodexActiveFileIndex);
-  const sendCodexThreadPrompt = useNexus((s) => s.sendCodexThreadPrompt);
-  const clearCodexThread = useNexus((s) => s.clearCodexThread);
   const saveCodexRevision = useNexus((s) => s.saveCodexRevision);
 
   const [refreshKey, setRefreshKey] = useState(0);
@@ -80,8 +77,6 @@ export function CodexModal() {
   const [searchQuery, setSearchQuery] = useState("");
   const [wrapCode, setWrapCode] = useState(false);
   const [runtimeErrors, setRuntimeErrors] = useState<Array<{ message: string; lineno?: number }>>([]);
-  const [threadInput, setThreadInput] = useState("");
-  const [mobileModalTab, setMobileModalTab] = useState<"workspace" | "thread">("workspace");
   const [isEditing, setIsEditing] = useState(false);
   const [editableCode, setEditableCode] = useState("");
   const [jumpLine, setJumpLine] = useState("");
@@ -98,7 +93,6 @@ export function CodexModal() {
 
   const versionsDropdownRef = useRef<HTMLDivElement>(null);
   const cdnDropdownRef = useRef<HTMLDivElement>(null);
-  const threadScrollRef = useRef<HTMLDivElement>(null);
   const codeScrollRef = useRef<HTMLDivElement>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
 
@@ -189,7 +183,7 @@ export function CodexModal() {
     return () => window.removeEventListener("mousedown", onClick);
   }, [versionsMenuOpen, cdnMenuOpen]);
 
-  // Keyboard shortcut (Escape exits fullscreen or closes modal)
+  // Escape restores the canvas or closes the side panel.
   useEffect(() => {
     if (!codexOpen) return;
     const onKey = (e: KeyboardEvent) => {
@@ -232,7 +226,6 @@ export function CodexModal() {
   const lines = activeCode ? activeCode.split("\n") : [];
   const lineCount = lines.length;
   const byteSize = (new Blob([activeCode]).size / 1024).toFixed(1);
-  const langColor = getLanguageColor(activeLanguage);
   const langName = getLanguageDisplayName(activeLanguage);
 
   const copyCode = async () => {
@@ -274,19 +267,6 @@ export function CodexModal() {
     window.open(url, "_blank");
   };
 
-  const handleSendThreadMessage = (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    if (!threadInput.trim() || sessionBusy) return;
-    const prompt = threadInput.trim();
-    setThreadInput("");
-    void sendCodexThreadPrompt(prompt);
-  };
-
-  const handleChipClick = (prompt: string) => {
-    if (sessionBusy) return;
-    void sendCodexThreadPrompt(prompt);
-  };
-
   const handleInjectCdn = (lib: CdnLibrary) => {
     const updated = injectLibraryIntoHtml(activeCode, lib.tag);
     if (updated === activeCode) {
@@ -302,9 +282,8 @@ export function CodexModal() {
 
   const handleFixErrorWithAi = (err: { message: string; lineno?: number }) => {
     const prompt = `Fix the JavaScript runtime error: "${err.message}"${err.lineno ? ` at line ${err.lineno}` : ""}. Ensure all variables and functions are defined properly.`;
-    setThreadInput(prompt);
-    setMobileModalTab("thread");
-    pushToast("Loaded fix prompt into Thread");
+    window.dispatchEvent(new CustomEvent("nexus-insert-text", { detail: prompt }));
+    pushToast("Loaded fix prompt into the composer");
   };
 
   const downloadStandaloneBundle = () => {
@@ -359,6 +338,7 @@ export function CodexModal() {
 
   const isDjango = activeVersion?.projectType === "django" || files.some((f) => f.name.includes("manage.py") || f.name.includes("models.py"));
   const isNextjs = activeVersion?.projectType === "nextjs" || files.some((f) => f.name.includes("page.tsx") || f.name.includes("package.json"));
+  const projectSurface = detectCanvasProjectType(activeCodeRaw, activeLanguage);
 
   // Helper to render text with search highlighting
   const renderLineWithSearch = (text: string, query: string) => {
@@ -391,10 +371,12 @@ export function CodexModal() {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-overlay backdrop-blur-md p-0 sm:p-3 lg:p-5 anim-fade"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Codex Workspace Modal"
+      className={codexFullscreen
+        ? "fixed inset-0 z-50 flex items-center justify-center bg-overlay backdrop-blur-sm"
+        : "relative h-full min-h-0 w-full min-w-0"}
+      role={codexFullscreen ? "dialog" : "region"}
+      aria-modal={codexFullscreen ? true : undefined}
+      aria-label="Build canvas workspace"
       onClick={(e) => {
         if (e.target === e.currentTarget && !codexFullscreen) {
           setCodexOpen(false);
@@ -402,22 +384,23 @@ export function CodexModal() {
       }}
     >
       <div
-        className={`relative flex flex-col overflow-hidden bg-ink-950 text-frost border border-teal-bright/35 shadow-[0_25px_80px_rgba(0,0,0,0.85)] transition-all duration-200 ${
+        className={`relative flex flex-col overflow-hidden bg-surface-1 text-fg border border-line shadow-float transition-all duration-200 ${
           codexFullscreen
             ? "fixed inset-0 w-screen h-screen rounded-none z-50"
-            : "w-full h-full max-sm:fixed max-sm:inset-0 max-sm:rounded-none max-w-[1440px] max-h-[95vh] rounded-2xl"
+            : "h-full w-full min-w-0 rounded-none"
         }`}
       >
         {/* ── Top Header Bar ─────────────────────────────────────────────── */}
-        <header className="flex min-h-12 shrink-0 items-center justify-between border-b border-white/[0.08] bg-panel-soft/40 px-3 sm:px-4 py-2 z-20 gap-3">
+        <header className="flex min-h-12 shrink-0 items-center justify-between border-b border-line bg-surface-2/60 px-3 sm:px-4 py-2 z-20 gap-3">
           {/* Left: Window Controls, Title, Version Pill */}
           <div className="flex min-w-0 shrink-0 items-center gap-2 sm:gap-3">
             {/* Close button */}
             <button
               type="button"
               onClick={() => setCodexOpen(false)}
-              title="Close modal (Esc)"
-              className="spring-press flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-line bg-panel-soft text-frost-dim hover:text-white hover:border-teal-bright/50 hover:bg-white/[0.12] transition"
+              title="Close canvas (Esc)"
+              aria-label="Close canvas"
+              className="spring-press flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-line bg-surface-1 text-fg-muted hover:text-fg hover:border-line-strong hover:bg-surface-3 transition"
             >
               <CloseGlyph />
             </button>
@@ -427,23 +410,18 @@ export function CodexModal() {
               <span className="grid h-6 w-6 place-items-center rounded-md bg-surface-2 text-live shrink-0">
                 <Code2 className="h-3.5 w-3.5" />
               </span>
-              <span className="truncate text-xs sm:text-sm font-semibold text-white max-w-[120px] sm:max-w-[200px] md:max-w-[280px]" title={activeTitle}>
+              <span className="truncate text-sm sm:text-base font-semibold tracking-tight text-fg max-w-[120px] sm:max-w-[200px] md:max-w-[280px]" title={activeTitle}>
                 {activeTitle}
               </span>
             </div>
 
             {/* Language / Project Badge */}
-            <Badge
-              variant="outline"
-              className="hidden sm:inline-flex shrink-0 font-mono text-[10px] font-medium whitespace-nowrap"
-              style={{
-                color: langColor,
-                borderColor: `${langColor}50`,
-                backgroundColor: `${langColor}20`,
-              }}
+            {activeCode.trim() && <Badge
+              variant="secondary"
+              className="hidden sm:inline-flex shrink-0 font-mono text-2xs font-medium whitespace-nowrap"
             >
-              {isDjango ? "Django REST Project" : isNextjs ? "Next.js App Project" : langName}
-            </Badge>
+              {isDjango ? "Web · Django" : isNextjs ? "Web · Next.js" : projectSurface}
+            </Badge>}
 
             {/* Version Selector Dropdown */}
             {codexVersions.length > 0 && (
@@ -452,7 +430,7 @@ export function CodexModal() {
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="h-6 rounded-full border border-teal-core/50 bg-teal-core/20 px-2.5 py-0 text-[10.5px] font-mono font-medium text-teal-bright hover:bg-teal-core/30 transition whitespace-nowrap gap-1"
+                    className="h-6 rounded-full border border-live/30 bg-live-soft px-2.5 py-0 text-[10.5px] font-mono font-medium text-live hover:bg-live/20 transition whitespace-nowrap gap-1"
                     title="Switch revision"
                   >
                     <span>v{activeVersion ? activeVersion.version : codexVersions.length}</span>
@@ -466,10 +444,10 @@ export function CodexModal() {
                     <DropdownMenuItem
                       key={v.id}
                       onClick={() => setCodexVersionIndex(i)}
-                      className={i === codexVersionIndex ? "bg-teal-core/25 text-teal-bright font-medium" : ""}
+                      className={i === codexVersionIndex ? "bg-live-soft text-live font-medium" : ""}
                     >
                       <span className="truncate flex-1">
-                        <span className="font-mono text-teal-bright">v{v.version}</span> · {v.title || "Revision"}
+                        <span className="font-mono text-live">v{v.version}</span> · {v.title || "Revision"}
                       </span>
                       <span className="text-[10px] text-frost-faint shrink-0 ml-2">
                         {new Date(v.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
@@ -482,7 +460,7 @@ export function CodexModal() {
           </div>
 
           {/* Center: View Switcher (Preview vs Code) */}
-          <div className="hidden md:flex shrink-0 items-center">
+          {activeCode.trim() && <div className="hidden md:flex shrink-0 items-center">
             <Tabs
               value={codexView === "preview" && canPreview ? "preview" : "code"}
               onValueChange={(val) => setCodexView(val as "preview" | "code")}
@@ -491,7 +469,7 @@ export function CodexModal() {
                 {canPreview && (
                   <TabsTrigger
                     value="preview"
-                    className="h-8 gap-2 px-4 text-xs font-semibold data-[state=active]:bg-teal-core data-[state=active]:text-white data-[state=active]:shadow-send"
+                    className="h-8 gap-2 px-4 text-xs font-semibold"
                   >
                     <EyeGlyph />
                     <span className="whitespace-nowrap">Live Preview</span>
@@ -499,19 +477,19 @@ export function CodexModal() {
                 )}
                 <TabsTrigger
                   value="code"
-                  className="h-8 gap-2 px-4 text-xs font-semibold data-[state=active]:bg-teal-core data-[state=active]:text-white data-[state=active]:shadow-send"
+                  className="h-8 gap-2 px-4 text-xs font-semibold"
                 >
                   <CodeGlyph />
                   <span className="whitespace-nowrap">Code & Files {files.length > 1 ? `(${files.length})` : ""}</span>
                 </TabsTrigger>
               </TabsList>
             </Tabs>
-          </div>
+          </div>}
 
           {/* Right: Actions & Tools */}
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             {/* CDN Library Injector Dropdown (HTML only) */}
-            {isHtml && (
+            {isHtml && activeCode.trim() && (
               <DropdownMenu modal={false}>
                 <DropdownMenuTrigger asChild>
                   <Button
@@ -551,12 +529,12 @@ export function CodexModal() {
             )}
 
             {/* Standalone Bundle Download (HTML only) */}
-            {isHtml && (
+            {isHtml && activeCode.trim() && (
               <button
                 type="button"
                 onClick={downloadStandaloneBundle}
                 title="Download single-file self-contained HTML bundle"
-                className="spring-press hidden md:flex h-9 px-3 items-center gap-1.5 rounded-xl border border-line bg-panel-soft text-frost-dim hover:text-white hover:bg-white/[0.1] transition text-xs font-medium whitespace-nowrap"
+                className="spring-press hidden md:flex h-9 px-3 items-center gap-1.5 rounded-xl border border-line bg-surface-1 text-fg-muted hover:text-fg hover:bg-surface-3 transition text-xs font-medium whitespace-nowrap"
               >
                 <Save className="h-3.5 w-3.5" />
                 <span className="hidden xl:inline">Bundle</span>
@@ -564,12 +542,12 @@ export function CodexModal() {
             )}
 
             {/* Open in new tab (HTML only) */}
-            {isHtml && (
+            {isHtml && activeCode.trim() && (
               <button
                 type="button"
                 onClick={openInNewTab}
                 title="Open rendered HTML page in a new native browser tab"
-                className="spring-press flex h-9 px-3.5 items-center gap-2 rounded-xl bg-teal-core text-white shadow-send hover:brightness-110 active:scale-98 transition text-xs font-semibold whitespace-nowrap"
+                className="spring-press flex h-9 px-3.5 items-center gap-2 rounded-xl bg-primary text-primary-fg shadow-raised hover:opacity-90 active:scale-98 transition text-xs font-semibold whitespace-nowrap"
               >
                 <PopoutGlyph />
                 <span className="hidden sm:inline">Open in Browser</span>
@@ -579,115 +557,76 @@ export function CodexModal() {
             {/* Copy button */}
             <button
               type="button"
+              disabled={!activeCode.trim()}
               onClick={copyCode}
               title={`Copy ${currentFile.name} code`}
-              className="spring-press flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-panel-soft text-frost-dim hover:text-white hover:bg-white/[0.1] transition"
+              className="spring-press flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-surface-1 text-fg-muted hover:text-fg hover:bg-surface-3 transition disabled:opacity-40 disabled:pointer-events-none"
             >
-              {copied ? <span className="text-emerald-400 text-xs font-bold">✓</span> : <CopyGlyph />}
+              {copied ? <span className="text-ok text-xs font-bold">✓</span> : <CopyGlyph />}
             </button>
 
             {/* Download file button */}
             <button
               type="button"
+              disabled={!activeCode.trim()}
               onClick={downloadActiveFile}
               title={`Download ${currentFile.name}`}
-              className="spring-press flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-panel-soft text-frost-dim hover:text-white hover:bg-white/[0.1] transition"
+              className="spring-press flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-surface-1 text-fg-muted hover:text-fg hover:bg-surface-3 transition disabled:opacity-40 disabled:pointer-events-none"
             >
               <DownloadGlyph />
             </button>
 
-            {/* Maximize / Restore button */}
+            {/* Toggle between the default 50% and expanded 70% Canvas widths */}
             <button
               type="button"
-              onClick={() => setCodexFullscreen(!codexFullscreen)}
-              title={codexFullscreen ? "Restore modal size" : "Maximize full window"}
-              className="spring-press hidden sm:flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-panel-soft text-frost-dim hover:text-white hover:bg-white/[0.1] transition"
+              onClick={() => {
+                const width = window.innerWidth;
+                setSidePanelWidth(width * (canvasWidthRatio >= 0.6 ? 0.5 : 0.7));
+              }}
+              title="Toggle Canvas width between 50% and 70%"
+              aria-label="Toggle Canvas width between 50% and 70%"
+              className="spring-press hidden sm:flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-surface-1 text-fg-muted hover:text-fg hover:bg-surface-3 transition"
             >
-              {codexFullscreen ? <CompressGlyph /> : <ExpandGlyph />}
+              <ExpandGlyph />
             </button>
           </div>
         </header>
 
-        {/* ── Mobile Segmented Tab Switcher (Preview / Code vs Thread) ───── */}
-        <div className="lg:hidden flex items-center justify-between border-b border-white/[0.08] bg-panel-soft/40 px-3 py-1.5 shrink-0 z-10">
-          <div className="flex w-full items-center rounded-xl border border-line/70 bg-panel-soft/60 p-0.5">
-            {canPreview ? (
-              <>
+        {/* ── Mobile Preview / Code switcher ─────────────────────────────── */}
+        {activeCode.trim() && (
+          <div className="lg:hidden flex items-center border-b border-line bg-surface-2/50 px-3 py-1.5 shrink-0 z-10">
+            <div className="flex w-full items-center rounded-xl border border-line/70 bg-panel-soft/60 p-0.5">
+              {canPreview && (
                 <button
                   type="button"
                   data-tab="preview"
-                  onClick={() => {
-                    setMobileModalTab("workspace");
-                    setCodexView("preview");
-                  }}
+                  onClick={() => setCodexView("preview")}
                   className={`spring-press flex flex-1 items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-medium transition ${
-                    mobileModalTab === "workspace" && codexView === "preview"
-                      ? "bg-teal-core text-white shadow-sm font-semibold"
-                      : "text-frost-dim hover:text-white"
+                    codexView === "preview" ? "bg-surface-1 text-fg shadow-sm font-semibold" : "text-fg-muted hover:text-fg"
                   }`}
                 >
                   <EyeGlyph />
                   <span>Preview</span>
                 </button>
-                <button
-                  type="button"
-                  data-tab="code"
-                  onClick={() => {
-                    setMobileModalTab("workspace");
-                    setCodexView("code");
-                  }}
-                  className={`spring-press flex flex-1 items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-medium transition ${
-                    mobileModalTab === "workspace" && codexView === "code"
-                      ? "bg-teal-core text-white shadow-sm font-semibold"
-                      : "text-frost-dim hover:text-white"
-                  }`}
-                >
-                  <CodeGlyph />
-                  <span>Code {files.length > 1 ? `(${files.length})` : ""}</span>
-                </button>
-              </>
-            ) : (
+              )}
               <button
                 type="button"
                 data-tab="code"
-                onClick={() => {
-                  setMobileModalTab("workspace");
-                  setCodexView("code");
-                }}
+                onClick={() => setCodexView("code")}
                 className={`spring-press flex flex-1 items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-medium transition ${
-                  mobileModalTab === "workspace"
-                    ? "bg-teal-core text-white shadow-sm font-semibold"
-                    : "text-frost-dim hover:text-white"
+                  codexView === "code" ? "bg-surface-1 text-fg shadow-sm font-semibold" : "text-fg-muted hover:text-fg"
                 }`}
               >
                 <CodeGlyph />
-                <span>Code & Files {files.length > 1 ? `(${files.length})` : ""}</span>
+                <span>Code {files.length > 1 ? `(${files.length})` : ""}</span>
               </button>
-            )}
-            <button
-              type="button"
-              data-tab="thread"
-              onClick={() => setMobileModalTab("thread")}
-              className={`spring-press flex flex-1 items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-medium transition ${
-                mobileModalTab === "thread" ? "bg-teal-core text-white shadow-sm font-semibold" : "text-frost-dim hover:text-white"
-              }`}
-            >
-              <span className="flex items-center gap-1.5">
-                <MessageSquare className="h-3 w-3" />
-                <span>Thread</span>
-              </span>
-              {codexThread.length > 0 && (
-                <span className="rounded-full bg-teal-bright/20 px-1.5 py-0.2 font-mono text-[9px] text-teal-bright font-bold">
-                  {codexThread.length}
-                </span>
-              )}
-            </button>
+            </div>
           </div>
-        </div>
+        )}
 
         {/* ── Multi-File Tab Bar (for multi-file projects) ────────────────── */}
         {files.length > 1 && (
-          <div className="flex items-center gap-1 overflow-x-auto border-b border-white/[0.08] bg-panel-soft/30 px-3 py-1.5 shrink-0 no-scrollbar">
+          <div className="flex items-center gap-1 overflow-x-auto border-b border-line bg-panel-soft/30 px-3 py-1.5 shrink-0 no-scrollbar">
             <span className="text-[10px] font-mono text-frost-faint uppercase mr-1.5 flex items-center gap-1">
               <Folder className="h-3 w-3" />
               <span>Project Files:</span>
@@ -703,8 +642,8 @@ export function CodexModal() {
                 }}
                 className={`spring-press flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-mono transition shrink-0 ${
                   idx === codexActiveFileIndex
-                    ? "border-teal-core/70 bg-teal-core/25 text-teal-bright font-semibold"
-                    : "border-line/70 bg-panel-soft/60 text-frost-dim hover:text-white hover:border-line/90"
+                    ? "border-teal-core/70 bg-live-soft text-live font-semibold"
+                    : "border-line/70 bg-panel-soft/60 text-fg-muted hover:text-fg hover:border-line/90"
                 }`}
               >
                 <FileText className="h-3 w-3" />
@@ -717,19 +656,23 @@ export function CodexModal() {
           </div>
         )}
 
-        {/* ── Main Workspace Body (Dual-Column: Editor/Preview + Thread) ──── */}
+        {/* ── Canvas workspace ────────────────────────────────────────────── */}
         <div className="relative flex flex-1 min-h-0 flex-row overflow-hidden">
-          {/* LEFT / CENTER: Workspace (Code Editor or HTML Preview) */}
+          {/* Workspace (Code Editor or HTML Preview) */}
           <div
-            className={`relative flex min-h-0 flex-1 flex-col overflow-hidden transition-all duration-200 ${
-              mobileModalTab === "workspace" ? "flex" : "hidden lg:flex"
-            }`}
+            className="relative flex min-h-0 flex-1 flex-col overflow-hidden"
           >
             {/* View Mode A: Live HTML Sandboxed Preview */}
-            {canPreview && codexView === "preview" ? (
+            {!activeCode.trim() ? (
+              <CanvasEmptyState
+                onPrompt={() => window.dispatchEvent(new CustomEvent("nexus-insert-text", {
+                  detail: "Create a distinctive, responsive landing page for ",
+                }))}
+              />
+            ) : canPreview && codexView === "preview" ? (
               <div className="relative flex flex-1 min-h-0 flex-col bg-panel-soft/30 overflow-hidden">
                 {/* ── Canvas Live Preview Sub-Toolbar ─────────────────────────────── */}
-                <div className="flex flex-wrap items-center justify-between w-full border-b border-white/[0.08] bg-panel-soft/40 px-3 sm:px-4 py-2 shrink-0 gap-2 z-10 text-xs">
+                <div className="flex flex-wrap items-center justify-between w-full border-b border-line bg-panel-soft/40 px-3 sm:px-4 py-2 shrink-0 gap-2 z-10 text-xs">
                   {/* Left: Viewport Presets & Zoom Controls */}
                   <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
                     {/* Viewport Switcher */}
@@ -740,8 +683,8 @@ export function CodexModal() {
                         title="Desktop viewport (100% full width)"
                         className={`spring-press flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium whitespace-nowrap transition ${
                           codexViewport === "desktop"
-                            ? "bg-teal-core text-white font-semibold shadow-sm"
-                            : "text-frost-dim hover:text-white hover:bg-panel-soft"
+                            ? "bg-live-soft text-live font-semibold shadow-sm"
+                            : "text-fg-muted hover:text-fg hover:bg-surface-3"
                         }`}
                       >
                         <Monitor className="h-3.5 w-3.5" />
@@ -753,8 +696,8 @@ export function CodexModal() {
                         title="Tablet viewport (768px)"
                         className={`spring-press flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium whitespace-nowrap transition ${
                           codexViewport === "tablet"
-                            ? "bg-teal-core text-white font-semibold shadow-sm"
-                            : "text-frost-dim hover:text-white hover:bg-panel-soft"
+                            ? "bg-live-soft text-live font-semibold shadow-sm"
+                            : "text-fg-muted hover:text-fg hover:bg-surface-3"
                         }`}
                       >
                         <Tablet className="h-3.5 w-3.5" />
@@ -766,8 +709,8 @@ export function CodexModal() {
                         title="Mobile viewport (375px)"
                         className={`spring-press flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium whitespace-nowrap transition ${
                           codexViewport === "mobile"
-                            ? "bg-teal-core text-white font-semibold shadow-sm"
-                            : "text-frost-dim hover:text-white hover:bg-panel-soft"
+                            ? "bg-live-soft text-live font-semibold shadow-sm"
+                            : "text-fg-muted hover:text-fg hover:bg-surface-3"
                         }`}
                       >
                         <Smartphone className="h-3.5 w-3.5" />
@@ -782,8 +725,8 @@ export function CodexModal() {
                         onClick={() => setZoomPercent(75)}
                         className={`spring-press flex h-8 items-center rounded-lg px-2.5 text-xs font-medium transition ${
                           zoomPercent === 75
-                            ? "bg-teal-core text-white font-semibold shadow-sm"
-                            : "text-frost-dim hover:text-white hover:bg-panel-soft"
+                            ? "bg-live-soft text-live font-semibold shadow-sm"
+                            : "text-fg-muted hover:text-fg hover:bg-surface-3"
                         }`}
                         title="Zoom 75%"
                       >
@@ -794,8 +737,8 @@ export function CodexModal() {
                         onClick={() => setZoomPercent(100)}
                         className={`spring-press flex h-8 items-center rounded-lg px-2.5 text-xs font-medium transition ${
                           zoomPercent === 100
-                            ? "bg-teal-core text-white font-semibold shadow-sm"
-                            : "text-frost-dim hover:text-white hover:bg-panel-soft"
+                            ? "bg-live-soft text-live font-semibold shadow-sm"
+                            : "text-fg-muted hover:text-fg hover:bg-surface-3"
                         }`}
                         title="Zoom 100% (Default)"
                       >
@@ -806,8 +749,8 @@ export function CodexModal() {
                         onClick={() => setZoomPercent(125)}
                         className={`spring-press flex h-8 items-center rounded-lg px-2.5 text-xs font-medium transition ${
                           zoomPercent === 125
-                            ? "bg-teal-core text-white font-semibold shadow-sm"
-                            : "text-frost-dim hover:text-white hover:bg-panel-soft"
+                            ? "bg-live-soft text-live font-semibold shadow-sm"
+                            : "text-fg-muted hover:text-fg hover:bg-surface-3"
                         }`}
                         title="Zoom 125%"
                       >
@@ -825,8 +768,8 @@ export function CodexModal() {
                       title={showRuler ? "Hide alignment ruler" : "Show pixel ruler"}
                       className={`spring-press flex h-8 px-3 items-center gap-1.5 rounded-xl border text-xs font-medium transition ${
                         showRuler
-                          ? "border-teal-bright/50 bg-teal-core/25 text-teal-bright font-semibold shadow-sm"
-                          : "border-line bg-panel-soft text-frost-dim hover:text-white hover:bg-white/[0.1]"
+                          ? "border-teal-bright/50 bg-live-soft text-live font-semibold shadow-sm"
+                          : "border-line bg-panel-soft text-fg-muted hover:text-fg hover:bg-surface-3"
                       }`}
                     >
                       <Ruler className="h-3.5 w-3.5" />
@@ -840,15 +783,15 @@ export function CodexModal() {
                       title="Toggle live console output"
                       className={`spring-press flex h-8 px-3 items-center gap-1.5 rounded-xl border text-xs font-medium transition ${
                         consoleOpen
-                          ? "border-teal-bright/50 bg-teal-core/25 text-teal-bright font-semibold shadow-sm"
-                          : "border-line bg-panel-soft text-frost-dim hover:text-white hover:bg-white/[0.1]"
+                          ? "border-teal-bright/50 bg-live-soft text-live font-semibold shadow-sm"
+                          : "border-line bg-panel-soft text-fg-muted hover:text-fg hover:bg-surface-3"
                       }`}
                     >
                       <Terminal className="h-3.5 w-3.5" />
                       <span className="hidden sm:inline">Console</span>
                       {consoleLogs.length > 0 && (
                         <span className={`rounded-full px-1.5 py-0.2 font-mono text-[10px] font-bold ${
-                          consoleLogs.some((l) => l.level === "error") ? "bg-ember/14 text-ember" : "bg-teal-500/40 text-teal-bright"
+                          consoleLogs.some((l) => l.level === "error") ? "bg-ember/14 text-ember" : "bg-live-soft text-live"
                         }`}>
                           {consoleLogs.length}
                         </span>
@@ -864,7 +807,7 @@ export function CodexModal() {
                       className={`spring-press flex h-8 px-2.5 items-center gap-1 rounded-xl border text-xs font-medium transition ${
                         previewStopped
                           ? "border-err/40 bg-err-soft text-err"
-                          : "border-line bg-panel-soft text-frost-dim hover:text-white hover:bg-white/[0.1]"
+                          : "border-line bg-panel-soft text-fg-muted hover:text-fg hover:bg-surface-3"
                       }`}
                     >
                       <Square className="h-3 w-3" />
@@ -880,7 +823,7 @@ export function CodexModal() {
                       }}
                       title="Reload preview"
                       aria-label="Reload preview"
-                      className="spring-press flex h-8 w-8 items-center justify-center rounded-xl border border-line bg-panel-soft text-frost-dim hover:text-white hover:bg-white/[0.1] transition"
+                      className="spring-press flex h-8 w-8 items-center justify-center rounded-xl border border-line bg-panel-soft text-fg-muted hover:text-fg hover:bg-surface-3 transition"
                     >
                       <RefreshGlyph />
                     </button>
@@ -888,7 +831,7 @@ export function CodexModal() {
                 </div>
                 {/* Pixel Ruler (Top) */}
                 {showRuler && (
-                  <div className="w-full h-5 border-b border-teal-500/30 bg-panel-soft/40 flex items-end px-2 text-[9px] font-mono text-teal-400 select-none overflow-hidden shrink-0">
+                  <div className="w-full h-5 border-b border-line bg-panel-soft/40 flex items-end px-2 text-[9px] font-mono text-live select-none overflow-hidden shrink-0">
                     <div className="flex justify-between w-full opacity-70">
                       <span>0px</span>
                       <span>200px</span>
@@ -903,10 +846,10 @@ export function CodexModal() {
 
                 {/* External Link Intercept Banner */}
                 {interceptedUrl && (
-                  <div className="w-full flex items-center justify-between bg-teal-950/80 border-b border-teal-bright/40 px-3 py-1.5 text-xs text-teal-bright shrink-0 z-20 backdrop-blur-md">
+                  <div className="w-full flex items-center justify-between bg-live-soft border-b border-live/30 px-3 py-1.5 text-xs text-live shrink-0 z-20 backdrop-blur-md">
                     <div className="flex items-center gap-2 truncate">
                       <ExternalLink className="h-3.5 w-3.5" />
-                      <span className="truncate">Navigation link intercepted: <span className="font-mono text-teal-bright">{interceptedUrl}</span></span>
+                      <span className="truncate">Navigation link intercepted: <span className="font-mono text-live">{interceptedUrl}</span></span>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
                       <button
@@ -915,14 +858,14 @@ export function CodexModal() {
                           window.open(interceptedUrl, "_blank");
                           setInterceptedUrl(null);
                         }}
-                        className="rounded bg-teal-core px-2 py-0.5 text-[11px] font-medium text-white hover:brightness-110"
+                        className="rounded bg-teal-core px-2 py-0.5 text-[11px] font-medium text-fg hover:brightness-110"
                       >
                         Open in New Tab
                       </button>
                       <button
                         type="button"
                         onClick={() => setInterceptedUrl(null)}
-                        className="text-frost-faint hover:text-white text-[11px]"
+                        className="text-frost-faint hover:text-fg text-[11px]"
                       >
                         Dismiss
                       </button>
@@ -958,7 +901,7 @@ export function CodexModal() {
 
                 {/* Interactive Live Console Panel */}
                 {consoleOpen && (
-                  <div className="w-full h-44 sm:h-52 border-t border-line/70 bg-[#090e1a] flex flex-col shrink-0 z-20">
+                  <div className="w-full h-44 sm:h-52 border-t border-line/70 bg-surface-2 flex flex-col shrink-0 z-20">
                     <div className="flex items-center justify-between border-b border-line/70 px-3 py-1.5 text-xs bg-panel-soft/40">
                       <div className="flex items-center gap-2">
                         <span className="font-semibold text-frost">Live Console</span>
@@ -969,7 +912,7 @@ export function CodexModal() {
                               type="button"
                               onClick={() => setConsoleFilter(filter)}
                               className={`rounded px-1.5 py-0.5 uppercase transition ${
-                                consoleFilter === filter ? "bg-teal-core text-white font-bold" : "text-frost-faint hover:text-white"
+                                consoleFilter === filter ? "bg-live-soft text-live font-bold" : "text-frost-faint hover:text-fg"
                               }`}
                             >
                               {filter}
@@ -981,7 +924,7 @@ export function CodexModal() {
                         <button
                           type="button"
                           onClick={() => setConsoleLogs([])}
-                          className="text-[10.5px] text-frost-faint hover:text-white"
+                          className="text-[10.5px] text-frost-faint hover:text-fg"
                           title="Clear console output"
                         >
                           Clear
@@ -989,7 +932,7 @@ export function CodexModal() {
                         <button
                           type="button"
                           onClick={() => setConsoleOpen(false)}
-                          className="text-frost-faint hover:text-white text-xs"
+                          className="text-frost-faint hover:text-fg text-xs"
                           title="Close console"
                         >
                           ✕
@@ -1007,7 +950,7 @@ export function CodexModal() {
                               key={log.id}
                               className={`flex items-start gap-2 rounded px-2 py-0.5 ${
                                 log.level === "error"
-                                  ? "bg-red-950/40 text-ember border-l-2 border-red-500"
+                                  ? "bg-err-soft text-err border-l-2 border-err"
                                   : log.level === "warn"
                                     ? "bg-amber-hint/10 text-amber-hint border-l-2 border-amber-hint"
                                     : "text-frost-dim hover:bg-surface-inset"
@@ -1034,7 +977,7 @@ export function CodexModal() {
                         <button
                           type="button"
                           onClick={() => handleFixErrorWithAi(runtimeErrors[runtimeErrors.length - 1])}
-                          className="spring-press rounded bg-ember hover:bg-ember text-white px-2 py-0.5 text-[10.5px] font-medium"
+                          className="spring-press rounded bg-err hover:bg-err text-primary-fg px-2 py-0.5 text-[10.5px] font-medium"
                         >
                           Fix with AI
                         </button>
@@ -1056,13 +999,13 @@ export function CodexModal() {
             ) : !canPreview && codexView === "preview" ? (
               /* Non-HTML Project Preview / Architecture Screen */
               <div className="flex flex-1 min-h-0 flex-col items-center justify-center p-6 text-center bg-panel-soft/30 overflow-auto">
-                <div className="max-w-md rounded-2xl border border-teal-500/30 bg-[#0e1627] p-6 shadow-xl text-left">
+                <div className="max-w-md rounded-2xl border border-line bg-surface-1 p-6 shadow-float text-left">
                   <div className="flex items-center gap-2.5 mb-3">
                     <span className="grid h-10 w-10 place-items-center rounded-xl bg-surface-2 text-live">
                       <Code2 className="h-5 w-5" />
                     </span>
                     <div>
-                      <h3 className="text-sm font-semibold text-white">{activeTitle}</h3>
+                      <h3 className="text-sm font-semibold text-fg">{activeTitle}</h3>
                       <p className="text-xs text-frost-dim">
                         {isDjango ? "Django Full Project" : isNextjs ? "Next.js Full Project" : `${langName} Project`}
                       </p>
@@ -1071,9 +1014,9 @@ export function CodexModal() {
 
                   <p className="text-xs text-frost-dim leading-relaxed mb-4">
                     In-browser interactive preview executes HTML5/Web documents. For this{" "}
-                    <strong className="text-teal-bright font-mono">{langName}</strong> project, you can inspect and
+                    <strong className="text-live font-mono">{langName}</strong> project, you can inspect and
                     navigate the code files, edit directly, download the project bundle, or iterate on the backend architecture using
-                    the Thread.
+                    the main composer.
                   </p>
 
                   <div className="rounded-xl border border-line/70 bg-panel-soft/60 p-3 mb-4 space-y-1.5 font-mono text-xs">
@@ -1100,14 +1043,14 @@ export function CodexModal() {
                     <button
                       type="button"
                       onClick={() => setCodexView("code")}
-                      className="spring-press flex-1 rounded-xl bg-teal-core py-2 text-center text-xs font-medium text-white shadow-sm hover:brightness-110 transition"
+                      className="spring-press flex-1 rounded-xl bg-primary py-2 text-center text-xs font-medium text-primary-fg shadow-sm hover:brightness-110 transition"
                     >
                       View Code & Files
                     </button>
                     <button
                       type="button"
                       onClick={downloadActiveFile}
-                      className="spring-press rounded-xl border border-line/70 bg-panel-soft px-3 py-2 text-xs font-medium text-frost-dim hover:text-white transition"
+                      className="spring-press rounded-xl border border-line/70 bg-panel-soft px-3 py-2 text-xs font-medium text-fg-muted hover:text-fg transition"
                     >
                       ⬇️ Download
                     </button>
@@ -1118,7 +1061,7 @@ export function CodexModal() {
               /* View Mode B: Code Editor View with 1000+ Line Support & In-Place Editing */
               <div className="relative flex flex-1 min-h-0 flex-col overflow-hidden bg-panel-soft/30">
                 {/* Search, Edit, and Navigation Subheader */}
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] bg-panel-soft/40 px-3 py-1.5 text-xs text-frost-dim shrink-0">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-panel-soft/40 px-3 py-1.5 text-xs text-frost-dim shrink-0">
                   {/* Left: Search input, wrap toggle, jump to line */}
                   <div className="flex flex-wrap items-center gap-2">
                     <div className="relative flex items-center">
@@ -1127,10 +1070,10 @@ export function CodexModal() {
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
                         placeholder="Search code… (⌘F)"
-                        className="w-28 sm:w-44 rounded-lg border border-line bg-panel-soft px-2.5 py-1 text-xs text-white placeholder:text-frost-faint focus:border-teal-core focus:outline-none"
+                        className="w-28 sm:w-44 rounded-lg border border-line bg-panel-soft px-2.5 py-1 text-xs text-fg placeholder:text-frost-faint focus:border-teal-core focus:outline-none"
                       />
                       {searchQuery && (
-                        <span className="ml-1.5 rounded-full bg-amber-500/25 px-2 py-0.5 text-[10px] font-mono text-amber-hint font-semibold">
+                        <span className="ml-1.5 rounded-full bg-attn-soft px-2 py-0.5 text-[10px] font-mono text-amber-hint font-semibold">
                           {matchCount} {matchCount === 1 ? "match" : "matches"}
                         </span>
                       )}
@@ -1140,7 +1083,7 @@ export function CodexModal() {
                       type="button"
                       onClick={() => setWrapCode(!wrapCode)}
                       className={`rounded px-2 py-1 text-[10.5px] font-mono transition ${
-                        wrapCode ? "bg-teal-core/25 text-teal-bright border border-teal-core/40" : "text-frost-faint hover:text-white border border-transparent"
+                        wrapCode ? "bg-live-soft text-live border border-teal-core/40" : "text-frost-faint hover:text-fg border border-transparent"
                       }`}
                       title="Toggle soft wrapping"
                     >
@@ -1152,7 +1095,7 @@ export function CodexModal() {
                       <button
                         type="button"
                         onClick={scrollToTop}
-                        className="rounded px-1.5 py-0.5 text-[10.5px] font-mono text-frost-faint hover:text-white"
+                        className="rounded px-1.5 py-0.5 text-[10.5px] font-mono text-frost-faint hover:text-fg"
                         title="Scroll to top of file"
                       >
                         Top ↑
@@ -1160,7 +1103,7 @@ export function CodexModal() {
                       <button
                         type="button"
                         onClick={scrollToBottom}
-                        className="rounded px-1.5 py-0.5 text-[10.5px] font-mono text-frost-faint hover:text-white"
+                        className="rounded px-1.5 py-0.5 text-[10.5px] font-mono text-frost-faint hover:text-fg"
                         title="Scroll to bottom of file"
                       >
                         Bottom ↓
@@ -1177,7 +1120,7 @@ export function CodexModal() {
                         value={jumpLine}
                         onChange={(e) => setJumpLine(e.target.value)}
                         placeholder="L#"
-                        className="w-12 rounded border border-line bg-panel-soft px-1 py-0.5 text-[10.5px] font-mono text-white placeholder:text-frost-faint/70 focus:outline-none focus:border-teal-core"
+                        className="w-12 rounded border border-line bg-panel-soft px-1 py-0.5 text-[10.5px] font-mono text-fg placeholder:text-frost-faint/70 focus:outline-none focus:border-teal-core"
                       />
                     </form>
                   </div>
@@ -1193,7 +1136,7 @@ export function CodexModal() {
                         <button
                           type="button"
                           onClick={handleSaveEdit}
-                          className="spring-press flex items-center gap-1.5 rounded-lg bg-teal-core px-2.5 py-1 text-[11px] font-medium text-white shadow-sm hover:brightness-110 transition"
+                          className="spring-press flex items-center gap-1.5 rounded-lg bg-primary px-2.5 py-1 text-[11px] font-medium text-primary-fg shadow-sm hover:brightness-110 transition"
                           title="Save changes and re-render preview"
                         >
                           <Save className="h-3 w-3" />
@@ -1202,7 +1145,7 @@ export function CodexModal() {
                         <button
                           type="button"
                           onClick={handleCancelEdit}
-                          className="spring-press rounded-lg border border-line bg-panel-soft px-2 py-1 text-[11px] text-frost-dim hover:text-white transition"
+                          className="spring-press rounded-lg border border-line bg-panel-soft px-2 py-1 text-[11px] text-fg-muted hover:text-fg transition"
                         >
                           Cancel
                         </button>
@@ -1214,7 +1157,7 @@ export function CodexModal() {
                           setEditableCode(activeCode);
                           setIsEditing(true);
                         }}
-                        className="spring-press flex items-center gap-1 rounded-lg border border-teal-bright/40 bg-teal-bright/15 px-2.5 py-1 text-[11px] font-mono font-medium text-teal-bright hover:bg-teal-bright/20 transition"
+                        className="spring-press flex items-center gap-1 rounded-lg border border-live/30 bg-teal-bright/15 px-2.5 py-1 text-[11px] font-mono font-medium text-live hover:bg-teal-bright/20 transition"
                         title="Edit code directly in browser"
                       >
                         <span>✏️</span>
@@ -1255,7 +1198,7 @@ export function CodexModal() {
                             }, 0);
                           }
                         }}
-                        className={`w-full flex-1 resize-none bg-transparent font-mono text-[12px] leading-6 text-white outline-none border-0 p-0 ${
+                        className={`w-full flex-1 resize-none bg-transparent font-mono text-[12px] leading-6 text-fg outline-none border-0 p-0 ${
                           wrapCode ? "whitespace-pre-wrap break-all" : "whitespace-pre"
                         }`}
                         spellCheck={false}
@@ -1295,209 +1238,35 @@ export function CodexModal() {
             )}
           </div>
 
-          {/* RIGHT: Thread Pane (Focused Follow-Up Iteration with Context) */}
-          <div
-            className={`w-full lg:w-[410px] shrink-0 border-l border-white/[0.08] flex flex-col bg-panel-soft/30 z-10 ${
-              mobileModalTab === "thread" ? "flex" : "hidden lg:flex"
-            }`}
-          >
-            {/* Thread Header */}
-            <div className="flex items-center justify-between border-b border-white/[0.08] bg-panel-soft/40 px-3.5 py-2 shrink-0">
-              <div className="flex items-center gap-2">
-                <MessageSquare className="h-4 w-4 text-live" />
-                <div>
-                  <h4 className="text-xs font-semibold text-white">Codex Thread</h4>
-                  <p className="text-[10px] text-frost-faint">Iterating on v{activeVersion?.version || 1}</p>
-                </div>
-              </div>
-
-              {codexThread.length > 0 && (
-                <button
-                  type="button"
-                  onClick={clearCodexThread}
-                  className="text-[10px] text-frost-faint hover:text-white transition"
-                  title="Clear thread history"
-                >
-                  Clear Thread
-                </button>
-              )}
-            </div>
-
-            {/* Thread Messages List */}
-            <div
-              ref={threadScrollRef}
-              className="flex-1 overflow-y-auto p-3 space-y-3 font-sans text-xs"
-            >
-              {/* Initial Thread Welcome Pill */}
-              <div className="rounded-xl border border-teal-500/30 bg-teal-bright/12 p-3 text-frost">
-                <div className="flex items-center gap-1.5 text-teal-bright font-medium text-[11.5px] mb-1">
-                  <Code2 className="h-3.5 w-3.5 text-live" />
-                  <span>Artifact Context Loaded: {activeTitle}</span>
-                </div>
-                <p className="text-[11px] leading-relaxed text-frost-dim">
-                  Ask follow-up questions in this thread to refine code, add features, refactor architecture, or restyle.
-                  Each prompt carries strict full-code enforcement to regenerate complete 1000+ line code without truncation.
-                </p>
-              </div>
-
-              {/* Thread History Messages */}
-              {codexThread.map((entry) => (
-                <div
-                  key={entry.id}
-                  className={`flex flex-col gap-1 rounded-xl p-3 transition ${
-                    entry.role === "user"
-                      ? "border border-teal-bright/40 bg-teal-950/40 text-white ml-4"
-                      : "border border-line/70 bg-panel-soft/60 text-frost mr-4"
-                  }`}
-                >
-                  <div className="flex items-center justify-between text-[10px] font-mono text-frost-faint">
-                    <span className="font-semibold text-teal-bright">
-                      {entry.role === "user" ? "You (Follow-Up)" : "Nexus Assistant"}
-                    </span>
-                    <span>
-                      {new Date(entry.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-                    </span>
-                  </div>
-                  <div className="whitespace-pre-wrap leading-relaxed text-xs">{entry.text}</div>
-                </div>
-              ))}
-
-              {sessionBusy && (
-                <div className="flex items-center gap-2 rounded-xl border border-line/70 bg-panel-soft/60 p-2.5 text-frost-dim text-xs">
-                  <Spinner />
-                  <span>Generating complete updated version…</span>
-                </div>
-              )}
-            </div>
-
-            {/* Thread Follow-Up Suggestion Pills */}
-            <div className="flex flex-col border-t border-white/[0.08] bg-[#090e1a] px-3 py-2 shrink-0">
-              <div className="text-[10px] font-medium text-frost-faint mb-1.5 flex items-center justify-between">
-                <span>✨ Follow-up suggestions:</span>
-                <span className="text-[9px] opacity-75">Click to run</span>
-              </div>
-              <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar touch-pan-x">
-                {isHtml ? (
-                  <>
-                    <ThreadChip
-                      label="Side-by-Side Comparison"
-                      onClick={() => handleChipClick("Add a side-by-side comparison matrix with visual color-coded badges")}
-                    />
-                    <ThreadChip
-                      label="Interactive Stepper"
-                      onClick={() => handleChipClick("Add an interactive step-by-step walkthrough stepper with Next/Previous buttons")}
-                    />
-                    <ThreadChip
-                      label="Dark Theme"
-                      onClick={() => handleChipClick("Switch to an obsidian dark theme with sleek frosted borders and emerald accents")}
-                    />
-                    <ThreadChip
-                      label="Search & Filter"
-                      onClick={() => handleChipClick("Add a search input and category filter buttons to dynamically slice data")}
-                    />
-                    <ThreadChip
-                      label="Mobile Responsive"
-                      onClick={() => handleChipClick("Optimize CSS layout for mobile screens with collapsible sections")}
-                    />
-                  </>
-                ) : isDjango ? (
-                  <>
-                    <ThreadChip
-                      label="Add DRF Serializers"
-                      onClick={() => handleChipClick("Add Django REST Framework ModelSerializers and ViewSets for all models")}
-                    />
-                    <ThreadChip
-                      label="JWT Authentication"
-                      onClick={() => handleChipClick("Configure simplejwt JWT authentication, login and token refresh views")}
-                    />
-                    <ThreadChip
-                      label="Pagination & Filters"
-                      onClick={() => handleChipClick("Add PageNumberPagination and django-filter backend filtering to views")}
-                    />
-                    <ThreadChip
-                      label="Unit Tests"
-                      onClick={() => handleChipClick("Add comprehensive Django APITestCase unit tests for endpoints")}
-                    />
-                  </>
-                ) : isNextjs ? (
-                  <>
-                    <ThreadChip
-                      label="Server Actions"
-                      onClick={() => handleChipClick("Add Next.js 14 Server Actions with Zod form validation")}
-                    />
-                    <ThreadChip
-                      label="Tailwind Dark Mode"
-                      onClick={() => handleChipClick("Add Tailwind dark mode classes and theme switcher hook")}
-                    />
-                    <ThreadChip
-                      label="Zustand Store"
-                      onClick={() => handleChipClick("Add Zustand state store for client-side state management")}
-                    />
-                    <ThreadChip
-                      label="API Route Handler"
-                      onClick={() => handleChipClick("Add Next.js app router route.ts handler with GET/POST support")}
-                    />
-                  </>
-                ) : (
-                  <>
-                    <ThreadChip
-                      label="Unit Tests"
-                      onClick={() => handleChipClick(`Add comprehensive unit tests for this ${langName} implementation`)}
-                    />
-                    <ThreadChip
-                      label="Error Handling"
-                      onClick={() => handleChipClick(`Add robust error handling and custom exception/result types in ${langName}`)}
-                    />
-                    <ThreadChip
-                      label="Optimize Performance"
-                      onClick={() => handleChipClick(`Refactor this ${langName} code for maximum performance and zero redundant allocations`)}
-                    />
-                    <ThreadChip
-                      label="Docstrings & Types"
-                      onClick={() => handleChipClick(`Add comprehensive docstrings, type annotations, and usage examples`)}
-                    />
-                  </>
-                )}
-              </div>
-            </div>
-
-            {/* Thread Composer Input */}
-            <form onSubmit={handleSendThreadMessage} className="border-t border-white/[0.08] bg-panel-soft/40 p-2.5 shrink-0">
-              <div className="relative flex items-center rounded-xl border border-line bg-panel-hover focus-within:border-teal-core transition">
-                <input
-                  type="text"
-                  value={threadInput}
-                  onChange={(e) => setThreadInput(e.target.value)}
-                  placeholder="Ask a follow-up about this project… (↵ Enter)"
-                  disabled={sessionBusy}
-                  className="w-full bg-transparent px-3 py-2 text-xs text-white placeholder:text-frost-faint focus:outline-none disabled:opacity-50"
-                />
-                <button
-                  type="submit"
-                  disabled={!threadInput.trim() || sessionBusy}
-                  className="spring-press flex h-8 w-8 min-h-[32px] min-w-[32px] items-center justify-center rounded-lg bg-teal-core text-white mr-1.5 disabled:opacity-30 disabled:pointer-events-none hover:brightness-110 transition"
-                  title="Send follow-up"
-                >
-                  {sessionBusy ? <Spinner /> : <span>↑</span>}
-                </button>
-              </div>
-            </form>
-          </div>
         </div>
       </div>
     </div>
   );
 }
 
-function ThreadChip({ label, onClick }: { label: string; onClick: () => void }) {
+function CanvasEmptyState({ onPrompt }: { onPrompt: () => void }) {
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="spring-press flex shrink-0 items-center rounded-full border border-line/70 bg-panel-soft px-2.5 py-1 text-[10.5px] font-medium text-frost-dim hover:border-teal-core/50 hover:bg-teal-core/15 hover:text-white transition whitespace-nowrap"
-    >
-      <span>{label}</span>
-    </button>
+    <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-canvas px-6 py-10 sm:px-10">
+      <div className="w-full max-w-md text-center">
+        <div className="mx-auto grid h-12 w-12 place-items-center rounded-2xl border border-live/25 bg-live-soft text-live shadow-raised">
+          <Code2 size={21} strokeWidth={1.5} />
+        </div>
+        <Badge variant="secondary" className="mx-auto mt-5">Build canvas</Badge>
+        <h2 className="mt-4 text-xl font-semibold tracking-tight text-fg">A space for what you’re building</h2>
+        <p className="mx-auto mt-2 max-w-sm text-sm leading-relaxed text-fg-muted">
+          Describe a website, interface, or interactive prototype in chat. Keep refining it from the same composer while preview, source, and revisions stay here.
+        </p>
+        <Button
+          type="button"
+          onClick={onPrompt}
+          className="mt-6 h-10 gap-2 rounded-xl px-4 text-sm font-medium"
+        >
+          <Code2 size={15} />
+          Start with a landing page
+        </Button>
+        <p className="mt-4 text-xs text-fg-subtle">Try a product page, dashboard, portfolio, or interactive explainer.</p>
+      </div>
+    </div>
   );
 }
 
@@ -1571,14 +1340,6 @@ function ExpandGlyph() {
   return (
     <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
       <path d="M2.5 6V2.5H6m4 0h3.5V6m0 4v3.5H10m-4 0H2.5V10" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-function CompressGlyph() {
-  return (
-    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <path d="M5.5 2.5v3H2.5m8-3v3h3m-3 8v-3h3m-8 3v-3H2.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }

@@ -6,6 +6,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { useNexus, pushToast } from "@/lib/store";
+import { isBuildMode } from "@/lib/modes";
 import { isHtmlPrompt, isCodingPrompt } from "@/lib/codex";
 import type { SymbolItem } from "@/types/wire";
 import {
@@ -42,7 +43,7 @@ const ROUTER_ROUTES = [
 
 const MODES = [
   { id: "code", label: "Coding", color: "var(--color-mode-code)" },
-  { id: "architect", label: "Architect", color: "var(--color-mode-architect)" },
+  { id: "architect", label: "Plan", color: "var(--color-mode-architect)" },
   { id: "debug", label: "Debug", color: "var(--color-mode-debug)" },
   { id: "general", label: "General", color: "var(--color-mode-general)" },
   { id: "creative", label: "Creative", color: "var(--color-mode-creative)" },
@@ -97,6 +98,8 @@ export default function Composer() {
   const symbolListRef = useRef<HTMLDivElement>(null);
 
   const busy = Boolean(s?.busy || s?.planRunning || s?.goal?.status === "running");
+  const buildMode = isBuildMode(s?.mode ?? "code");
+  const canvasIterating = useNexus((x) => x.sidePanelTab === "canvas" && Boolean(x.codexCode.trim()) && isBuildMode(x.session?.mode ?? "code"));
   const stopping = useNexus((x) => x.stopping);
 
   // autogrow
@@ -175,8 +178,14 @@ export default function Composer() {
   const send = () => {
     const content = value.trim();
     if (!content || busy) return;
+    const state = useNexus.getState();
+    if (buildMode && !content.startsWith("/") && state.sidePanelTab === "canvas" && state.codexCode.trim()) {
+      setValue("");
+      void state.sendCanvasFollowup(content);
+      return;
+    }
     const currentRoute = useNexus.getState().routerMode;
-    const shouldOpenCodex = currentRoute === "codex" || isHtmlPrompt(content) || isCodingPrompt(content);
+    const shouldOpenCodex = buildMode && (currentRoute === "codex" || isHtmlPrompt(content) || isCodingPrompt(content));
     if (shouldOpenCodex) {
       useNexus.getState().setPendingCodexAutoOpen(true);
     }
@@ -186,7 +195,7 @@ export default function Composer() {
       finalMessage = `[Router: Fast Response]\n${content}`;
     } else if (currentRoute === "deep") {
       finalMessage = `[Router: Deep Reasoning]\n${content}`;
-    } else if (currentRoute === "codex") {
+    } else if (buildMode && currentRoute === "codex") {
       finalMessage = `[Router: Codex Canvas]\n${content}`;
     } else if (currentRoute === "chart") {
       finalMessage = `[Router: Interactive Chart]\n${content}`;
@@ -443,7 +452,9 @@ export default function Composer() {
                 ? "Stopping response…"
                 : busy
                   ? "Nexus is working… (Esc to stop)"
-                  : "Ask Nexus to plan, build or review"
+                  : canvasIterating
+                    ? "Describe what to change in Canvas…"
+                    : "Ask Nexus to plan, build or review"
             }
             className="block max-h-[220px] min-h-[44px] w-full resize-none bg-transparent px-1 text-sm leading-relaxed outline-none placeholder:text-fg-subtle focus-visible:outline-none"
           />
@@ -504,6 +515,7 @@ export default function Composer() {
             />
             <RouterChip
               routerMode={routerMode}
+              buildMode={buildMode}
               open={routerOpen}
               onOpenChange={setRouterOpen}
               onPick={(id: RouterMode) => {
@@ -830,16 +842,19 @@ function ModeChip({
 
 function RouterChip({
   routerMode,
+  buildMode,
   open,
   onOpenChange,
   onPick,
 }: {
   routerMode: RouterMode;
+  buildMode: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onPick: (id: RouterMode) => void;
 }) {
-  const active = ROUTER_ROUTES.find((r) => r.id === routerMode) ?? ROUTER_ROUTES[0];
+  const routes = buildMode ? ROUTER_ROUTES : ROUTER_ROUTES.filter((r) => r.id !== "codex");
+  const active = routes.find((r) => r.id === routerMode) ?? routes[0];
   const Icon = active.icon;
   return (
     <div className="relative shrink-0">
@@ -871,7 +886,7 @@ function RouterChip({
             Cognitive Router Strategy (Alt+R)
           </DropdownMenuLabel>
           <DropdownMenuSeparator className="bg-line" />
-          {ROUTER_ROUTES.map((r) => {
+          {routes.map((r) => {
             const isSelected = r.id === routerMode;
             const IconComponent = r.icon;
             return (

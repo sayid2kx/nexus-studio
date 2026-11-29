@@ -208,7 +208,7 @@ export const api = {
       method: "POST",
     }),
 
-  message: (content: string, opts: { model?: string; mode?: string; planObjective?: string } = {}) =>
+  message: (content: string, opts: { model?: string; mode?: string; planObjective?: string; turnContext?: string } = {}) =>
     request("/api/message", {
       method: "POST",
       body: JSON.stringify({ content, ...opts }),

@@ -3,11 +3,15 @@
 // One store, every envelope. Mirrors chat.rs event semantics.
 
 import { create } from "zustand";
+import { isBuildMode } from "@/lib/modes";
 import { api } from "./api";
 import { inferToastTone, type ToastTone } from "./errors";
 import { sounds } from "./sound";
 import {
+  applyCanvasDiff,
   extractCodexArtifact,
+  stripCanvasDiff,
+  type CodexArtifact,
   type CodexVersion,
   type ProjectFile,
   parseProjectFiles,
@@ -20,6 +24,62 @@ import type {
 
 export type ConnState = "connecting" | "live" | "reconnecting";
 
+interface CanvasEditBase {
+  requestId: string;
+  code: string;
+  title: string;
+  language: string;
+  canPreview: boolean;
+  files: ProjectFile[];
+  activePath: string | null;
+  isProject?: boolean;
+  projectType?: CodexVersion["projectType"];
+}
+
+type SavedCanvasSnapshot = CodexArtifact & { version: number };
+
+function canvasSnapshotKey(sessionId: string): string {
+  return `nexus:canvas:${sessionId}`;
+}
+
+function readCanvasSnapshot(sessionId: string): SavedCanvasSnapshot | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(canvasSnapshotKey(sessionId));
+    if (!raw) return null;
+    const saved = JSON.parse(raw) as Partial<SavedCanvasSnapshot>;
+    if (typeof saved.code !== "string" || typeof saved.title !== "string" || typeof saved.language !== "string") return null;
+    if (!Array.isArray(saved.files) || !saved.files.every((file) =>
+      typeof file?.path === "string" && typeof file?.name === "string" &&
+      typeof file?.language === "string" && typeof file?.content === "string"
+    )) return null;
+    return {
+      code: saved.code,
+      title: saved.title,
+      language: saved.language,
+      isComplete: saved.isComplete ?? true,
+      canPreview: saved.canPreview ?? saved.language === "html",
+      isProject: saved.isProject,
+      projectType: saved.projectType,
+      files: saved.files,
+      version: typeof saved.version === "number" && Number.isInteger(saved.version) && saved.version > 0
+        ? saved.version
+        : 1,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function saveCanvasSnapshot(sessionId: string | undefined, artifact: CodexArtifact, version: number): void {
+  if (!sessionId || typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(canvasSnapshotKey(sessionId), JSON.stringify({ ...artifact, version }));
+  } catch {
+    // Storage can be unavailable or full; the session transcript remains the fallback.
+  }
+}
+
 // ─────────────────────────────────────────────
 // Stream delta batching
 // ─────────────────────────────────────────────
@@ -31,6 +91,16 @@ const FLUSH_MS = 50;
 let pendingDraft = "";
 let pendingThought = "";
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
+
+function canvasWidthForRatio(ratio: number): number {
+  const viewportWidth = typeof window === "undefined" ? 1920 : window.innerWidth;
+  return Math.round(viewportWidth * Math.min(0.7, Math.max(0.5, ratio)));
+}
+
+function canvasRatioForWidth(width: number): number {
+  const viewportWidth = typeof window === "undefined" ? 1920 : window.innerWidth;
+  return Math.min(0.7, Math.max(0.5, width / viewportWidth));
+}
 
 function flushDeltas(): void {
   if (flushTimer !== null) {
@@ -50,7 +120,7 @@ function flushDeltas(): void {
   useNexus.setState((st) => {
     const nextDraft = draft ? st.draft + draft : st.draft;
     let codexUpdate = {};
-    const shouldCheck = st.pendingCodexAutoOpen || st.codexOpen;
+    const shouldCheck = !st.canvasEditBase && isBuildMode(st.session?.mode ?? "code") && (st.pendingCodexAutoOpen || st.codexOpen);
     if (shouldCheck) {
       const artifact = extractCodexArtifact(nextDraft);
       if (artifact && artifact.code) {
@@ -90,14 +160,6 @@ function discardDeltas(): void {
   }
 }
 
-export interface CodexThreadEntry {
-  id: string;
-  role: "user" | "assistant";
-  text: string;
-  timestamp: number;
-  version?: number;
-}
-
 interface NexusState {
   conn: ConnState;
   session: SessionState | null;
@@ -118,6 +180,7 @@ interface NexusState {
   /** unified right side panel: closed by default, slides in at 420 to 640 px */
   sidePanelTab: "sessions" | "canvas" | "git" | "files" | "tasks" | "stats" | null;
   sidePanelWidth: number;
+  canvasWidthRatio: number;
   railPinned: boolean;
   setRailPinned(pinned: boolean): void;
   openSidePanel(tab: "sessions" | "canvas" | "git" | "files" | "tasks" | "stats"): void;
@@ -153,7 +216,7 @@ interface NexusState {
   /** Dual-pane draggable split width percentage (25 to 75) */
   splitRatio: number;
   setSplitRatio(ratio: number): void;
-  /** Codex Modal workspace & Threaded state */
+  /** Build Canvas workspace state */
   codexOpen: boolean;
   codexCode: string;
   codexTitle: string;
@@ -165,9 +228,9 @@ interface NexusState {
   codexVersionIndex: number;
   codexFullscreen: boolean;
   pendingCodexAutoOpen: boolean;
+  canvasEditBase: CanvasEditBase | null;
   codexFiles: ProjectFile[];
   codexActiveFileIndex: number;
-  codexThread: CodexThreadEntry[];
   setConn(c: ConnState): void;
   setToast(t: string | null, tone?: ToastTone): void;
   setVault(v: boolean): void;
@@ -190,9 +253,7 @@ interface NexusState {
   setCodexActiveFileIndex(idx: number): void;
   updateCodexActiveFileContent(content: string): void;
   saveCodexRevision(newContent: string, revisionTitle?: string): void;
-  addCodexThreadEntry(entry: Omit<CodexThreadEntry, "id" | "timestamp">): void;
-  clearCodexThread(): void;
-  sendCodexThreadPrompt(prompt: string): Promise<void>;
+  sendCanvasFollowup(prompt: string): Promise<void>;
   closeCodex(): void;
   toggleMessagePin(id: string): void;
   requestStop(): Promise<void>;
@@ -216,17 +277,25 @@ export const useNexus = create<NexusState>((set, get) => ({
   vault: false,
   sidePanelTab: null,
   sidePanelWidth: 520,
+  canvasWidthRatio: 0.5,
   railPinned: false,
   setRailPinned: (railPinned) => set({ railPinned, sidebarOpen: railPinned }),
   openSidePanel: (tab) =>
-    set({
-      sidePanelTab: tab,
-      vault: tab === "sessions",
-      codexOpen: tab === "canvas",
-      gitModalOpen: tab === "git",
-      fileExplorerOpen: tab === "files",
-      workspacePanelOpen: tab === "tasks",
-      statsModalOpen: tab === "stats",
+    set((s) => {
+      if (tab === "canvas" && !isBuildMode(s.session?.mode ?? "code")) return s;
+      return {
+        sidePanelTab: tab,
+        vault: tab === "sessions",
+        codexOpen: tab === "canvas",
+        codexFullscreen: false,
+        sidePanelWidth: tab === "canvas"
+          ? canvasWidthForRatio(s.canvasWidthRatio)
+          : Math.min(s.sidePanelWidth, 640),
+        gitModalOpen: tab === "git",
+        fileExplorerOpen: tab === "files",
+        workspacePanelOpen: tab === "tasks",
+        statsModalOpen: tab === "stats",
+      };
     }),
   closeSidePanel: () =>
     set({
@@ -237,9 +306,23 @@ export const useNexus = create<NexusState>((set, get) => ({
       fileExplorerOpen: false,
       workspacePanelOpen: false,
       statsModalOpen: false,
+      codexFullscreen: false,
+      pendingCodexAutoOpen: false,
     }),
   setSidePanelWidth: (w) =>
-    set({ sidePanelWidth: Math.min(Math.max(w, 420), 640) }),
+    set((s) => {
+      const isCanvas = s.sidePanelTab === "canvas";
+      if (isCanvas) {
+        const canvasWidthRatio = canvasRatioForWidth(w);
+        return {
+          sidePanelWidth: canvasWidthForRatio(canvasWidthRatio),
+          canvasWidthRatio,
+        };
+      }
+      return {
+        sidePanelWidth: Math.min(Math.max(w, 420), 640),
+      };
+    }),
   sidebarOpen: true,
   workspacePanelOpen: false,
   exportModalOpen: false,
@@ -267,9 +350,9 @@ export const useNexus = create<NexusState>((set, get) => ({
   codexVersionIndex: 0,
   codexFullscreen: false,
   pendingCodexAutoOpen: false,
+  canvasEditBase: null,
   codexFiles: [],
   codexActiveFileIndex: 0,
-  codexThread: [],
 
   setRouterMode: (routerMode) => set({ routerMode }),
   setMobileTab: (mobileTab) => set({ mobileTab }),
@@ -300,11 +383,18 @@ export const useNexus = create<NexusState>((set, get) => ({
   setPaletteOpen: (paletteOpen) => set({ paletteOpen }),
   setAuthRequired: (authRequired) => set({ authRequired }),
   setCodexOpen: (codexOpen) =>
-    set((s) => ({
-      codexOpen,
-      pendingCodexAutoOpen: codexOpen ? s.pendingCodexAutoOpen : false,
-      sidePanelTab: codexOpen ? "canvas" : s.sidePanelTab === "canvas" ? null : s.sidePanelTab,
-    })),
+    set((s) => {
+      if (codexOpen && !isBuildMode(s.session?.mode ?? "code")) return s;
+      return {
+        codexOpen,
+        codexFullscreen: codexOpen ? s.codexFullscreen : false,
+        pendingCodexAutoOpen: codexOpen ? s.pendingCodexAutoOpen : false,
+        sidePanelTab: codexOpen ? "canvas" : s.sidePanelTab === "canvas" ? null : s.sidePanelTab,
+        sidePanelWidth: codexOpen
+          ? canvasWidthForRatio(s.canvasWidthRatio)
+          : s.sidePanelWidth,
+      };
+    }),
   setCodexFiles: (codexFiles) => set({ codexFiles }),
   setCodexActiveFileIndex: (codexActiveFileIndex) => set({ codexActiveFileIndex }),
   updateCodexActiveFileContent: (newContent) =>
@@ -354,49 +444,63 @@ export const useNexus = create<NexusState>((set, get) => ({
         codexVersionIndex: versions.length,
       };
     }),
-  addCodexThreadEntry: (entry) =>
-    set((st) => ({
-      codexThread: [
-        ...st.codexThread,
-        {
-          id: `entry-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          timestamp: Date.now(),
-          ...entry,
-        },
-      ],
-    })),
-  clearCodexThread: () => set({ codexThread: [] }),
-  sendCodexThreadPrompt: async (prompt: string) => {
+  sendCanvasFollowup: async (prompt: string) => {
     const st = get();
-    if (!prompt.trim()) return;
-    const activeVer = st.codexVersions[st.codexVersionIndex] || {
-      version: 1,
+    if (!prompt.trim() || !st.codexCode.trim()) return;
+    const files = (st.codexFiles.length > 0
+      ? st.codexFiles
+      : parseProjectFiles(st.codexCode, st.codexLanguage)).map((file) => ({ ...file }));
+    const activeVersion = st.codexVersions[st.codexVersionIndex];
+    const requestId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const editBase: CanvasEditBase = {
+      requestId,
+      code: st.codexCode,
       title: st.codexTitle,
       language: st.codexLanguage,
+      canPreview: st.codexCanPreview,
+      files,
+      activePath: files[st.codexActiveFileIndex]?.path ?? null,
+      isProject: activeVersion?.isProject,
+      projectType: activeVersion?.projectType,
     };
-    const userEntry: CodexThreadEntry = {
-      id: `user-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      role: "user",
-      text: prompt.trim(),
-      timestamp: Date.now(),
-      version: activeVer.version,
-    };
-    set((prev) => ({
-      codexThread: [...prev.codexThread, userEntry],
-    }));
-    const contextualMessage = `[Codex Workspace Directive: Following up on ${st.codexTitle} (${st.codexLanguage}, v${activeVer.version})]
-User instruction: ${prompt.trim()}
+    const searchStart = `${"<".repeat(7)} SEARCH`;
+    const editSeparator = "=".repeat(7);
+    const replaceEnd = `${">".repeat(7)} REPLACE`;
+    const createStart = `${"<".repeat(7)} CREATE`;
+    const createEnd = `${">".repeat(7)} CREATE`;
+    const deleteStart = `${"<".repeat(7)} DELETE`;
+    const deleteEnd = `${">".repeat(7)} DELETE`;
+    const turnContext = `CANVAS ITERATION — CURRENT ARTIFACT
+Title: ${editBase.title}
+Revision: ${activeVersion?.version ?? st.codexVersions.length}
+Primary language: ${editBase.language}
 
-CRITICAL CODEX FULL-CODE ENFORCEMENT CONTRACT:
-The code editor and live preview in Codex require the COMPLETE, 100% FULL code.
-1. You MUST output the entire code file from line 1 (<!DOCTYPE html> or top-level imports) to the very last line.
-2. Even if the codebase is 1000+ lines, DO NOT truncate, do NOT omit sections, and do NOT write placeholders (such as "// ... existing code ...").
-3. NEVER output only the added lines or partial diffs. Re-emit the complete code file with the updates seamlessly incorporated.`;
+Requirements and implementation workflow:
+1. Derive up to three concrete acceptance criteria from the requested user flow.
+2. Locate only the relevant UI, state, and event handlers plus their direct dependencies. Do not audit unrelated sections, read every line, or count line numbers. Expand the inspection only if a concrete dependency requires it.
+3. Make the smallest complete multi-line edits that meet the criteria. Preserve unrelated content and working interactions. A full redesign still edits the supplied files in place.
+
+Output contract:
+- Briefly state the requirements and how the change addresses them, then provide exactly one fenced canvas-edit block.
+- Format each edit exactly like this:
+FILE: <exact path>
+${searchStart}
+exact existing text
+${editSeparator}
+replacement text
+${replaceEnd}
+- Keep each search small and unique; add nearby context only when needed. For a new file, use CREATE markers around its contents: ${createStart}, then the full new file, then ${createEnd}. To remove a file, use the empty pair ${deleteStart} and ${deleteEnd}.
+- Do not emit complete file contents, unified-diff line numbers, or repeated validation narration. If no change is needed, say so briefly and omit the edit block.
+
+Current files (read-only base for the patch):
+${files.map((file) => `<canvas_file path="${file.path}" language="${file.language}">\n${file.content}\n</canvas_file>`).join("\n\n")}`;
+    set({ canvasEditBase: editBase });
     try {
-      await api.message(contextualMessage);
+      await api.message(prompt.trim(), { turnContext });
     } catch (err: unknown) {
       const errMsg = err instanceof Error ? err.message : String(err);
-      pushToast(`Failed to send thread prompt: ${errMsg}`);
+      if (get().canvasEditBase?.requestId === requestId) set({ canvasEditBase: null });
+      pushToast(`Failed to send Canvas update: ${errMsg}`);
     }
   },
   setCodexCode: (code, title, language = "html", canPreview, files) =>
@@ -455,7 +559,12 @@ The code editor and live preview in Codex require the COMPLETE, 100% FULL code.
     }),
   setCodexFullscreen: (codexFullscreen) => set({ codexFullscreen }),
   setPendingCodexAutoOpen: (pendingCodexAutoOpen) => set({ pendingCodexAutoOpen }),
-  closeCodex: () => set({ codexOpen: false, codexFullscreen: false, pendingCodexAutoOpen: false }),
+  closeCodex: () => set((s) => ({
+    codexOpen: false,
+    codexFullscreen: false,
+    pendingCodexAutoOpen: false,
+    sidePanelTab: s.sidePanelTab === "canvas" ? null : s.sidePanelTab,
+  })),
   toggleMessagePin: (id) =>
     set((st) => {
       if (!st.session) return st;
@@ -466,7 +575,20 @@ The code editor and live preview in Codex require the COMPLETE, 100% FULL code.
     }),
 
   patchSession: (s) =>
-    set((st) => ({ session: st.session ? { ...st.session, ...s } : st.session })),
+    set((st) => {
+      const leavesBuild = s.mode !== undefined && !isBuildMode(s.mode);
+      const closesCanvas = leavesBuild && (st.sidePanelTab === "canvas" || st.codexOpen);
+      return {
+        session: st.session ? { ...st.session, ...s } : st.session,
+        ...(closesCanvas ? {
+          sidePanelTab: st.sidePanelTab === "canvas" ? null : st.sidePanelTab,
+          codexOpen: false,
+          codexFullscreen: false,
+          pendingCodexAutoOpen: false,
+          canvasEditBase: null,
+        } : {}),
+      };
+    }),
 
   requestStop: async () => {
     discardDeltas();
@@ -534,6 +656,8 @@ The code editor and live preview in Codex require the COMPLETE, 100% FULL code.
         // not been watching the turn (fresh tab, reload); otherwise keep the
         // local copy, which is strictly further along and cannot rewind.
         const isActive = Boolean(state.busy || state.planRunning || state.goal?.status === "running");
+        const leavesBuild = !isBuildMode(state.mode);
+        const closesCanvas = leavesBuild && (st.sidePanelTab === "canvas" || st.codexOpen);
         const watched = sameSession && (st.draft.length > 0 || st.liveTools.length > 0);
         const draft = isActive
           ? st.stopping
@@ -551,7 +675,12 @@ The code editor and live preview in Codex require the COMPLETE, 100% FULL code.
           : "";
         const liveTools = isActive ? (watched ? st.liveTools : state.liveTools ?? []) : [];
         const awaitingUser = !!(st.permission || st.question);
-        const restoredArt = !st.codexCode ? findLatestCodexInHistory(history) : null;
+        const restoredArt = (!st.codexCode || !sameSession)
+          ? readCanvasSnapshot(state.sessionId) ?? findLatestCodexInHistory(history)
+          : null;
+        const restoredVersion = restoredArt && "version" in restoredArt && typeof restoredArt.version === "number"
+          ? restoredArt.version
+          : 1;
         const codexRestore = restoredArt ? {
           codexCode: restoredArt.code,
           codexTitle: restoredArt.title,
@@ -560,12 +689,14 @@ The code editor and live preview in Codex require the COMPLETE, 100% FULL code.
           codexFiles: restoredArt.files || parseProjectFiles(restoredArt.code, restoredArt.language || "html"),
           codexActiveFileIndex: 0,
           codexVersions: [{
-            id: `v1-${Date.now()}`,
-            version: 1,
+            id: `v${restoredVersion}-${Date.now()}`,
+            version: restoredVersion,
             title: restoredArt.title,
             code: restoredArt.code,
             language: restoredArt.language || "html",
             canPreview: restoredArt.canPreview !== undefined ? restoredArt.canPreview : (restoredArt.language === "html"),
+            isProject: restoredArt.isProject,
+            projectType: restoredArt.projectType,
             files: restoredArt.files || parseProjectFiles(restoredArt.code, restoredArt.language || "html"),
             timestamp: Date.now(),
           }],
@@ -589,6 +720,14 @@ The code editor and live preview in Codex require the COMPLETE, 100% FULL code.
           // re-attach them for fresh tabs, clear them once resolved.
           permission: state.pendingPermission ?? null,
           question: state.pendingQuestion ?? null,
+          ...(!sameSession ? { canvasEditBase: null } : {}),
+          ...(closesCanvas ? {
+            sidePanelTab: st.sidePanelTab === "canvas" ? null : st.sidePanelTab,
+            codexOpen: false,
+            codexFullscreen: false,
+            pendingCodexAutoOpen: false,
+            canvasEditBase: null,
+          } : {}),
           ...codexRestore,
         });
         discardDeltas();
@@ -619,9 +758,9 @@ The code editor and live preview in Codex require the COMPLETE, 100% FULL code.
           codexVersionIndex: 0,
           codexFullscreen: false,
           pendingCodexAutoOpen: false,
+          canvasEditBase: null,
           codexFiles: [],
           codexActiveFileIndex: 0,
-          codexThread: [],
         });
         break;
       case "sessionStarted":
@@ -640,12 +779,18 @@ The code editor and live preview in Codex require the COMPLETE, 100% FULL code.
           thinking: false,
           stopping: false,
           liveTools: [],
+          canvasEditBase: null,
         });
         break;
       case "historyBatch": {
         discardDeltas();
         const batchHistory = historyOnly(e.items);
-        const restoredArt = !st.codexCode ? findLatestCodexInHistory(batchHistory) : null;
+        const restoredArt = (!st.codexCode || s?.sessionId !== e.sessionId)
+          ? readCanvasSnapshot(e.sessionId) ?? findLatestCodexInHistory(batchHistory)
+          : null;
+        const restoredVersion = restoredArt && "version" in restoredArt && typeof restoredArt.version === "number"
+          ? restoredArt.version
+          : 1;
         const codexRestore = restoredArt ? {
           codexCode: restoredArt.code,
           codexTitle: restoredArt.title,
@@ -654,12 +799,14 @@ The code editor and live preview in Codex require the COMPLETE, 100% FULL code.
           codexFiles: restoredArt.files || parseProjectFiles(restoredArt.code, restoredArt.language || "html"),
           codexActiveFileIndex: 0,
           codexVersions: [{
-            id: `v1-${Date.now()}`,
-            version: 1,
+            id: `v${restoredVersion}-${Date.now()}`,
+            version: restoredVersion,
             title: restoredArt.title,
             code: restoredArt.code,
             language: restoredArt.language || "html",
             canPreview: restoredArt.canPreview !== undefined ? restoredArt.canPreview : (restoredArt.language === "html"),
+            isProject: restoredArt.isProject,
+            projectType: restoredArt.projectType,
             files: restoredArt.files || parseProjectFiles(restoredArt.code, restoredArt.language || "html"),
             timestamp: Date.now(),
           }],
@@ -690,7 +837,7 @@ The code editor and live preview in Codex require the COMPLETE, 100% FULL code.
           set({
             session: s ? { ...s, history: appendHistory(s.history, e.item) } : s,
             ...(clearsLive
-              ? { stopping: false, thinking: false, draft: "", thought: "", liveTools: [] }
+              ? { stopping: false, thinking: false, draft: "", thought: "", liveTools: [], canvasEditBase: null }
               : {}),
           });
         } else {
@@ -698,10 +845,70 @@ The code editor and live preview in Codex require the COMPLETE, 100% FULL code.
           const final: MessageItem = { ...stripTag(e.item), isStreaming: false };
           if (st.draft) final.isStreaming = false;
 
-          // Check for Codex Canvas artifact (HTML or full projects)
-          const artifact = extractCodexArtifact(final.content);
-          let codexUpdates = {};
-          if (artifact && artifact.code) {
+          let codexUpdates: Partial<NexusState> = {};
+          if (st.canvasEditBase) {
+            const base = st.canvasEditBase;
+            const baseStillCurrent = st.codexCode === base.code &&
+              st.codexFiles.length === base.files.length &&
+              st.codexFiles.every((file, index) =>
+                file.path === base.files[index]?.path && file.content === base.files[index]?.content
+              );
+            const patch = applyCanvasDiff(final.content, base.files, base.language);
+            final.content = stripCanvasDiff(final.content);
+
+            if (!baseStillCurrent) {
+              pushToast("Canvas update was not applied because the source changed while it was generating.");
+            } else if (patch && !patch.ok) {
+              pushToast(`Canvas update was not applied: ${patch.error}`);
+            } else if (patch?.ok) {
+              const changed = patch.code !== base.code || patch.files.length !== base.files.length ||
+                patch.files.some((file, index) =>
+                  file.path !== base.files[index]?.path || file.content !== base.files[index]?.content
+                );
+              if (changed) {
+                const versions = [...st.codexVersions];
+                const nextVersion = Math.max(0, ...versions.map((version) => version.version)) + 1;
+                const revision: CodexVersion = {
+                  id: `v${nextVersion}-${Date.now()}`,
+                  version: nextVersion,
+                  title: base.title,
+                  code: patch.code,
+                  language: base.language,
+                  canPreview: base.canPreview,
+                  isProject: base.isProject,
+                  projectType: base.projectType,
+                  files: patch.files,
+                  timestamp: Date.now(),
+                };
+                saveCanvasSnapshot(s?.sessionId, {
+                  code: patch.code,
+                  title: base.title,
+                  language: base.language,
+                  isComplete: true,
+                  canPreview: base.canPreview,
+                  isProject: base.isProject,
+                  projectType: base.projectType,
+                  files: patch.files,
+                }, nextVersion);
+                codexUpdates = {
+                  codexCode: patch.code,
+                  codexTitle: base.title,
+                  codexLanguage: base.language,
+                  codexCanPreview: base.canPreview,
+                  codexFiles: patch.files,
+                  codexActiveFileIndex: Math.max(0, patch.files.findIndex((file) => file.path === base.activePath)),
+                  codexVersions: [...versions, revision],
+                  codexVersionIndex: versions.length,
+                };
+              }
+            } else if (extractCodexArtifact(final.content)) {
+              pushToast("Canvas update was not applied. The response must use a focused Canvas edit block; ask it to retry the edit.");
+            }
+            codexUpdates.canvasEditBase = null;
+          } else {
+            // Check for Codex Canvas artifact (HTML or full projects)
+            const artifact = extractCodexArtifact(final.content);
+            if (artifact && artifact.code) {
             const versions = [...st.codexVersions];
             const isNew = versions.length === 0 || versions[versions.length - 1].code !== artifact.code;
             let nextVersions = versions;
@@ -724,20 +931,14 @@ The code editor and live preview in Codex require the COMPLETE, 100% FULL code.
               nextIndex = nextVersions.length - 1;
             }
 
-            let nextThread = st.codexThread;
-            if (st.codexOpen || st.pendingCodexAutoOpen || st.codexThread.length > 0) {
-              const threadEntry: CodexThreadEntry = {
-                id: `entry-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-                role: "assistant",
-                text: `Updated ${artifact.title} (v${nextVersions.length}).`,
-                timestamp: Date.now(),
-                version: nextVersions.length,
-              };
-              nextThread = [...st.codexThread, threadEntry];
-            }
+            saveCanvasSnapshot(
+              s?.sessionId,
+              { ...artifact, files: parsedFiles },
+              nextVersions[nextIndex]?.version ?? nextIndex + 1,
+            );
 
             codexUpdates = {
-              codexOpen: st.codexOpen || st.pendingCodexAutoOpen,
+              codexOpen: isBuildMode(s?.mode ?? "code") && (st.codexOpen || st.pendingCodexAutoOpen),
               codexCode: artifact.code,
               codexTitle: artifact.title,
               codexLanguage: artifact.language,
@@ -745,10 +946,16 @@ The code editor and live preview in Codex require the COMPLETE, 100% FULL code.
               codexFiles: parsedFiles,
               codexVersions: nextVersions,
               codexVersionIndex: nextIndex,
-              codexThread: nextThread,
               pendingCodexAutoOpen: false,
+              sidePanelTab: isBuildMode(s?.mode ?? "code") && (st.codexOpen || st.pendingCodexAutoOpen)
+                ? "canvas"
+                : st.sidePanelTab,
+              sidePanelWidth: isBuildMode(s?.mode ?? "code") && (st.codexOpen || st.pendingCodexAutoOpen)
+                ? st.codexOpen ? st.sidePanelWidth : canvasWidthForRatio(st.canvasWidthRatio)
+                : st.sidePanelWidth,
               ...(artifact.canPreview ? {} : { codexView: "code" as const }),
             };
+            }
           }
 
           set({
@@ -801,6 +1008,7 @@ The code editor and live preview in Codex require the COMPLETE, 100% FULL code.
           thought: "",
           thinking: false,
           liveTools: [],
+          canvasEditBase: null,
           ...(s?.planRunning || s?.goal?.status === "running" ? {} : { stopping: false }),
         });
         sounds.playTurnComplete();

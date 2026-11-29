@@ -4,13 +4,13 @@ import "./globals.css";
 import "katex/dist/katex.min.css";
 
 const instrumentSans = Instrument_Sans({
-  variable: "--font-sans",
+  variable: "--font-instrument",
   subsets: ["latin"],
   display: "swap",
 });
 
 const jbmono = JetBrains_Mono({
-  variable: "--font-mono",
+  variable: "--font-jetbrains",
   subsets: ["latin"],
   display: "swap",
 });

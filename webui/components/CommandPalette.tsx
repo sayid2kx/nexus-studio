@@ -2,6 +2,8 @@
 
 import React, { useEffect, useRef, useState, useMemo } from "react";
 import { useNexus, pushToast } from "@/lib/store";
+import { isBuildMode } from "@/lib/modes";
+import { approvePendingPlan } from "@/lib/plans";
 import { api } from "@/lib/api";
 import { resyncState } from "@/lib/sse";
 import {
@@ -47,6 +49,7 @@ export function CommandPalette() {
   const openSidePanel = useNexus((s) => s.openSidePanel);
   const setComputeModalOpen = useNexus((s) => s.setComputeModalOpen);
   const setShortcutsModalOpen = useNexus((s) => s.setShortcutsModalOpen);
+  const buildMode = useNexus((s) => isBuildMode(s.session?.mode ?? "code"));
 
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -81,11 +84,7 @@ export function CommandPalette() {
       title: "Execute approved plan",
       description: "Execute tasks from pending plan step-by-step",
       icon: <Zap size={16} strokeWidth={1.5} />,
-      action: () => {
-        void api.plan("execute")
-          .then(() => resyncState().catch(() => undefined))
-          .catch((err) => pushToast(err instanceof Error ? err.message : String(err)));
-      },
+      action: () => { void approvePendingPlan(); },
     },
     {
       id: "review",
@@ -220,8 +219,8 @@ export function CommandPalette() {
     {
       id: "mode-architect",
       category: "Modes and models",
-      title: "Mode: Architect",
-      description: "Specialized in high-level system architecture and RFCs",
+      title: "Mode: Plan",
+      description: "Cross-domain analysis, comparisons, assumptions, and recommendations",
       icon: <Blocks size={16} strokeWidth={1.5} />,
       action: () => {
         void api.setMode("architect").finally(() => resyncState().catch(() => undefined));
@@ -309,17 +308,22 @@ export function CommandPalette() {
     },
   ], [openSidePanel, setComputeModalOpen, setShortcutsModalOpen]);
 
+  const availableCommands = useMemo(
+    () => buildMode ? commands : commands.filter((cmd) => cmd.id !== "codex-canvas"),
+    [buildMode, commands],
+  );
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return commands;
-    return commands.filter((cmd) => {
+    if (!q) return availableCommands;
+    return availableCommands.filter((cmd) => {
       const matchTitle = cmd.title.toLowerCase().includes(q);
       const matchDesc = cmd.description.toLowerCase().includes(q);
       const matchCat = cmd.category.toLowerCase().includes(q);
       const matchKw = cmd.keywords?.some((k) => k.toLowerCase().includes(q));
       return matchTitle || matchDesc || matchCat || matchKw;
     });
-  }, [commands, query]);
+  }, [availableCommands, query]);
 
   useEffect(() => {
     if (paletteOpen) {

@@ -2,9 +2,10 @@
 
 import { useState } from "react";
 import { useNexus, pushToast } from "@/lib/store";
+import { isBuildMode } from "@/lib/modes";
 import { api } from "@/lib/api";
 import { resyncState } from "@/lib/sse";
-import { MessageSquare, LayoutTemplate, Hammer, Command, Square } from "lucide-react";
+import { MessageSquare, LayoutTemplate, Hammer, Command } from "lucide-react";
 
 export default function WorkspaceHeader() {
   const s = useNexus((x) => x.session);
@@ -44,16 +45,21 @@ export default function WorkspaceHeader() {
 
   // Primary mode segmented control (Chat, Plan, Build)
   // Map current mode into one of the 3 primary pillars
-  // In Nexus Studio, Chat corresponds to Coding ("code"), Plan to Architect ("architect"), and Build to Debug ("debug").
+  // The primary workspace modes are general chat, cross-domain planning, and coding.
   const primaryPillar: "chat" | "plan" | "build" =
-    currentMode === "architect" ? "plan" : currentMode === "debug" ? "build" : "chat";
+    currentMode === "architect" ? "plan" : isBuildMode(currentMode) ? "build" : "chat";
 
   const handleSelectPillar = (pillar: "chat" | "plan" | "build") => {
-    const targetMode = pillar === "plan" ? "architect" : pillar === "build" ? "debug" : "code";
-    const label = pillar === "plan" ? "Architect" : pillar === "build" ? "Debug" : "Coding";
+    const targetMode = pillar === "plan" ? "architect" : pillar === "build" ? "code" : "general";
+    const label = pillar === "plan" ? "Plan" : pillar === "build" ? "Coding" : "General";
     void api
       .setMode(targetMode)
-      .then(() => useNexus.getState().patchSession({ mode: targetMode, modeName: label }))
+      .then(() => {
+        useNexus.getState().patchSession({ mode: targetMode, modeName: label });
+        if (!isBuildMode(targetMode) && useNexus.getState().routerMode === "codex") {
+          useNexus.getState().setRouterMode("auto");
+        }
+      })
       .catch((err) => pushToast(err instanceof Error ? err.message : String(err)));
   };
 
@@ -89,11 +95,14 @@ export default function WorkspaceHeader() {
         </div>
 
         {/* Center-left: Segmented Control (Chat, Plan, Build) - 32px high */}
-        <div className="hidden sm:flex h-8 items-center rounded-lg border border-line bg-surface-2 p-0.5">
+        <div className="flex h-8 items-center rounded-lg border border-line bg-surface-2 p-0.5" role="tablist" aria-label="Workspace mode">
           <button
             type="button"
             onClick={() => handleSelectPillar("chat")}
-            className={`flex items-center gap-1.5 h-7 px-3 rounded-md text-xs font-medium transition-all duration-200 ${
+            role="tab"
+            aria-selected={primaryPillar === "chat"}
+            aria-label="Chat: general conversation"
+            className={`flex items-center gap-1 xs:gap-1.5 h-7 px-1.5 xs:px-3 rounded-md text-xs font-medium transition-all duration-200 ${
               primaryPillar === "chat"
                 ? "bg-surface-1 text-fg shadow-sm"
                 : "text-fg-muted hover:text-fg"
@@ -105,7 +114,10 @@ export default function WorkspaceHeader() {
           <button
             type="button"
             onClick={() => handleSelectPillar("plan")}
-            className={`flex items-center gap-1.5 h-7 px-3 rounded-md text-xs font-medium transition-all duration-200 ${
+            role="tab"
+            aria-selected={primaryPillar === "plan"}
+            aria-label="Plan: cross-domain analysis and recommendations"
+            className={`flex items-center gap-1 xs:gap-1.5 h-7 px-1.5 xs:px-3 rounded-md text-xs font-medium transition-all duration-200 ${
               primaryPillar === "plan"
                 ? "bg-surface-1 text-fg shadow-sm"
                 : "text-fg-muted hover:text-fg"
@@ -117,7 +129,10 @@ export default function WorkspaceHeader() {
           <button
             type="button"
             onClick={() => handleSelectPillar("build")}
-            className={`flex items-center gap-1.5 h-7 px-3 rounded-md text-xs font-medium transition-all duration-200 ${
+            role="tab"
+            aria-selected={primaryPillar === "build"}
+            aria-label="Build: software development and canvas"
+            className={`flex items-center gap-1 xs:gap-1.5 h-7 px-1.5 xs:px-3 rounded-md text-xs font-medium transition-all duration-200 ${
               primaryPillar === "build"
                 ? "bg-surface-1 text-fg shadow-sm"
                 : "text-fg-muted hover:text-fg"
@@ -130,18 +145,12 @@ export default function WorkspaceHeader() {
 
         {/* Right: Run state & Palette hint (⌘K) */}
         <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-          {/* Run state indicator / quick Stop button */}
+          {/* Run state indicator; the composer owns the single Stop control. */}
           {busy ? (
-            <button
-              type="button"
-              onClick={() => void useNexus.getState().requestStop()}
-              title={stopping ? "Stopping response…" : "Stop current response (Esc)"}
-              aria-label="Stop response"
-              className="flex h-7 pointer-coarse:h-8 items-center gap-1.5 rounded-md border border-err/30 bg-err-soft px-2 text-xs text-err font-medium hover:bg-err/20 active:scale-95 transition"
-            >
-              <Square size={10} fill="currentColor" />
-              <span className="hidden sm:inline">{stopping ? "Stopping…" : "Stop"}</span>
-            </button>
+            <div role="status" aria-live="polite" className="flex items-center gap-1.5 text-xs text-fg-subtle">
+              <span className={`h-1.5 w-1.5 rounded-full ${stopping ? "bg-err" : "bg-live animate-pulse"}`} />
+              <span className="hidden sm:inline">{stopping ? "Stopping…" : "Working"}</span>
+            </div>
           ) : isWaitingDecision ? (
             <div className="flex items-center gap-1.5 text-xs text-attn font-medium">
               <span className="h-2 w-2 rounded-full border-2 border-attn bg-surface-1" />

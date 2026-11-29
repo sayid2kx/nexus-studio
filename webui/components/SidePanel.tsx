@@ -2,9 +2,10 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useNexus } from "@/lib/store";
+import { isBuildMode } from "@/lib/modes";
 import { X, History, Layout, GitBranch, Folder, CheckSquare, BarChart2 } from "lucide-react";
 import SessionsView from "./SessionsView";
-import CodexPanelView from "./CodexPanelView";
+import { CodexModal } from "./CodexModal";
 import GitDiffView from "./GitDiffView";
 import FileExplorerView from "./FileExplorerView";
 import TasksView from "./TasksView";
@@ -15,17 +16,32 @@ export default function SidePanel() {
   const closeSidePanel = useNexus((x) => x.closeSidePanel);
   const openSidePanel = useNexus((x) => x.openSidePanel);
   const sidePanelWidth = useNexus((x) => x.sidePanelWidth);
+  const canvasWidthRatio = useNexus((x) => x.canvasWidthRatio);
   const setSidePanelWidth = useNexus((x) => x.setSidePanelWidth);
+  const buildMode = useNexus((x) => isBuildMode(x.session?.mode ?? "code"));
 
   const [isResizing, setIsResizing] = useState(false);
   const resizeStartX = useRef(0);
   const resizeStartWidth = useRef(sidePanelWidth);
+
+  useEffect(() => {
+    if (sidePanelTab !== "canvas") return;
+    const syncCanvasWidth = () => setSidePanelWidth(window.innerWidth * canvasWidthRatio);
+    window.addEventListener("resize", syncCanvasWidth);
+    return () => window.removeEventListener("resize", syncCanvasWidth);
+  }, [sidePanelTab, canvasWidthRatio, setSidePanelWidth]);
 
   // Keyboard shortcut to close side panel (Esc or ⌘W)
   useEffect(() => {
     if (!sidePanelTab) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        if (useNexus.getState().codexFullscreen) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          useNexus.getState().setCodexFullscreen(false);
+          return;
+        }
         closeSidePanel();
       }
     };
@@ -68,8 +84,12 @@ export default function SidePanel() {
       />
 
       <aside
-        style={{ width: `${sidePanelWidth}px` }}
+        style={{ "--side-panel-width": `${sidePanelWidth}px` } as React.CSSProperties}
         className={`fixed md:relative right-0 top-0 bottom-0 z-40 flex flex-col border-l border-line bg-surface-1 shadow-modal md:shadow-none transition-[width] duration-75 select-none w-full max-w-[100vw] sm:max-w-[480px] md:max-w-none ${
+          sidePanelTab === "canvas"
+            ? "md:w-[min(var(--side-panel-width),70vw)]"
+            : "md:w-[var(--side-panel-width)]"
+        } ${
           isResizing ? "pointer-events-none cursor-col-resize select-none" : ""
         }`}
         aria-label="Workspace side panel"
@@ -91,12 +111,14 @@ export default function SidePanel() {
             label="Sessions"
             onClick={() => openSidePanel("sessions")}
           />
-          <TabButton
-            active={sidePanelTab === "canvas"}
-            icon={<Layout size={13} strokeWidth={1.5} />}
-            label="Canvas"
-            onClick={() => openSidePanel("canvas")}
-          />
+          {buildMode && (
+            <TabButton
+              active={sidePanelTab === "canvas"}
+              icon={<Layout size={13} strokeWidth={1.5} />}
+              label="Canvas"
+              onClick={() => openSidePanel("canvas")}
+            />
+          )}
           <TabButton
             active={sidePanelTab === "git"}
             icon={<GitBranch size={13} strokeWidth={1.5} />}
@@ -135,9 +157,9 @@ export default function SidePanel() {
       </div>
 
       {/* Side Panel Content View */}
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-surface-1">
+      <div className={`flex min-h-0 flex-1 flex-col bg-surface-1 ${sidePanelTab === "canvas" ? "overflow-hidden" : "overflow-y-auto"}`}>
         {sidePanelTab === "sessions" && <SessionsView />}
-        {sidePanelTab === "canvas" && <CodexPanelView />}
+        {sidePanelTab === "canvas" && buildMode && <CodexModal />}
         {sidePanelTab === "git" && <GitDiffView />}
         {sidePanelTab === "files" && <FileExplorerView />}
         {sidePanelTab === "tasks" && <TasksView />}

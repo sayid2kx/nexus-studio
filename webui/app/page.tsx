@@ -287,7 +287,7 @@ export default function NexusRoot() {
         <Composer />
       </div>
 
-      {/* 420 to 640 px Side Panel (Canvas, Git, Files, Tasks, Sessions) */}
+      {/* Right-side workspace panel; Canvas expands up to 960 px */}
       <SidePanel />
 
       {/* Dialogs and Modals (Command Palette ⌘K, Destructive confirmations) */}

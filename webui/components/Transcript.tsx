@@ -3,12 +3,14 @@
 import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { loadOlderHistory, pushToast, useNexus } from "@/lib/store";
 import { api } from "@/lib/api";
+import { approvePendingPlan } from "@/lib/plans";
 import { resyncState } from "@/lib/sse";
 import { splitStreaming, VISUAL_LANGS } from "@/lib/fences";
 import { Markdown, StreamingVisualSkeleton } from "./Markdown";
 import {
   AssistantTurn,
   ConnectingHero,
+  ThinkingDisclosure,
   TurnHeader,
   SystemNotice,
   TheThread,
@@ -199,11 +201,7 @@ export default function Transcript() {
               <TurnHeader m={liveMessage} model={s?.model ?? ""} mode={s?.mode} />
 
               {/* Thought block */}
-              {thought && (
-                <div className="rounded-lg border-l-2 border-line-strong bg-surface-2 p-3 text-xs italic text-fg-muted font-mono leading-relaxed">
-                  {thought}
-                </div>
-              )}
+              {thought && <ThinkingDisclosure text={thought} live />}
 
               {/* Live Tool activity on The Thread */}
               {liveTools.length > 0 && <TheThread calls={liveTools} live />}
@@ -246,16 +244,11 @@ export default function Transcript() {
                   </div>
                   <InlineDecisionCard
                     title="Plan approval"
-                    detail="Review milestones and proceed with execution."
-                    primaryLabel="Run the plan"
+                    detail="Review milestones. Approval switches to Build and starts execution."
+                    primaryLabel="Approve & Build"
                     secondaryLabel="Refine"
                     ghostLabel="Discard"
-                    onPrimary={() => {
-                      useNexus.setState((st) => ({
-                        session: st.session ? { ...st.session, pendingPlan: undefined } : st.session,
-                      }));
-                      void api.plan("execute").finally(() => resyncState());
-                    }}
+                    onPrimary={() => { void approvePendingPlan(); }}
                     onSecondary={() => {
                       window.dispatchEvent(new CustomEvent("nexus-insert-text", { detail: "Refine plan: " }));
                     }}

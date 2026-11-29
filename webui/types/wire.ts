@@ -42,6 +42,7 @@ export interface MessageItem {
   attachments: AttachedFileInfo[];
   turnStartedAt?: number;
   thinkingMs?: number;
+  thought?: string;
   totalMs?: number;
   modelId?: string;
   modeId?: string;

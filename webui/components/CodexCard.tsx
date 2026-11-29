@@ -7,6 +7,7 @@
 import { memo, useState } from "react";
 import { Layout, ExternalLink, Code2, Download, Copy, Check } from "lucide-react";
 import { useNexus, pushToast } from "@/lib/store";
+import { isBuildMode } from "@/lib/modes";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -15,10 +16,8 @@ import {
   buildSandboxHtml,
   normalizeLanguage,
   getFileExtension,
-  getLanguageDisplayName,
-  getLanguageColor,
+  detectCanvasProjectType,
   parseProjectFiles,
-  detectProjectType,
 } from "@/lib/codex";
 import { CodeCard } from "./Markdown";
 
@@ -31,6 +30,7 @@ export const CodexCard = memo(function CodexCard({
 }) {
   const codexOpen = useNexus((s) => s.codexOpen);
   const currentCodexCode = useNexus((s) => s.codexCode);
+  const canvasEnabled = useNexus((s) => isBuildMode(s.session?.mode ?? "code"));
   const setCodexCode = useNexus((s) => s.setCodexCode);
   const setCodexOpen = useNexus((s) => s.setCodexOpen);
 
@@ -40,21 +40,13 @@ export const CodexCard = memo(function CodexCard({
 
   const normLang = normalizeLanguage(language);
   const isHtml = normLang === "html";
-  const projectInfo = detectProjectType(code, normLang, language);
-  const files = parseProjectFiles(code, normLang);
   const title = isHtml ? extractTitle(code) : extractCodeTitle(code, normLang);
-  const lineCount = code ? code.split("\n").length : 0;
+  const projectType = detectCanvasProjectType(code, normLang);
   const isCurrentlyActiveInPanel = codexOpen && currentCodexCode === code;
-  const langColor = getLanguageColor(normLang);
-  const langName = projectInfo.projectType === "django"
-    ? `Django Project (${files.length} files)`
-    : projectInfo.projectType === "nextjs"
-      ? `Next.js App (${files.length} files)`
-      : files.length > 1
-        ? `${getLanguageDisplayName(normLang)} (${files.length} files)`
-        : getLanguageDisplayName(normLang);
+  const files = parseProjectFiles(code, normLang);
 
   const openInModal = () => {
+    if (!canvasEnabled) return;
     setCodexCode(code, title, normLang, isHtml, files);
     if (isHtml) {
       useNexus.getState().setCodexView("preview");
@@ -66,7 +58,7 @@ export const CodexCard = memo(function CodexCard({
     try {
       await navigator.clipboard.writeText(code);
       setCopied(true);
-      pushToast(`Copied ${langName} code to clipboard`);
+      pushToast(`Copied ${projectType} source to clipboard`);
       setTimeout(() => setCopied(false), 1400);
     } catch {
       pushToast("Failed to copy code");
@@ -113,25 +105,15 @@ export const CodexCard = memo(function CodexCard({
             {title}
           </span>
 
-          <span
-            className="hidden sm:inline-flex items-center rounded-full border px-2 py-0.2 text-[9.5px] font-mono font-medium"
-            style={{
-              color: langColor,
-              borderColor: `${langColor}40`,
-              backgroundColor: `${langColor}18`,
-            }}
-          >
-            {langName}
-          </span>
-          <Badge variant="secondary" className="hidden sm:inline-flex text-[10.5px]">
-            {lineCount} lines
+          <Badge variant="secondary" className="shrink-0 text-[10.5px]">
+            {projectType}
           </Badge>
         </div>
 
         {/* Right: Actions */}
         <div className="flex items-center gap-1.5">
           {/* Main "Expand Canvas" Button */}
-          <Button
+          {canvasEnabled && <Button
             type="button"
             variant={isCurrentlyActiveInPanel ? "secondary" : "default"}
             size="sm"
@@ -140,10 +122,10 @@ export const CodexCard = memo(function CodexCard({
           >
             <Layout className="h-3.5 w-3.5" />
             <span>{isCurrentlyActiveInPanel ? "Active in canvas" : "Expand canvas"}</span>
-          </Button>
+          </Button>}
 
           {/* Quick inline preview toggle - only shown when canvas preview is already expanded */}
-          {isHtml && previewInline && (
+          {canvasEnabled && isHtml && previewInline && (
             <Button
               type="button"
               variant="secondary"
@@ -174,7 +156,7 @@ export const CodexCard = memo(function CodexCard({
             variant="secondary"
             size="icon-sm"
             onClick={copyCode}
-            title={`Copy ${langName} code`}
+            title={`Copy ${projectType} source`}
             className="h-7 w-7 text-fg-subtle hover:text-fg"
           >
             {copied ? <Check className="h-3.5 w-3.5 text-ok" /> : <Copy className="h-3.5 w-3.5" />}
@@ -195,7 +177,7 @@ export const CodexCard = memo(function CodexCard({
       </div>
 
       {/* Inline Preview (if toggled, HTML only) */}
-      {isHtml && previewInline && (
+      {canvasEnabled && isHtml && previewInline && (
         <div className="relative h-[480px] w-full border-b border-line bg-surface-2/40 p-3 anim-sheet">
           <div className="flex justify-end pb-1.5 px-1">
             <button
@@ -227,38 +209,19 @@ export const CodexCard = memo(function CodexCard({
       {!previewInline && !showCode && (
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 text-xs text-fg-muted">
           <div className="flex items-center gap-3">
-            <div
-              className="grid h-9 w-9 shrink-0 place-items-center rounded-lg border"
-              style={{
-                backgroundColor: `${langColor}14`,
-                borderColor: `${langColor}35`,
-                color: langColor,
-              }}
-            >
+            <div className="grid h-9 w-9 shrink-0 place-items-center rounded-lg border border-live/25 bg-live-soft text-live">
               <Code2 className="h-4 w-4" />
             </div>
             <div>
               <div className="font-medium text-fg text-xs">{title}</div>
               <div className="text-fg-subtle text-[11px] mt-0.5">
                 {isHtml
-                  ? "Interactive HTML document. Click to open in Canvas."
-                  : `Production-grade ${langName} artifact ready to inspect, copy, or download.`}
+                  ? canvasEnabled ? "Interactive HTML document. Open it in the Build canvas." : "Interactive HTML source ready to inspect or download."
+                  : `${projectType} source ready to inspect, copy, or download.`}
               </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <Button
-              type="button"
-              variant="default"
-              size="sm"
-              onClick={openInModal}
-              className="gap-1.5"
-            >
-              <Layout className="h-3.5 w-3.5" />
-              <span>{isCurrentlyActiveInPanel ? "Active in canvas" : "Expand canvas"}</span>
-            </Button>
-          </div>
         </div>
       )}
     </div>

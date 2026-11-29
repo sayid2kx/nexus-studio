@@ -18,6 +18,7 @@ import {
   CheckSquare,
 } from "lucide-react";
 import { api } from "@/lib/api";
+import { approvePendingPlan } from "@/lib/plans";
 import { useNexus } from "@/lib/store";
 import { useModalFocus } from "@/lib/use-modal-focus";
 import { resyncState } from "@/lib/sse";
@@ -32,7 +33,6 @@ import { FileExplorer } from "./FileExplorer";
 import { TemplatesModal } from "./TemplatesModal";
 import { ShortcutsModal } from "./ShortcutsModal";
 import { Scratchpad } from "./Scratchpad";
-import { CodexModal } from "./CodexModal";
 import { GitDiffModal } from "./GitDiffModal";
 import { ComputeModal } from "./ComputeModal";
 import { CommandPalette } from "./CommandPalette";
@@ -80,7 +80,6 @@ export default function Modals() {
       <ShortcutsModal open={shortcutsModalOpen} onClose={() => setShortcutsModalOpen(false)} />
       <Scratchpad open={scratchpadOpen} onClose={() => setScratchpadOpen(false)} />
       <GitDiffModal open={gitModalOpen} onClose={() => setGitModalOpen(false)} />
-      <CodexModal />
       <ComputeModal open={computeModalOpen} onClose={() => setComputeModalOpen(false)} />
     </>
   );
@@ -506,11 +505,11 @@ function PlanCard({ plan, busy }: { plan?: { objective: string; planText: string
   const [open, setOpen] = useState(false);
   if (!plan) return null;
 
-  const go = (action: "execute" | "discard") => {
+  const discard = () => {
     useNexus.setState((st) => ({
       session: st.session ? { ...st.session, pendingPlan: undefined } : st.session,
     }));
-    void api.plan(action).catch(() => undefined);
+    void api.plan("discard").catch(() => undefined).finally(() => resyncState().catch(() => undefined));
   };
 
   return (
@@ -522,7 +521,7 @@ function PlanCard({ plan, busy }: { plan?: { objective: string; planText: string
           </span>
           <div className="min-w-0 flex-1">
             <Badge variant="secondary" className="bg-attn-soft text-attn text-[10px] font-medium uppercase tracking-wider">
-              Plan ready
+              Plan ready · awaiting approval
             </Badge>
             <div className="truncate text-sm font-medium text-fg mt-0.5" title={plan.objective}>
               {plan.objective}
@@ -546,16 +545,23 @@ function PlanCard({ plan, busy }: { plan?: { objective: string; planText: string
         <div className="mt-3.5 flex items-center gap-2">
           <Button
             disabled={busy}
-            onClick={() => go("execute")}
+            onClick={() => { void approvePendingPlan(); }}
             variant="default"
             size="sm"
             className="gap-1.5"
           >
             <Play className="h-3.5 w-3.5 fill-current" />
-            <span>Execute plan</span>
+            <span>Approve &amp; Build</span>
           </Button>
           <Button
-            onClick={() => go("discard")}
+            onClick={() => window.dispatchEvent(new CustomEvent("nexus-insert-text", { detail: "Refine plan: " }))}
+            variant="ghost"
+            size="sm"
+          >
+            Refine
+          </Button>
+          <Button
+            onClick={discard}
             variant="secondary"
             size="sm"
           >

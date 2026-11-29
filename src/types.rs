@@ -282,6 +282,9 @@ pub struct Message {
     /// Time model spent thinking before the first response token (ms).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thinking_ms: Option<i64>,
+    /// Model-provided reasoning summary streamed during the turn, when available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thought: Option<String>,
     /// Total time to finish the full response, incl. tool rounds (ms).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub total_ms: Option<i64>,
@@ -309,6 +312,7 @@ impl Message {
             attachments: Vec::new(),
             turn_started_at: None,
             thinking_ms: None,
+            thought: None,
             total_ms: None,
             model_id: None,
             mode_id: None,

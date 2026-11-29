@@ -529,6 +529,8 @@ export const AssistantTurn = memo(function AssistantTurn({ m }: { m: MessageItem
       {/* Turn Header */}
       <TurnHeader model={model} mode={m.modeId} m={m} hideCopy={Boolean(noOutput)} />
 
+      {m.thought && <ThinkingDisclosure text={m.thought} />}
+
       {/* The Thread: Tool Activity with signature hairline & step nodes */}
       {m.toolCalls && m.toolCalls.length > 0 && (
         <TheThread calls={m.toolCalls} live={false} />
@@ -546,6 +548,32 @@ export const AssistantTurn = memo(function AssistantTurn({ m }: { m: MessageItem
     </div>
   );
 });
+
+export function ThinkingDisclosure({ text, live = false }: { text: string; live?: boolean }) {
+  const [expanded, setExpanded] = useState(live);
+  if (!text.trim()) return null;
+
+  return (
+    <section className="overflow-hidden rounded-xl border border-line bg-surface-1" aria-label="Model thinking">
+      <button
+        type="button"
+        aria-expanded={expanded}
+        onClick={() => setExpanded((value) => !value)}
+        className="flex min-h-9 w-full items-center gap-2 px-3 py-2 text-left text-xs text-fg-muted transition hover:bg-surface-2 hover:text-fg"
+      >
+        {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+        <span className="font-medium text-fg">Thinking</span>
+        <span className="text-2xs text-fg-subtle">{live ? "Live reasoning" : "Model reasoning"}</span>
+        {live && <span className="ml-auto h-1.5 w-1.5 rounded-full bg-live anim-live-pulse" aria-label="Streaming" />}
+      </button>
+      {expanded && (
+        <div className="border-t border-line px-3 py-2.5 whitespace-pre-wrap break-words text-xs leading-relaxed text-fg-muted">
+          {text}
+        </div>
+      )}
+    </section>
+  );
+}
 
 export const TurnHeader = memo(function TurnHeader({
   m,
@@ -583,6 +611,14 @@ export const TurnHeader = memo(function TurnHeader({
       </div>
       <span className="font-semibold text-fg text-xs">nexus studio</span>
       <span className="font-mono text-2xs tabular-nums text-fg-subtle">{hm(m.timestamp)}</span>
+      {m.thinkingMs !== undefined && m.thinkingMs !== null && (
+        <span
+          className="rounded-full border border-live/25 bg-live-soft px-2 py-0.5 font-mono text-2xs tabular-nums text-live"
+          title="Time spent thinking before the first response token"
+        >
+          Thinking {(m.thinkingMs / 1000).toFixed(1)}s
+        </span>
+      )}
 
       {mode && (
         <span className="inline-flex items-center gap-1 rounded bg-surface-2 border border-line px-1.5 py-0.5 text-2xs font-medium text-fg-muted capitalize">
@@ -627,8 +663,7 @@ export const TurnHeader = memo(function TurnHeader({
 
 function turnFooter(m: MessageItem) {
   const bits: string[] = [];
-  if (m.totalMs) bits.push(`${(m.totalMs / 1000).toFixed(1)}s`);
-  if (m.thinkingMs) bits.push(`${(m.thinkingMs / 1000).toFixed(1)}s think`);
+  if (m.totalMs !== undefined && m.totalMs !== null) bits.push(`Completed in ${(m.totalMs / 1000).toFixed(1)}s`);
   if (m.modelId) bits.push(m.modelId.replace("gemini-", "").replace("-latest", ""));
   if (!bits.length) return null;
   return (

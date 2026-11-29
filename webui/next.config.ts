@@ -11,6 +11,9 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
+  experimental: {
+    agentUpgrade: "security",
+  },
   // This app is a local sidecar UI — there is nothing to prerender or
   // prefetch beyond the single workspace route, so the experimental
   // Cache Components / Partial Prefetching flags stay off.

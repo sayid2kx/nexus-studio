@@ -15,6 +15,7 @@ import { segment } from "@/lib/fences";
 import { parseLooseJson } from "@/lib/loose-json";
 import { getCachedHighlight, highlightCode } from "@/lib/highlighter";
 import { useNexus, pushToast } from "@/lib/store";
+import { isBuildMode } from "@/lib/modes";
 import {
   getFileExtension,
   isProjectCode,
@@ -349,6 +350,7 @@ function CodeShell({
   children: ReactNode;
 }) {
   const [wrap, setWrap] = useState(false);
+  const canvasEnabled = useNexus((s) => isBuildMode(s.session?.mode ?? "code"));
   const normLang = normalizeLanguage(language || "");
   const isHtml = normLang === "html" || isHtmlSnippet(code, language);
 
@@ -374,7 +376,7 @@ function CodeShell({
         </span>
 
         <div className="flex items-center gap-2">
-          {(code.length > 50 || isHtml) && (
+          {canvasEnabled && (code.length > 50 || isHtml) && (
             <button
               type="button"
               onClick={() => {

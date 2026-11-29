@@ -224,6 +224,33 @@ export function getLanguageDisplayName(language: string): string {
   }
 }
 
+/** Infer the kind of app represented by an artifact for the Canvas card. */
+export function detectCanvasProjectType(code: string, language: string): string {
+  const source = code.toLowerCase();
+  const lang = normalizeLanguage(language);
+
+  if (/\b(?:arduino|esp32|esp8266|stm32|platformio|micropython|raspberry\s*pi|gpio|microcontroller|embedded firmware|cortex-m|zephyr|nrf52)\b|#!\[no_std\]/.test(source)) {
+    return "Embedded";
+  }
+  if (/\b(?:react[- ]native|expo(?:-router)?|flutter|jetpack compose|androidmanifest\.xml|uikit|swiftui|android app|ios app)\b/.test(source)) {
+    return "Mobile";
+  }
+  if (/\b(?:electron|tauri|wpf|winui|pyqt|pyside|tkinter|appkit|\bnswindow\b|desktop app)\b/.test(source)) {
+    return "Desktop";
+  }
+  if (
+    lang === "html" ||
+    /\b(?:next\.js|nextjs|react|vue|angular|svelte|astro|vite|django|flask|fastapi|web app|website)\b/.test(source) ||
+    /<\s*(?:!doctype\s+html|html|body)\b/i.test(code)
+  ) {
+    return "Web";
+  }
+  if (/\b(?:rest api|graphql|web server|http server|backend|service endpoint)\b/.test(source)) {
+    return "Backend";
+  }
+  return "Software";
+}
+
 /** Returns brand/syntax accent color for language badge. */
 export function getLanguageColor(language: string): string {
   const norm = normalizeLanguage(language);
@@ -344,6 +371,309 @@ export function parseProjectFiles(code: string, defaultLanguage: string): Projec
   }
 
   return files;
+}
+
+export type CanvasDiffResult =
+  | { ok: true; code: string; files: ProjectFile[]; changedFiles: string[] }
+  | { ok: false; error: string };
+
+interface UnifiedDiffHunk {
+  oldStart: number;
+  oldCount: number;
+  newCount: number;
+  oldLines: string[];
+  newLines: string[];
+}
+
+interface UnifiedDiffFile {
+  oldPath: string | null;
+  newPath: string | null;
+  hunks: UnifiedDiffHunk[];
+}
+
+type CanvasTextEdit =
+  | { kind: "replace"; path: string; search: string; replacement: string }
+  | { kind: "create"; path: string; content: string }
+  | { kind: "delete"; path: string };
+
+function safeCanvasPath(value: string): string {
+  const path = value.trim().replace(/\\/g, "/").replace(/^\.\//, "").replace(/^[ab]\//, "");
+  if (!path || path.startsWith("/") || path.split("/").includes("..")) {
+    throw new Error(`Unsafe or empty Canvas file path: ${value || "(empty)"}`);
+  }
+  return path;
+}
+
+function parseCanvasTextEdits(block: string): CanvasTextEdit[] {
+  const lines = block.replace(/\r\n?/g, "\n").split("\n");
+  const edits: CanvasTextEdit[] = [];
+  let path: string | null = null;
+  let index = 0;
+
+  while (index < lines.length) {
+    const line = lines[index];
+    if (!line.trim()) {
+      index++;
+      continue;
+    }
+    if (line.startsWith("FILE: ")) {
+      path = safeCanvasPath(line.slice(6));
+      index++;
+      continue;
+    }
+    if (!path) throw new Error("Each Canvas edit must start with a FILE: path.");
+
+    if (line === "<<<<<<< SEARCH") {
+      index++;
+      const separator = lines.indexOf("=======", index);
+      const end = separator < 0 ? -1 : lines.indexOf(">>>>>>> REPLACE", separator + 1);
+      if (separator < 0 || end < 0) throw new Error(`Incomplete SEARCH/REPLACE block for ${path}.`);
+      const search = lines.slice(index, separator).join("\n");
+      if (!search) throw new Error(`Canvas search text for ${path} cannot be empty.`);
+      edits.push({ kind: "replace", path, search, replacement: lines.slice(separator + 1, end).join("\n") });
+      index = end + 1;
+      continue;
+    }
+    if (line === "<<<<<<< CREATE") {
+      index++;
+      const end = lines.indexOf(">>>>>>> CREATE", index);
+      if (end < 0) throw new Error(`Incomplete CREATE block for ${path}.`);
+      edits.push({ kind: "create", path, content: lines.slice(index, end).join("\n") });
+      index = end + 1;
+      continue;
+    }
+    if (line === "<<<<<<< DELETE") {
+      if (lines[index + 1] !== ">>>>>>> DELETE") throw new Error(`DELETE block for ${path} must be empty.`);
+      edits.push({ kind: "delete", path });
+      index += 2;
+      continue;
+    }
+    throw new Error(`Unexpected Canvas edit instruction for ${path}: ${line}`);
+  }
+
+  if (edits.length === 0) throw new Error("Canvas edit block contains no operations.");
+  return edits;
+}
+
+function applyCanvasTextEdits(block: string, baseFiles: ProjectFile[], defaultLanguage: string): CanvasDiffResult {
+  const files = baseFiles.map((file) => ({ ...file }));
+  const changedFiles: string[] = [];
+  for (const edit of parseCanvasTextEdits(block)) {
+    const path = safeCanvasPath(edit.path);
+    const fileIndex = files.findIndex((file) => file.path.replace(/\\/g, "/") === path);
+    if (edit.kind === "create") {
+      if (fileIndex >= 0) throw new Error(`Canvas file already exists: ${path}`);
+      const name = path.split("/").pop() || path;
+      files.push({ name, path, language: languageForPath(path, defaultLanguage), content: edit.content });
+      changedFiles.push(path);
+      continue;
+    }
+    if (fileIndex < 0) throw new Error(`Canvas edit target not found: ${path}`);
+    if (edit.kind === "delete") {
+      files.splice(fileIndex, 1);
+      changedFiles.push(path);
+      continue;
+    }
+
+    const content = files[fileIndex].content;
+    const at = content.indexOf(edit.search);
+    if (at < 0) throw new Error(`Canvas search text did not match ${path}.`);
+    if (content.indexOf(edit.search, at + edit.search.length) >= 0) {
+      throw new Error(`Canvas search text is ambiguous in ${path}; include more surrounding context.`);
+    }
+    files[fileIndex] = {
+      ...files[fileIndex],
+      content: content.slice(0, at) + edit.replacement + content.slice(at + edit.search.length),
+    };
+    changedFiles.push(path);
+  }
+
+  if (files.length === 0) throw new Error("Canvas edit removed every project file.");
+  const code = files.length === 1
+    ? files[0].content
+    : files.map((file) => `// File: ${file.path}\n${file.content}`).join("\n\n");
+  return { ok: true, code, files, changedFiles: [...new Set(changedFiles)] };
+}
+
+function diffPath(value: string): string | null {
+  const path = value.replace(/\t.*$/, "").trim().replace(/^"|"$/g, "");
+  if (path === "/dev/null") return null;
+  const normalized = path.replace(/\\/g, "/").replace(/^[ab]\//, "");
+  if (!normalized || normalized.startsWith("/") || normalized.split("/").includes("..")) {
+    throw new Error(`Unsafe or empty patch path: ${path || "(empty)"}`);
+  }
+  return normalized;
+}
+
+function languageForPath(path: string, fallback: string): string {
+  const ext = path.split(".").pop()?.toLowerCase();
+  switch (ext) {
+    case "html": case "htm": return "html";
+    case "tsx": case "ts": return "typescript";
+    case "jsx": case "js": case "mjs": return "javascript";
+    case "py": return "python";
+    case "rs": return "rust";
+    case "go": return "go";
+    case "css": case "scss": return "css";
+    case "json": return "json";
+    case "yaml": case "yml": return "yaml";
+    default: return normalizeLanguage(fallback);
+  }
+}
+
+function parseUnifiedDiff(patch: string): UnifiedDiffFile[] {
+  const lines = patch.replace(/\r\n?/g, "\n").split("\n");
+  const files: UnifiedDiffFile[] = [];
+  let index = 0;
+
+  while (index < lines.length) {
+    while (index < lines.length && !lines[index].startsWith("--- ")) index++;
+    if (index >= lines.length) break;
+
+    const oldHeader = lines[index++].slice(4);
+    const newHeader = lines[index];
+    if (!newHeader?.startsWith("+++ ")) throw new Error("Patch is missing a +++ file header.");
+    index++;
+
+    const file: UnifiedDiffFile = {
+      oldPath: diffPath(oldHeader),
+      newPath: diffPath(newHeader.slice(4)),
+      hunks: [],
+    };
+
+    while (index < lines.length && lines[index].startsWith("@@ ")) {
+      const header = lines[index++];
+      const match = header.match(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/);
+      if (!match) throw new Error(`Invalid patch hunk header: ${header}`);
+      const oldStart = Number(match[1]);
+      const oldCount = match[2] === undefined ? 1 : Number(match[2]);
+      const newCount = match[4] === undefined ? 1 : Number(match[4]);
+      const oldLines: string[] = [];
+      const newLines: string[] = [];
+      let oldSeen = 0;
+      let newSeen = 0;
+
+      while (oldSeen < oldCount || newSeen < newCount) {
+        const line = lines[index++];
+        if (line === undefined) throw new Error("Patch ended in the middle of a hunk.");
+        if (line.startsWith("\\ No newline at end of file")) continue;
+        const marker = line[0];
+        const content = line.slice(1);
+        if (marker === " ") {
+          oldLines.push(content);
+          newLines.push(content);
+          oldSeen++;
+          newSeen++;
+        } else if (marker === "-") {
+          oldLines.push(content);
+          oldSeen++;
+        } else if (marker === "+") {
+          newLines.push(content);
+          newSeen++;
+        } else {
+          throw new Error("Patch hunk contains a line without a context, addition, or removal marker.");
+        }
+        if (oldSeen > oldCount || newSeen > newCount) throw new Error("Patch hunk line counts do not match its header.");
+      }
+
+      file.hunks.push({ oldStart, oldCount, newCount, oldLines, newLines });
+    }
+
+    if (file.hunks.length === 0) throw new Error("Patch file has no hunks.");
+    if (file.oldPath === null && file.newPath === null) throw new Error("Patch cannot remove /dev/null.");
+    files.push(file);
+  }
+
+  if (files.length === 0) throw new Error("No unified diff file sections were found.");
+  return files;
+}
+
+/** Apply the single fenced unified diff returned by a Canvas follow-up. */
+export function applyCanvasDiff(
+  response: string,
+  baseFiles: ProjectFile[],
+  defaultLanguage: string,
+): CanvasDiffResult | null {
+  const editBlocks = [...response.matchAll(/```canvas-edit\s*\n([\s\S]*?)```/gi)];
+  if (editBlocks.length > 0) {
+    if (editBlocks.length !== 1) return { ok: false, error: "Canvas updates must contain exactly one canvas-edit block." };
+    try {
+      return applyCanvasTextEdits(editBlocks[0][1], baseFiles, defaultLanguage);
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
+  }
+  const matches = [...response.matchAll(/```diff\s*\n([\s\S]*?)```/gi)];
+  if (matches.length === 0) return null;
+  if (matches.length !== 1) return { ok: false, error: "Canvas updates must contain exactly one diff block." };
+
+  try {
+    const updatedFiles = baseFiles.map((file) => ({ ...file }));
+    const changedFiles: string[] = [];
+    for (const diffFile of parseUnifiedDiff(matches[0][1])) {
+      const lookupPath = diffFile.oldPath ?? diffFile.newPath;
+      if (!lookupPath) throw new Error("Patch is missing a target file path.");
+      let fileIndex = updatedFiles.findIndex((file) => file.path.replace(/\\/g, "/") === lookupPath);
+      if (fileIndex < 0) {
+        const suffixMatches = updatedFiles
+          .map((file, index) => ({ file, index }))
+          .filter(({ file }) => file.path.replace(/\\/g, "/").endsWith(`/${lookupPath}`));
+        if (suffixMatches.length === 1) fileIndex = suffixMatches[0].index;
+      }
+
+      const isNewFile = diffFile.oldPath === null;
+      if (fileIndex < 0 && !isNewFile) throw new Error(`Canvas patch target not found: ${lookupPath}`);
+      if (fileIndex < 0) {
+        const path = diffFile.newPath ?? lookupPath;
+        const name = path.split("/").pop() || path;
+        updatedFiles.push({ name, path, language: languageForPath(path, defaultLanguage), content: "" });
+        fileIndex = updatedFiles.length - 1;
+      }
+
+      const current = updatedFiles[fileIndex];
+      const lines = isNewFile ? [] : current.content.split("\n");
+      let offset = 0;
+      for (const hunk of diffFile.hunks) {
+        if (hunk.oldLines.length !== hunk.oldCount || hunk.newLines.length !== hunk.newCount) {
+          throw new Error("Patch hunk line counts are inconsistent.");
+        }
+        const start = hunk.oldCount === 0 ? hunk.oldStart : hunk.oldStart - 1;
+        const at = Math.max(0, start + offset);
+        const actual = lines.slice(at, at + hunk.oldLines.length);
+        if (actual.length !== hunk.oldLines.length || actual.some((line, i) => line !== hunk.oldLines[i])) {
+          throw new Error(`Patch context did not match ${current.path} near line ${hunk.oldStart}.`);
+        }
+        lines.splice(at, hunk.oldLines.length, ...hunk.newLines);
+        offset += hunk.newLines.length - hunk.oldLines.length;
+      }
+
+      if (diffFile.newPath === null) {
+        updatedFiles.splice(fileIndex, 1);
+      } else {
+        const nextPath = diffFile.newPath;
+        updatedFiles[fileIndex] = {
+          ...current,
+          name: nextPath.split("/").pop() || current.name,
+          path: nextPath,
+          language: languageForPath(nextPath, current.language),
+          content: lines.join("\n"),
+        };
+      }
+      changedFiles.push(diffFile.newPath ?? diffFile.oldPath ?? lookupPath);
+    }
+
+    if (updatedFiles.length === 0) throw new Error("Canvas patch removed every project file.");
+    const code = updatedFiles.length === 1
+      ? updatedFiles[0].content
+      : updatedFiles.map((file) => `// File: ${file.path}\n${file.content}`).join("\n\n");
+    return { ok: true, code, files: updatedFiles, changedFiles };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+export function stripCanvasDiff(response: string): string {
+  return response.replace(/```(?:canvas-edit|diff)\s*\n[\s\S]*?```/gi, "").trim();
 }
 
 /**

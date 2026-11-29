@@ -177,8 +177,8 @@
   --radius-badge: 9999px;
 
   /* Typography fonts */
-  --font-sans: var(--font-sans), "Instrument Sans", system-ui, -apple-system, sans-serif;
-  --font-mono: var(--font-mono), "JetBrains Mono", ui-monospace, monospace;
+  --font-sans: var(--font-instrument), "Instrument Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: var(--font-jetbrains), "JetBrains Mono", ui-monospace, monospace;
 
   /* Typography scale */
   --text-3xl: 34px;
@@ -213,7 +213,8 @@ body {
   overflow: hidden;
   background: var(--canvas);
   color: var(--fg);
-  font-family: var(--font-sans);
+  font-family: var(--font-instrument), "Instrument Sans", system-ui, -apple-system, sans-serif;
+  font-optical-sizing: auto;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;

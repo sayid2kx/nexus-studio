@@ -1386,6 +1386,10 @@ fn sse_response(
 #[serde(rename_all = "camelCase")]
 struct MessageBody {
     content: String,
+    /// Per-turn instructions/data that should reach the model but stay out of
+    /// the visible and persisted conversation transcript.
+    #[serde(default)]
+    turn_context: Option<String>,
     #[serde(default)]
     model: Option<String>,
     #[serde(default)]
@@ -1457,6 +1461,7 @@ async fn post_message(
                 content,
                 SendMessageOptions {
                     plan_objective,
+                    turn_context: body.turn_context,
                     ..Default::default()
                 },
             )

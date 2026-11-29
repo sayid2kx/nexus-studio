@@ -36,6 +36,9 @@ use tokio_util::sync::CancellationToken;
 #[derive(Debug, Clone, Default)]
 pub struct SendMessageOptions {
     pub prompt_for_model: Option<String>,
+    /// Ephemeral per-turn context appended to the system instruction. Unlike
+    /// `prompt_for_model`, this is not persisted into the user message history.
+    pub turn_context: Option<String>,
     pub attachments: Vec<AttachedFileInfo>,
     pub model_id: Option<GeminiModel>,
     pub mode: Option<TaskMode>,
@@ -2160,7 +2163,7 @@ impl ChatEngine {
             Some("[Router: Interactive Chart] — Prefer `data_visualize` (or validated ```chart / ```kpi / ```finance / ```mermaid fences) with accurate series data and include the validated fenced block in your final markdown response.")
         } else if content.starts_with("[Router: Codex Canvas]") {
             forced_contracts.push("codex");
-            Some("[Router: Codex Canvas] — Deliver a complete, self-contained single ````html document with rich interactivity inside ONE code fence.")
+            Some("[Router: Codex Canvas] — Deliver one complete, self-contained responsive HTML document in ONE code fence. Choose a distinctive visual direction that fits the subject, use a clear type hierarchy and accessible contrast, make interactions work, and avoid generic dashboard layouts.")
         } else if content.starts_with("[Router: Deep Reasoning]") {
             Some("[Router: Deep Reasoning] — Reason carefully from first principles before answering or committing to edits.")
         } else if content.starts_with("[Router: Fast Response]") || content.starts_with("[Router: Fast Path]") {
@@ -2247,6 +2250,14 @@ impl ChatEngine {
         if options.plan_objective.is_some() {
             system_instruction.push_str("\n\n");
             system_instruction.push_str(crate::config::modes::PLAN_MODE);
+        }
+        if let Some(turn_context) = options
+            .turn_context
+            .as_deref()
+            .filter(|context| !context.trim().is_empty())
+        {
+            system_instruction.push_str("\n\n");
+            system_instruction.push_str(turn_context);
         }
         let fingerprint = if supply_tools
             || matches!(
@@ -2579,6 +2590,10 @@ impl ChatEngine {
         let mut message = Message::new(Role::Assistant, sanitized);
         message.turn_started_at = Some(identity.epoch);
         message.thinking_ms = thinking_ms;
+        let thought = self.live_thought.read().clone();
+        if !thought.trim().is_empty() {
+            message.thought = Some(thought);
+        }
         message.total_ms = Some(started.elapsed().as_millis() as i64);
         message.model_id = Some(identity.model.as_str().into());
         message.mode_id = Some(identity.mode.as_str().into());
