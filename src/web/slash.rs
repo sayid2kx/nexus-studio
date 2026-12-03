@@ -1603,6 +1603,27 @@ fn doctor_text(st: &Arc<AppState>) -> String {
         ),
     }
 
+    let rt = crate::tools::executor::detect_code_runtimes();
+    let py_label = rt
+        .python
+        .as_ref()
+        .map(|p| format!("✅ `{}`", p.display()))
+        .unwrap_or_else(|| "⚠️ missing".to_string());
+    let cpp_label = rt
+        .cpp
+        .as_ref()
+        .map(|p| format!("✅ `{}`", p.display()))
+        .unwrap_or_else(|| "⚠️ missing".to_string());
+    let js_label = match (&rt.bun, &rt.node) {
+        (Some(b), Some(n)) => format!("✅ `{}` (preferred) · fallback `{}`", b.display(), n.display()),
+        (Some(b), None) => format!("✅ `{}` (Bun)", b.display()),
+        (None, Some(n)) => format!("✅ `{}` (Node)", n.display()),
+        (None, None) => "⚠️ missing (`bun` / `node`)".to_string(),
+    };
+    s.push_str(&format!(
+        "- 🧪 **Code verification runtimes (`run_code`)** — Python: {py_label} · C++: {cpp_label} · JS: {js_label}\n"
+    ));
+
     ready.extend([
         "/new",
         "/clear",

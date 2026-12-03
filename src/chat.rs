@@ -2008,50 +2008,50 @@ impl ChatEngine {
         *self.session_title.write() = title;
     }
 
-    /// Decide whether tool declarations should be provided for this turn.
+    /// Decide which tool surface should be provided for this turn.
     ///
-    /// The model cannot see — let alone call — tools it was not offered,
-    /// so a turn classified as pure knowledge/conversation goes out WITHOUT
-    /// the tool declarations: zero tool calls on "what is the capital of
-    /// bangladesh"-style questions, and ~2k tokens of schema overhead saved.
-    /// Workspace work ("create a HTML file from the data in /Documents
-    /// dir") keeps the full surface. See `tools::need` for the classifier
-    /// and its fail-open bias.
-    ///
-    /// Tools are preserved when: files/attachments are involved, plan
-    /// mode is active, the prompt is harness-composed (`/redo`, `/review`,
-    /// `/plan`, `/go` task rounds), an unfinished todo checklist exists,
-    /// the session already touched the workspace, or the prompt names any
-    /// workspace cue.
-    pub(crate) fn should_supply_tools(&self, prompt: &str, options: &SendMessageOptions) -> bool {
+    /// - [`ToolNeed::Workspace`]: full workspace + control + extended tools.
+    /// - [`ToolNeed::Compute`]: focused verification tools (`run_code`,
+    ///   `calc_eval`, `think_again`, `data_visualize`) for math, unit
+    ///   conversions, and logical puzzles without exposing filesystem/shell
+    ///   mutation tools.
+    /// - [`ToolNeed::Knowledge`]: zero tool declarations (~2k schema tokens
+    ///   saved on trivia/general knowledge/creative prose).
+    pub(crate) fn tool_need_for_turn(
+        &self,
+        prompt: &str,
+        options: &SendMessageOptions,
+    ) -> crate::tools::need::ToolNeed {
+        use crate::tools::need::ToolNeed;
+
         // 1. User attachments: tools are needed to inspect or process files.
         if !options.attachments.is_empty() {
-            return true;
+            return ToolNeed::Workspace;
         }
 
         // 2. Planning objective: plan mode needs tools for code exploration.
         if options.plan_objective.is_some() {
-            return true;
+            return ToolNeed::Workspace;
         }
 
         // 3. Harness-composed prompts (`/redo`, `/review`, `/plan`, `/go`
         // task rounds) are real work by construction.
         if options.prompt_for_model.is_some() {
-            return true;
+            return ToolNeed::Workspace;
         }
 
-        // 4. Slash-style payloads keep tools.
+        // 4. Slash-style payloads keep full tools.
         if prompt.trim_start().starts_with('/') {
-            return true;
+            return ToolNeed::Workspace;
         }
 
-        // 5. An unfinished checklist keeps the tool surface warm.
+        // 5. An unfinished checklist keeps the workspace tool surface warm.
         if self
             .todos()
             .iter()
             .any(|t| t.status != crate::types::TodoStatus::Completed)
         {
-            return true;
+            return ToolNeed::Workspace;
         }
 
         // 6. Workspace engagement earlier in this session keeps tools for
@@ -2060,13 +2060,17 @@ impl ChatEngine {
         {
             let raw = self.raw_history.read();
             if crate::tools::need::workspace_context_in(&raw) {
-                return true;
+                return ToolNeed::Workspace;
             }
         }
 
-        // 7. Otherwise decide from the prompt itself — a cue-free
-        // knowledge question ships without tool declarations.
-        crate::tools::need::classify_tool_need(prompt) != crate::tools::need::ToolNeed::Knowledge
+        // 7. Otherwise classify from the prompt itself (Workspace / Compute / Knowledge).
+        crate::tools::need::classify_tool_need(prompt)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn should_supply_tools(&self, prompt: &str, options: &SendMessageOptions) -> bool {
+        self.tool_need_for_turn(prompt, options) != crate::tools::need::ToolNeed::Knowledge
     }
 }
 
@@ -2105,14 +2109,16 @@ impl ChatEngine {
         };
 
         // ── Tool-need decision ──
-        // Whether the model sees the tool surface this turn. Decided
+        // Whether (and which) tool declarations the model sees this turn. Decided
         // BEFORE `auto_compact_if_needed` can roll the session so the
-        // workspace-stickiness scan sees the true pre-turn history: a
-        // session that already touched files/tools/code keeps tools, and
-        // short follow-ups ("do it", "now fix it") can act. Cue-free
-        // knowledge turns are sent WITHOUT tool declarations, so the model
-        // cannot call one (see `tools::need`).
-        let supply_tools = self.should_supply_tools(&content, &options);
+        // workspace-stickiness scan sees the true pre-turn history: Workspace
+        // turns keep the full surface, Compute turns get verification-only
+        // code/calc tools, and cue-free Knowledge turns receive zero tools.
+        let tool_need = self.tool_need_for_turn(&content, &options);
+        let supply_tools = tool_need != crate::tools::need::ToolNeed::Knowledge;
+        let verify_via_code = tool_need == crate::tools::need::ToolNeed::Compute
+            || crate::tools::need::classify_tool_need(&content)
+                == crate::tools::need::ToolNeed::Compute;
 
         // ── Esc-to-stop token: refreshed synchronously at busy-claim time
         // (`AppState::try_claim_busy`), so a cancel landing between the claim
@@ -2259,7 +2265,7 @@ impl ChatEngine {
             system_instruction.push_str("\n\n");
             system_instruction.push_str(turn_context);
         }
-        let fingerprint = if supply_tools
+        let fingerprint = if tool_need == crate::tools::need::ToolNeed::Workspace
             || matches!(
                 target_mode,
                 TaskMode::Code | TaskMode::Architect | TaskMode::Debug
@@ -2280,6 +2286,7 @@ impl ChatEngine {
             target_mode,
             router_directive,
             &render_contracts,
+            verify_via_code,
         );
         if !studio_runtime.is_empty() {
             system_instruction.push_str("\n\n");
@@ -2288,13 +2295,18 @@ impl ChatEngine {
 
         // Knowledge turns ship zero tool declarations — the model cannot
         // call what it was not offered, and we stop paying the schema
-        // tokens on every trivia turn. Workspace turns keep the full
-        // surface exactly as before. (`supply_tools` was decided once at
-        // the top, before auto-compaction could roll the session.)
-        let tools = if supply_tools {
-            crate::tools::definitions::tool_declarations_for_chat(target_mode)
-        } else {
-            Vec::new()
+        // tokens on every trivia turn. Compute turns ship verification-only
+        // tools (`run_code`, `calc_eval`, ...). Workspace turns keep the full
+        // surface. (`tool_need` was decided once at the top, before
+        // auto-compaction could roll the session.)
+        let tools = match tool_need {
+            crate::tools::need::ToolNeed::Workspace => {
+                crate::tools::definitions::tool_declarations_for_chat(target_mode)
+            }
+            crate::tools::need::ToolNeed::Compute => {
+                crate::tools::definitions::tool_declarations_for_compute(target_mode)
+            }
+            crate::tools::need::ToolNeed::Knowledge => Vec::new(),
         };
         let mode_temp = get_mode_config(target_mode).temperature;
         let temperature =
@@ -4249,6 +4261,34 @@ mod tests {
             "create a HTML file from the data in /Documents dir",
             &SendMessageOptions::default()
         ));
+
+        // 7. Math, unit conversion, and logic prompts -> ToolNeed::Compute (tools supplied)
+        use crate::tools::need::ToolNeed;
+        assert_eq!(
+            engine.tool_need_for_turn(
+                "what is convert into 77.4 ft to meter?",
+                &SendMessageOptions::default()
+            ),
+            ToolNeed::Compute
+        );
+        assert_eq!(
+            engine.tool_need_for_turn(
+                "what is 347 * 892?",
+                &SendMessageOptions::default()
+            ),
+            ToolNeed::Compute
+        );
+        assert_eq!(
+            engine.tool_need_for_turn(
+                "truth table for (P and Q) -> R",
+                &SendMessageOptions::default()
+            ),
+            ToolNeed::Compute
+        );
+        assert!(engine.should_supply_tools(
+            "what is convert into 77.4 ft to meter?",
+            &SendMessageOptions::default()
+        ));
     }
 
     #[test]
@@ -4285,6 +4325,7 @@ mod tests {
             TaskMode::Architect,
             Some("[Router: Deep Reasoning] — Reason carefully."),
             "",
+            true,
         );
         assert!(rendered.contains("Architect mode disables file mutations"));
         assert!(rendered.contains("`[in_progress]` Wire manage_process"));
@@ -4292,6 +4333,8 @@ mod tests {
         assert!(rendered.contains("id=`proc-123`"));
         assert!(rendered.contains("bun run dev"));
         assert!(rendered.contains("[Router: Deep Reasoning]"));
+        assert!(rendered.contains("Verification Requirement (Math & Logic)"));
+        assert!(rendered.contains("run_code"));
     }
 
     #[test]
@@ -4342,8 +4385,17 @@ fn build_studio_runtime_context(
     mode: TaskMode,
     router_directive: Option<&str>,
     render_contracts: &str,
+    verify_via_code: bool,
 ) -> String {
     let mut blocks: Vec<String> = Vec::new();
+
+    if verify_via_code {
+        blocks.push(
+            "## Verification Requirement (Math & Logic)\n\
+             - This prompt involves calculation, unit conversion, or verifiable logic. Run `run_code` (Python, C++, or JavaScript) — or `calc_eval` for simple arithmetic — to compute and verify the result BEFORE giving your final answer. Inspect the actual printed `stdout` output and ground your answer in that verified result."
+                .to_string(),
+        );
+    }
 
     if let Some(fp) = fingerprint
         && fp.is_known()

@@ -11,12 +11,12 @@ use serde_json::Value;
 
 use crate::tools::definitions::{get_tool_info, ToolDefinition};
 use crate::tools::executor::{
-    exec_ask_user, exec_calc_eval, exec_clinical_reference, exec_code_symbols,
+    CodeLanguage, exec_ask_user, exec_calc_eval, exec_clinical_reference, exec_code_symbols,
     exec_complete_goal, exec_content_metrics, exec_data_visualize, exec_edit_file,
     exec_file_tree, exec_flashcard_builder, exec_glob, exec_grep, exec_list_directory,
     exec_manage_process, exec_prompt_templates, exec_quiz_generator, exec_read_file,
-    exec_run_command, exec_search_files, exec_think_again, exec_todo_write, exec_web_fetch,
-    exec_write_file, permission_service, resolve_path_in,
+    exec_run_code, exec_run_command, exec_search_files, exec_think_again, exec_todo_write,
+    exec_web_fetch, exec_write_file, permission_service, resolve_path_in,
 };
 use crate::tools::traits::{Tool, ToolRisk, ToolSpec};
 use crate::tools::verify::run_post_edit_verification;
@@ -84,6 +84,7 @@ impl ToolRegistry {
         reg.register(Arc::new(DataVisualizeTool));
         reg.register(Arc::new(ManageProcessTool));
         reg.register(Arc::new(CompleteGoalTool));
+        reg.register(Arc::new(RunCodeTool));
         reg
     }
 
@@ -448,6 +449,29 @@ impl Tool for CompleteGoalTool {
     }
 }
 
+pub struct RunCodeTool;
+#[async_trait::async_trait]
+impl Tool for RunCodeTool {
+    fn spec(&self) -> ToolSpec {
+        let def = get_tool_info("run_code").expect("run_code defined");
+        spec_from_def(&def, ToolRisk::Read)
+    }
+    fn validate_args(&self, args: &Value) -> Result<(), String> {
+        let lang = args
+            .get("language")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "run_code requires a string `language` ('python', 'cpp', or 'javascript').".to_string())?;
+        CodeLanguage::parse(lang)?;
+        match args.get("code").and_then(Value::as_str) {
+            Some(c) if !c.trim().is_empty() => Ok(()),
+            _ => Err("run_code requires a non-empty string `code` argument.".to_string()),
+        }
+    }
+    async fn run(&self, args: Value, ctx: &ToolContext) -> ToolResult {
+        exec_run_code(&args, ctx.cancel.clone()).await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -472,7 +496,8 @@ mod tests {
         assert!(reg.get("complete_goal").is_some());
         assert!(reg.get("web_fetch").is_some());
         assert!(reg.get("data_visualize").is_some());
-        assert_eq!(reg.all().len(), 23);
+        assert!(reg.get("run_code").is_some());
+        assert_eq!(reg.all().len(), 24);
     }
 
     #[tokio::test]

@@ -797,6 +797,17 @@ function getCallPath(c: ToolCallEntry): string | undefined {
   if (c.name === "calc_eval" && typeof args.expression === "string") {
     return args.expression.slice(0, 48);
   }
+  if (c.name === "run_code") {
+    const lang = typeof args.language === "string" ? args.language : "code";
+    const firstLine =
+      typeof args.code === "string"
+        ? args.code
+            .split("\n")
+            .map((l) => l.trim())
+            .find((l) => l.length > 0 && !l.startsWith("#include") && !l.startsWith("//")) ?? ""
+        : "";
+    return firstLine ? `${lang} · ${firstLine.slice(0, 42)}` : lang;
+  }
   if (typeof args.path === "string") return args.path;
   if (typeof args.pattern === "string") return args.pattern;
   if (typeof args.query === "string") return args.query.slice(0, 48);
@@ -862,20 +873,42 @@ function ThreadStepCard({ step, live }: { step: ThreadStep; live: boolean }) {
       {/* Expandable Step Body (Grid rows 0 -> 1 expansion) */}
       {open && (
         <div className="mt-2 pl-2 space-y-2 border-l border-line/60">
-          {step.calls.map((c) => (
-            <div key={c.id} className="space-y-1.5">
-              {c.error && (
-                <div className="rounded border border-err/30 bg-err-soft p-2.5 text-2xs text-err font-mono">
-                  {c.error}
-                </div>
-              )}
-              {c.output && (
-                <pre className="max-h-48 overflow-auto rounded border border-line bg-surface-2 p-2.5 font-mono text-2xs text-fg-muted leading-relaxed whitespace-pre-wrap">
-                  {c.output}
-                </pre>
-              )}
-            </div>
-          ))}
+          {step.calls.map((c) => {
+            const runCodeSnippet =
+              c.name === "run_code" &&
+              c.args &&
+              typeof (c.args as Record<string, unknown>).code === "string"
+                ? ((c.args as Record<string, unknown>).code as string)
+                : null;
+            const runCodeLang =
+              c.name === "run_code" &&
+              c.args &&
+              typeof (c.args as Record<string, unknown>).language === "string"
+                ? ((c.args as Record<string, unknown>).language as string)
+                : "code";
+            return (
+              <div key={c.id} className="space-y-1.5">
+                {runCodeSnippet && (
+                  <pre className="max-h-40 overflow-auto rounded border border-line bg-surface-1 p-2.5 font-mono text-2xs text-fg leading-relaxed whitespace-pre-wrap">
+                    <span className="mb-1 block text-[10px] uppercase tracking-wider text-fg-subtle">
+                      {runCodeLang} verification
+                    </span>
+                    {runCodeSnippet}
+                  </pre>
+                )}
+                {c.error && (
+                  <div className="rounded border border-err/30 bg-err-soft p-2.5 text-2xs text-err font-mono">
+                    {c.error}
+                  </div>
+                )}
+                {c.output && (
+                  <pre className="max-h-48 overflow-auto rounded border border-line bg-surface-2 p-2.5 font-mono text-2xs text-fg-muted leading-relaxed whitespace-pre-wrap">
+                    {c.output}
+                  </pre>
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
     </div>

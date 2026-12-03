@@ -1,23 +1,23 @@
-//! Tool-need classifier — decides, per turn, whether the model sees the
-//! tool surface at all.
+//! Tool-need classifier — decides, per turn, which tool surface the model sees.
 //!
 //! The system prompt tells the model when tools are appropriate, but a
 //! prompt is only a strong suggestion. This module is the hard guarantee:
-//! a turn whose raw user text carries **zero** workspace signal is sent
-//! WITHOUT any tool declarations, so the model physically cannot emit a
-//! function call. Trivia and knowledge questions ("what is the capital of
-//! Bangladesh?") answer in-band, guaranteed — no wasted tool rounds, no
-//! wasted permission prompts.
+//! - [`ToolNeed::Workspace`]: full workspace + control + verification tools.
+//! - [`ToolNeed::Compute`]: verification-only tools (`run_code`, `calc_eval`,
+//!   `think_again`, `data_visualize`) for mathematical calculations, unit
+//!   conversions, quantitative analysis, and logical puzzles without exposing
+//!   filesystem or shell mutation tools.
+//! - [`ToolNeed::Knowledge`]: zero tool declarations — pure trivia, general
+//!   knowledge, and creative prose answer in-band.
 //!
-//! Design bias: **fail OPEN**. Any doubt → [`ToolNeed::Workspace`] (tools
-//! are offered and the model decides, exactly as before). [`ToolNeed::Knowledge`]
-//! (no tools) is claimed only when the message matches nothing on the broad
-//! workspace cue list below.
+//! Design bias: **fail OPEN** toward [`ToolNeed::Workspace`] for any local
+//! machine/project/code cue, and route quantitative/logical verification
+//! queries to [`ToolNeed::Compute`].
 //!
 //! The engine additionally forces `Workspace` when:
 //! - the turn carries a harness-composed prompt (`prompt_for_model`) —
 //!   `/redo`, `/review`, `/plan`, `/go` task rounds are real work, and
-//! - the recent conversation shows workspace engagement (tool calls,
+//! - the recent conversation shows workspace engagement (workspace tool calls,
 //!   code fences, attachments, or an earlier cue match) — follow-ups like
 //!   "do it" or "now fix it" must be able to call tools.
 
@@ -27,16 +27,19 @@ use regex::Regex;
 /// How much tool surface the model may see this turn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolNeed {
-    /// Full tool surface (TS tools + control tools); the model decides when.
+    /// Full tool surface (workspace + control + extended tools).
     Workspace,
+    /// Verification-only tool surface (`run_code`, `calc_eval`, etc.) for math,
+    /// unit conversions, and logical problems without exposing filesystem tools.
+    Compute,
     /// No tools at all — the model answers from knowledge / conversation.
     Knowledge,
 }
 
 /// Classify a raw user prompt into the tool surface it may see.
 ///
-/// Fail-open: anything matching a cue → [`ToolNeed::Workspace`]; only a
-/// cue-free message → [`ToolNeed::Knowledge`].
+/// Priority: workspace cues → [`ToolNeed::Workspace`]; math/conversion/logic
+/// verification cues → [`ToolNeed::Compute`]; cue-free → [`ToolNeed::Knowledge`].
 pub fn classify_tool_need(prompt: &str) -> ToolNeed {
     let trimmed = strip_router_prefix(prompt);
     if trimmed.is_empty() {
@@ -59,6 +62,8 @@ pub fn classify_tool_need(prompt: &str) -> ToolNeed {
 
     if has_workspace_cues(trimmed) {
         ToolNeed::Workspace
+    } else if has_compute_cues(trimmed) {
+        ToolNeed::Compute
     } else {
         ToolNeed::Knowledge
     }
@@ -88,6 +93,21 @@ fn has_workspace_cues(fragment: &str) -> bool {
         || MENTION_PATH.is_match(fragment)
         || MULTI_SEG.find_iter(fragment).any(is_path_candidate)
         || PHRASE_CUES.iter().any(|p| contains_phrase(&lower, p))
+}
+
+/// True when the fragment carries mathematical, unit-conversion, quantitative,
+/// or logical-verification cues that benefit from executing code (`run_code` /
+/// `calc_eval`) before answering.
+fn has_compute_cues(fragment: &str) -> bool {
+    let lower = fragment.to_lowercase();
+    COMPUTE_MATH_EXPR.is_match(fragment)
+        || COMPUTE_CONVERSION.is_match(&lower)
+        || COMPUTE_UNIT_QUESTION.is_match(&lower)
+        || COMPUTE_WORD_CUES.is_match(&lower)
+        || COMPUTE_LOGIC_CUES.is_match(&lower)
+        || COMPUTE_PHRASE_CUES
+            .iter()
+            .any(|p| contains_phrase(&lower, p))
 }
 
 /// True when `phrase` appears in `lower` delimited by non-alphanumeric
@@ -286,6 +306,96 @@ static MENTION_PATH: Lazy<Regex> =
 static MULTI_SEG: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"\b[\w.-]+(?:/[\w.-]+)+\b").unwrap());
 
+// ─── Compute / math / logic verification cues ────────────────────────
+
+/// Arithmetic operators, factorials, radix literals, and math call syntax.
+/// Avoids false positives on plain ISO dates (`2026-12-03`) or English pairs (`km/h`).
+static COMPUTE_MATH_EXPR: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(concat!(
+        r"(?:",
+        r"\d\s*[+*^%=×÷]\s*[\d(a-zA-Z]|",
+        r"\d\s+[-/]\s+\d|",
+        r"\d+(?:\.\d+)?[*/^%]\d+|",
+        r"\d+(?:\.\d+)?\s*%|",
+        r"\b\d+!|",
+        r"\b0[xXbBoO][0-9a-fA-F_]+\b|",
+        r"(?i)\b(?:sqrt|cbrt|sin|cos|tan|asin|acos|atan|log10|log2|ln|exp|abs|floor|ceil|gcd|lcm|factorial|nCr|nPr)\s*\(",
+        r")"
+    ))
+    .expect("COMPUTE_MATH_EXPR regex is valid")
+});
+
+/// Explicit unit/base conversions: "convert 77.4 ft to meter", "77.4 ft in m",
+/// "what is convert into 77.4 ft to meter?", or follow-ups like "now in inches".
+static COMPUTE_CONVERSION: Lazy<Regex> = Lazy::new(|| {
+    let units = r"(?:°\s*[cfk]|ft|feet|foot|meters?|metres?|m|cm|mm|km|inch(?:es)?|in|yd|yards?|mi|miles?|kg|mg|g|lbs?|pounds?|oz|ounces?|liters?|litres?|ml|gal|gallons?|celsius|fahrenheit|kelvin|mph|kph|km/h|m/s|knots?|bar|psi|kpa|atm|kcal|cal|kwh|wh|kw|watts?|hp|khz|mhz|ghz|hz|bytes?|kb|mb|gb|tb|kib|mib|gib|tib|seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?|degrees?|deg|radians?|rad|acres?|hectares?|sqft|sqm|binary|hex(?:adecimal)?|octal|decimal)";
+    let pat = format!(
+        r"(?:\bconvert\w*\b.*\b(?:to|into|from)\b|\bconvert\w*\b.*\d|\b\d[\d.,]*\s*{units}\b.*\b(?:to|into|in|equals?|as)\b|^\s*(?:and\s+|now\s+)?(?:to|into|in)\s+{units}\s*\??\s*$)"
+    );
+    Regex::new(&pat).expect("COMPUTE_CONVERSION regex is valid")
+});
+
+/// Quantitative unit questions: "how many meters is 77.4 feet?",
+/// "what is 77.4 ft in meters?".
+static COMPUTE_UNIT_QUESTION: Lazy<Regex> = Lazy::new(|| {
+    let units = r"(?:ft|feet|foot|meters?|metres?|cm|mm|km|inch(?:es)?|yards?|miles?|kg|lbs?|pounds?|ounces?|gallons?|liters?|litres?|celsius|fahrenheit|kelvin|mph|kph|bytes?|kb|mb|gb|tb|seconds?|minutes?|hours?|days?)";
+    let pat = format!(
+        r"(?:\bhow\s+(?:many|much)\b.*\b{units}\b.*\d|\b\d[\d.,]*\b.*\bhow\s+(?:many|much)\b.*\b{units}\b)"
+    );
+    Regex::new(&pat).expect("COMPUTE_UNIT_QUESTION regex is valid")
+});
+
+/// Mathematical, statistical, and computational verification keywords.
+static COMPUTE_WORD_CUES: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(concat!(
+        r"\b(?:",
+        r"calculat\w*|comput\w*|evaluat\w*|simplif\w*|solv(?:e|es|ed|ing)\b|factoriz\w*|",
+        r"quadratics?|polynomials?|equations?|inequalit(?:y|ies)|integrat\w*|differentiat\w*|derivatives?|",
+        r"logarithms?|trigonometr\w*|matri(?:x|ces)|determinants?|eigenvalues?|",
+        r"combinator\w*|permutat\w*|combinations?|probabilit(?:y|ies)|binomials?|factorials?|fibonacci|",
+        r"divisors?|gcd|lcm|modulo|remainders?|percent(?:age)?|amortiz\w*|npv|irr|",
+        r"variance|quantiles?|percentiles?|regressions?|syllogisms?|contradictions?|deduc(?:e|tion)|",
+        r"recalculat\w*|double[- ]check\w*",
+        r")\b"
+    ))
+    .expect("COMPUTE_WORD_CUES regex is valid")
+});
+
+/// Logical puzzles, prime/combinatorial questions, date arithmetic, and explicit
+/// multi-language verification requests.
+static COMPUTE_LOGIC_CUES: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(concat!(
+        r"(?:",
+        r"\bprimes?\s+(?:number|factor|between|below|under|less than|up to)\w*|\bis\s+\d+\s+prime\b|",
+        r"\bhow\s+(?:many|much)\b.*\b(?:\d|ways|combinations|permutations|subsets|primes|divisors|remainder|percent|probability)\b|",
+        r"\b(?:days|weeks|months|years|hours|minutes|seconds)\s+between\b|",
+        r"\b(?:verify|check|compute|run|test)\b.*\b(?:python|c\+\+|cpp|javascript|js)\b|",
+        r"\b(?:with|in|using|via)\s+(?:python|c\+\+|cpp|javascript)\b|",
+        r"\b(?:if|given that|suppose|assume)\b.*\b(?:implies|therefore|must be|who is|which statement|which one|can we conclude|always true|necessarily)\b|",
+        r"\b(?:taller|older|younger|shorter|faster|slower|heavier|lighter|richer|poorer|higher|lower)\s+than\b.*\b(?:taller|older|younger|shorter|faster|slower|heavier|lighter|richer|poorer|higher|lower)\s+than\b|",
+        r"\b(?:all|no|some)\s+[a-z]+\s+are\s+[a-z]+\b.*\b(?:therefore|must|conclude|follow)\b",
+        r")"
+    ))
+    .expect("COMPUTE_LOGIC_CUES regex is valid")
+});
+
+const COMPUTE_PHRASE_CUES: &[&str] = &[
+    "compound interest",
+    "standard deviation",
+    "truth table",
+    "knights and knaves",
+    "logic puzzle",
+    "arithmetic mean",
+    "geometric mean",
+    "arithmetic progression",
+    "geometric progression",
+    "verify that",
+    "verify the result",
+    "verify the math",
+    "verify the logic",
+    "verify the calculation",
+];
+
 /// Segments that are pure English glue — if EVERY segment of a candidate is
 /// in this set, the candidate is not a path (`and/or` → rejected). An
 /// unlisted all-lowercase pair simply fails toward Workspace (fail-open).
@@ -309,14 +419,21 @@ fn is_path_candidate(m: regex::Match<'_>) -> bool {
     saw_real_segment
 }
 
-/// True when the recent conversation shows workspace engagement — tool
-/// calls, attachments, code fences, or an earlier cue match. Used to keep
+/// Tools that run isolated verification/visualization only — calling them in
+/// an earlier turn must NOT escalate subsequent pure-knowledge turns into full
+/// filesystem/shell workspace mode.
+fn is_compute_only_tool(name: &str) -> bool {
+    matches!(name, "run_code" | "calc_eval" | "think_again" | "data_visualize")
+}
+
+/// True when the recent conversation shows workspace engagement — workspace
+/// tool calls, attachments, code fences, or an earlier cue match. Used to keep
 /// follow-ups like "do it" on the tool-enabled path inside coding sessions.
 pub fn workspace_context_in(messages: &[crate::types::Message]) -> bool {
     /// How many recent messages the stickiness scan considers.
     const SCAN: usize = 40;
     messages.iter().rev().take(SCAN).any(|m| {
-        !m.tool_calls.is_empty()
+        m.tool_calls.iter().any(|tc| !is_compute_only_tool(&tc.name))
             || !m.attachments.is_empty()
             || m.content.contains("```")
             || classify_tool_need(&m.content) == ToolNeed::Workspace
@@ -345,6 +462,14 @@ mod tests {
         );
     }
 
+    fn compute(prompt: &str) {
+        assert_eq!(
+            classify_tool_need(prompt),
+            ToolNeed::Compute,
+            "expected Compute for: {prompt:?}"
+        );
+    }
+
     #[test]
     fn trivia_and_knowledge_questions_get_no_tools() {
         knowledge("what is the capital of bangladesh");
@@ -356,11 +481,32 @@ mod tests {
         knowledge("explain recursion to a beginner");
         knowledge("is pluto a planet");
         knowledge("meaning of the word ephemeral");
-        knowledge("convert 10 km to miles");
         knowledge("tell me a joke about programmers");
         knowledge("what time zone is tokyo in");
         knowledge("brainstorm names for my podcast");
         knowledge("what's a good book about history");
+    }
+
+    #[test]
+    fn math_unit_conversions_and_logic_get_compute_tools() {
+        compute("what is convert into 77.4 ft to meter?");
+        compute("convert 10 km to miles");
+        compute("77.4 ft in m");
+        compute("how many meters is 77.4 feet?");
+        compute("convert 98.6 F to Celsius");
+        compute("now in inches");
+        compute("what is 347 * 892?");
+        compute("2+2");
+        compute("solve 3x^2 - 7x + 2 = 0");
+        compute("17! mod 10007");
+        compute("15% of 2480");
+        compute("is 999983 a prime number?");
+        compute("how many days between 2024-03-15 and 2026-12-03?");
+        compute("truth table for (P and Q) -> R");
+        compute("Alice is taller than Bob, and Bob is taller than Charlie. Who is shortest?");
+        compute("If A implies B and not B, what must be true about A?");
+        compute("check 77.4 * 0.3048 using python");
+        compute("0xff + 0b1010");
     }
 
     #[test]
@@ -468,6 +614,18 @@ mod tests {
         // An earlier workspace-cue message engages the workspace.
         let task = crate::types::Message::new(crate::types::Role::User, "create a html file");
         assert!(workspace_context_in(&[chat, task]));
+
+        // Verification-only tool calls (run_code / calc_eval) do NOT escalate
+        // pure-knowledge sessions into full workspace mode.
+        let mut compute_msg = crate::types::Message::new(
+            crate::types::Role::Assistant,
+            "77.4 ft is 23.59152 meters.",
+        );
+        compute_msg.tool_calls.push(crate::types::ToolCallEntry::call(
+            "run_code",
+            serde_json::json!({ "language": "python", "code": "print(77.4 * 0.3048)" }),
+        ));
+        assert!(!workspace_context_in(&[compute_msg]));
     }
 
     #[test]

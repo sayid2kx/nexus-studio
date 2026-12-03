@@ -21,7 +21,7 @@ use std::fmt::Write as _;
 use std::future::pending;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_util::sync::CancellationToken;
 
 pub const EXECUTE_TOOL_TIMEOUT_MS: u64 = 30000;
@@ -66,6 +66,8 @@ pub struct ProcessOpts {
     pub enforce_timeout: bool,
     /// External cancellation (e.g. goal-engine Esc).
     pub cancel: Option<CancellationToken>,
+    /// Optional standard input passed to the child process before closing stdin.
+    pub stdin: Option<String>,
 }
 
 impl Default for ProcessOpts {
@@ -77,6 +79,7 @@ impl Default for ProcessOpts {
             max_stderr: 10_000,
             enforce_timeout: true,
             cancel: None,
+            stdin: None,
         }
     }
 }
@@ -286,16 +289,27 @@ pub async fn run_process(argv: &[&str], opts: &ProcessOpts) -> anyhow::Result<Pr
         cmd.current_dir(cwd);
     }
     use std::process::Stdio;
-    cmd.stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .env("FORCE_COLOR", "0"); // tools must not emit ANSI styling
+    cmd.stdin(if opts.stdin.is_some() {
+        Stdio::piped()
+    } else {
+        Stdio::null()
+    })
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped())
+    .env("FORCE_COLOR", "0"); // tools must not emit ANSI styling
     scrub_sensitive_env(&mut cmd);
     #[cfg(unix)]
     cmd.process_group(0); // detached → group-wide kill is possible
 
     let mut child = cmd.spawn().map_err(|e| anyhow::anyhow!("{e}"))?;
     let pgid = child.id().unwrap_or(0) as i32;
+
+    if let (Some(mut stdin_pipe), Some(stdin_data)) = (child.stdin.take(), opts.stdin.clone()) {
+        tokio::spawn(async move {
+            let _ = stdin_pipe.write_all(stdin_data.as_bytes()).await;
+            let _ = stdin_pipe.shutdown().await;
+        });
+    }
 
     let stdout_pipe = child.stdout.take().expect("stdout piped");
     let stderr_pipe = child.stderr.take().expect("stderr piped");
@@ -2085,6 +2099,441 @@ pub(crate) fn exec_calc_eval(args: &serde_json::Value) -> ToolResult {
             format!("Calculation error: {err}"),
             start.elapsed().as_millis() as u64,
         ),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CodeLanguage {
+    Python,
+    Cpp,
+    JavaScript,
+}
+
+impl CodeLanguage {
+    pub(crate) fn parse(raw: &str) -> Result<Self, String> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "python" | "py" | "python3" => Ok(Self::Python),
+            "cpp" | "c++" | "cxx" | "cc" => Ok(Self::Cpp),
+            "javascript" | "js" | "node" | "nodejs" | "bun" | "mjs" => Ok(Self::JavaScript),
+            "" => Err("run_code requires a non-empty `language` ('python', 'cpp', or 'javascript').".to_string()),
+            other => Err(format!(
+                "Unsupported run_code language '{other}'. Choose 'python', 'cpp', or 'javascript'."
+            )),
+        }
+    }
+
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Python => "python",
+            Self::Cpp => "cpp",
+            Self::JavaScript => "javascript",
+        }
+    }
+}
+
+struct TempSandboxDir(PathBuf);
+
+impl TempSandboxDir {
+    async fn create() -> std::io::Result<Self> {
+        let dir = std::env::temp_dir().join(format!("nexus-run-code-{}", uuid::Uuid::new_v4()));
+        tokio::fs::create_dir_all(&dir).await?;
+        Ok(Self(dir))
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempSandboxDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn is_executable_file(path: &Path) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        meta.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+fn candidate_search_dirs() -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if let Some(path_var) = std::env::var_os("PATH") {
+        dirs.extend(std::env::split_paths(&path_var));
+    }
+
+    if let Some(home) = dirs::home_dir() {
+        dirs.push(home.join(".bun").join("bin"));
+        dirs.push(home.join(".volta").join("bin"));
+        dirs.push(home.join(".local").join("share").join("mise").join("shims"));
+        dirs.push(home.join(".asdf").join("shims"));
+        dirs.push(home.join(".fnm").join("aliases").join("default").join("bin"));
+        dirs.push(home.join(".local").join("bin"));
+
+        let nvm_dir = home.join(".nvm").join("versions").join("node");
+        if let Ok(entries) = std::fs::read_dir(nvm_dir) {
+            let mut versions: Vec<PathBuf> = entries
+                .filter_map(|e| e.ok().map(|entry| entry.path().join("bin")))
+                .filter(|p| p.is_dir())
+                .collect();
+            versions.sort();
+            versions.reverse();
+            dirs.extend(versions);
+        }
+    }
+
+    dirs.extend([
+        PathBuf::from("/opt/homebrew/bin"),
+        PathBuf::from("/home/linuxbrew/.linuxbrew/bin"),
+        PathBuf::from("/usr/local/bin"),
+        PathBuf::from("/usr/bin"),
+        PathBuf::from("/bin"),
+    ]);
+
+    dirs
+}
+
+/// Resolve the highest-priority candidate binary across `PATH` and standard
+/// toolchain directories. Iterating `candidates` in the outer loop ensures
+/// preferred runtimes (e.g. `bun` over `node`) win even if `bun` lives in
+/// `~/.bun/bin` outside a stripped service `PATH`.
+pub(crate) fn resolve_runtime_binary(candidates: &[&str]) -> Option<PathBuf> {
+    let dirs = candidate_search_dirs();
+    for bin in candidates {
+        for dir in &dirs {
+            let candidate = dir.join(bin);
+            if is_executable_file(&candidate) {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+/// Detected local code-execution runtimes for `run_code` and `/doctor`.
+#[derive(Debug, Clone)]
+pub struct CodeRuntimeStatus {
+    pub python: Option<PathBuf>,
+    pub cpp: Option<PathBuf>,
+    pub bun: Option<PathBuf>,
+    pub node: Option<PathBuf>,
+}
+
+impl CodeRuntimeStatus {
+    /// Preferred JavaScript runtime (`bun` first for speed, `node` fallback).
+    pub fn preferred_js(&self) -> Option<&Path> {
+        self.bun.as_deref().or(self.node.as_deref())
+    }
+}
+
+pub fn detect_code_runtimes() -> CodeRuntimeStatus {
+    CodeRuntimeStatus {
+        python: resolve_runtime_binary(&["python3", "python"]),
+        cpp: resolve_runtime_binary(&["g++", "clang++"]),
+        bun: resolve_runtime_binary(&["bun"]),
+        node: resolve_runtime_binary(&["node"]),
+    }
+}
+
+fn looks_like_commonjs(code: &str) -> bool {
+    code.contains("require(") || code.contains("module.exports") || code.contains("exports.")
+}
+
+fn format_code_run_report(
+    lang: CodeLanguage,
+    runtime_name: &str,
+    phase: Option<&str>,
+    res: &ProcessRunResult,
+) -> String {
+    let stdout = sanitize_tool_bytes(&res.stdout);
+    let stderr = sanitize_tool_bytes(&res.stderr);
+    let mut sections: Vec<String> = Vec::with_capacity(4);
+    let phase_note = phase.map(|p| format!(" [{p}]")).unwrap_or_default();
+    let status_line = if res.aborted {
+        "Aborted by user".to_string()
+    } else if res.timed_out {
+        "TIMED OUT (process group terminated)".to_string()
+    } else {
+        format!("Exit code: {}", res.exit_code)
+    };
+    sections.push(format!(
+        "Language: {} ({runtime_name}){phase_note}\n{status_line}",
+        lang.label()
+    ));
+    if !stdout.trim().is_empty() {
+        sections.push(format!(
+            "\n--- stdout ---\n{}",
+            format_dual_boundary(stdout.trim_end(), 32_000)
+        ));
+    }
+    if !stderr.trim().is_empty() {
+        sections.push(format!(
+            "\n--- stderr ---\n{}",
+            format_dual_boundary(stderr.trim_end(), 16_000)
+        ));
+    }
+    if phase.is_none()
+        && !res.timed_out
+        && !res.aborted
+        && res.exit_code == 0
+        && stdout.trim().is_empty()
+        && stderr.trim().is_empty()
+    {
+        sections.push(
+            "\n--- note ---\n(program exited 0 with no output — print the computed result to stdout)"
+                .to_string(),
+        );
+    }
+    sections.join("\n")
+}
+
+/// Execute a self-contained Python, C++, or JavaScript verification snippet
+/// inside a dedicated, auto-removed temporary sandbox directory.
+pub(crate) async fn exec_run_code(
+    args: &serde_json::Value,
+    cancel: Option<CancellationToken>,
+) -> ToolResult {
+    const MAX_CODE_BYTES: usize = 100_000;
+    const MAX_STDIN_BYTES: usize = 100_000;
+
+    let start = Instant::now();
+    let dur = || start.elapsed().as_millis() as u64;
+
+    let lang_raw = str_arg(args, "language");
+    let lang = match CodeLanguage::parse(&lang_raw) {
+        Ok(l) => l,
+        Err(msg) => return ToolResult::err(msg, dur()),
+    };
+
+    let code = match args.get("code").and_then(Value::as_str) {
+        Some(c) if !c.trim().is_empty() => c,
+        _ => return ToolResult::err("run_code requires a non-empty string `code` argument.", dur()),
+    };
+    if code.len() > MAX_CODE_BYTES {
+        return ToolResult::err(
+            format!("Code exceeds {MAX_CODE_BYTES}-byte sandbox limit."),
+            dur(),
+        );
+    }
+
+    let stdin = match args.get("stdin") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) => {
+            if s.len() > MAX_STDIN_BYTES {
+                return ToolResult::err(
+                    format!("stdin exceeds {MAX_STDIN_BYTES}-byte sandbox limit."),
+                    dur(),
+                );
+            }
+            Some(s.clone())
+        }
+        _ => return ToolResult::err("`stdin` must be a string when provided.", dur()),
+    };
+
+    let timeout_ms = (num_or(args.get("timeout_ms"), 10_000.0) as u64).clamp(1_000, 30_000);
+    if cancel.as_ref().is_some_and(CancellationToken::is_cancelled) {
+        return ToolResult::err("Code execution aborted by user", dur());
+    }
+
+    let sandbox = match TempSandboxDir::create().await {
+        Ok(s) => s,
+        Err(e) => return ToolResult::err(format!("Failed to create code sandbox: {e}"), dur()),
+    };
+
+    let (runtime_label, run_res) = match lang {
+        CodeLanguage::Python => {
+            let Some(bin) = resolve_runtime_binary(&["python3", "python"]) else {
+                return ToolResult::err(
+                    "Python runtime not found (`python3` or `python` missing from PATH).",
+                    dur(),
+                );
+            };
+            let script = sandbox.path().join("main.py");
+            if let Err(e) = tokio::fs::write(&script, code).await {
+                return ToolResult::err(format!("Failed writing Python source: {e}"), dur());
+            }
+            let bin_str = bin.to_string_lossy().into_owned();
+            let script_str = script.to_string_lossy().into_owned();
+            let runtime_name = bin
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("python3")
+                .to_string();
+            let res = run_process(
+                &[bin_str.as_str(), "-B", script_str.as_str()],
+                &ProcessOpts {
+                    cwd: Some(sandbox.path().to_path_buf()),
+                    timeout_ms,
+                    max_stdout: 40_000,
+                    max_stderr: 20_000,
+                    enforce_timeout: true,
+                    cancel,
+                    stdin,
+                },
+            )
+            .await;
+            (runtime_name, res)
+        }
+        CodeLanguage::Cpp => {
+            let Some(cxx) = resolve_runtime_binary(&["g++", "clang++"]) else {
+                return ToolResult::err(
+                    "C++ compiler not found (`g++` or `clang++` missing from PATH).",
+                    dur(),
+                );
+            };
+            let src_path = sandbox.path().join("main.cpp");
+            let bin_path = sandbox.path().join("main");
+            if let Err(e) = tokio::fs::write(&src_path, code).await {
+                return ToolResult::err(format!("Failed writing C++ source: {e}"), dur());
+            }
+            let cxx_str = cxx.to_string_lossy().into_owned();
+            let src_str = src_path.to_string_lossy().into_owned();
+            let out_str = bin_path.to_string_lossy().into_owned();
+            let compiler_name = cxx
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("g++")
+                .to_string();
+
+            let compile_timeout = timeout_ms.max(15_000);
+            let compile_res = match run_process(
+                &[
+                    cxx_str.as_str(),
+                    "-std=c++17",
+                    "-O2",
+                    "-Wall",
+                    "-Wextra",
+                    "-o",
+                    out_str.as_str(),
+                    src_str.as_str(),
+                ],
+                &ProcessOpts {
+                    cwd: Some(sandbox.path().to_path_buf()),
+                    timeout_ms: compile_timeout,
+                    max_stdout: 20_000,
+                    max_stderr: 20_000,
+                    enforce_timeout: true,
+                    cancel: cancel.clone(),
+                    stdin: None,
+                },
+            )
+            .await
+            {
+                Ok(r) => r,
+                Err(e) => return ToolResult::err(format!("Failed launching C++ compiler: {e}"), dur()),
+            };
+
+            if compile_res.aborted || compile_res.timed_out || compile_res.exit_code != 0 {
+                let report = format_code_run_report(lang, &compiler_name, Some("compile"), &compile_res);
+                let err_msg = if compile_res.aborted {
+                    "C++ compilation aborted by user".to_string()
+                } else if compile_res.timed_out {
+                    "C++ compilation timed out".to_string()
+                } else {
+                    format!("C++ compilation failed with exit code {}", compile_res.exit_code)
+                };
+                return ToolResult {
+                    success: false,
+                    output: Some(report),
+                    error: Some(err_msg),
+                    duration_ms: dur(),
+                };
+            }
+
+            let res = run_process(
+                &[out_str.as_str()],
+                &ProcessOpts {
+                    cwd: Some(sandbox.path().to_path_buf()),
+                    timeout_ms,
+                    max_stdout: 40_000,
+                    max_stderr: 20_000,
+                    enforce_timeout: true,
+                    cancel,
+                    stdin,
+                },
+            )
+            .await;
+            (format!("{compiler_name} -std=c++17"), res)
+        }
+        CodeLanguage::JavaScript => {
+            // Prefer Bun for startup/execution speed; fall back cleanly to Node.
+            let Some(bin) = resolve_runtime_binary(&["bun", "node"]) else {
+                return ToolResult::err(
+                    "JavaScript runtime not found (`bun` or `node` missing from PATH).",
+                    dur(),
+                );
+            };
+            let filename = if looks_like_commonjs(code) {
+                "main.js"
+            } else {
+                "main.mjs"
+            };
+            let script = sandbox.path().join(filename);
+            if let Err(e) = tokio::fs::write(&script, code).await {
+                return ToolResult::err(format!("Failed writing JavaScript source: {e}"), dur());
+            }
+            let bin_str = bin.to_string_lossy().into_owned();
+            let script_str = script.to_string_lossy().into_owned();
+            let runtime_name = bin
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("bun")
+                .to_string();
+            let argv: Vec<&str> = if runtime_name == "bun" {
+                vec![bin_str.as_str(), "run", script_str.as_str()]
+            } else {
+                vec![bin_str.as_str(), script_str.as_str()]
+            };
+            let res = run_process(
+                &argv,
+                &ProcessOpts {
+                    cwd: Some(sandbox.path().to_path_buf()),
+                    timeout_ms,
+                    max_stdout: 40_000,
+                    max_stderr: 20_000,
+                    enforce_timeout: true,
+                    cancel,
+                    stdin,
+                },
+            )
+            .await;
+            (runtime_name, res)
+        }
+    };
+
+    let result = match run_res {
+        Ok(r) => r,
+        Err(e) => return ToolResult::err(format!("Failed to execute {} code: {e}", lang.label()), dur()),
+    };
+
+    let report = format_code_run_report(lang, &runtime_label, None, &result);
+    let success = !result.timed_out && !result.aborted && result.exit_code == 0;
+    ToolResult {
+        success,
+        output: Some(report),
+        error: if result.aborted {
+            Some("Code execution aborted by user".to_string())
+        } else if result.timed_out {
+            Some("Code execution timed out and was terminated".to_string())
+        } else if result.exit_code != 0 {
+            Some(format!("Code exited with code {}", result.exit_code))
+        } else {
+            None
+        },
+        duration_ms: dur(),
     }
 }
 

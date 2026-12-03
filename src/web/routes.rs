@@ -2136,12 +2136,13 @@ mod tests {
         let res = super::get_tools().await;
         if let super::ConsoleResult::Json(v) = res {
             let tools = v.get("tools").and_then(serde_json::Value::as_array).unwrap();
-            assert_eq!(tools.len(), 23);
+            assert_eq!(tools.len(), 24);
             assert!(tools.iter().any(|t| t["name"] == "read_file"));
             assert!(tools.iter().any(|t| t["name"] == "content_metrics"));
             assert!(tools.iter().any(|t| t["name"] == "clinical_reference"));
             assert!(tools.iter().any(|t| t["name"] == "data_visualize"));
             assert!(tools.iter().any(|t| t["name"] == "manage_process"));
+            assert!(tools.iter().any(|t| t["name"] == "run_code"));
         } else {
             panic!("Expected Json result");
         }

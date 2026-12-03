@@ -125,7 +125,7 @@ static TOOL_DEFINITIONS: Lazy<Vec<ToolDefinition>> = Lazy::new(|| {
         ToolDefinition {
             declaration: FunctionDeclaration {
                 name: "run_command".into(),
-                description: "Execute a shell command and return its output. Use for running builds, tests, linters, git commands, package managers (e.g. npm install, cargo add, pip install), or project CLI tools. Commands run in a bash shell. Prefer read-only git (git log/status/diff) and file tools for exploration; do NOT run builds or test suites (e.g. cargo test, cargo check, npm test) for project overviews or read-only reviews unless explicitly asked. NEVER use to answer general knowledge questions, calculations, geography, or lookups that can be answered from model knowledge.".into(),
+                description: "Execute a shell command and return its output. Use for running builds, tests, linters, git commands, package managers (e.g. npm install, cargo add, pip install), or project CLI tools. Commands run in a bash shell. Prefer read-only git (git log/status/diff) and file tools for exploration; do NOT run builds or test suites (e.g. cargo test, cargo check, npm test) for project overviews or read-only reviews unless explicitly asked. NEVER use to answer general knowledge questions, geography, or conceptual lookups; use `run_code` or `calc_eval` to verify mathematical or logical computations.".into(),
                 parameters: Some(schema_object(
                     &[
                         ("command", string_prop("The shell command to execute (e.g., \"npm test\", \"git status\", \"ls -la\")")),
@@ -515,6 +515,24 @@ pub static EXTENDED_TOOLS: Lazy<Vec<ToolDefinition>> = Lazy::new(|| {
             icon: "🏁",
             danger_level: DangerLevel::Safe,
         },
+        ToolDefinition {
+            declaration: FunctionDeclaration {
+                name: "run_code".into(),
+                description: "Execute a self-contained Python, C++, or JavaScript verification snippet in an isolated temporary sandbox (does not modify workspace files) and return stdout, stderr, and exit code. ALWAYS call this (or `calc_eval`) before answering mathematical calculations, unit conversions, algebra, combinatorics, probability, date/time math, bitwise logic, or logical puzzles — inspect the real output before writing your final response so you never make mental arithmetic or logic errors. Choose 'python' (python3), 'cpp' (g++ -std=c++17 -O2), or 'javascript' (Bun preferred, or Node).".into(),
+                parameters: Some(schema_object(
+                    &[
+                        ("language", string_enum_prop("Programming language to execute: 'python', 'cpp', or 'javascript'.", &["python", "cpp", "javascript"])),
+                        ("code", string_prop("Complete self-contained source code that prints the verified result to stdout.")),
+                        ("stdin", string_prop("Optional standard input text passed to the program.")),
+                        ("timeout_ms", number_prop("Execution timeout in milliseconds (default: 10000, max: 30000).")),
+                    ],
+                    &["language", "code"],
+                )),
+            },
+            category: ToolCategory::Code,
+            icon: "🧪",
+            danger_level: DangerLevel::Safe,
+        },
     ]
 });
 
@@ -563,6 +581,26 @@ pub fn tool_declarations_for_chat(mode: crate::types::TaskMode) -> Vec<FunctionD
             .filter(|t| allow_extended(&t.declaration.name))
             .map(|t| t.declaration.clone()),
     );
+    decls
+}
+
+/// Focused verification tool surface for [`crate::tools::need::ToolNeed::Compute`]
+/// turns (math, unit conversions, logic puzzles) without exposing workspace
+/// filesystem or shell mutation tools.
+pub fn tool_declarations_for_compute(mode: crate::types::TaskMode) -> Vec<FunctionDeclaration> {
+    use crate::types::TaskMode;
+
+    let mut decls = Vec::with_capacity(5);
+    for name in ["run_code", "calc_eval", "think_again", "data_visualize"] {
+        if let Some(def) = get_tool_info(name) {
+            decls.push(def.declaration);
+        }
+    }
+    if matches!(mode, TaskMode::Medical | TaskMode::General)
+        && let Some(def) = get_tool_info("clinical_reference")
+    {
+        decls.push(def.declaration);
+    }
     decls
 }
 
@@ -688,9 +726,9 @@ mod tests {
         assert!(!decls.iter().any(|d| d.name == "ask_user"));
         assert!(!decls.iter().any(|d| d.name == "todo_write"));
 
-        // Control-and-extension augmented surface: 8 + 3 + 12 = 23, in catalog order.
+        // Control-and-extension augmented surface: 8 + 3 + 13 = 24, in catalog order.
         let with_control = tool_declarations_with_control();
-        assert_eq!(with_control.len(), 23);
+        assert_eq!(with_control.len(), 24);
         assert_eq!(with_control[8].name, "think_again");
         assert_eq!(with_control[9].name, "ask_user");
         assert_eq!(with_control[10].name, "todo_write");
@@ -706,6 +744,7 @@ mod tests {
         assert_eq!(with_control[20].name, "data_visualize");
         assert_eq!(with_control[21].name, "manage_process");
         assert_eq!(with_control[22].name, "complete_goal");
+        assert_eq!(with_control[23].name, "run_code");
 
         let viz = get_tool_info("data_visualize").expect("data_visualize resolvable");
         assert_eq!(viz.icon, "📊");
@@ -777,10 +816,12 @@ mod tests {
         assert!(code_names.contains(&"code_symbols"));
         assert!(code_names.contains(&"data_visualize"));
         assert!(code_names.contains(&"manage_process"));
+        assert!(code_names.contains(&"run_code"));
 
         let med = tool_declarations_for_chat(TaskMode::Medical);
         let med_names = names(&med);
         assert!(med_names.contains(&"clinical_reference"));
+        assert!(med_names.contains(&"run_code"));
         assert!(!med_names.contains(&"manage_process"));
         assert!(!med_names.contains(&"complete_goal"));
 
@@ -788,6 +829,7 @@ mod tests {
         let tutor_names = names(&tutor);
         assert!(tutor_names.contains(&"quiz_generator"));
         assert!(tutor_names.contains(&"flashcard_builder"));
+        assert!(tutor_names.contains(&"run_code"));
         assert!(!tutor_names.contains(&"manage_process"));
         assert!(!tutor_names.contains(&"complete_goal"));
 
@@ -797,7 +839,28 @@ mod tests {
         assert!(gen_names.contains(&"quiz_generator"));
         assert!(gen_names.contains(&"content_metrics"));
         assert!(gen_names.contains(&"manage_process"));
+        assert!(gen_names.contains(&"run_code"));
         assert!(!gen_names.contains(&"complete_goal"));
+
+        let compute_code = tool_declarations_for_compute(TaskMode::Code);
+        let compute_names = names(&compute_code);
+        assert!(compute_names.contains(&"run_code"));
+        assert!(compute_names.contains(&"calc_eval"));
+        assert!(compute_names.contains(&"think_again"));
+        assert!(compute_names.contains(&"data_visualize"));
+        assert!(!compute_names.contains(&"write_file"));
+        assert!(!compute_names.contains(&"run_command"));
+        assert!(!compute_names.contains(&"clinical_reference"));
+
+        let compute_med = tool_declarations_for_compute(TaskMode::Medical);
+        assert!(names(&compute_med).contains(&"clinical_reference"));
+
+        let run_code_def = get_tool_info("run_code").expect("run_code resolvable");
+        let run_code_params = run_code_def.declaration.parameters.unwrap();
+        let lang_enum = run_code_params["properties"]["language"]["enum"]
+            .as_array()
+            .expect("language enum");
+        assert_eq!(lang_enum.len(), 3);
 
         let proc_def = get_tool_info("manage_process").expect("manage_process resolvable");
         let proc_params = proc_def.declaration.parameters.unwrap();
