@@ -96,9 +96,9 @@ fn has_workspace_cues(fragment: &str) -> bool {
 }
 
 /// True when the fragment carries mathematical, unit-conversion, quantitative,
-/// or logical-verification cues that benefit from executing code (`run_code` /
+/// or logical-verification cues that benefit from executing Python (`run_code` /
 /// `calc_eval`) before answering.
-fn has_compute_cues(fragment: &str) -> bool {
+pub fn has_compute_cues(fragment: &str) -> bool {
     let lower = fragment.to_lowercase();
     COMPUTE_MATH_EXPR.is_match(fragment)
         || COMPUTE_CONVERSION.is_match(&lower)
@@ -330,7 +330,7 @@ static COMPUTE_MATH_EXPR: Lazy<Regex> = Lazy::new(|| {
 static COMPUTE_CONVERSION: Lazy<Regex> = Lazy::new(|| {
     let units = r"(?:°\s*[cfk]|ft|feet|foot|meters?|metres?|m|cm|mm|km|inch(?:es)?|in|yd|yards?|mi|miles?|kg|mg|g|lbs?|pounds?|oz|ounces?|liters?|litres?|ml|gal|gallons?|celsius|fahrenheit|kelvin|mph|kph|km/h|m/s|knots?|bar|psi|kpa|atm|kcal|cal|kwh|wh|kw|watts?|hp|khz|mhz|ghz|hz|bytes?|kb|mb|gb|tb|kib|mib|gib|tib|seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?|degrees?|deg|radians?|rad|acres?|hectares?|sqft|sqm|binary|hex(?:adecimal)?|octal|decimal)";
     let pat = format!(
-        r"(?:\bconvert\w*\b.*\b(?:to|into|from)\b|\bconvert\w*\b.*\d|\b\d[\d.,]*\s*{units}\b.*\b(?:to|into|in|equals?|as)\b|^\s*(?:and\s+|now\s+)?(?:to|into|in)\s+{units}\s*\??\s*$)"
+        r"(?:\bconvert\w*\b.*\b(?:to|into|from)\b|\bconvert\w*\b.*\d|\b\d[\d.,]*\s*{units}\b.*\b(?:to|into|in|equals?|as)\b|\b0[xXbBoO][0-9a-fA-F_]+\s+(?:to|into|in)\s+(?:binary|hex(?:adecimal)?|octal|decimal)\b|\b\d+\s+(?:to|into|in)\s+(?:binary|hex(?:adecimal)?|octal)\b|^\s*(?:and\s+|now\s+)?(?:to|into|in)\s+{units}\s*\??\s*$)"
     );
     Regex::new(&pat).expect("COMPUTE_CONVERSION regex is valid")
 });
@@ -353,8 +353,9 @@ static COMPUTE_WORD_CUES: Lazy<Regex> = Lazy::new(|| {
         r"quadratics?|polynomials?|equations?|inequalit(?:y|ies)|integrat\w*|differentiat\w*|derivatives?|",
         r"logarithms?|trigonometr\w*|matri(?:x|ces)|determinants?|eigenvalues?|",
         r"combinator\w*|permutat\w*|combinations?|probabilit(?:y|ies)|binomials?|factorials?|fibonacci|",
-        r"divisors?|gcd|lcm|modulo|remainders?|percent(?:age)?|amortiz\w*|npv|irr|",
-        r"variance|quantiles?|percentiles?|regressions?|syllogisms?|contradictions?|deduc(?:e|tion)|",
+        r"divisors?|divisible|congruent|gcd|lcm|modulo|mod\b|remainders?|percent(?:age)?|amortiz\w*|npv|irr|",
+        r"variance|quantiles?|percentiles?|regressions?|median|syllogisms?|contradictions?|deduc(?:e|tion)|",
+        r"tautolog(?:y|ies)|contrapositive|satisfiable|pigeonhole|knights?|knaves?|",
         r"recalculat\w*|double[- ]check\w*",
         r")\b"
     ))
@@ -362,16 +363,20 @@ static COMPUTE_WORD_CUES: Lazy<Regex> = Lazy::new(|| {
 });
 
 /// Logical puzzles, prime/combinatorial questions, date arithmetic, and explicit
-/// multi-language verification requests.
+/// Python verification requests.
 static COMPUTE_LOGIC_CUES: Lazy<Regex> = Lazy::new(|| {
     Regex::new(concat!(
         r"(?:",
         r"\bprimes?\s+(?:number|factor|between|below|under|less than|up to)\w*|\bis\s+\d+\s+prime\b|",
-        r"\bhow\s+(?:many|much)\b.*\b(?:\d|ways|combinations|permutations|subsets|primes|divisors|remainder|percent|probability)\b|",
-        r"\b(?:days|weeks|months|years|hours|minutes|seconds)\s+between\b|",
-        r"\b(?:verify|check|compute|run|test)\b.*\b(?:python|c\+\+|cpp|javascript|js)\b|",
-        r"\b(?:with|in|using|via)\s+(?:python|c\+\+|cpp|javascript)\b|",
-        r"\b(?:if|given that|suppose|assume)\b.*\b(?:implies|therefore|must be|who is|which statement|which one|can we conclude|always true|necessarily)\b|",
+        r"\bhow\s+(?:many|much)\b.*\b(?:\d|ways|combinations|permutations|subsets|primes|divisors|remainder|percent|probability|chance|odds)\b|",
+        r"\b(?:sum|product|average|mean|median)\s+of\b.*\d|",
+        r"\b(?:expected value|odds of|chance (?:of|that))\b|",
+        r"\b(?:days|weeks|months|years|hours|minutes|seconds)\s+(?:between|until|since|from)\b|",
+        r"\b(?:what\s+day\s+(?:of\s+the\s+week\s+)?(?:is|was|will)|leap\s+year)\b|",
+        r"\b(?:verify|check|compute|run|test)\b.*\bpython\b|",
+        r"\b(?:with|in|using|via)\s+python\b|",
+        r"\b(?:if|given that|suppose|assume)\b.*\b(?:implies|therefore|must be|who is|which statement|which one|can we conclude|always true|necessarily|telling the truth)\b|",
+        r"\b(?:truth[- ]?teller|always\s+(?:tells?\s+the\s+truth|lies?))\b|",
         r"\b(?:taller|older|younger|shorter|faster|slower|heavier|lighter|richer|poorer|higher|lower)\s+than\b.*\b(?:taller|older|younger|shorter|faster|slower|heavier|lighter|richer|poorer|higher|lower)\s+than\b|",
         r"\b(?:all|no|some)\s+[a-z]+\s+are\s+[a-z]+\b.*\b(?:therefore|must|conclude|follow)\b",
         r")"
@@ -507,6 +512,11 @@ mod tests {
         compute("If A implies B and not B, what must be true about A?");
         compute("check 77.4 * 0.3048 using python");
         compute("0xff + 0b1010");
+        compute("what is 17 mod 5?");
+        compute("convert 255 to binary");
+        compute("what day of the week was 2000-01-01?");
+        compute("what is the expected value of rolling two dice?");
+        compute("knights and knaves: A says B is a knave");
     }
 
     #[test]

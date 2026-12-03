@@ -296,7 +296,9 @@ pub async fn run_process(argv: &[&str], opts: &ProcessOpts) -> anyhow::Result<Pr
     })
     .stdout(Stdio::piped())
     .stderr(Stdio::piped())
-    .env("FORCE_COLOR", "0"); // tools must not emit ANSI styling
+    .env("FORCE_COLOR", "0") // tools must not emit ANSI styling
+    .env("PYTHONUNBUFFERED", "1")
+    .env("PYTHONIOENCODING", "utf-8");
     scrub_sensitive_env(&mut cmd);
     #[cfg(unix)]
     cmd.process_group(0); // detached → group-wide kill is possible
@@ -2105,19 +2107,15 @@ pub(crate) fn exec_calc_eval(args: &serde_json::Value) -> ToolResult {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CodeLanguage {
     Python,
-    Cpp,
-    JavaScript,
 }
 
 impl CodeLanguage {
     pub(crate) fn parse(raw: &str) -> Result<Self, String> {
         match raw.trim().to_ascii_lowercase().as_str() {
             "python" | "py" | "python3" => Ok(Self::Python),
-            "cpp" | "c++" | "cxx" | "cc" => Ok(Self::Cpp),
-            "javascript" | "js" | "node" | "nodejs" | "bun" | "mjs" => Ok(Self::JavaScript),
-            "" => Err("run_code requires a non-empty `language` ('python', 'cpp', or 'javascript').".to_string()),
+            "" => Err("run_code requires a non-empty `language` ('python').".to_string()),
             other => Err(format!(
-                "Unsupported run_code language '{other}'. Choose 'python', 'cpp', or 'javascript'."
+                "Unsupported run_code language '{other}'. Only 'python' is supported."
             )),
         }
     }
@@ -2125,8 +2123,6 @@ impl CodeLanguage {
     const fn label(self) -> &'static str {
         match self {
             Self::Python => "python",
-            Self::Cpp => "cpp",
-            Self::JavaScript => "javascript",
         }
     }
 }
@@ -2223,45 +2219,26 @@ pub(crate) fn resolve_runtime_binary(candidates: &[&str]) -> Option<PathBuf> {
     None
 }
 
-/// Detected local code-execution runtimes for `run_code` and `/doctor`.
+/// Detected local Python code-execution runtime for `run_code` and `/doctor`.
 #[derive(Debug, Clone)]
 pub struct CodeRuntimeStatus {
     pub python: Option<PathBuf>,
-    pub cpp: Option<PathBuf>,
-    pub bun: Option<PathBuf>,
-    pub node: Option<PathBuf>,
-}
-
-impl CodeRuntimeStatus {
-    /// Preferred JavaScript runtime (`bun` first for speed, `node` fallback).
-    pub fn preferred_js(&self) -> Option<&Path> {
-        self.bun.as_deref().or(self.node.as_deref())
-    }
 }
 
 pub fn detect_code_runtimes() -> CodeRuntimeStatus {
     CodeRuntimeStatus {
         python: resolve_runtime_binary(&["python3", "python"]),
-        cpp: resolve_runtime_binary(&["g++", "clang++"]),
-        bun: resolve_runtime_binary(&["bun"]),
-        node: resolve_runtime_binary(&["node"]),
     }
-}
-
-fn looks_like_commonjs(code: &str) -> bool {
-    code.contains("require(") || code.contains("module.exports") || code.contains("exports.")
 }
 
 fn format_code_run_report(
     lang: CodeLanguage,
     runtime_name: &str,
-    phase: Option<&str>,
     res: &ProcessRunResult,
 ) -> String {
     let stdout = sanitize_tool_bytes(&res.stdout);
     let stderr = sanitize_tool_bytes(&res.stderr);
     let mut sections: Vec<String> = Vec::with_capacity(4);
-    let phase_note = phase.map(|p| format!(" [{p}]")).unwrap_or_default();
     let status_line = if res.aborted {
         "Aborted by user".to_string()
     } else if res.timed_out {
@@ -2270,7 +2247,7 @@ fn format_code_run_report(
         format!("Exit code: {}", res.exit_code)
     };
     sections.push(format!(
-        "Language: {} ({runtime_name}){phase_note}\n{status_line}",
+        "Language: {} ({runtime_name})\n{status_line}",
         lang.label()
     ));
     if !stdout.trim().is_empty() {
@@ -2285,8 +2262,7 @@ fn format_code_run_report(
             format_dual_boundary(stderr.trim_end(), 16_000)
         ));
     }
-    if phase.is_none()
-        && !res.timed_out
+    if !res.timed_out
         && !res.aborted
         && res.exit_code == 0
         && stdout.trim().is_empty()
@@ -2300,8 +2276,8 @@ fn format_code_run_report(
     sections.join("\n")
 }
 
-/// Execute a self-contained Python, C++, or JavaScript verification snippet
-/// inside a dedicated, auto-removed temporary sandbox directory.
+/// Execute a self-contained Python verification script inside a dedicated,
+/// auto-removed temporary sandbox directory.
 pub(crate) async fn exec_run_code(
     args: &serde_json::Value,
     cancel: Option<CancellationToken>,
@@ -2312,10 +2288,13 @@ pub(crate) async fn exec_run_code(
     let start = Instant::now();
     let dur = || start.elapsed().as_millis() as u64;
 
-    let lang_raw = str_arg(args, "language");
-    let lang = match CodeLanguage::parse(&lang_raw) {
-        Ok(l) => l,
-        Err(msg) => return ToolResult::err(msg, dur()),
+    let lang = match args.get("language") {
+        None | Some(Value::Null) => CodeLanguage::Python,
+        Some(Value::String(raw)) => match CodeLanguage::parse(raw) {
+            Ok(l) => l,
+            Err(msg) => return ToolResult::err(msg, dur()),
+        },
+        _ => return ToolResult::err("run_code `language` must be 'python'.", dur()),
     };
 
     let code = match args.get("code").and_then(Value::as_str) {
@@ -2353,173 +2332,43 @@ pub(crate) async fn exec_run_code(
         Err(e) => return ToolResult::err(format!("Failed to create code sandbox: {e}"), dur()),
     };
 
-    let (runtime_label, run_res) = match lang {
-        CodeLanguage::Python => {
-            let Some(bin) = resolve_runtime_binary(&["python3", "python"]) else {
-                return ToolResult::err(
-                    "Python runtime not found (`python3` or `python` missing from PATH).",
-                    dur(),
-                );
-            };
-            let script = sandbox.path().join("main.py");
-            if let Err(e) = tokio::fs::write(&script, code).await {
-                return ToolResult::err(format!("Failed writing Python source: {e}"), dur());
-            }
-            let bin_str = bin.to_string_lossy().into_owned();
-            let script_str = script.to_string_lossy().into_owned();
-            let runtime_name = bin
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("python3")
-                .to_string();
-            let res = run_process(
-                &[bin_str.as_str(), "-B", script_str.as_str()],
-                &ProcessOpts {
-                    cwd: Some(sandbox.path().to_path_buf()),
-                    timeout_ms,
-                    max_stdout: 40_000,
-                    max_stderr: 20_000,
-                    enforce_timeout: true,
-                    cancel,
-                    stdin,
-                },
-            )
-            .await;
-            (runtime_name, res)
-        }
-        CodeLanguage::Cpp => {
-            let Some(cxx) = resolve_runtime_binary(&["g++", "clang++"]) else {
-                return ToolResult::err(
-                    "C++ compiler not found (`g++` or `clang++` missing from PATH).",
-                    dur(),
-                );
-            };
-            let src_path = sandbox.path().join("main.cpp");
-            let bin_path = sandbox.path().join("main");
-            if let Err(e) = tokio::fs::write(&src_path, code).await {
-                return ToolResult::err(format!("Failed writing C++ source: {e}"), dur());
-            }
-            let cxx_str = cxx.to_string_lossy().into_owned();
-            let src_str = src_path.to_string_lossy().into_owned();
-            let out_str = bin_path.to_string_lossy().into_owned();
-            let compiler_name = cxx
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("g++")
-                .to_string();
-
-            let compile_timeout = timeout_ms.max(15_000);
-            let compile_res = match run_process(
-                &[
-                    cxx_str.as_str(),
-                    "-std=c++17",
-                    "-O2",
-                    "-Wall",
-                    "-Wextra",
-                    "-o",
-                    out_str.as_str(),
-                    src_str.as_str(),
-                ],
-                &ProcessOpts {
-                    cwd: Some(sandbox.path().to_path_buf()),
-                    timeout_ms: compile_timeout,
-                    max_stdout: 20_000,
-                    max_stderr: 20_000,
-                    enforce_timeout: true,
-                    cancel: cancel.clone(),
-                    stdin: None,
-                },
-            )
-            .await
-            {
-                Ok(r) => r,
-                Err(e) => return ToolResult::err(format!("Failed launching C++ compiler: {e}"), dur()),
-            };
-
-            if compile_res.aborted || compile_res.timed_out || compile_res.exit_code != 0 {
-                let report = format_code_run_report(lang, &compiler_name, Some("compile"), &compile_res);
-                let err_msg = if compile_res.aborted {
-                    "C++ compilation aborted by user".to_string()
-                } else if compile_res.timed_out {
-                    "C++ compilation timed out".to_string()
-                } else {
-                    format!("C++ compilation failed with exit code {}", compile_res.exit_code)
-                };
-                return ToolResult {
-                    success: false,
-                    output: Some(report),
-                    error: Some(err_msg),
-                    duration_ms: dur(),
-                };
-            }
-
-            let res = run_process(
-                &[out_str.as_str()],
-                &ProcessOpts {
-                    cwd: Some(sandbox.path().to_path_buf()),
-                    timeout_ms,
-                    max_stdout: 40_000,
-                    max_stderr: 20_000,
-                    enforce_timeout: true,
-                    cancel,
-                    stdin,
-                },
-            )
-            .await;
-            (format!("{compiler_name} -std=c++17"), res)
-        }
-        CodeLanguage::JavaScript => {
-            // Prefer Bun for startup/execution speed; fall back cleanly to Node.
-            let Some(bin) = resolve_runtime_binary(&["bun", "node"]) else {
-                return ToolResult::err(
-                    "JavaScript runtime not found (`bun` or `node` missing from PATH).",
-                    dur(),
-                );
-            };
-            let filename = if looks_like_commonjs(code) {
-                "main.js"
-            } else {
-                "main.mjs"
-            };
-            let script = sandbox.path().join(filename);
-            if let Err(e) = tokio::fs::write(&script, code).await {
-                return ToolResult::err(format!("Failed writing JavaScript source: {e}"), dur());
-            }
-            let bin_str = bin.to_string_lossy().into_owned();
-            let script_str = script.to_string_lossy().into_owned();
-            let runtime_name = bin
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("bun")
-                .to_string();
-            let argv: Vec<&str> = if runtime_name == "bun" {
-                vec![bin_str.as_str(), "run", script_str.as_str()]
-            } else {
-                vec![bin_str.as_str(), script_str.as_str()]
-            };
-            let res = run_process(
-                &argv,
-                &ProcessOpts {
-                    cwd: Some(sandbox.path().to_path_buf()),
-                    timeout_ms,
-                    max_stdout: 40_000,
-                    max_stderr: 20_000,
-                    enforce_timeout: true,
-                    cancel,
-                    stdin,
-                },
-            )
-            .await;
-            (runtime_name, res)
-        }
+    let Some(bin) = resolve_runtime_binary(&["python3", "python"]) else {
+        return ToolResult::err(
+            "Python runtime not found (`python3` or `python` missing from PATH).",
+            dur(),
+        );
     };
+    let script = sandbox.path().join("main.py");
+    if let Err(e) = tokio::fs::write(&script, code).await {
+        return ToolResult::err(format!("Failed writing Python source: {e}"), dur());
+    }
+    let bin_str = bin.to_string_lossy().into_owned();
+    let script_str = script.to_string_lossy().into_owned();
+    let runtime_label = bin
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("python3")
+        .to_string();
+    let run_res = run_process(
+        &[bin_str.as_str(), "-B", "-u", script_str.as_str()],
+        &ProcessOpts {
+            cwd: Some(sandbox.path().to_path_buf()),
+            timeout_ms,
+            max_stdout: 40_000,
+            max_stderr: 20_000,
+            enforce_timeout: true,
+            cancel,
+            stdin,
+        },
+    )
+    .await;
 
     let result = match run_res {
         Ok(r) => r,
         Err(e) => return ToolResult::err(format!("Failed to execute {} code: {e}", lang.label()), dur()),
     };
 
-    let report = format_code_run_report(lang, &runtime_label, None, &result);
+    let report = format_code_run_report(lang, &runtime_label, &result);
     let success = !result.timed_out && !result.aborted && result.exit_code == 0;
     ToolResult {
         success,

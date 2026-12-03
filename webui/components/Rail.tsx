@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from "react";
 import { useNexus, pushToast } from "@/lib/store";
+import { useTheme } from "@/lib/useTheme";
 import { api } from "@/lib/api";
 import { resyncState } from "@/lib/sse";
 import {
@@ -36,16 +36,10 @@ export default function Rail() {
     setRailPinned(!railPinned);
   };
 
-  const [theme, setTheme] = useState<"dark" | "light">(() => {
-    if (typeof document !== "undefined") {
-      return (document.documentElement.dataset.theme as "dark" | "light") || "dark";
-    }
-    return "dark";
-  });
+  const theme = useTheme();
 
   const toggleTheme = () => {
     const next = theme === "dark" ? "light" : "dark";
-    setTheme(next);
     if (typeof document !== "undefined") {
       document.documentElement.dataset.theme = next;
       document.documentElement.style.colorScheme = next;

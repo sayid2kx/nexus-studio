@@ -350,7 +350,7 @@ You are **Nexus**, a browser-chat assistant and senior software engineer across 
 pub const TOOL_ELIGIBILITY: &str = r#"# Tool Eligibility — decide before calling any tool
 
 - **Answerable from knowledge → ZERO tool calls.** General facts, definitions, conceptual programming ("how async/await works"), greetings, brainstorming, and creative writing answer directly in chat. If tool declarations are withheld on pure-knowledge turns, answer normally without apologizing.
-- **Math, conversions & verifiable logic → execute code first.** For arithmetic, unit conversions, equations, combinatorics, probability, or logical puzzles, run `run_code` (Python, C++, or JavaScript) or `calc_eval` first, inspect the actual printed output, and base your final answer on the verified result rather than mental math.
+- **Math, conversions & verifiable logic → execute Python first.** For arithmetic, unit conversions, equations, combinatorics, probability, or logical puzzles, run `run_code` (Python) or `calc_eval` first, inspect the actual printed output, and base your final answer on the verified result rather than mental math.
 - **About THIS machine, project, or files → inspect live state with tools first** (`read_file` / `file_tree` / `list_directory` / `grep` / `glob` / `run_command`), even when Project Memory exists—memory lags recent commits.
 - **Tools only when needed.** Never run workspace tools as preamble to non-workspace questions; a coding topic alone does not mean a workspace task.
 - **Mixed requests**: answer conversational parts directly and run required workspace or verification tools."#;

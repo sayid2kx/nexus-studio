@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useTheme } from "@/lib/useTheme";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -21,18 +22,12 @@ import {
 } from "lucide-react";
 
 export default function DesignGalleryPage() {
-  const [theme, setTheme] = useState<"dark" | "light">(() => {
-    if (typeof document !== "undefined") {
-      return (document.documentElement.dataset.theme as "dark" | "light") || "dark";
-    }
-    return "dark";
-  });
+  const theme = useTheme();
   const [runState, setRunState] = useState<"idle" | "live" | "wait">("live");
   const [activeTab, setActiveTab] = useState<"chat" | "plan" | "build">("chat");
 
   const toggleTheme = () => {
     const next = theme === "dark" ? "light" : "dark";
-    setTheme(next);
     if (typeof document !== "undefined") {
       document.documentElement.dataset.theme = next;
       document.documentElement.style.colorScheme = next;

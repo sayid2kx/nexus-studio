@@ -1,9 +1,16 @@
 "use client";
 
-import { memo, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import type { MessageItem, ToolCallEntry, WelcomeInfo } from "@/types/wire";
 import { useNexus, pushToast } from "@/lib/store";
 import { api } from "@/lib/api";
+import { getCachedHighlight, highlightCode } from "@/lib/highlighter";
+import {
+  normalizeVerificationLanguage,
+  parseRunCodeOutput,
+  parseToolArgs,
+  shouldAutoExpandToolCall,
+} from "@/lib/tool-calls";
 import {
   fallbackModelFor,
   findRetryPrompt,
@@ -694,8 +701,8 @@ export function TheThread({
       {/* 1px Vertical Thread Hairline */}
       <div className="absolute left-2.5 top-2 bottom-2 w-px bg-line" />
 
-      {groupedSteps.map((step, idx) => (
-        <ThreadStepCard key={idx} step={step} live={live} />
+      {groupedSteps.map((step) => (
+        <ThreadStepCard key={step.id} step={step} live={live} />
       ))}
     </div>
   );
@@ -777,7 +784,7 @@ function groupThreadCalls(calls: ToolCallEntry[]): ThreadStep[] {
 }
 
 function getCallPath(c: ToolCallEntry): string | undefined {
-  const args = (c.args ?? {}) as Record<string, unknown>;
+  const args = parseToolArgs(c.args);
   if (c.name === "manage_process") {
     const action = typeof args.action === "string" ? args.action : "list";
     const cmd = typeof args.command === "string" ? args.command.slice(0, 48) : "";
@@ -798,7 +805,7 @@ function getCallPath(c: ToolCallEntry): string | undefined {
     return args.expression.slice(0, 48);
   }
   if (c.name === "run_code") {
-    const lang = typeof args.language === "string" ? args.language : "code";
+    const lang = normalizeVerificationLanguage(args.language);
     const firstLine =
       typeof args.code === "string"
         ? args.code
@@ -816,8 +823,174 @@ function getCallPath(c: ToolCallEntry): string | undefined {
   return undefined;
 }
 
+function CopyTextButton({ text, label = "Copy" }: { text: string; label?: string }) {
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1400);
+    } catch {
+      // Clipboard may be unavailable in non-secure contexts; text stays selectable.
+    }
+  };
+
+  return (
+    <button
+      type="button"
+      onClick={() => void handleCopy()}
+      aria-label={copied ? `${label} copied` : label}
+      className="flex h-6 pointer-coarse:h-7 items-center gap-1 rounded px-1.5 text-[10.5px] font-sans text-fg-subtle hover:bg-surface-3 hover:text-fg transition"
+    >
+      {copied ? (
+        <>
+          <Check size={11} className="text-ok" />
+          <span className="text-ok">Copied</span>
+        </>
+      ) : (
+        <>
+          <Copy size={11} />
+          <span>Copy</span>
+        </>
+      )}
+    </button>
+  );
+}
+
+function ExecutedCodePanel({
+  code,
+  language,
+  label = "Executed code",
+}: {
+  code: string;
+  language: string;
+  label?: string;
+}) {
+  const safeLanguage = normalizeVerificationLanguage(language);
+  const cached = getCachedHighlight(code, safeLanguage);
+  const [asyncHighlight, setAsyncHighlight] = useState<{
+    code: string;
+    language: string;
+    html: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (cached) return;
+    let alive = true;
+    void highlightCode(code, safeLanguage).then((out) => {
+      if (alive && out !== null) {
+        setAsyncHighlight({ code, language: safeLanguage, html: out });
+      }
+    });
+    return () => {
+      alive = false;
+    };
+  }, [code, safeLanguage, cached]);
+
+  const html =
+    cached ??
+    (asyncHighlight?.code === code && asyncHighlight.language === safeLanguage
+      ? asyncHighlight.html
+      : null);
+  const lineCount = code.split("\n").length;
+
+  return (
+    <div className="overflow-hidden rounded-lg border border-line bg-surface-1">
+      <div className="flex h-7 items-center justify-between border-b border-line bg-surface-2/80 px-2.5 text-2xs">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="font-mono font-medium text-fg">{safeLanguage}</span>
+          <span className="text-[10px] uppercase tracking-wider text-fg-subtle">{label}</span>
+          <span className="hidden sm:inline font-mono text-[10px] text-fg-subtle tabular-nums">
+            {lineCount} {lineCount === 1 ? "line" : "lines"}
+          </span>
+        </div>
+        <CopyTextButton text={code} label="Copy executed code" />
+      </div>
+      <div className="max-h-72 overflow-auto px-3 py-2.5">
+        {html ? (
+          <div
+            className="[&_pre]:!m-0 [&_pre]:!bg-transparent [&_pre]:!p-0 [&_code]:font-mono [&_code]:text-[11.5px] [&_code]:leading-relaxed"
+            dangerouslySetInnerHTML={{ __html: html }}
+          />
+        ) : (
+          <pre className="m-0 whitespace-pre font-mono text-[11.5px] leading-relaxed text-fg">
+            <code>{code}</code>
+          </pre>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function RunCodeOutputPanel({ output }: { output: string }) {
+  const parsed = parseRunCodeOutput(output);
+  if (!parsed.structured) {
+    return (
+      <div className="overflow-hidden rounded-lg border border-line bg-surface-2">
+        <div className="flex h-7 items-center justify-between border-b border-line px-2.5 text-2xs">
+          <span className="text-[10px] uppercase tracking-wider text-fg-subtle">Execution output</span>
+          <CopyTextButton text={parsed.raw} label="Copy output" />
+        </div>
+        <pre className="max-h-56 overflow-auto p-2.5 font-mono text-2xs text-fg-muted leading-relaxed whitespace-pre-wrap">
+          {parsed.raw}
+        </pre>
+      </div>
+    );
+  }
+
+  const copyTarget = parsed.stdout || parsed.stderr || output;
+  return (
+    <div className="overflow-hidden rounded-lg border border-line bg-surface-2">
+      <div className="flex h-7 items-center justify-between border-b border-line px-2.5 text-2xs">
+        <div className="flex items-center gap-2 min-w-0 truncate">
+          <span className="text-[10px] uppercase tracking-wider text-fg-subtle">Execution output</span>
+          {parsed.runtime && (
+            <span className="font-mono text-[10.5px] text-fg-muted truncate">{parsed.runtime}</span>
+          )}
+          {parsed.statusText && (
+            <span
+              className={`rounded px-1.5 py-0.2 font-mono text-[10px] ${
+                parsed.isFailure
+                  ? "bg-err-soft text-err border border-err/25"
+                  : "bg-surface-1 text-fg-subtle border border-line"
+              }`}
+            >
+              {parsed.statusText}
+            </span>
+          )}
+        </div>
+        {copyTarget && <CopyTextButton text={copyTarget} label="Copy output" />}
+      </div>
+      <div className="space-y-1.5 p-2.5">
+        {parsed.stdout && (
+          <pre className="max-h-56 overflow-auto font-mono text-2xs text-fg leading-relaxed whitespace-pre-wrap">
+            {parsed.stdout}
+          </pre>
+        )}
+        {parsed.stderr && (
+          <div className="rounded border border-err/25 bg-err-soft/50 p-2">
+            <div className="mb-1 text-[10px] font-mono uppercase tracking-wider text-err">stderr</div>
+            <pre className="max-h-40 overflow-auto font-mono text-2xs text-err leading-relaxed whitespace-pre-wrap">
+              {parsed.stderr}
+            </pre>
+          </div>
+        )}
+        {parsed.note && (
+          <div className="font-mono text-[11px] italic text-fg-subtle">{parsed.note}</div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function ThreadStepCard({ step, live }: { step: ThreadStep; live: boolean }) {
-  const [open, setOpen] = useState(step.status === "error" || step.status === "awaiting");
+  const autoOpen =
+    step.status === "error" ||
+    step.status === "awaiting" ||
+    step.calls.some(shouldAutoExpandToolCall);
+  const [manualOpen, setManualOpen] = useState<boolean | null>(null);
+  const open = manualOpen ?? autoOpen;
   const isWait = step.status === "awaiting";
   const isRunning = step.status === "running";
   const isError = step.status === "error";
@@ -841,7 +1014,7 @@ function ThreadStepCard({ step, live }: { step: ThreadStep; live: boolean }) {
       <button
         type="button"
         aria-expanded={open}
-        onClick={() => setOpen(!open)}
+        onClick={() => setManualOpen(!open)}
         className="flex min-h-7 pointer-coarse:min-h-8 w-full items-center gap-2 text-left text-xs hover:bg-surface-2/40 px-1.5 py-0.5 rounded transition select-none"
       >
         <span
@@ -870,41 +1043,74 @@ function ThreadStepCard({ step, live }: { step: ThreadStep; live: boolean }) {
         </span>
       </button>
 
-      {/* Expandable Step Body (Grid rows 0 -> 1 expansion) */}
+      {/* Expandable Step Body */}
       {open && (
         <div className="mt-2 pl-2 space-y-2 border-l border-line/60">
           {step.calls.map((c) => {
+            const args = parseToolArgs(c.args);
             const runCodeSnippet =
-              c.name === "run_code" &&
-              c.args &&
-              typeof (c.args as Record<string, unknown>).code === "string"
-                ? ((c.args as Record<string, unknown>).code as string)
-                : null;
+              c.name === "run_code" && typeof args.code === "string" ? args.code : null;
             const runCodeLang =
-              c.name === "run_code" &&
-              c.args &&
-              typeof (c.args as Record<string, unknown>).language === "string"
-                ? ((c.args as Record<string, unknown>).language as string)
-                : "code";
+              c.name === "run_code" ? normalizeVerificationLanguage(args.language) : "code";
+            const runCodeStdin =
+              c.name === "run_code" && typeof args.stdin === "string" && args.stdin.length > 0
+                ? args.stdin
+                : null;
+            const calcExpression =
+              c.name === "calc_eval" && typeof args.expression === "string" ? args.expression : null;
+            const shellCommand =
+              c.name === "run_command" && typeof args.command === "string" ? args.command : null;
+
             return (
-              <div key={c.id} className="space-y-1.5">
+              <div key={c.id} className="space-y-2">
                 {runCodeSnippet && (
-                  <pre className="max-h-40 overflow-auto rounded border border-line bg-surface-1 p-2.5 font-mono text-2xs text-fg leading-relaxed whitespace-pre-wrap">
-                    <span className="mb-1 block text-[10px] uppercase tracking-wider text-fg-subtle">
-                      {runCodeLang} verification
-                    </span>
-                    {runCodeSnippet}
-                  </pre>
+                  <ExecutedCodePanel code={runCodeSnippet} language={runCodeLang} />
+                )}
+                {runCodeStdin && (
+                  <div className="overflow-hidden rounded-lg border border-line bg-surface-1">
+                    <div className="flex h-6 items-center border-b border-line bg-surface-2/60 px-2.5 text-[10px] uppercase tracking-wider text-fg-subtle">
+                      stdin
+                    </div>
+                    <pre className="max-h-32 overflow-auto p-2.5 font-mono text-2xs text-fg-muted leading-relaxed whitespace-pre-wrap">
+                      {runCodeStdin}
+                    </pre>
+                  </div>
+                )}
+                {calcExpression && (
+                  <div className="overflow-hidden rounded-lg border border-line bg-surface-1">
+                    <div className="flex h-7 items-center justify-between border-b border-line bg-surface-2/80 px-2.5 text-2xs">
+                      <span className="text-[10px] uppercase tracking-wider text-fg-subtle">
+                        Expression
+                      </span>
+                      <CopyTextButton text={calcExpression} label="Copy expression" />
+                    </div>
+                    <pre className="overflow-x-auto p-2.5 font-mono text-2xs text-fg leading-relaxed whitespace-pre-wrap">
+                      {calcExpression}
+                    </pre>
+                  </div>
+                )}
+                {shellCommand && (
+                  <ExecutedCodePanel code={shellCommand} language="bash" label="Command" />
+                )}
+                {c.status === "running" && !c.output && !c.error && (live || runCodeSnippet) && (
+                  <div className="flex items-center gap-2 rounded-lg border border-line bg-surface-2 px-3 py-2 text-2xs font-mono text-fg-subtle">
+                    <span className="h-1.5 w-1.5 rounded-full bg-live anim-live-pulse" />
+                    <span>Executing…</span>
+                  </div>
                 )}
                 {c.error && (
-                  <div className="rounded border border-err/30 bg-err-soft p-2.5 text-2xs text-err font-mono">
+                  <div className="rounded-lg border border-err/30 bg-err-soft p-2.5 text-2xs text-err font-mono whitespace-pre-wrap">
                     {c.error}
                   </div>
                 )}
                 {c.output && (
-                  <pre className="max-h-48 overflow-auto rounded border border-line bg-surface-2 p-2.5 font-mono text-2xs text-fg-muted leading-relaxed whitespace-pre-wrap">
-                    {c.output}
-                  </pre>
+                  c.name === "run_code" ? (
+                    <RunCodeOutputPanel output={c.output} />
+                  ) : (
+                    <pre className="max-h-48 overflow-auto rounded-lg border border-line bg-surface-2 p-2.5 font-mono text-2xs text-fg-muted leading-relaxed whitespace-pre-wrap">
+                      {c.output}
+                    </pre>
+                  )
                 )}
               </div>
             );

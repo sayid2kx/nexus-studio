@@ -1,17 +1,22 @@
 import type { Metadata, Viewport } from "next";
-import { Instrument_Sans, JetBrains_Mono } from "next/font/google";
+import localFont from "next/font/local";
 import "./globals.css";
 import "katex/dist/katex.min.css";
 
-const instrumentSans = Instrument_Sans({
+const instrumentSans = localFont({
+  src: "./fonts/InstrumentSans-Variable.woff2",
   variable: "--font-instrument",
-  subsets: ["latin"],
+  weight: "400 700",
+  style: "normal",
   display: "swap",
+  declarations: [{ prop: "font-stretch", value: "100%" }],
 });
 
-const jbmono = JetBrains_Mono({
+const jbmono = localFont({
+  src: "./fonts/JetBrainsMono-Variable.woff2",
   variable: "--font-jetbrains",
-  subsets: ["latin"],
+  weight: "100 800",
+  style: "normal",
   display: "swap",
 });
 
@@ -49,7 +54,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       className={`${instrumentSans.variable} ${jbmono.variable} h-full antialiased font-sans`}
       suppressHydrationWarning
     >
-      <body className="flex min-h-full flex-col bg-canvas text-fg">
+      <body className="flex min-h-full flex-col bg-canvas text-fg" suppressHydrationWarning>
         <script dangerouslySetInnerHTML={{ __html: themeInit }} />
         {children}
       </body>

@@ -77,6 +77,31 @@ pub fn export_to_markdown(title: &str, messages: &[Message]) -> String {
             out.push_str(")</summary>\n\n");
             for tc in &msg.tool_calls {
                 out.push_str(&format!("- **`{}`** (status: `{:?}`)\n", tc.name, tc.status));
+                if tc.name == "run_code"
+                    && let Some(code) = tc.args.get("code").and_then(|v| v.as_str())
+                {
+                    let lang = tc
+                        .args
+                        .get("language")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("python");
+                    let fence = safe_markdown_fence(code);
+                    out.push_str(&format!("\n  {fence}{lang}\n{code}\n  {fence}\n\n"));
+                } else if tc.name == "calc_eval"
+                    && let Some(expr) = tc.args.get("expression").and_then(|v| v.as_str())
+                {
+                    out.push_str(&format!("  - *Expression*: `{expr}`\n"));
+                } else if tc.name == "run_command"
+                    && let Some(cmd) = tc.args.get("command").and_then(|v| v.as_str())
+                {
+                    out.push_str(&format!("  - *Command*: `{cmd}`\n"));
+                }
+                if let Some(output) = &tc.output
+                    && matches!(tc.name.as_str(), "run_code" | "calc_eval")
+                {
+                    let fence = safe_markdown_fence(output);
+                    out.push_str(&format!("\n  {fence}text\n{output}\n  {fence}\n\n"));
+                }
                 if let Some(err) = &tc.error {
                     out.push_str(&format!("  - *Error*: `{err}`\n"));
                 }
@@ -159,6 +184,14 @@ pub fn export_to_html(title: &str, messages: &[Message]) -> String {
     out
 }
 
+fn safe_markdown_fence(body: &str) -> &'static str {
+    if body.contains("```") {
+        "````"
+    } else {
+        "```"
+    }
+}
+
 fn html_escape(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -213,5 +246,25 @@ mod tests {
         let html = export_stored_session(&session, ExportFormat::Html);
         assert!(html.contains("<!DOCTYPE html>"));
         assert!(html.contains("Code &lt;test&gt;"));
+    }
+
+    #[test]
+    fn exports_run_code_source_and_output_in_markdown() {
+        let mut tc = crate::types::ToolCallEntry::call(
+            "run_code",
+            serde_json::json!({
+                "language": "python",
+                "code": "print(sum(range(10)))",
+            }),
+        );
+        tc.status = crate::types::ToolStatus::Done;
+        tc.output = Some("Language: python (python3)\nExit code: 0\n\n--- stdout ---\n45".into());
+
+        let mut msg = Message::new(Role::Assistant, "The sum is 45.");
+        msg.tool_calls.push(tc);
+
+        let md = export_to_markdown("Math", &[msg]);
+        assert!(md.contains("python\nprint(sum(range(10)))"));
+        assert!(md.contains("45"));
     }
 }

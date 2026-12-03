@@ -1560,7 +1560,7 @@ async fn manage_process_starts_logs_lists_and_stops_cleanly() {
 }
 
 #[tokio::test]
-async fn run_code_executes_python_cpp_and_javascript_in_isolated_sandbox() {
+async fn run_code_executes_python_only_in_isolated_sandbox() {
     let dir = tmp_dir("run-code-sandbox");
     let (ctx, prompted) = gate_ctx(&dir, ONCE);
 
@@ -1581,94 +1581,58 @@ async fn run_code_executes_python_cpp_and_javascript_in_isolated_sandbox() {
     let py_out = py.output.as_deref().unwrap_or("");
     assert!(py_out.contains("23.59152 m"), "{py_out}");
 
-    // 2. C++: compile + run with stdin
-    let cpp = execute_tool(
+    // 2. Python with stdin + omitted language defaults to Python
+    let py_stdin = execute_tool(
         &ToolCall {
             name: "run_code".into(),
             args: json!({
-                "language": "cpp",
-                "code": "#include <iostream>\n#include <iomanip>\nint main(){ double ft; if(std::cin>>ft) std::cout<<std::fixed<<std::setprecision(5)<<(ft*0.3048)<<\" m\\n\"; return 0; }\n",
+                "code": "import sys\nft = float(sys.stdin.read().strip())\nprint(f'{ft * 0.3048:.5f} m')\n",
                 "stdin": "77.4\n",
             }),
         },
         &ctx,
     )
     .await;
-    assert!(cpp.success, "{:?} | {:?}", cpp.error, cpp.output);
-    let cpp_out = cpp.output.as_deref().unwrap_or("");
-    assert!(cpp_out.contains("23.59152 m"), "{cpp_out}");
+    assert!(py_stdin.success, "{:?} | {:?}", py_stdin.error, py_stdin.output);
+    let py_stdin_out = py_stdin.output.as_deref().unwrap_or("");
+    assert!(py_stdin_out.contains("23.59152 m"), "{py_stdin_out}");
 
-    // 3. C++ compile failure returns compiler diagnostics cleanly
-    let cpp_bad = execute_tool(
+    // 3. Python syntax/runtime failure surfaces stderr cleanly
+    let py_bad = execute_tool(
         &ToolCall {
             name: "run_code".into(),
             args: json!({
-                "language": "c++",
-                "code": "int main() { return missing_symbol; }",
+                "language": "python",
+                "code": "print(missing_symbol)",
             }),
         },
         &ctx,
     )
     .await;
-    assert!(!cpp_bad.success);
+    assert!(!py_bad.success);
     assert!(
-        cpp_bad.error.as_deref().unwrap_or("").contains("compilation failed"),
+        py_bad.output.as_deref().unwrap_or("").contains("missing_symbol"),
         "{:?}",
-        cpp_bad.error
-    );
-    assert!(
-        cpp_bad.output.as_deref().unwrap_or("").contains("missing_symbol"),
-        "{:?}",
-        cpp_bad.output
+        py_bad.output
     );
 
-    // 4. JavaScript execution (prefers Bun when installed; falls back to Node)
-    let js = execute_tool(
-        &ToolCall {
-            name: "run_code".into(),
-            args: json!({
-                "language": "javascript",
-                "code": "const res = (77.4 * 0.3048).toFixed(5);\nconsole.log(`${res} m`);\n",
-            }),
-        },
-        &ctx,
-    )
-    .await;
-    assert!(js.success, "{:?} | {:?}", js.error, js.output);
-    let js_out = js.output.as_deref().unwrap_or("");
-    assert!(js_out.contains("23.59152 m"), "{js_out}");
-    let runtimes = crate::tools::executor::detect_code_runtimes();
-    if runtimes.bun.is_some() {
-        assert!(js_out.contains("Language: javascript (bun)"), "{js_out}");
+    // 4. Non-Python languages (cpp, javascript, cobol) are rejected cleanly
+    for unsupported in ["cpp", "c++", "javascript", "js", "cobol"] {
+        let bad_lang = execute_tool(
+            &ToolCall {
+                name: "run_code".into(),
+                args: json!({ "language": unsupported, "code": "print(1)" }),
+            },
+            &ctx,
+        )
+        .await;
+        assert!(!bad_lang.success, "{unsupported} should be rejected");
+        let err = bad_lang.error.unwrap_or_default();
+        assert!(
+            err.contains("Only 'python' is supported"),
+            "{unsupported} error: {err}"
+        );
     }
-
-    // 4b. CommonJS + stdin works on preferred JS runtime (Bun or Node)
-    let js_stdin = execute_tool(
-        &ToolCall {
-            name: "run_code".into(),
-            args: json!({
-                "language": "js",
-                "code": "const fs = require('fs');\nconst v = Number(fs.readFileSync(0, 'utf8').trim());\nconsole.log((v * 0.3048).toFixed(5));\n",
-                "stdin": "77.4\n",
-            }),
-        },
-        &ctx,
-    )
-    .await;
-    assert!(js_stdin.success, "{:?} | {:?}", js_stdin.error, js_stdin.output);
-    assert!(js_stdin.output.as_deref().unwrap_or("").contains("23.59152"));
-
-    // 5. Validation rejects unsupported language / empty code
-    let bad_lang = execute_tool(
-        &ToolCall {
-            name: "run_code".into(),
-            args: json!({ "language": "cobol", "code": "DISPLAY 'HI'." }),
-        },
-        &ctx,
-    )
-    .await;
-    assert!(!bad_lang.success);
-    assert!(bad_lang.error.unwrap_or_default().contains("Unsupported run_code language"));
 
     // Workspace directory remains completely clean (temp sandbox used and cleaned up)
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
@@ -1694,28 +1658,7 @@ async fn run_code_enforces_timeout_on_infinite_loops() {
 }
 
 #[test]
-fn detect_code_runtimes_prefers_bun_over_node() {
-    use crate::tools::executor::CodeRuntimeStatus;
-    use std::path::PathBuf;
-
-    let both = CodeRuntimeStatus {
-        python: Some(PathBuf::from("/usr/bin/python3")),
-        cpp: Some(PathBuf::from("/usr/bin/g++")),
-        bun: Some(PathBuf::from("/home/user/.bun/bin/bun")),
-        node: Some(PathBuf::from("/usr/bin/node")),
-    };
-    assert_eq!(both.preferred_js(), Some(Path::new("/home/user/.bun/bin/bun")));
-
-    let node_only = CodeRuntimeStatus {
-        python: None,
-        cpp: None,
-        bun: None,
-        node: Some(PathBuf::from("/usr/bin/node")),
-    };
-    assert_eq!(node_only.preferred_js(), Some(Path::new("/usr/bin/node")));
-
+fn detect_code_runtimes_finds_python() {
     let local = crate::tools::executor::detect_code_runtimes();
     assert!(local.python.is_some(), "python3 expected on machine");
-    assert!(local.cpp.is_some(), "g++ expected on machine");
-    assert!(local.preferred_js().is_some(), "bun or node expected on machine");
 }

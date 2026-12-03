@@ -285,10 +285,11 @@ fn tool_responses(
             let text = if *success {
                 output.clone().unwrap_or_else(|| "success".into())
             } else {
-                format!(
-                    "Error: {}",
-                    error.clone().unwrap_or_else(|| "unknown error".into())
-                )
+                let err = error.as_deref().unwrap_or("unknown error");
+                match output.as_deref() {
+                    Some(out) if !out.trim().is_empty() => format!("Error: {err}\n\n{out}"),
+                    _ => format!("Error: {err}"),
+                }
             };
             (name.clone(), json!({ "output": text }))
         })
@@ -929,5 +930,16 @@ Plan: the plan header itself must not become a step"
         assert_eq!(out[0].1["output"], json!("file body"));
         assert_eq!(out[1].0, "run_command");
         assert_eq!(out[1].1["output"], json!("Error: exit 1"));
+
+        let diag_calls = vec![("run_code".to_string(), json!({}))];
+        let diag_results = vec![(
+            false,
+            Some("--- stderr ---\nZeroDivisionError: division by zero".to_string()),
+            Some("Code exited with code 1".to_string()),
+        )];
+        let diag_out = tool_responses(&diag_calls, &diag_results);
+        let text = diag_out[0].1["output"].as_str().unwrap();
+        assert!(text.contains("Error: Code exited with code 1"));
+        assert!(text.contains("ZeroDivisionError"));
     }
 }

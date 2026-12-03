@@ -139,17 +139,22 @@ impl ToolRegistry {
             if let Some(path_str) = call.args.get("path").and_then(Value::as_str) {
                 let target_path = resolve_path_in(&ctx.cwd, path_str);
                 if let Some(verif) = run_post_edit_verification(&ctx.cwd, &target_path).await {
-                    if !verif.passed {
-                        let notice = format!(
+                    let notice = if verif.passed {
+                        format!(
+                            "\n\n✓ [Automated Post-Edit Verification: `{}` passed]",
+                            verif.command
+                        )
+                    } else {
+                        format!(
                             "\n\n⚠️ [Automated Post-Edit Verification: `{}` failed]\n{}\nIf this stems from an in-progress multi-file change, finish applying your remaining edits first; otherwise inspect and resolve these diagnostics before completing your turn.",
                             verif.command,
                             verif.output.trim()
-                        );
-                        if let Some(ref mut out) = result.output {
-                            out.push_str(&notice);
-                        } else {
-                            result.output = Some(notice);
-                        }
+                        )
+                    };
+                    if let Some(ref mut out) = result.output {
+                        out.push_str(&notice);
+                    } else {
+                        result.output = Some(notice);
                     }
                 }
             }
@@ -457,11 +462,15 @@ impl Tool for RunCodeTool {
         spec_from_def(&def, ToolRisk::Read)
     }
     fn validate_args(&self, args: &Value) -> Result<(), String> {
-        let lang = args
-            .get("language")
-            .and_then(Value::as_str)
-            .ok_or_else(|| "run_code requires a string `language` ('python', 'cpp', or 'javascript').".to_string())?;
-        CodeLanguage::parse(lang)?;
+        match args.get("language") {
+            None | Some(Value::Null) => {}
+            Some(Value::String(lang)) => {
+                CodeLanguage::parse(lang)?;
+            }
+            Some(_) => {
+                return Err("run_code requires a string `language` ('python').".to_string());
+            }
+        }
         match args.get("code").and_then(Value::as_str) {
             Some(c) if !c.trim().is_empty() => Ok(()),
             _ => Err("run_code requires a non-empty string `code` argument.".to_string()),

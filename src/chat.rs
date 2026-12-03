@@ -2117,8 +2117,7 @@ impl ChatEngine {
         let tool_need = self.tool_need_for_turn(&content, &options);
         let supply_tools = tool_need != crate::tools::need::ToolNeed::Knowledge;
         let verify_via_code = tool_need == crate::tools::need::ToolNeed::Compute
-            || crate::tools::need::classify_tool_need(&content)
-                == crate::tools::need::ToolNeed::Compute;
+            || crate::tools::need::has_compute_cues(&content);
 
         // ── Esc-to-stop token: refreshed synchronously at busy-claim time
         // (`AppState::try_claim_busy`), so a cancel landing between the claim
@@ -2277,6 +2276,9 @@ impl ChatEngine {
         let runtime_todos = self.todos.read().clone();
         let runtime_pending_plan = self.pending_plan.read().clone();
         let runtime_procs = crate::services::background_process::PROCESS_MANAGER.list();
+        let verify_code_edits = tool_need == crate::tools::need::ToolNeed::Workspace
+            && options.plan_objective.is_none()
+            && matches!(target_mode, TaskMode::Code | TaskMode::Debug);
         let studio_runtime = build_studio_runtime_context(
             fingerprint.as_ref(),
             &runtime_todos,
@@ -2287,6 +2289,7 @@ impl ChatEngine {
             router_directive,
             &render_contracts,
             verify_via_code,
+            verify_code_edits,
         );
         if !studio_runtime.is_empty() {
             system_instruction.push_str("\n\n");
@@ -3038,12 +3041,19 @@ fn round_total_tokens_opt(round: &GenerateRound) -> Option<i64> {
 }
 
 /// Gemini-facing output value for a settled tool call (`output` on success,
-/// `Error: …` on failure — mirrors the TS tool result → Part mapping).
+/// `Error: …` plus any stderr/stdout diagnostics on failure so the model can
+/// inspect Python tracebacks, compiler errors, and failing test output).
 fn model_output_value(e: &ToolCallEntry) -> serde_json::Value {
     match e.status {
         ToolStatus::Done => json!({ "output": e.output.clone().unwrap_or_default() }),
         ToolStatus::Error => {
-            json!({ "output": format!("Error: {}", e.error.clone().unwrap_or_default()) })
+            let err = e.error.as_deref().unwrap_or("unknown error");
+            match e.output.as_deref() {
+                Some(out) if !out.trim().is_empty() => {
+                    json!({ "output": format!("Error: {err}\n\n{out}") })
+                }
+                _ => json!({ "output": format!("Error: {err}") }),
+            }
         }
         _ => json!({ "output": "success" }),
     }
@@ -4326,6 +4336,7 @@ mod tests {
             Some("[Router: Deep Reasoning] — Reason carefully."),
             "",
             true,
+            false,
         );
         assert!(rendered.contains("Architect mode disables file mutations"));
         assert!(rendered.contains("`[in_progress]` Wire manage_process"));
@@ -4333,8 +4344,35 @@ mod tests {
         assert!(rendered.contains("id=`proc-123`"));
         assert!(rendered.contains("bun run dev"));
         assert!(rendered.contains("[Router: Deep Reasoning]"));
-        assert!(rendered.contains("Verification Requirement (Math & Logic)"));
+        assert!(rendered.contains("Verification Requirement (Math & Logic"));
         assert!(rendered.contains("run_code"));
+
+        let coding_rendered = build_studio_runtime_context(
+            None,
+            &[],
+            None,
+            false,
+            &[],
+            TaskMode::Code,
+            None,
+            "",
+            false,
+            true,
+        );
+        assert!(coding_rendered.contains("Code Generation & Verification Loop"));
+    }
+
+    #[test]
+    fn model_output_value_preserves_failure_diagnostics() {
+        let mut tc = ToolCallEntry::call("run_code", json!({ "language": "python", "code": "x" }));
+        tc.status = ToolStatus::Error;
+        tc.error = Some("Code exited with code 1".into());
+        tc.output = Some("Language: python (python3)\nExit code: 1\n\n--- stderr ---\nNameError: name 'x' is not defined".into());
+
+        let v = model_output_value(&tc);
+        let out = v["output"].as_str().unwrap();
+        assert!(out.contains("Error: Code exited with code 1"));
+        assert!(out.contains("NameError: name 'x' is not defined"));
     }
 
     #[test]
@@ -4386,13 +4424,25 @@ fn build_studio_runtime_context(
     router_directive: Option<&str>,
     render_contracts: &str,
     verify_via_code: bool,
+    verify_code_edits: bool,
 ) -> String {
     let mut blocks: Vec<String> = Vec::new();
 
     if verify_via_code {
         blocks.push(
-            "## Verification Requirement (Math & Logic)\n\
-             - This prompt involves calculation, unit conversion, or verifiable logic. Run `run_code` (Python, C++, or JavaScript) — or `calc_eval` for simple arithmetic — to compute and verify the result BEFORE giving your final answer. Inspect the actual printed `stdout` output and ground your answer in that verified result."
+            "## Verification Requirement (Math & Logic — Python)\n\
+             - This prompt involves calculation, unit conversion, or verifiable logic. Run `run_code` (`language=\"python\"`) — or `calc_eval` for trivial one-line arithmetic — to compute and verify the result BEFORE giving your final answer.\n\
+             - Write a self-contained Python script using exact stdlib arithmetic when precision matters (`math`, `fractions.Fraction`, `decimal.Decimal`, `itertools`, `datetime`, `collections`, `statistics`), `assert` key problem constraints/edge cases when appropriate, and `print(...)` clearly labeled checks and final values to `stdout`.\n\
+             - Inspect the actual `stdout`/`stderr` returned: if execution fails, fix the Python script and re-run; ground your final answer in the verified output."
+                .to_string(),
+        );
+    }
+
+    if verify_code_edits {
+        blocks.push(
+            "## Code Generation & Verification Loop\n\
+             - Inspect existing symbols, types, callers, and tests before editing; produce complete, runnable code with explicit error handling and zero TODO stubs.\n\
+             - After `write_file`/`edit_file`, inspect any `[Automated Post-Edit Verification]` feedback immediately, run targeted tests or checks (`run_command` for project suites; `run_code` for standalone Python logic checks), fix any failures from real diagnostics, and re-verify before finishing."
                 .to_string(),
         );
     }

@@ -93,7 +93,7 @@ static TOOL_DEFINITIONS: Lazy<Vec<ToolDefinition>> = Lazy::new(|| {
         ToolDefinition {
             declaration: FunctionDeclaration {
                 name: "write_file".into(),
-                description: "Write content to a file. Creates the file if it does not exist, or overwrites it if it does. Parent directories will be created automatically if they do not exist. Use when the user requests creating, writing, or overwriting a file (e.g. 'create a HTML file from the data in /Documents dir'). NEVER call for general knowledge questions or when the user simply asks for an answer in chat.".into(),
+                description: "Write complete, runnable content to a file. Creates the file if it does not exist, or overwrites it if it does. Parent directories will be created automatically if they do not exist. Automated post-edit verification runs on supported languages (.rs, .ts/.tsx/.js/.jsx, .py, .sh, .json) — inspect any returned diagnostics and fix errors before completing your turn. Use when the user requests creating, writing, or overwriting a file. NEVER call for general knowledge questions or leave TODO/placeholder stubs.".into(),
                 parameters: Some(schema_object(
                     &[
                         ("path", string_prop("Path to the file to write")),
@@ -518,11 +518,11 @@ pub static EXTENDED_TOOLS: Lazy<Vec<ToolDefinition>> = Lazy::new(|| {
         ToolDefinition {
             declaration: FunctionDeclaration {
                 name: "run_code".into(),
-                description: "Execute a self-contained Python, C++, or JavaScript verification snippet in an isolated temporary sandbox (does not modify workspace files) and return stdout, stderr, and exit code. ALWAYS call this (or `calc_eval`) before answering mathematical calculations, unit conversions, algebra, combinatorics, probability, date/time math, bitwise logic, or logical puzzles — inspect the real output before writing your final response so you never make mental arithmetic or logic errors. Choose 'python' (python3), 'cpp' (g++ -std=c++17 -O2), or 'javascript' (Bun preferred, or Node).".into(),
+                description: "Execute a self-contained Python (`python3`) verification script in an isolated temporary sandbox (does not modify workspace files) and return stdout, stderr, and exit code. ALWAYS call this (or `calc_eval`) before answering mathematical calculations, unit conversions, algebra, combinatorics, probability, date/time math, bitwise logic, or logical puzzles. Write complete Python using stdlib (`math`, `fractions.Fraction`, `decimal.Decimal`, `itertools`, `datetime`, `collections`, `statistics`), assert constraints/invariants when helpful, and always `print(...)` clearly labeled results to `stdout`. If execution fails, inspect `stderr` and fix + re-run before answering. Only Python (`python`) is supported.".into(),
                 parameters: Some(schema_object(
                     &[
-                        ("language", string_enum_prop("Programming language to execute: 'python', 'cpp', or 'javascript'.", &["python", "cpp", "javascript"])),
-                        ("code", string_prop("Complete self-contained source code that prints the verified result to stdout.")),
+                        ("language", string_enum_prop("Programming language to execute (only 'python' is supported).", &["python"])),
+                        ("code", string_prop("Complete self-contained Python source code that checks constraints and prints the verified result(s) to stdout.")),
                         ("stdin", string_prop("Optional standard input text passed to the program.")),
                         ("timeout_ms", number_prop("Execution timeout in milliseconds (default: 10000, max: 30000).")),
                     ],
@@ -860,7 +860,7 @@ mod tests {
         let lang_enum = run_code_params["properties"]["language"]["enum"]
             .as_array()
             .expect("language enum");
-        assert_eq!(lang_enum.len(), 3);
+        assert_eq!(lang_enum.as_slice(), &[serde_json::json!("python")]);
 
         let proc_def = get_tool_info("manage_process").expect("manage_process resolvable");
         let proc_params = proc_def.declaration.parameters.unwrap();
