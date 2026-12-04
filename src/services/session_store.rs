@@ -207,17 +207,32 @@ impl SessionStore {
         self.ensure_named_collection("user_tokens").await
     }
 
-    /// Ensures users collection authentication schema is initialized.
+    /// Ensures users collection authentication schema is initialized using
+    /// salted PBKDF2-HMAC-SHA256 password hashing (never storing plaintext passwords).
     pub async fn seed_admin_user(&self) -> Result<()> {
         let Some(users) = self.ensure_users_collection().await else {
             return Ok(());
         };
         let filter = doc! { "username": "admin" };
+        // Preserve already-hashed custom credentials; upgrade plaintext or insert fresh hashed default.
+        if let Ok(Some(existing)) = users.find_one(filter.clone()).await
+            && let Ok(pw) = existing.get_str("password")
+            && pw.starts_with("pbkdf2$sha256$")
+        {
+            return Ok(());
+        }
+        let default_pw = std::env::var("NEXUS_ADMIN_PASSWORD")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "sjs12345".to_string());
+        let password_hash = crate::crypto::pqc::hash_password_pbkdf2(&default_pw)
+            .map_err(|e| anyhow::anyhow!(e))?;
         let update = doc! {
             "$set": {
                 "username": "admin",
-                "password": "sjs12345",
+                "password": password_hash,
                 "role": "admin",
+                "hashScheme": "pbkdf2-hmac-sha256",
                 "updatedAt": mongodb::bson::DateTime::now(),
             },
             "$setOnInsert": {
@@ -229,25 +244,37 @@ impl SessionStore {
         Ok(())
     }
 
-    /// Verifies username and password against the `users` collection in MongoDB.
+    /// Verifies username and password against the `users` collection in MongoDB
+    /// using constant-time PBKDF2 verification (with legacy migration fallback).
     pub async fn verify_user(&self, username: &str, password: &str) -> bool {
         let trimmed_user = username.trim();
+        let default_pw = std::env::var("NEXUS_ADMIN_PASSWORD")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "sjs12345".to_string());
         let Some(users) = self.ensure_users_collection().await else {
-            // Offline fallback verification
-            return trimmed_user == "admin" && password == "sjs12345";
+            // Offline fallback verification (constant-time)
+            return trimmed_user == "admin"
+                && crate::crypto::pqc::constant_time_str_eq(password, &default_pw);
         };
 
         let filter = doc! { "username": trimmed_user };
         match users.find_one(filter).await {
             Ok(Some(user_doc)) => {
                 if let Ok(stored_pw) = user_doc.get_str("password") {
-                    stored_pw == password
+                    if stored_pw.starts_with("pbkdf2$sha256$") {
+                        crate::crypto::pqc::verify_password_pbkdf2(password, stored_pw)
+                    } else {
+                        crate::crypto::pqc::constant_time_str_eq(stored_pw, password)
+                    }
                 } else {
                     false
                 }
             }
             Ok(None) => {
-                if trimmed_user == "admin" && password == "sjs12345" {
+                if trimmed_user == "admin"
+                    && crate::crypto::pqc::constant_time_str_eq(password, &default_pw)
+                {
                     let _ = self.seed_admin_user().await;
                     true
                 } else {
@@ -255,30 +282,39 @@ impl SessionStore {
                 }
             }
             Err(_) => {
-                trimmed_user == "admin" && password == "sjs12345"
+                trimmed_user == "admin"
+                    && crate::crypto::pqc::constant_time_str_eq(password, &default_pw)
             }
         }
     }
 
-    /// Persists an issued session token in MongoDB `user_tokens`.
+    /// Persists a SHA3-256 hash of an issued session token in MongoDB `user_tokens`.
     pub async fn save_session_token(&self, token: &str, username: &str) {
         let Some(tokens) = self.ensure_tokens_collection().await else {
             return;
         };
+        let token_hash = crate::crypto::pqc::sha3_256_hex(token.as_bytes());
         let doc = doc! {
-            "token": token,
+            "tokenHash": token_hash,
             "username": username,
+            "hashAlg": "SHA3-256",
             "createdAt": mongodb::bson::DateTime::now(),
         };
         let _ = tokens.insert_one(doc).await;
     }
 
-    /// Checks if a session token exists in MongoDB `user_tokens`.
+    /// Checks if a session token (hashed via SHA3-256 or legacy raw) exists in MongoDB `user_tokens`.
     pub async fn is_session_token_valid_in_db(&self, token: &str) -> bool {
         let Some(tokens) = self.ensure_tokens_collection().await else {
             return false;
         };
-        let filter = doc! { "token": token };
+        let token_hash = crate::crypto::pqc::sha3_256_hex(token.as_bytes());
+        let filter = doc! {
+            "$or": [
+                { "tokenHash": token_hash },
+                { "token": token }
+            ]
+        };
         matches!(tokens.find_one(filter).await, Ok(Some(_)))
     }
 
@@ -287,7 +323,13 @@ impl SessionStore {
         let Some(tokens) = self.ensure_tokens_collection().await else {
             return;
         };
-        let filter = doc! { "token": token };
+        let token_hash = crate::crypto::pqc::sha3_256_hex(token.as_bytes());
+        let filter = doc! {
+            "$or": [
+                { "tokenHash": token_hash },
+                { "token": token }
+            ]
+        };
         let _ = tokens.delete_one(filter).await;
     }
 

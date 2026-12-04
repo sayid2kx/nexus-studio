@@ -3118,6 +3118,276 @@ fn sanitized_question_field(obj: &serde_json::Value, key: &str, max_chars: usize
     text.chars().take(max_chars).collect()
 }
 
+/// Execute real NIST PQC operations (`status`, `hash`, `keygen`, `encrypt`,
+/// `decrypt`, `sign`, `verify`) backed by `crate::crypto`.
+pub(crate) fn exec_pqc_crypto(args: &Value) -> ToolResult {
+    let start = Instant::now();
+    let elapsed = || start.elapsed().as_millis() as u64;
+
+    let Some(action) = args
+        .get("action")
+        .and_then(Value::as_str)
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+    else {
+        return ToolResult::err(
+            "pqc_crypto requires an 'action' ('status' | 'hash' | 'keygen' | 'encrypt' | 'decrypt' | 'sign' | 'verify').",
+            elapsed(),
+        );
+    };
+
+    let str_arg = |key: &str| -> Option<String> {
+        args.get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
+
+    match action.as_str() {
+        "status" => {
+            let tls = crate::crypto::tls::tls_posture();
+            match crate::crypto::keystore::get_keystore_snapshot() {
+                Ok(ks) => {
+                    let payload = serde_json::json!({
+                        "ok": true,
+                        "tls": tls,
+                        "keystorePath": ks.keystore_path,
+                        "activeSigningKey": ks.identity_bundle.signing_key,
+                        "activeHybridKey": ks.identity_bundle.hybrid_encryption_key,
+                        "totalKeys": ks.keys.len(),
+                        "sealedSecretsCount": ks.secrets.len(),
+                    });
+                    ToolResult::ok(
+                        serde_json::to_string_pretty(&payload).unwrap_or_default(),
+                        elapsed(),
+                    )
+                }
+                Err(e) => ToolResult::err(e, elapsed()),
+            }
+        }
+        "hash" => {
+            let Some(input) = args.get("input").and_then(Value::as_str) else {
+                return ToolResult::err("pqc_crypto(action='hash') requires 'input'.", elapsed());
+            };
+            let alg = str_arg("algorithm")
+                .as_deref()
+                .and_then(crate::crypto::pqc::HashAlgorithm::parse)
+                .unwrap_or(crate::crypto::pqc::HashAlgorithm::Sha3_256);
+            let digest = crate::crypto::pqc::hash_hex(alg, input.as_bytes());
+            let out = serde_json::json!({
+                "algorithm": alg.as_str(),
+                "inputBytes": input.len(),
+                "digestHex": digest,
+            });
+            ToolResult::ok(
+                serde_json::to_string_pretty(&out).unwrap_or_default(),
+                elapsed(),
+            )
+        }
+        "keygen" => {
+            let alg_raw = str_arg("algorithm").unwrap_or_else(|| "hybrid-x25519-mlkem768".into());
+            let Some(kind) = crate::crypto::keystore::StoredKeyKind::parse(&alg_raw) else {
+                return ToolResult::err(
+                    format!("Unsupported PQC algorithm '{alg_raw}'. Use Hybrid-X25519-ML-KEM-768, ML-KEM-512/768/1024, or ML-DSA-44/65/87."),
+                    elapsed(),
+                );
+            };
+            if let Some(label) = str_arg("save_label") {
+                match crate::crypto::keystore::generate_stored_key(kind, Some(&label), false) {
+                    Ok(meta) => ToolResult::ok(
+                        serde_json::to_string_pretty(&serde_json::json!({
+                            "savedToKeystore": true,
+                            "key": meta,
+                        }))
+                        .unwrap_or_default(),
+                        elapsed(),
+                    ),
+                    Err(e) => ToolResult::err(e, elapsed()),
+                }
+            } else {
+                let res = match kind {
+                    crate::crypto::keystore::StoredKeyKind::HybridX25519Mlkem768 => {
+                        crate::crypto::pqc::generate_hybrid_keypair()
+                            .and_then(|kp| serde_json::to_string_pretty(&kp).map_err(|e| e.to_string()))
+                    }
+                    crate::crypto::keystore::StoredKeyKind::MlKem512
+                    | crate::crypto::keystore::StoredKeyKind::MlKem768
+                    | crate::crypto::keystore::StoredKeyKind::MlKem1024 => {
+                        let alg = match kind {
+                            crate::crypto::keystore::StoredKeyKind::MlKem512 => {
+                                crate::crypto::pqc::KemAlgorithm::MlKem512
+                            }
+                            crate::crypto::keystore::StoredKeyKind::MlKem768 => {
+                                crate::crypto::pqc::KemAlgorithm::MlKem768
+                            }
+                            _ => crate::crypto::pqc::KemAlgorithm::MlKem1024,
+                        };
+                        crate::crypto::pqc::generate_kem_keypair(alg)
+                            .and_then(|kp| serde_json::to_string_pretty(&kp).map_err(|e| e.to_string()))
+                    }
+                    crate::crypto::keystore::StoredKeyKind::MlDsa44
+                    | crate::crypto::keystore::StoredKeyKind::MlDsa65
+                    | crate::crypto::keystore::StoredKeyKind::MlDsa87 => {
+                        let alg = match kind {
+                            crate::crypto::keystore::StoredKeyKind::MlDsa44 => {
+                                crate::crypto::pqc::DsaAlgorithm::MlDsa44
+                            }
+                            crate::crypto::keystore::StoredKeyKind::MlDsa65 => {
+                                crate::crypto::pqc::DsaAlgorithm::MlDsa65
+                            }
+                            _ => crate::crypto::pqc::DsaAlgorithm::MlDsa87,
+                        };
+                        crate::crypto::pqc::generate_dsa_keypair(alg)
+                            .and_then(|kp| serde_json::to_string_pretty(&kp).map_err(|e| e.to_string()))
+                    }
+                };
+                match res {
+                    Ok(json_str) => ToolResult::ok(json_str, elapsed()),
+                    Err(e) => ToolResult::err(e, elapsed()),
+                }
+            }
+        }
+        "encrypt" => {
+            let Some(input) = args.get("input").and_then(Value::as_str) else {
+                return ToolResult::err("pqc_crypto(action='encrypt') requires 'input'.", elapsed());
+            };
+            let aad = str_arg("context");
+            let env_res = if let Some(bundle) = str_arg("public_key") {
+                crate::crypto::pqc::hybrid_encrypt_bundle(&bundle, input.as_bytes(), aad.as_deref())
+            } else {
+                crate::crypto::keystore::encrypt_with_studio_key(
+                    input.as_bytes(),
+                    None,
+                    aad.as_deref(),
+                )
+            };
+            match env_res {
+                Ok(env) => ToolResult::ok(
+                    serde_json::to_string_pretty(&env).unwrap_or_default(),
+                    elapsed(),
+                ),
+                Err(e) => ToolResult::err(e, elapsed()),
+            }
+        }
+        "decrypt" => {
+            let Some(env_raw) = str_arg("envelope") else {
+                return ToolResult::err(
+                    "pqc_crypto(action='decrypt') requires 'envelope' JSON.",
+                    elapsed(),
+                );
+            };
+            let envelope: crate::crypto::pqc::HybridEnvelopeV1 = match serde_json::from_str(&env_raw)
+            {
+                Ok(v) => v,
+                Err(e) => {
+                    return ToolResult::err(format!("Invalid HybridEnvelopeV1 JSON: {e}"), elapsed());
+                }
+            };
+            match crate::crypto::keystore::decrypt_with_studio_key(&envelope) {
+                Ok(plain) => {
+                    let text = String::from_utf8(plain).unwrap_or_else(|e| {
+                        use base64::Engine as _;
+                        format!(
+                            "<binary:{} bytes, base64={}>",
+                            e.as_bytes().len(),
+                            base64::engine::general_purpose::STANDARD.encode(e.as_bytes())
+                        )
+                    });
+                    ToolResult::ok(
+                        serde_json::to_string_pretty(&serde_json::json!({
+                            "ok": true,
+                            "recipientFingerprint": envelope.recipient_fingerprint,
+                            "aad": envelope.aad,
+                            "plaintext": text,
+                        }))
+                        .unwrap_or_default(),
+                        elapsed(),
+                    )
+                }
+                Err(e) => ToolResult::err(e, elapsed()),
+            }
+        }
+        "sign" => {
+            let Some(input) = args.get("input").and_then(Value::as_str) else {
+                return ToolResult::err("pqc_crypto(action='sign') requires 'input'.", elapsed());
+            };
+            let ctx = str_arg("context").unwrap_or_else(|| "nexus-studio-v1".to_string());
+            match crate::crypto::keystore::sign_with_studio_key(input.as_bytes(), &ctx, None) {
+                Ok(env) => ToolResult::ok(
+                    serde_json::to_string_pretty(&env).unwrap_or_default(),
+                    elapsed(),
+                ),
+                Err(e) => ToolResult::err(e, elapsed()),
+            }
+        }
+        "verify" => {
+            let Some(input) = args.get("input").and_then(Value::as_str) else {
+                return ToolResult::err("pqc_crypto(action='verify') requires 'input'.", elapsed());
+            };
+            if let Some(env_raw) = str_arg("envelope") {
+                let envelope: crate::crypto::pqc::SignedEnvelopeV1 =
+                    match serde_json::from_str(&env_raw) {
+                        Ok(v) => v,
+                        Err(e) => {
+                            return ToolResult::err(
+                                format!("Invalid SignedEnvelopeV1 JSON: {e}"),
+                                elapsed(),
+                            );
+                        }
+                    };
+                match crate::crypto::pqc::verify_signed_envelope(&envelope, input.as_bytes()) {
+                    Ok(valid) => ToolResult::ok(
+                        serde_json::to_string_pretty(&serde_json::json!({
+                            "valid": valid,
+                            "algorithm": envelope.algorithm,
+                            "keyFingerprint": envelope.key_fingerprint,
+                            "context": envelope.context,
+                        }))
+                        .unwrap_or_default(),
+                        elapsed(),
+                    ),
+                    Err(e) => ToolResult::err(e, elapsed()),
+                }
+            } else {
+                let Some(sig) = str_arg("signature") else {
+                    return ToolResult::err(
+                        "pqc_crypto(action='verify') requires either 'envelope' JSON or ('signature' + 'public_key').",
+                        elapsed(),
+                    );
+                };
+                let Some(pk) = str_arg("public_key") else {
+                    return ToolResult::err(
+                        "pqc_crypto(action='verify') with 'signature' also requires 'public_key'.",
+                        elapsed(),
+                    );
+                };
+                let alg = str_arg("algorithm")
+                    .as_deref()
+                    .and_then(crate::crypto::pqc::DsaAlgorithm::parse)
+                    .unwrap_or(crate::crypto::pqc::DsaAlgorithm::MlDsa65);
+                let ctx = str_arg("context").unwrap_or_else(|| "nexus-studio-v1".to_string());
+                match crate::crypto::pqc::dsa_verify(alg, &pk, input.as_bytes(), &sig, &ctx) {
+                    Ok(valid) => ToolResult::ok(
+                        serde_json::to_string_pretty(&serde_json::json!({
+                            "valid": valid,
+                            "algorithm": alg.as_str(),
+                            "context": ctx,
+                        }))
+                        .unwrap_or_default(),
+                        elapsed(),
+                    ),
+                    Err(e) => ToolResult::err(e, elapsed()),
+                }
+            }
+        }
+        other => ToolResult::err(
+            format!("Unknown pqc_crypto action '{other}'."),
+            elapsed(),
+        ),
+    }
+}
+
 #[cfg(test)]
 #[path = "executor_tests.rs"]
 mod tests;

@@ -91,6 +91,19 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/process/stop", post(post_process_stop))
         .route("/api/process/list", get(get_process_list))
         .route("/api/project/fingerprint", get(get_project_fingerprint))
+        .route("/api/pqc/status", get(get_pqc_status))
+        .route("/api/pqc/hash", post(post_pqc_hash))
+        .route("/api/pqc/keys/generate", post(post_pqc_key_generate))
+        .route("/api/pqc/keys/rotate", post(post_pqc_key_rotate))
+        .route("/api/pqc/kem/encapsulate", post(post_pqc_kem_encapsulate))
+        .route("/api/pqc/kem/decapsulate", post(post_pqc_kem_decapsulate))
+        .route("/api/pqc/hybrid/encrypt", post(post_pqc_hybrid_encrypt))
+        .route("/api/pqc/hybrid/decrypt", post(post_pqc_hybrid_decrypt))
+        .route("/api/pqc/dsa/sign", post(post_pqc_dsa_sign))
+        .route("/api/pqc/dsa/verify", post(post_pqc_dsa_verify))
+        .route("/api/pqc/vault/seal", post(post_pqc_vault_seal))
+        .route("/api/pqc/vault/unseal", post(post_pqc_vault_unseal))
+        .route("/api/pqc/vault/{id}", delete(delete_pqc_vault_secret))
         .layer(middleware::from_fn_with_state(state.clone(), security_middleware))
         .layer(cors_layer())
         .with_state(state)
@@ -388,6 +401,8 @@ async fn list_sessions(
 struct ExportQuery {
     #[serde(default)]
     format: Option<String>,
+    #[serde(default)]
+    sign: Option<bool>,
 }
 
 async fn get_export(
@@ -415,11 +430,30 @@ async fn get_export(
     };
 
     let exported = crate::utils::export::export_stored_session(&session, export_format);
+    let digest_sha3_256 = crate::crypto::pqc::sha3_256_hex(exported.as_bytes());
+    let mut signature: Option<crate::crypto::pqc::SignedEnvelopeV1> = None;
+    if q.sign.unwrap_or(false) {
+        let bytes = exported.as_bytes().to_vec();
+        if let Ok(Ok(sig)) = tokio::task::spawn_blocking(move || {
+            crate::crypto::keystore::sign_with_studio_key(
+                &bytes,
+                "nexus-studio-session-export-v1",
+                None,
+            )
+        })
+        .await
+        {
+            signature = Some(sig);
+        }
+    }
+
     ConsoleResult::json(json!({
         "ok": true,
         "format": fmt_str,
         "title": session.title,
         "content": exported,
+        "sha3_256": digest_sha3_256,
+        "signature": signature,
     }))
 }
 
@@ -751,11 +785,17 @@ async fn post_compute_analyze(Json(body): Json<ComputeAnalyzeBody>) -> ConsoleRe
     let stats = crate::utils::compute::analyze_text(&body.text);
     let checksum = crate::utils::compute::compute_simple_checksum(&body.text);
     let crc32 = crate::utils::compute::compute_crc32(body.text.as_bytes());
+    let sha256 = crate::utils::compute::compute_sha256(body.text.as_bytes());
+    let sha3_256 = crate::utils::compute::compute_sha3_256(body.text.as_bytes());
+    let sha3_512 = crate::utils::compute::compute_sha3_512(body.text.as_bytes());
     ConsoleResult::json(json!({
         "ok": true,
         "stats": stats,
         "checksum": checksum,
-        "crc32": format!("{:08x}", crc32)
+        "crc32": format!("{:08x}", crc32),
+        "sha256": sha256,
+        "sha3_256": sha3_256,
+        "sha3_512": sha3_512,
     }))
 }
 
@@ -1962,7 +2002,8 @@ async fn post_auth_login(
         );
     }
 
-    let token = uuid::Uuid::new_v4().to_string().replace('-', "");
+    let token = crate::crypto::pqc::generate_csprng_token_hex(32)
+        .unwrap_or_else(|_| uuid::Uuid::new_v4().to_string().replace('-', ""));
     st.add_session_token(token.clone());
     st.engine.store.save_session_token(&token, &username).await;
 
@@ -2052,6 +2093,437 @@ async fn get_auth_status(
 }
 
 // ─────────────────────────────────────────────
+// Post-Quantum Cryptography (PQC) Studio Endpoints
+// ─────────────────────────────────────────────
+
+async fn get_pqc_status() -> ConsoleResult {
+    let tls = crate::crypto::tls::tls_posture();
+    let res = tokio::task::spawn_blocking(crate::crypto::keystore::get_keystore_snapshot).await;
+    match res {
+        Ok(Ok(keystore)) => ConsoleResult::json(json!({
+            "ok": true,
+            "tls": tls,
+            "keystore": keystore,
+            "standards": {
+                "kem": ["ML-KEM-512", "ML-KEM-768", "ML-KEM-1024"],
+                "dsa": ["ML-DSA-44", "ML-DSA-65", "ML-DSA-87"],
+                "hybrid": "X25519+ML-KEM-768+HKDF-SHA256+AES-256-GCM",
+                "hashes": ["SHA3-256", "SHA3-512", "SHA-256"],
+            }
+        })),
+        Ok(Err(e)) => ConsoleResult::err(e),
+        Err(e) => ConsoleResult::err(format!("PQC status task failed: {e}")),
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PqcHashBody {
+    text: String,
+    #[serde(default)]
+    algorithm: Option<String>,
+}
+
+async fn post_pqc_hash(Json(body): Json<PqcHashBody>) -> ConsoleResult {
+    let bytes = body.text.as_bytes();
+    let sha3_256 = crate::crypto::pqc::sha3_256_hex(bytes);
+    let sha3_512 = crate::crypto::pqc::sha3_512_hex(bytes);
+    let sha256 = crate::crypto::pqc::sha256_hex(bytes);
+    let selected = body
+        .algorithm
+        .as_deref()
+        .and_then(crate::crypto::pqc::HashAlgorithm::parse)
+        .unwrap_or(crate::crypto::pqc::HashAlgorithm::Sha3_256);
+
+    ConsoleResult::json(json!({
+        "ok": true,
+        "algorithm": selected.as_str(),
+        "digest": crate::crypto::pqc::hash_hex(selected, bytes),
+        "sha3_256": sha3_256,
+        "sha3_512": sha3_512,
+        "sha256": sha256,
+        "inputBytes": bytes.len(),
+    }))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PqcKeyGenBody {
+    #[serde(default)]
+    algorithm: Option<String>,
+    #[serde(default)]
+    label: Option<String>,
+    #[serde(default)]
+    set_active: Option<bool>,
+    #[serde(default)]
+    ephemeral: Option<bool>,
+}
+
+async fn post_pqc_key_generate(Json(body): Json<PqcKeyGenBody>) -> ConsoleResult {
+    let alg_raw = body
+        .algorithm
+        .unwrap_or_else(|| "hybrid-x25519-mlkem768".to_string());
+    let Some(kind) = crate::crypto::keystore::StoredKeyKind::parse(&alg_raw) else {
+        return ConsoleResult::err(format!("Unsupported PQC algorithm '{alg_raw}'"));
+    };
+
+    if body.ephemeral.unwrap_or(false) {
+        let res = tokio::task::spawn_blocking(move || match kind {
+            crate::crypto::keystore::StoredKeyKind::HybridX25519Mlkem768 => {
+                crate::crypto::pqc::generate_hybrid_keypair().map(|kp| json!({ "ok": true, "ephemeral": true, "hybrid": kp }))
+            }
+            crate::crypto::keystore::StoredKeyKind::MlKem512
+            | crate::crypto::keystore::StoredKeyKind::MlKem768
+            | crate::crypto::keystore::StoredKeyKind::MlKem1024 => {
+                let alg = match kind {
+                    crate::crypto::keystore::StoredKeyKind::MlKem512 => crate::crypto::pqc::KemAlgorithm::MlKem512,
+                    crate::crypto::keystore::StoredKeyKind::MlKem768 => crate::crypto::pqc::KemAlgorithm::MlKem768,
+                    _ => crate::crypto::pqc::KemAlgorithm::MlKem1024,
+                };
+                crate::crypto::pqc::generate_kem_keypair(alg).map(|kp| json!({ "ok": true, "ephemeral": true, "kem": kp }))
+            }
+            crate::crypto::keystore::StoredKeyKind::MlDsa44
+            | crate::crypto::keystore::StoredKeyKind::MlDsa65
+            | crate::crypto::keystore::StoredKeyKind::MlDsa87 => {
+                let alg = match kind {
+                    crate::crypto::keystore::StoredKeyKind::MlDsa44 => crate::crypto::pqc::DsaAlgorithm::MlDsa44,
+                    crate::crypto::keystore::StoredKeyKind::MlDsa65 => crate::crypto::pqc::DsaAlgorithm::MlDsa65,
+                    _ => crate::crypto::pqc::DsaAlgorithm::MlDsa87,
+                };
+                crate::crypto::pqc::generate_dsa_keypair(alg).map(|kp| json!({ "ok": true, "ephemeral": true, "dsa": kp }))
+            }
+        })
+        .await;
+        return match res {
+            Ok(Ok(val)) => ConsoleResult::json(val),
+            Ok(Err(e)) => ConsoleResult::err(e),
+            Err(e) => ConsoleResult::err(format!("Key generation failed: {e}")),
+        };
+    }
+
+    let label = body.label;
+    let set_active = body.set_active.unwrap_or(false);
+    let res = tokio::task::spawn_blocking(move || {
+        crate::crypto::keystore::generate_stored_key(kind, label.as_deref(), set_active)
+    })
+    .await;
+    match res {
+        Ok(Ok(key)) => ConsoleResult::json(json!({ "ok": true, "ephemeral": false, "key": key })),
+        Ok(Err(e)) => ConsoleResult::err(e),
+        Err(e) => ConsoleResult::err(format!("Key generation failed: {e}")),
+    }
+}
+
+async fn post_pqc_key_rotate() -> ConsoleResult {
+    let res = tokio::task::spawn_blocking(crate::crypto::keystore::rotate_active_identity).await;
+    match res {
+        Ok(Ok(keystore)) => ConsoleResult::json(json!({ "ok": true, "keystore": keystore })),
+        Ok(Err(e)) => ConsoleResult::err(e),
+        Err(e) => ConsoleResult::err(format!("Key rotation failed: {e}")),
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PqcKemEncapsulateBody {
+    #[serde(default)]
+    algorithm: Option<String>,
+    encapsulation_key: String,
+}
+
+async fn post_pqc_kem_encapsulate(Json(body): Json<PqcKemEncapsulateBody>) -> ConsoleResult {
+    let alg = body
+        .algorithm
+        .as_deref()
+        .and_then(crate::crypto::pqc::KemAlgorithm::parse)
+        .unwrap_or(crate::crypto::pqc::KemAlgorithm::MlKem768);
+    let ek = body.encapsulation_key;
+    let res = tokio::task::spawn_blocking(move || crate::crypto::pqc::kem_encapsulate(alg, &ek)).await;
+    match res {
+        Ok(Ok(out)) => ConsoleResult::json(json!({ "ok": true, "result": out })),
+        Ok(Err(e)) => ConsoleResult::err(e),
+        Err(e) => ConsoleResult::err(format!("ML-KEM encapsulate failed: {e}")),
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PqcKemDecapsulateBody {
+    #[serde(default)]
+    algorithm: Option<String>,
+    #[serde(default)]
+    key_id: Option<String>,
+    #[serde(default)]
+    seed: Option<String>,
+    ciphertext: String,
+}
+
+async fn post_pqc_kem_decapsulate(Json(body): Json<PqcKemDecapsulateBody>) -> ConsoleResult {
+    let alg = body
+        .algorithm
+        .as_deref()
+        .and_then(crate::crypto::pqc::KemAlgorithm::parse)
+        .unwrap_or(crate::crypto::pqc::KemAlgorithm::MlKem768);
+    let ct = body.ciphertext;
+    let key_id = body.key_id;
+    let seed = body.seed;
+    let res = tokio::task::spawn_blocking(move || {
+        if let Some(kid) = key_id.as_deref().filter(|s| !s.trim().is_empty()) {
+            crate::crypto::keystore::decapsulate_with_stored_kem(kid, &ct)
+        } else if let Some(s) = seed.as_deref().filter(|s| !s.trim().is_empty()) {
+            crate::crypto::pqc::kem_decapsulate(alg, s, &ct)
+        } else {
+            Err("Provide either 'keyId' from keystore or explicit 'seed'.".to_string())
+        }
+    })
+    .await;
+    match res {
+        Ok(Ok(shared_secret_b64)) => ConsoleResult::json(json!({
+            "ok": true,
+            "algorithm": alg.as_str(),
+            "sharedSecretB64": shared_secret_b64,
+        })),
+        Ok(Err(e)) => ConsoleResult::err(e),
+        Err(e) => ConsoleResult::err(format!("ML-KEM decapsulate failed: {e}")),
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PqcHybridEncryptBody {
+    plaintext: String,
+    #[serde(default)]
+    public_bundle: Option<String>,
+    #[serde(default)]
+    key_id: Option<String>,
+    #[serde(default)]
+    aad: Option<String>,
+}
+
+async fn post_pqc_hybrid_encrypt(Json(body): Json<PqcHybridEncryptBody>) -> ConsoleResult {
+    let pt = body.plaintext;
+    let bundle = body.public_bundle.filter(|s| !s.trim().is_empty());
+    let key_id = body.key_id.filter(|s| !s.trim().is_empty());
+    let aad = body.aad;
+    let res = tokio::task::spawn_blocking(move || {
+        if let Some(b) = bundle {
+            crate::crypto::pqc::hybrid_encrypt_bundle(&b, pt.as_bytes(), aad.as_deref())
+        } else {
+            crate::crypto::keystore::encrypt_with_studio_key(
+                pt.as_bytes(),
+                key_id.as_deref(),
+                aad.as_deref(),
+            )
+        }
+    })
+    .await;
+    match res {
+        Ok(Ok(envelope)) => ConsoleResult::json(json!({ "ok": true, "envelope": envelope })),
+        Ok(Err(e)) => ConsoleResult::err(e),
+        Err(e) => ConsoleResult::err(format!("Hybrid encryption failed: {e}")),
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PqcHybridDecryptBody {
+    envelope: serde_json::Value,
+    #[serde(default)]
+    x25519_secret_b64: Option<String>,
+    #[serde(default)]
+    mlkem768_seed_b64: Option<String>,
+}
+
+async fn post_pqc_hybrid_decrypt(Json(body): Json<PqcHybridDecryptBody>) -> ConsoleResult {
+    let envelope: crate::crypto::pqc::HybridEnvelopeV1 = match body.envelope {
+        serde_json::Value::String(s) => match serde_json::from_str(&s) {
+            Ok(v) => v,
+            Err(e) => return ConsoleResult::err(format!("Invalid HybridEnvelopeV1 JSON: {e}")),
+        },
+        other => match serde_json::from_value(other) {
+            Ok(v) => v,
+            Err(e) => return ConsoleResult::err(format!("Invalid HybridEnvelopeV1 payload: {e}")),
+        },
+    };
+    let x_sk = body.x25519_secret_b64.filter(|s| !s.trim().is_empty());
+    let ml_seed = body.mlkem768_seed_b64.filter(|s| !s.trim().is_empty());
+    let res = tokio::task::spawn_blocking(move || {
+        let plain_bytes = match (x_sk, ml_seed) {
+            (Some(x), Some(m)) => crate::crypto::pqc::hybrid_decrypt(&x, &m, &envelope)?,
+            _ => crate::crypto::keystore::decrypt_with_studio_key(&envelope)?,
+        };
+        let utf8 = String::from_utf8(plain_bytes).map_err(|_| {
+            "Decrypted payload is binary (not valid UTF-8 text)".to_string()
+        })?;
+        Ok::<_, String>((utf8, envelope.recipient_fingerprint, envelope.aad))
+    })
+    .await;
+    match res {
+        Ok(Ok((plaintext, recipient_fingerprint, aad))) => ConsoleResult::json(json!({
+            "ok": true,
+            "plaintext": plaintext,
+            "recipientFingerprint": recipient_fingerprint,
+            "aad": aad,
+        })),
+        Ok(Err(e)) => ConsoleResult::err(e),
+        Err(e) => ConsoleResult::err(format!("Hybrid decryption failed: {e}")),
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PqcDsaSignBody {
+    message: String,
+    #[serde(default)]
+    context: Option<String>,
+    #[serde(default)]
+    key_id: Option<String>,
+}
+
+async fn post_pqc_dsa_sign(Json(body): Json<PqcDsaSignBody>) -> ConsoleResult {
+    let msg = body.message;
+    let ctx = body
+        .context
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "nexus-studio-v1".to_string());
+    let key_id = body.key_id.filter(|s| !s.trim().is_empty());
+    let res = tokio::task::spawn_blocking(move || {
+        crate::crypto::keystore::sign_with_studio_key(msg.as_bytes(), &ctx, key_id.as_deref())
+    })
+    .await;
+    match res {
+        Ok(Ok(envelope)) => ConsoleResult::json(json!({ "ok": true, "envelope": envelope })),
+        Ok(Err(e)) => ConsoleResult::err(e),
+        Err(e) => ConsoleResult::err(format!("ML-DSA signing failed: {e}")),
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PqcDsaVerifyBody {
+    message: String,
+    #[serde(default)]
+    envelope: Option<serde_json::Value>,
+    #[serde(default)]
+    algorithm: Option<String>,
+    #[serde(default)]
+    verifying_key: Option<String>,
+    #[serde(default)]
+    signature: Option<String>,
+    #[serde(default)]
+    context: Option<String>,
+}
+
+async fn post_pqc_dsa_verify(Json(body): Json<PqcDsaVerifyBody>) -> ConsoleResult {
+    let msg = body.message;
+    let env_val = body.envelope;
+    let alg_opt = body.algorithm;
+    let vk_opt = body.verifying_key;
+    let sig_opt = body.signature;
+    let ctx_opt = body.context;
+    let res = tokio::task::spawn_blocking(move || {
+        if let Some(ev) = env_val {
+            let env: crate::crypto::pqc::SignedEnvelopeV1 = match ev {
+                serde_json::Value::String(s) => serde_json::from_str(&s)
+                    .map_err(|e| format!("Invalid SignedEnvelopeV1 JSON: {e}"))?,
+                other => serde_json::from_value(other)
+                    .map_err(|e| format!("Invalid SignedEnvelopeV1 payload: {e}"))?,
+            };
+            let valid = crate::crypto::pqc::verify_signed_envelope(&env, msg.as_bytes())?;
+            Ok::<_, String>(json!({
+                "ok": true,
+                "valid": valid,
+                "algorithm": env.algorithm,
+                "keyFingerprint": env.key_fingerprint,
+                "context": env.context,
+                "messageSha3_256": env.message_sha3_256,
+            }))
+        } else {
+            let vk = vk_opt
+                .filter(|s| !s.trim().is_empty())
+                .ok_or_else(|| "Provide 'envelope' or ('verifyingKey' + 'signature')".to_string())?;
+            let sig = sig_opt
+                .filter(|s| !s.trim().is_empty())
+                .ok_or_else(|| "Provide 'signature'".to_string())?;
+            let alg = alg_opt
+                .as_deref()
+                .and_then(crate::crypto::pqc::DsaAlgorithm::parse)
+                .unwrap_or(crate::crypto::pqc::DsaAlgorithm::MlDsa65);
+            let ctx = ctx_opt
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "nexus-studio-v1".to_string());
+            let valid =
+                crate::crypto::pqc::dsa_verify(alg, &vk, msg.as_bytes(), &sig, &ctx)?;
+            Ok(json!({
+                "ok": true,
+                "valid": valid,
+                "algorithm": alg,
+                "context": ctx,
+                "messageSha3_256": crate::crypto::pqc::sha3_256_hex(msg.as_bytes()),
+            }))
+        }
+    })
+    .await;
+    match res {
+        Ok(Ok(val)) => ConsoleResult::json(val),
+        Ok(Err(e)) => ConsoleResult::err(e),
+        Err(e) => ConsoleResult::err(format!("ML-DSA verification failed: {e}")),
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PqcVaultSealBody {
+    name: String,
+    value: String,
+    #[serde(default)]
+    note: Option<String>,
+}
+
+async fn post_pqc_vault_seal(Json(body): Json<PqcVaultSealBody>) -> ConsoleResult {
+    let res = tokio::task::spawn_blocking(move || {
+        crate::crypto::keystore::seal_secret(&body.name, &body.value, body.note.as_deref())
+    })
+    .await;
+    match res {
+        Ok(Ok(secret)) => ConsoleResult::json(json!({ "ok": true, "secret": secret })),
+        Ok(Err(e)) => ConsoleResult::err(e),
+        Err(e) => ConsoleResult::err(format!("Failed to seal secret: {e}")),
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PqcVaultUnsealBody {
+    target: String,
+}
+
+async fn post_pqc_vault_unseal(Json(body): Json<PqcVaultUnsealBody>) -> ConsoleResult {
+    let res = tokio::task::spawn_blocking(move || crate::crypto::keystore::unseal_secret(&body.target))
+        .await;
+    match res {
+        Ok(Ok((secret, value))) => ConsoleResult::json(json!({
+            "ok": true,
+            "secret": secret,
+            "value": value,
+        })),
+        Ok(Err(e)) => ConsoleResult::err(e),
+        Err(e) => ConsoleResult::err(format!("Failed to unseal secret: {e}")),
+    }
+}
+
+async fn delete_pqc_vault_secret(axum::extract::Path(id): axum::extract::Path<String>) -> ConsoleResult {
+    let res = tokio::task::spawn_blocking(move || crate::crypto::keystore::delete_secret(&id)).await;
+    match res {
+        Ok(Ok(deleted)) => ConsoleResult::json(json!({ "ok": deleted, "deleted": deleted })),
+        Ok(Err(e)) => ConsoleResult::err(e),
+        Err(e) => ConsoleResult::err(format!("Failed to delete sealed secret: {e}")),
+    }
+}
+
+// ─────────────────────────────────────────────
 // Tests (offline — handlers that never touch the engine internals)
 // ─────────────────────────────────────────────
 
@@ -2136,13 +2608,14 @@ mod tests {
         let res = super::get_tools().await;
         if let super::ConsoleResult::Json(v) = res {
             let tools = v.get("tools").and_then(serde_json::Value::as_array).unwrap();
-            assert_eq!(tools.len(), 24);
+            assert_eq!(tools.len(), 25);
             assert!(tools.iter().any(|t| t["name"] == "read_file"));
             assert!(tools.iter().any(|t| t["name"] == "content_metrics"));
             assert!(tools.iter().any(|t| t["name"] == "clinical_reference"));
             assert!(tools.iter().any(|t| t["name"] == "data_visualize"));
             assert!(tools.iter().any(|t| t["name"] == "manage_process"));
             assert!(tools.iter().any(|t| t["name"] == "run_code"));
+            assert!(tools.iter().any(|t| t["name"] == "pqc_crypto"));
         } else {
             panic!("Expected Json result");
         }
@@ -2338,5 +2811,94 @@ mod tests {
         } else {
             panic!("Expected Json result for get_render_telemetry");
         }
+    }
+
+    #[tokio::test]
+    async fn pqc_endpoints_hash_encrypt_decrypt_sign_verify_roundtrip() {
+        // Hash endpoint
+        let hash_res = super::post_pqc_hash(axum::Json(super::PqcHashBody {
+            text: "".to_string(),
+            algorithm: Some("SHA3-256".to_string()),
+        }))
+        .await;
+        if let super::ConsoleResult::Json(v) = hash_res {
+            assert_eq!(v["ok"], true);
+            assert_eq!(
+                v["sha3_256"],
+                "a7ffc6f8bf1ed76651c14756a061d662f580ff4de43b49fa82d80a4b80f8434a"
+            );
+        } else {
+            panic!("Expected Json result for post_pqc_hash");
+        }
+
+        // Ephemeral keygen -> Hybrid encrypt -> Hybrid decrypt -> Sign -> Verify
+        let status_res = super::get_pqc_status().await;
+        assert!(matches!(status_res, super::ConsoleResult::Json(ref v) if v["ok"] == true && v["tls"]["postQuantumKexEnabled"] == true));
+
+        let enc_res = super::post_pqc_hybrid_encrypt(axum::Json(super::PqcHybridEncryptBody {
+            plaintext: "Nexus PQC payload".to_string(),
+            public_bundle: None,
+            key_id: None,
+            aad: Some("unit-test".to_string()),
+        }))
+        .await;
+        let env_val = match enc_res {
+            super::ConsoleResult::Json(v) => {
+                assert_eq!(v["ok"], true);
+                v["envelope"].clone()
+            }
+            _ => panic!("Expected Json result for hybrid encrypt"),
+        };
+
+        let dec_res = super::post_pqc_hybrid_decrypt(axum::Json(super::PqcHybridDecryptBody {
+            envelope: env_val,
+            x25519_secret_b64: None,
+            mlkem768_seed_b64: None,
+        }))
+        .await;
+        match dec_res {
+            super::ConsoleResult::Json(v) => {
+                assert_eq!(v["ok"], true);
+                assert_eq!(v["plaintext"], "Nexus PQC payload");
+                assert_eq!(v["aad"], "unit-test");
+            }
+            _ => panic!("Expected Json result for hybrid decrypt"),
+        }
+
+        let sign_res = super::post_pqc_dsa_sign(axum::Json(super::PqcDsaSignBody {
+            message: "Attest this artifact".to_string(),
+            context: Some("test-ctx".to_string()),
+            key_id: None,
+        }))
+        .await;
+        let sig_env = match sign_res {
+            super::ConsoleResult::Json(v) => {
+                assert_eq!(v["ok"], true);
+                v["envelope"].clone()
+            }
+            _ => panic!("Expected Json result for dsa sign"),
+        };
+
+        let verify_ok = super::post_pqc_dsa_verify(axum::Json(super::PqcDsaVerifyBody {
+            message: "Attest this artifact".to_string(),
+            envelope: Some(sig_env.clone()),
+            algorithm: None,
+            verifying_key: None,
+            signature: None,
+            context: None,
+        }))
+        .await;
+        assert!(matches!(verify_ok, super::ConsoleResult::Json(ref v) if v["valid"] == true));
+
+        let verify_tampered = super::post_pqc_dsa_verify(axum::Json(super::PqcDsaVerifyBody {
+            message: "Tampered artifact".to_string(),
+            envelope: Some(sig_env),
+            algorithm: None,
+            verifying_key: None,
+            signature: None,
+            context: None,
+        }))
+        .await;
+        assert!(matches!(verify_tampered, super::ConsoleResult::Json(ref v) if v["valid"] == false));
     }
 }

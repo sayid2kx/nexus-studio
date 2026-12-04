@@ -13,16 +13,10 @@ import {
   X,
   ChevronRight,
 } from "lucide-react";
+import { api } from "@/lib/api";
 import { openHtmlInNewTab } from "@/lib/codex";
 import { Button } from "@/components/ui/button";
-
-interface TreeNode {
-  name: string;
-  path: string;
-  isDir: boolean;
-  size?: number;
-  children?: TreeNode[];
-}
+import type { TreeNodeWire } from "@/types/wire";
 
 interface FileExplorerProps {
   open: boolean;
@@ -31,7 +25,7 @@ interface FileExplorerProps {
 }
 
 export function FileExplorer({ open, onClose, onAttachFile }: FileExplorerProps) {
-  const [tree, setTree] = useState<TreeNode | null>(null);
+  const [tree, setTree] = useState<TreeNodeWire | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [fileContent, setFileContent] = useState<string>("");
@@ -44,8 +38,8 @@ export function FileExplorer({ open, onClose, onAttachFile }: FileExplorerProps)
     queueMicrotask(() => {
       if (alive) setLoading(true);
     });
-    fetch("/api/tree?maxDepth=4")
-      .then((res) => res.json())
+    api
+      .tree(4)
       .then((data) => {
         if (!alive) return;
         if (data.ok && data.tree) setTree(data.tree);
@@ -63,13 +57,13 @@ export function FileExplorer({ open, onClose, onAttachFile }: FileExplorerProps)
     setSelectedFile(path);
     setMobileTab("preview");
     setContentLoading(true);
-    fetch(`/api/file/read?path=${encodeURIComponent(path)}&limit=300`)
-      .then((res) => res.json())
+    api
+      .fileRead(path, 300)
       .then((data) => {
         if (data.ok) setFileContent(data.content);
         else setFileContent(`Error: ${data.error || "Could not read file"}`);
       })
-      .catch((err) => setFileContent(`Read error: ${err.message}`))
+      .catch((err) => setFileContent(`Read error: ${err instanceof Error ? err.message : String(err)}`))
       .finally(() => setContentLoading(false));
   };
 
@@ -276,7 +270,7 @@ function TreeNodeItem({
   onAttachFile,
   depth,
 }: {
-  node: TreeNode;
+  node: TreeNodeWire;
   selectedPath: string | null;
   onSelectFile: (path: string) => void;
   onAttachFile: (path: string) => void;
@@ -285,7 +279,7 @@ function TreeNodeItem({
   const [collapsed, setCollapsed] = useState<boolean>(false);
   const isSelected = selectedPath === node.path;
 
-  if (node.isDir) {
+  if (Boolean(node.is_dir ?? node.isDir)) {
     const isOpen = !collapsed;
     return (
       <div className="select-none" style={{ marginLeft: depth > 0 ? 12 : 0 }}>
@@ -293,6 +287,7 @@ function TreeNodeItem({
           onClick={() => setCollapsed(!collapsed)}
           role="treeitem"
           aria-expanded={isOpen}
+          aria-selected={isSelected}
           className="group flex cursor-pointer items-center gap-1.5 rounded-md py-1 px-1.5 text-fg font-medium transition hover:bg-surface-2"
         >
           <ChevronRight
@@ -332,6 +327,7 @@ function TreeNodeItem({
   return (
     <div
       role="treeitem"
+      aria-selected={isSelected}
       onClick={() => onSelectFile(node.path)}
       className={`group flex items-center justify-between gap-1.5 rounded-md py-1 px-1.5 cursor-pointer transition ${
         isSelected

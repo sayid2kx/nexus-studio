@@ -162,7 +162,8 @@ static WORD_CUES: Lazy<Regex> = Lazy::new(|| {
         r"webui\b|endpoints?\b|milestones?\b|checkpoints?\b|symbols?\b|stacktrace\w*|traceback\w*|",
         // tool names & inspection/debug verbs
         r"debug\w*|inspect\w*|grep\b|glob\b|file_tree\b|read_file\b|list_directory\b|",
-        r"code_symbols\b|run_command\b|web_fetch\b|manage_process\b|data_visualize\b|todo_write\b|",
+        r"code_symbols\b|run_command\b|web_fetch\b|manage_process\b|data_visualize\b|todo_write\b|pqc_crypto\b|",
+        r"ml[-_]?kem\w*|ml[-_]?dsa\w*|post[- ]quantum|pqc\b|kyber\w*|dilithium\w*|sha3[-_]?(?:256|512)\b|x25519\b|encrypt\w*|decrypt\w*|keypair\w*|",
         // language/ecosystem plumbing (package managers, build tools, VCS)
         r"build\w*|compile\w*|rebuild\w*|lint\w*|test\w*|spec\b|git\b|commit\w*|branch\w*|",
         r"merge\w*|rebase\w*|stash\b|diff\b|push\w*|pull\w*|clone\w*|checkout\w*|",

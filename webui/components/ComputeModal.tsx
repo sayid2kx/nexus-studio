@@ -8,12 +8,12 @@ import {
   GitCompare,
   Table,
   Lock,
+  ShieldCheck,
   X,
   Copy,
-  Check,
 } from "lucide-react";
 import { api } from "@/lib/api";
-import { pushToast } from "@/lib/store";
+import { pushToast, useNexus } from "@/lib/store";
 import { Button } from "@/components/ui/button";
 
 export function ComputeModal({
@@ -23,6 +23,7 @@ export function ComputeModal({
   open: boolean;
   onClose: () => void;
 }) {
+  const openSidePanel = useNexus((s) => s.openSidePanel);
   const [activeTab, setActiveTab] = useState<"text" | "complexity" | "diff" | "csv" | "base64">("text");
 
   const [textInput, setTextInput] = useState("");
@@ -34,6 +35,9 @@ export function ComputeModal({
     byte_count: number;
     checksum: number;
     crc32: string;
+    sha256: string;
+    sha3_256: string;
+    sha3_512: string;
   } | null>(null);
 
   const [codeInput, setCodeInput] = useState("");
@@ -68,7 +72,14 @@ export function ComputeModal({
     try {
       const res = await api.computeAnalyze(textInput);
       if (res.ok) {
-        setTextStats({ ...res.stats, checksum: res.checksum, crc32: res.crc32 });
+        setTextStats({
+          ...res.stats,
+          checksum: res.checksum,
+          crc32: res.crc32,
+          sha256: res.sha256,
+          sha3_256: res.sha3_256,
+          sha3_512: res.sha3_512,
+        });
       }
     } catch (e) {
       pushToast(String(e));
@@ -133,7 +144,7 @@ export function ComputeModal({
       className="fixed inset-0 z-50 flex items-center justify-center bg-canvas/70 backdrop-blur-sm p-3 sm:p-5 anim-fade"
       role="dialog"
       aria-modal="true"
-      aria-label="Compute workbench"
+      aria-labelledby="compute-modal-title"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -146,8 +157,8 @@ export function ComputeModal({
               <Cpu className="h-4 w-4" />
             </span>
             <div className="min-w-0">
-              <h2 className="text-sm font-semibold tracking-tight text-fg">Compute workbench</h2>
-              <p className="mt-0.5 text-xs text-fg-subtle">Rust engine · local calculations</p>
+              <h2 id="compute-modal-title" className="text-sm font-semibold tracking-tight text-fg">Compute workbench</h2>
+              <p className="mt-0.5 text-xs text-fg-subtle">Rust engine · local metrics &amp; cryptographic digests</p>
             </div>
             <span className="rounded-full border border-line bg-surface-2 px-2 py-0.5 font-mono text-[10px] text-fg-muted">
               sub-ms
@@ -232,8 +243,44 @@ export function ComputeModal({
                     value={`0x${textStats.checksum.toString(16)}`}
                   />
                   <StatCard className="col-span-2" label="CRC32 digest" mono value={`0x${textStats.crc32}`} />
+                  <StatCard
+                    className="col-span-2 sm:col-span-4"
+                    label="SHA3-256 (FIPS 202 · quantum-safe)"
+                    mono
+                    tone="live"
+                    value={textStats.sha3_256}
+                    smallValue
+                  />
+                  <StatCard
+                    className="col-span-2 sm:col-span-4"
+                    label="SHA3-512 (FIPS 202)"
+                    mono
+                    value={textStats.sha3_512}
+                    smallValue
+                  />
+                  <StatCard
+                    className="col-span-2 sm:col-span-4"
+                    label="SHA-256"
+                    mono
+                    value={textStats.sha256}
+                    smallValue
+                  />
                 </div>
               )}
+              <div className="pt-1 flex items-center justify-between gap-2 text-[11px] text-fg-subtle">
+                <span>Need ML-KEM encryption or ML-DSA signing?</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    openSidePanel("security");
+                  }}
+                  className="inline-flex items-center gap-1 font-medium text-live hover:underline"
+                >
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                  <span>Open Security Studio →</span>
+                </button>
+              </div>
             </div>
           )}
 
@@ -460,12 +507,14 @@ function StatCard({
   value,
   tone,
   mono = false,
+  smallValue = false,
   className = "",
 }: {
   label: string;
   value: string;
   tone?: "live" | "attn" | "ok" | "err";
   mono?: boolean;
+  smallValue?: boolean;
   className?: string;
 }) {
   const toneClass =
@@ -482,7 +531,11 @@ function StatCard({
   return (
     <div className={`rounded-lg border border-line bg-surface-2 p-3 ${className}`}>
       <div className="mb-1 text-[11px] font-medium text-fg-subtle">{label}</div>
-      <div className={`text-lg font-semibold tracking-tight ${toneClass} ${mono ? "font-mono" : ""}`}>
+      <div
+        className={`font-semibold tracking-tight break-all select-all ${toneClass} ${mono ? "font-mono" : ""} ${
+          smallValue ? "text-xs leading-relaxed" : "text-lg"
+        }`}
+      >
         {value}
       </div>
     </div>

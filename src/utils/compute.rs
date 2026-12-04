@@ -50,6 +50,18 @@ pub fn compute_crc32(input: &[u8]) -> u32 {
     !crc
 }
 
+pub fn compute_sha256(input: &[u8]) -> String {
+    crate::crypto::pqc::sha256_hex(input)
+}
+
+pub fn compute_sha3_256(input: &[u8]) -> String {
+    crate::crypto::pqc::sha3_256_hex(input)
+}
+
+pub fn compute_sha3_512(input: &[u8]) -> String {
+    crate::crypto::pqc::sha3_512_hex(input)
+}
+
 pub fn to_hex_string(bytes: &[u8]) -> String {
     let mut s = String::with_capacity(bytes.len() * 2);
     for b in bytes {

@@ -23,6 +23,7 @@ import type {
 } from "@/types/wire";
 
 export type ConnState = "connecting" | "live" | "reconnecting";
+export type SidePanelTab = "sessions" | "canvas" | "git" | "files" | "tasks" | "stats" | "security";
 
 interface CanvasEditBase {
   requestId: string;
@@ -178,12 +179,12 @@ interface NexusState {
   /** chats vault (sessions sheet) — opened via /sessions, the rail, or ⌘L */
   vault: boolean;
   /** unified right side panel: closed by default, slides in at 420 to 640 px */
-  sidePanelTab: "sessions" | "canvas" | "git" | "files" | "tasks" | "stats" | null;
+  sidePanelTab: SidePanelTab | null;
   sidePanelWidth: number;
   canvasWidthRatio: number;
   railPinned: boolean;
   setRailPinned(pinned: boolean): void;
-  openSidePanel(tab: "sessions" | "canvas" | "git" | "files" | "tasks" | "stats"): void;
+  openSidePanel(tab: SidePanelTab): void;
   closeSidePanel(): void;
   setSidePanelWidth(width: number): void;
   /** left dock: sidebar with chats, search filter, tools — toggleable via ⌘B or expand/collapse buttons */

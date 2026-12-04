@@ -124,12 +124,15 @@ pub async fn fetch_url(url: &str) -> Result<FetchResult, String> {
     let mut current_url = Url::parse(trimmed).map_err(|e| format!("Invalid URL: {e}"))?;
 
     // Client with redirect policy disabled so every redirect hop is independently validated against SSRF
-    let client = reqwest::Client::builder()
-        .timeout(FETCH_TIMEOUT)
-        .user_agent(USER_AGENT)
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|e| format!("Failed to initialize HTTP client: {e}"))?;
+    let client = crate::crypto::tls::build_pqc_reqwest_client(
+        None,
+        Some(FETCH_TIMEOUT),
+        true,
+        true,
+        Some(USER_AGENT),
+        true,
+    )
+    .map_err(|e| format!("Failed to initialize HTTP client: {e}"))?;
 
     let mut redirects = 0;
     const MAX_REDIRECTS: usize = 5;

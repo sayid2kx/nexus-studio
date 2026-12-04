@@ -1,12 +1,18 @@
 "use client";
 
-import { useNexus, pushToast } from "@/lib/store";
+import { useNexus, pushToast, type SidePanelTab } from "@/lib/store";
 import { useTheme } from "@/lib/useTheme";
 import { api } from "@/lib/api";
 import { resyncState } from "@/lib/sse";
 import {
   Plus,
   History,
+  Folder,
+  GitBranch,
+  CheckSquare,
+  ShieldCheck,
+  BarChart2,
+  Cpu,
   Sun,
   Moon,
   Keyboard,
@@ -29,6 +35,8 @@ export default function Rail() {
   const railPinned = useNexus((x) => x.railPinned);
   const setRailPinned = useNexus((x) => x.setRailPinned);
   const setShortcutsModalOpen = useNexus((x) => x.setShortcutsModalOpen);
+  const computeModalOpen = useNexus((x) => x.computeModalOpen);
+  const setComputeModalOpen = useNexus((x) => x.setComputeModalOpen);
 
   const isExpanded = railPinned;
 
@@ -56,7 +64,7 @@ export default function Rail() {
       .catch((e) => pushToast(e instanceof Error ? e.message : String(e)));
   };
 
-  const toggleTab = (tab: "sessions" | "canvas" | "git" | "files" | "tasks") => {
+  const toggleTab = (tab: SidePanelTab) => {
     if (sidePanelTab === tab) {
       closeSidePanel();
     } else {
@@ -74,7 +82,7 @@ export default function Rail() {
         aria-label="Sidebar navigation"
       >
         {/* Top: Brand & Primary Navigation */}
-        <div className="flex flex-col gap-1 p-2">
+        <div className="flex flex-1 min-h-0 flex-col gap-1 p-2 overflow-y-auto no-scrollbar">
           {/* Brand Logo */}
           <div className="flex h-10 items-center px-2.5 mb-2 gap-3 text-fg overflow-hidden">
             <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-surface-2 border border-line text-live">
@@ -123,6 +131,53 @@ export default function Rail() {
             active={sidePanelTab === "sessions"}
             expanded={isExpanded}
             onClick={() => toggleTab("sessions")}
+          />
+          <RailItem
+            icon={<Folder size={18} strokeWidth={1.5} />}
+            label="Files Explorer"
+            shortcut="⌘O"
+            active={sidePanelTab === "files"}
+            expanded={isExpanded}
+            onClick={() => toggleTab("files")}
+          />
+          <RailItem
+            icon={<GitBranch size={18} strokeWidth={1.5} />}
+            label="Git Review"
+            shortcut="⌘G"
+            active={sidePanelTab === "git"}
+            expanded={isExpanded}
+            onClick={() => toggleTab("git")}
+          />
+          <RailItem
+            icon={<CheckSquare size={18} strokeWidth={1.5} />}
+            label="Tasks & Goal"
+            shortcut="⌘W"
+            active={sidePanelTab === "tasks"}
+            expanded={isExpanded}
+            onClick={() => toggleTab("tasks")}
+          />
+          <RailItem
+            icon={<ShieldCheck size={18} strokeWidth={1.5} />}
+            label="Security & PQC"
+            shortcut="⌥S"
+            active={sidePanelTab === "security"}
+            expanded={isExpanded}
+            onClick={() => toggleTab("security")}
+          />
+          <RailItem
+            icon={<BarChart2 size={18} strokeWidth={1.5} />}
+            label="Session Stats"
+            shortcut="⌘S"
+            active={sidePanelTab === "stats"}
+            expanded={isExpanded}
+            onClick={() => toggleTab("stats")}
+          />
+          <RailItem
+            icon={<Cpu size={18} strokeWidth={1.5} />}
+            label="Workbench"
+            active={computeModalOpen}
+            expanded={isExpanded}
+            onClick={() => setComputeModalOpen(true)}
           />
         </div>
 
@@ -201,6 +256,28 @@ export default function Rail() {
           aria-label="Sessions vault"
         >
           <History size={20} strokeWidth={1.5} />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => toggleTab("files")}
+          className={`flex h-11 w-11 items-center justify-center rounded-lg transition ${
+            sidePanelTab === "files" ? "bg-surface-2 text-live" : "text-fg-muted hover:text-fg"
+          }`}
+          aria-label="Workspace files"
+        >
+          <Folder size={20} strokeWidth={1.5} />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => toggleTab("security")}
+          className={`flex h-11 w-11 items-center justify-center rounded-lg transition ${
+            sidePanelTab === "security" ? "bg-surface-2 text-live" : "text-fg-muted hover:text-fg"
+          }`}
+          aria-label="Security & PQC studio"
+        >
+          <ShieldCheck size={20} strokeWidth={1.5} />
         </button>
 
         <button

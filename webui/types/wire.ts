@@ -226,3 +226,202 @@ export type Envelope =
   | { type: "sessionStarted"; welcome: WelcomeInfo }
   | { type: "historyBatch"; sessionId: string; items: HistoryItem[]; before: number; hasMore: boolean }
   | { type: "lagged"; missed: number };
+
+// ─────────────────────────────────────────────
+// Post-Quantum Cryptography (FIPS 203 / 204 / TLS 1.3) & File/Export Wire Types
+// ─────────────────────────────────────────────
+
+export type PqcKeyKindWire =
+  | "hybrid-x25519-mlkem768"
+  | "ml-kem-512"
+  | "ml-kem-768"
+  | "ml-kem-1024"
+  | "ml-dsa-44"
+  | "ml-dsa-65"
+  | "ml-dsa-87";
+
+export interface TlsPostureWire {
+  provider: string;
+  postQuantumKexEnabled: boolean;
+  preferredKxGroup: string;
+  supportedKxGroups: string[];
+  cipherSuites: string[];
+  tlsVersions: string[];
+}
+
+export interface PqcKeyMetadataWire {
+  id: string;
+  label: string;
+  kind: PqcKeyKindWire;
+  algorithm: string;
+  fingerprint: string;
+  createdAt: string;
+  isActiveIdentity: boolean;
+  publicKeyB64?: string;
+  x25519PublicB64?: string;
+  mlkem768PublicB64?: string;
+  publicBundleB64?: string;
+}
+
+export interface SealedSecretSummaryWire {
+  id: string;
+  name: string;
+  note?: string;
+  algorithm: string;
+  recipientFingerprint: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PqcIdentityBundleWire {
+  version: number;
+  signingKey: PqcKeyMetadataWire;
+  hybridEncryptionKey: PqcKeyMetadataWire;
+}
+
+export interface PqcKeystoreSnapshotWire {
+  keystorePath: string;
+  activeDsaId: string;
+  activeHybridId: string;
+  keys: PqcKeyMetadataWire[];
+  secrets: SealedSecretSummaryWire[];
+  identityBundle: PqcIdentityBundleWire;
+}
+
+export interface PqcStatusWire {
+  ok: boolean;
+  tls: TlsPostureWire;
+  keystore: PqcKeystoreSnapshotWire;
+  standards: {
+    kem: string[];
+    dsa: string[];
+    hybrid: string;
+    hashes: string[];
+  };
+}
+
+export interface PqcHashResultWire {
+  ok: boolean;
+  algorithm: string;
+  digest: string;
+  sha3_256: string;
+  sha3_512: string;
+  sha256: string;
+  inputBytes: number;
+}
+
+export interface HybridEnvelopeWire {
+  version: string;
+  algorithm: string;
+  recipientFingerprint: string;
+  x25519EphemeralPk: string;
+  mlkemCiphertext: string;
+  nonce: string;
+  ciphertext: string;
+  aad?: string;
+}
+
+export interface SignedEnvelopeWire {
+  version: string;
+  algorithm: "ML-DSA-44" | "ML-DSA-65" | "ML-DSA-87";
+  keyFingerprint: string;
+  verifyingKey: string;
+  context: string;
+  messageSha3_256: string;
+  signature: string;
+  signedAt: string;
+}
+
+export interface KemEncapsulationWire {
+  algorithm: "ML-KEM-512" | "ML-KEM-768" | "ML-KEM-1024";
+  ciphertextB64: string;
+  sharedSecretB64: string;
+  ciphertextBytes: number;
+  sharedSecretBytes: number;
+}
+
+export interface EphemeralKemKeypairWire {
+  algorithm: "ML-KEM-512" | "ML-KEM-768" | "ML-KEM-1024";
+  standard: string;
+  nistCategory: number;
+  encapsulationKeyB64: string;
+  seedB64: string;
+  fingerprint: string;
+  encapsulationKeyBytes: number;
+  seedBytes: number;
+}
+
+export interface EphemeralDsaKeypairWire {
+  algorithm: "ML-DSA-44" | "ML-DSA-65" | "ML-DSA-87";
+  standard: string;
+  nistCategory: number;
+  verifyingKeyB64: string;
+  seedB64: string;
+  fingerprint: string;
+  verifyingKeyBytes: number;
+  seedBytes: number;
+}
+
+export interface EphemeralHybridKeypairWire {
+  algorithm: string;
+  standard: string;
+  nistCategory: number;
+  x25519PublicB64: string;
+  mlkem768PublicB64: string;
+  publicBundleB64: string;
+  x25519SecretB64: string;
+  mlkem768SeedB64: string;
+  fingerprint: string;
+}
+
+export interface TreeNodeWire {
+  name: string;
+  path: string;
+  is_dir?: boolean;
+  isDir?: boolean;
+  size?: number;
+  children?: TreeNodeWire[];
+}
+
+export interface SessionStatsWire {
+  ok: boolean;
+  sessionId: string;
+  title: string;
+  mode: string;
+  model: string;
+  tokenCount: number;
+  contextUsagePct: number;
+  totalMessages: number;
+  userMessages: number;
+  assistantMessages: number;
+  systemMessages: number;
+  toolCallsCount: number;
+  toolBreakdown: Record<string, number>;
+  avgLatencyMs: number;
+  avgThinkingMs: number;
+}
+
+export interface ExportSessionResultWire {
+  ok: boolean;
+  format: string;
+  title: string;
+  content: string;
+  sha3_256: string;
+  signature?: SignedEnvelopeWire | null;
+}
+
+export interface ComputeAnalyzeWire {
+  ok: boolean;
+  stats: {
+    char_count: number;
+    word_count: number;
+    line_count: number;
+    non_empty_lines: number;
+    byte_count: number;
+  };
+  checksum: number;
+  crc32: string;
+  sha256: string;
+  sha3_256: string;
+  sha3_512: string;
+}

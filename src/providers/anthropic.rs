@@ -39,10 +39,15 @@ struct AnthropicRequest<'a> {
 impl AnthropicProvider {
     pub fn new(api_key: impl Into<String>, model: Option<String>) -> Self {
         let api_key = api_key.into();
-        let http = reqwest::Client::builder()
-            .timeout(Duration::from_secs(60))
-            .build()
-            .unwrap_or_default();
+        let http = crate::crypto::tls::build_pqc_reqwest_client(
+            None,
+            Some(Duration::from_secs(60)),
+            true,
+            true,
+            None,
+            false,
+        )
+        .unwrap_or_default();
         Self {
             api_key,
             http,

@@ -1,19 +1,13 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Folder, FolderOpen, FileText, ChevronRight, ChevronDown, FileCode } from "lucide-react";
+import { Folder, FolderOpen, ChevronRight, ChevronDown, FileCode } from "lucide-react";
+import { api } from "@/lib/api";
 import { pushToast } from "@/lib/store";
-
-interface TreeNode {
-  name: string;
-  path: string;
-  isDir: boolean;
-  size?: number;
-  children?: TreeNode[];
-}
+import type { TreeNodeWire } from "@/types/wire";
 
 export default function FileExplorerView() {
-  const [tree, setTree] = useState<TreeNode | null>(null);
+  const [tree, setTree] = useState<TreeNodeWire | null>(null);
   const [loading, setLoading] = useState(false);
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [fileContent, setFileContent] = useState<string>("");
@@ -21,9 +15,11 @@ export default function FileExplorerView() {
 
   useEffect(() => {
     let alive = true;
-    setLoading(true);
-    fetch("/api/tree?maxDepth=4")
-      .then((res) => res.json())
+    queueMicrotask(() => {
+      if (alive) setLoading(true);
+    });
+    api
+      .tree(4)
       .then((data) => {
         if (!alive) return;
         if (data.ok && data.tree) setTree(data.tree);
@@ -40,13 +36,13 @@ export default function FileExplorerView() {
   const handleSelectFile = (path: string) => {
     setSelectedFile(path);
     setContentLoading(true);
-    fetch(`/api/file/read?path=${encodeURIComponent(path)}&limit=300`)
-      .then((res) => res.json())
+    api
+      .fileRead(path, 300)
       .then((data) => {
         if (data.ok) setFileContent(data.content);
         else setFileContent(`Error: ${data.error || "Could not read file"}`);
       })
-      .catch((err) => setFileContent(`Read error: ${err.message}`))
+      .catch((err) => setFileContent(`Read error: ${err instanceof Error ? err.message : String(err)}`))
       .finally(() => setContentLoading(false));
   };
 
@@ -111,7 +107,7 @@ function TreeItem({
   onSelectFile,
   onAttachFile,
 }: {
-  node: TreeNode;
+  node: TreeNodeWire;
   depth: number;
   selectedPath: string | null;
   onSelectFile: (path: string) => void;
@@ -120,7 +116,7 @@ function TreeItem({
   const [open, setOpen] = useState(false);
   const isSelected = selectedPath === node.path;
 
-  if (node.isDir) {
+  if (Boolean(node.is_dir ?? node.isDir)) {
     return (
       <div>
         <button

@@ -21,6 +21,8 @@ import {
   CheckSquare,
   BarChart2,
   Cpu,
+  ShieldCheck,
+  Download,
   Keyboard,
   Code,
   Blocks,
@@ -48,6 +50,7 @@ export function CommandPalette() {
   const setPaletteOpen = useNexus((s) => s.setPaletteOpen);
   const openSidePanel = useNexus((s) => s.openSidePanel);
   const setComputeModalOpen = useNexus((s) => s.setComputeModalOpen);
+  const setExportModalOpen = useNexus((s) => s.setExportModalOpen);
   const setShortcutsModalOpen = useNexus((s) => s.setShortcutsModalOpen);
   const buildMode = useNexus((s) => isBuildMode(s.session?.mode ?? "code"));
 
@@ -180,19 +183,41 @@ export function CommandPalette() {
       action: () => openSidePanel("tasks"),
     },
     {
+      id: "security-studio",
+      category: "Tools and views",
+      title: "Security and PQC studio",
+      description: "ML-KEM, ML-DSA signing, Hybrid X25519 encryption, key vault, TLS posture",
+      icon: <ShieldCheck size={16} strokeWidth={1.5} />,
+      shortcut: "⌥S",
+      keywords: ["pqc", "quantum", "ml-kem", "ml-dsa", "encrypt", "sign", "vault", "sha3", "tls"],
+      action: () => openSidePanel("security"),
+    },
+    {
       id: "stats-panel",
       category: "Tools and views",
       title: "Session statistics",
       description: "View token usage, model metrics, and turn durations",
       icon: <BarChart2 size={16} strokeWidth={1.5} />,
+      shortcut: "⌘S",
       action: () => openSidePanel("stats"),
+    },
+    {
+      id: "export-session",
+      category: "Tools and views",
+      title: "Export signed session",
+      description: "Download transcript as Markdown, HTML, or JSON with ML-DSA-65 signature",
+      icon: <Download size={16} strokeWidth={1.5} />,
+      shortcut: "⌘E",
+      keywords: ["export", "download", "sign", "ml-dsa", "attestation"],
+      action: () => setExportModalOpen(true),
     },
     {
       id: "compute-bench",
       category: "Tools and views",
       title: "Compute workbench",
-      description: "Execute ad-hoc bash or python snippets safely",
+      description: "Inspect text metrics, SHA3 digests, code complexity, diff distance, CSV, and Base64",
       icon: <Cpu size={16} strokeWidth={1.5} />,
+      keywords: ["hash", "sha3", "sha256", "crc32", "complexity", "diff", "csv", "base64"],
       action: () => setComputeModalOpen(true),
     },
     {
@@ -306,7 +331,7 @@ export function CommandPalette() {
         void api.setModel("gemini-4-hydrogen").finally(() => resyncState().catch(() => undefined));
       },
     },
-  ], [openSidePanel, setComputeModalOpen, setShortcutsModalOpen]);
+  ], [openSidePanel, setComputeModalOpen, setExportModalOpen, setShortcutsModalOpen]);
 
   const availableCommands = useMemo(
     () => buildMode ? commands : commands.filter((cmd) => cmd.id !== "codex-canvas"),

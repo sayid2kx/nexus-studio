@@ -8,6 +8,7 @@
 
 pub mod chat;
 pub mod config;
+pub mod crypto;
 pub mod gemini;
 pub mod providers;
 pub mod render;

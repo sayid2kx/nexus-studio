@@ -52,10 +52,15 @@ impl OpenAiProvider {
             _ => "gpt-4o",
         };
 
-        let http = reqwest::Client::builder()
-            .timeout(Duration::from_secs(60))
-            .build()
-            .unwrap_or_default();
+        let http = crate::crypto::tls::build_pqc_reqwest_client(
+            None,
+            Some(Duration::from_secs(60)),
+            true,
+            true,
+            None,
+            false,
+        )
+        .unwrap_or_default();
 
         Self {
             kind,

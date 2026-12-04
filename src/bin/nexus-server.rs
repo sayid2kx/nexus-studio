@@ -56,7 +56,11 @@ async fn run() -> anyhow::Result<()> {
     let (bus, _) = broadcast::channel::<Arc<str>>(BUS_CAPACITY);
     web::spawn_pump(queue, bus.clone());
 
-    // Security: ephemeral or configured bearer auth token
+    // Initialize PQC TLS 1.3 provider (`aws-lc-rs` with `X25519MLKEM768` priority)
+    let tls_posture = nexus_rs::crypto::tls::tls_posture();
+    let pqc_keystore = nexus_rs::crypto::keystore::get_keystore_snapshot();
+
+    // Security: ephemeral or configured bearer auth token (256-bit CSPRNG)
     let auth_token = if std::env::var("NEXUS_NO_AUTH").as_deref() == Ok("1") {
         None
     } else if let Ok(tok) = std::env::var("NEXUS_AUTH_TOKEN") {
@@ -66,7 +70,8 @@ async fn run() -> anyhow::Result<()> {
             Some(tok.trim().to_string())
         }
     } else {
-        let generated = uuid::Uuid::new_v4().to_string().replace('-', "");
+        let generated = nexus_rs::crypto::pqc::generate_csprng_token_hex(32)
+            .unwrap_or_else(|_| uuid::Uuid::new_v4().to_string().replace('-', ""));
         if let Some(home) = dirs::home_dir() {
             let token_path = home.join(".nexus-cli").join("auth_token");
             if let Some(parent) = token_path.parent() {
@@ -100,6 +105,20 @@ async fn run() -> anyhow::Result<()> {
         cwd.display()
     );
     println!("nexus-server security: Database authentication active");
+    println!(
+        "nexus-server crypto  : Outbound TLS {} (kex: {}, pq: {})",
+        tls_posture.provider,
+        tls_posture.preferred_kx_group,
+        tls_posture.post_quantum_kex_enabled
+    );
+    if let Ok(ref ks) = pqc_keystore {
+        println!(
+            "nexus-server crypto  : PQC keystore active ({} · ML-DSA-65 {} · Hybrid KEM {})",
+            ks.keystore_path,
+            ks.identity_bundle.signing_key.fingerprint,
+            ks.identity_bundle.hybrid_encryption_key.fingerprint
+        );
+    }
     if let Some(ref tok) = auth_token {
         println!("nexus-server security: Auth token active (~/.nexus-cli/auth_token)");
         println!("                       Bearer: {tok}");

@@ -3,13 +3,14 @@
 import { useEffect, useRef, useState } from "react";
 import { useNexus } from "@/lib/store";
 import { isBuildMode } from "@/lib/modes";
-import { X, History, Layout, GitBranch, Folder, CheckSquare, BarChart2 } from "lucide-react";
+import { X, History, Layout, GitBranch, Folder, CheckSquare, BarChart2, ShieldCheck } from "lucide-react";
 import SessionsView from "./SessionsView";
 import { CodexModal } from "./CodexModal";
 import GitDiffView from "./GitDiffView";
 import FileExplorerView from "./FileExplorerView";
 import TasksView from "./TasksView";
 import StatsView from "./StatsView";
+import SecurityStudioView from "./SecurityStudioView";
 
 export default function SidePanel() {
   const sidePanelTab = useNexus((x) => x.sidePanelTab);
@@ -104,7 +105,7 @@ export default function SidePanel() {
 
       {/* Side Panel Header: 40px height */}
       <div className="flex h-10 w-full shrink-0 items-center justify-between border-b border-line px-3 bg-surface-2/60">
-        <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+        <div role="tablist" aria-label="Workspace panels" className="flex items-center gap-1 overflow-x-auto no-scrollbar">
           <TabButton
             active={sidePanelTab === "sessions"}
             icon={<History size={13} strokeWidth={1.5} />}
@@ -138,6 +139,12 @@ export default function SidePanel() {
             onClick={() => openSidePanel("tasks")}
           />
           <TabButton
+            active={sidePanelTab === "security"}
+            icon={<ShieldCheck size={13} strokeWidth={1.5} />}
+            label="Security"
+            onClick={() => openSidePanel("security")}
+          />
+          <TabButton
             active={sidePanelTab === "stats"}
             icon={<BarChart2 size={13} strokeWidth={1.5} />}
             label="Stats"
@@ -163,6 +170,7 @@ export default function SidePanel() {
         {sidePanelTab === "git" && <GitDiffView />}
         {sidePanelTab === "files" && <FileExplorerView />}
         {sidePanelTab === "tasks" && <TasksView />}
+        {sidePanelTab === "security" && <SecurityStudioView />}
         {sidePanelTab === "stats" && <StatsView />}
       </div>
     </aside>
@@ -184,8 +192,10 @@ function TabButton({
   return (
     <button
       type="button"
+      role="tab"
+      aria-selected={active}
       onClick={onClick}
-      className={`flex items-center gap-1.5 h-6 pointer-coarse:h-7 px-2 pointer-coarse:px-2.5 rounded text-xs transition ${
+      className={`flex items-center gap-1.5 shrink-0 h-6 pointer-coarse:h-7 px-2 pointer-coarse:px-2.5 rounded text-xs transition ${
         active
           ? "bg-surface-1 text-fg font-medium shadow-sm border border-line"
           : "text-fg-muted hover:text-fg hover:bg-surface-3"

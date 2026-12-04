@@ -533,6 +533,28 @@ pub static EXTENDED_TOOLS: Lazy<Vec<ToolDefinition>> = Lazy::new(|| {
             icon: "🧪",
             danger_level: DangerLevel::Safe,
         },
+        ToolDefinition {
+            declaration: FunctionDeclaration {
+                name: "pqc_crypto".into(),
+                description: "Perform real NIST-standardized Post-Quantum Cryptography operations in the local Studio Rust engine: inspect PQC TLS 1.3 & keystore status ('status'), compute quantum-safe digests ('hash': SHA3-256, SHA3-512, SHA-256), generate FIPS 203 ML-KEM (512/768/1024), FIPS 204 ML-DSA (44/65/87), or Hybrid X25519+ML-KEM-768 keypairs ('keygen'), run Hybrid X25519+ML-KEM-768+AES-256-GCM authenticated encryption/decryption ('encrypt', 'decrypt'), and create or verify FIPS 204 ML-DSA signatures ('sign', 'verify'). Uses the Studio's local PQC keystore by default when recipient/signing keys are omitted.".into(),
+                parameters: Some(schema_object(
+                    &[
+                        ("action", string_enum_prop("Operation to perform", &["status", "hash", "keygen", "encrypt", "decrypt", "sign", "verify"])),
+                        ("algorithm", string_prop("Algorithm: 'Hybrid-X25519-ML-KEM-768', 'ML-KEM-512', 'ML-KEM-768', 'ML-KEM-1024', 'ML-DSA-44', 'ML-DSA-65', 'ML-DSA-87', 'SHA3-256', 'SHA3-512', or 'SHA-256'.")),
+                        ("input", string_prop("Input text/payload to hash, encrypt, sign, or verify.")),
+                        ("envelope", string_prop("JSON envelope string for 'decrypt' (HybridEnvelopeV1) or 'verify' (SignedEnvelopeV1).")),
+                        ("public_key", string_prop("Recipient Hybrid public bundle (for 'encrypt') or base64 ML-DSA verifying key (for 'verify').")),
+                        ("signature", string_prop("Base64 ML-DSA signature when verifying without a JSON envelope.")),
+                        ("context", string_prop("Optional FIPS 204 context string (max 255 bytes) or AES-GCM AAD domain tag.")),
+                        ("save_label", string_prop("Optional label on 'keygen' to store the keypair in the Studio PQC keystore (keeps private seed local).")),
+                    ],
+                    &["action"],
+                )),
+            },
+            category: ToolCategory::System,
+            icon: "🔐",
+            danger_level: DangerLevel::Safe,
+        },
     ]
 });
 
@@ -569,6 +591,10 @@ pub fn tool_declarations_for_chat(mode: crate::types::TaskMode) -> Vec<FunctionD
             "content_metrics" | "prompt_templates" => {
                 matches!(mode, TaskMode::Creative | TaskMode::Tutor | TaskMode::General)
             }
+            "pqc_crypto" => matches!(
+                mode,
+                TaskMode::Code | TaskMode::Architect | TaskMode::Debug | TaskMode::General
+            ),
             _ => true,
         }
     };
@@ -726,9 +752,9 @@ mod tests {
         assert!(!decls.iter().any(|d| d.name == "ask_user"));
         assert!(!decls.iter().any(|d| d.name == "todo_write"));
 
-        // Control-and-extension augmented surface: 8 + 3 + 13 = 24, in catalog order.
+        // Control-and-extension augmented surface: 8 + 3 + 14 = 25, in catalog order.
         let with_control = tool_declarations_with_control();
-        assert_eq!(with_control.len(), 24);
+        assert_eq!(with_control.len(), 25);
         assert_eq!(with_control[8].name, "think_again");
         assert_eq!(with_control[9].name, "ask_user");
         assert_eq!(with_control[10].name, "todo_write");
@@ -745,6 +771,7 @@ mod tests {
         assert_eq!(with_control[21].name, "manage_process");
         assert_eq!(with_control[22].name, "complete_goal");
         assert_eq!(with_control[23].name, "run_code");
+        assert_eq!(with_control[24].name, "pqc_crypto");
 
         let viz = get_tool_info("data_visualize").expect("data_visualize resolvable");
         assert_eq!(viz.icon, "📊");
@@ -817,12 +844,14 @@ mod tests {
         assert!(code_names.contains(&"data_visualize"));
         assert!(code_names.contains(&"manage_process"));
         assert!(code_names.contains(&"run_code"));
+        assert!(code_names.contains(&"pqc_crypto"));
 
         let med = tool_declarations_for_chat(TaskMode::Medical);
         let med_names = names(&med);
         assert!(med_names.contains(&"clinical_reference"));
         assert!(med_names.contains(&"run_code"));
         assert!(!med_names.contains(&"manage_process"));
+        assert!(!med_names.contains(&"pqc_crypto"));
         assert!(!med_names.contains(&"complete_goal"));
 
         let tutor = tool_declarations_for_chat(TaskMode::Tutor);
@@ -831,6 +860,7 @@ mod tests {
         assert!(tutor_names.contains(&"flashcard_builder"));
         assert!(tutor_names.contains(&"run_code"));
         assert!(!tutor_names.contains(&"manage_process"));
+        assert!(!tutor_names.contains(&"pqc_crypto"));
         assert!(!tutor_names.contains(&"complete_goal"));
 
         let general = tool_declarations_for_chat(TaskMode::General);
@@ -840,6 +870,7 @@ mod tests {
         assert!(gen_names.contains(&"content_metrics"));
         assert!(gen_names.contains(&"manage_process"));
         assert!(gen_names.contains(&"run_code"));
+        assert!(gen_names.contains(&"pqc_crypto"));
         assert!(!gen_names.contains(&"complete_goal"));
 
         let compute_code = tool_declarations_for_compute(TaskMode::Code);

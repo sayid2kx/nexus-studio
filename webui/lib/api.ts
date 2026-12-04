@@ -2,7 +2,25 @@
 
 "use client";
 
-import type { HistoryPage, StoredSessionSummary } from "@/types/wire";
+import type {
+  ComputeAnalyzeWire,
+  EphemeralDsaKeypairWire,
+  EphemeralHybridKeypairWire,
+  EphemeralKemKeypairWire,
+  ExportSessionResultWire,
+  HistoryPage,
+  HybridEnvelopeWire,
+  KemEncapsulationWire,
+  PqcHashResultWire,
+  PqcKeyMetadataWire,
+  PqcKeystoreSnapshotWire,
+  PqcStatusWire,
+  SealedSecretSummaryWire,
+  SessionStatsWire,
+  SignedEnvelopeWire,
+  StoredSessionSummary,
+  TreeNodeWire,
+} from "@/types/wire";
 import { useNexus } from "@/lib/store";
 
 const BASE =
@@ -312,12 +330,7 @@ export const api = {
     }>(`/api/search?q=${encodeURIComponent(q)}&content=${content}&limit=${limit}`),
 
   computeAnalyze: (text: string) =>
-    request<{
-      ok: boolean;
-      stats: { char_count: number; word_count: number; line_count: number; non_empty_lines: number; byte_count: number };
-      checksum: number;
-      crc32: string;
-    }>("/api/compute/analyze", { method: "POST", body: JSON.stringify({ text }) }),
+    request<ComputeAnalyzeWire>("/api/compute/analyze", { method: "POST", body: JSON.stringify({ text }) }),
 
   computeComplexity: (code: string) =>
     request<{
@@ -355,6 +368,145 @@ export const api = {
     request<{ ok: boolean; id: string }>("/api/process/stop", {
       method: "POST",
       body: JSON.stringify({ id }),
+    }),
+
+  exportSession: (format: "md" | "html" | "json", sign = false) =>
+    request<ExportSessionResultWire>(
+      `/api/export?format=${encodeURIComponent(format)}&sign=${sign ? "true" : "false"}`,
+    ),
+
+  tree: (maxDepth = 4, path?: string) =>
+    request<{ ok: boolean; tree: TreeNodeWire; ascii: string }>(
+      `/api/tree?maxDepth=${maxDepth}${path ? `&path=${encodeURIComponent(path)}` : ""}`,
+    ),
+
+  fileRead: (path: string, limit = 300, offset = 1) =>
+    request<{ ok: boolean; path: string; content: string; totalLines: number; error?: string }>(
+      `/api/file/read?path=${encodeURIComponent(path)}&limit=${limit}&offset=${offset}`,
+    ),
+
+  stats: () => request<SessionStatsWire>("/api/stats"),
+
+  // ── Post-Quantum Cryptography (FIPS 203 / FIPS 204 / X25519+ML-KEM-768) ──
+
+  pqcStatus: () => request<PqcStatusWire>("/api/pqc/status"),
+
+  pqcHash: (text: string, algorithm?: "SHA3-256" | "SHA3-512" | "SHA-256") =>
+    request<PqcHashResultWire>("/api/pqc/hash", {
+      method: "POST",
+      body: JSON.stringify({ text, algorithm }),
+    }),
+
+  pqcGenerateKey: (body: {
+    algorithm: string;
+    label?: string;
+    setActive?: boolean;
+    ephemeral?: boolean;
+  }) =>
+    request<{
+      ok: boolean;
+      ephemeral: boolean;
+      key?: PqcKeyMetadataWire;
+      hybrid?: EphemeralHybridKeypairWire;
+      kem?: EphemeralKemKeypairWire;
+      dsa?: EphemeralDsaKeypairWire;
+    }>("/api/pqc/keys/generate", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  pqcRotateKeys: () =>
+    request<{ ok: boolean; keystore: PqcKeystoreSnapshotWire }>("/api/pqc/keys/rotate", {
+      method: "POST",
+    }),
+
+  pqcKemEncapsulate: (encapsulationKey: string, algorithm = "ML-KEM-768") =>
+    request<{ ok: boolean; result: KemEncapsulationWire }>("/api/pqc/kem/encapsulate", {
+      method: "POST",
+      body: JSON.stringify({ encapsulationKey, algorithm }),
+    }),
+
+  pqcKemDecapsulate: (body: {
+    ciphertext: string;
+    keyId?: string;
+    seed?: string;
+    algorithm?: string;
+  }) =>
+    request<{ ok: boolean; algorithm: string; sharedSecretB64: string }>("/api/pqc/kem/decapsulate", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  pqcHybridEncrypt: (body: {
+    plaintext: string;
+    publicBundle?: string;
+    keyId?: string;
+    aad?: string;
+  }) =>
+    request<{ ok: boolean; envelope: HybridEnvelopeWire }>("/api/pqc/hybrid/encrypt", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  pqcHybridDecrypt: (body: {
+    envelope: HybridEnvelopeWire | string;
+    x25519SecretB64?: string;
+    mlkem768SeedB64?: string;
+  }) =>
+    request<{
+      ok: boolean;
+      plaintext: string;
+      recipientFingerprint: string;
+      aad?: string;
+    }>("/api/pqc/hybrid/decrypt", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  pqcDsaSign: (body: { message: string; context?: string; keyId?: string }) =>
+    request<{ ok: boolean; envelope: SignedEnvelopeWire }>("/api/pqc/dsa/sign", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  pqcDsaVerify: (body: {
+    message: string;
+    envelope?: SignedEnvelopeWire | string;
+    algorithm?: string;
+    verifyingKey?: string;
+    signature?: string;
+    context?: string;
+  }) =>
+    request<{
+      ok: boolean;
+      valid: boolean;
+      algorithm: string;
+      keyFingerprint?: string;
+      context?: string;
+      messageSha3_256?: string;
+    }>("/api/pqc/dsa/verify", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  pqcVaultSeal: (body: { name: string; value: string; note?: string }) =>
+    request<{ ok: boolean; secret: SealedSecretSummaryWire }>("/api/pqc/vault/seal", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  pqcVaultUnseal: (target: string) =>
+    request<{ ok: boolean; secret: SealedSecretSummaryWire; value: string }>(
+      "/api/pqc/vault/unseal",
+      {
+        method: "POST",
+        body: JSON.stringify({ target }),
+      },
+    ),
+
+  pqcVaultDelete: (id: string) =>
+    request<{ ok: boolean; deleted: boolean }>(`/api/pqc/vault/${encodeURIComponent(id)}`, {
+      method: "DELETE",
     }),
 };
 

@@ -5,7 +5,7 @@ import { useNexus, pushToast } from "@/lib/store";
 import { isBuildMode } from "@/lib/modes";
 import { api } from "@/lib/api";
 import { resyncState } from "@/lib/sse";
-import { MessageSquare, LayoutTemplate, Hammer, Command } from "lucide-react";
+import { MessageSquare, LayoutTemplate, Hammer, Command, ShieldCheck } from "lucide-react";
 
 export default function WorkspaceHeader() {
   const s = useNexus((x) => x.session);
@@ -14,6 +14,9 @@ export default function WorkspaceHeader() {
   const permission = useNexus((x) => x.permission);
   const question = useNexus((x) => x.question);
   const setPaletteOpen = useNexus((x) => x.setPaletteOpen);
+  const sidePanelTab = useNexus((x) => x.sidePanelTab);
+  const openSidePanel = useNexus((x) => x.openSidePanel);
+  const closeSidePanel = useNexus((x) => x.closeSidePanel);
   const currentMode = s?.mode ?? "code";
 
   // Active session title
@@ -162,6 +165,23 @@ export default function WorkspaceHeader() {
               <span className="hidden sm:inline">Idle</span>
             </div>
           )}
+
+          {/* Security & PQC Studio quick toggle */}
+          <button
+            type="button"
+            onClick={() => (sidePanelTab === "security" ? closeSidePanel() : openSidePanel("security"))}
+            className={`flex h-7 pointer-coarse:h-8 items-center gap-1 rounded-md border px-1.5 sm:px-2 text-xs transition ${
+              sidePanelTab === "security"
+                ? "border-live/50 bg-live-soft text-live font-medium"
+                : "border-line bg-surface-2 text-fg-muted hover:bg-surface-3 hover:text-fg"
+            }`}
+            title="Post-Quantum Security Studio (⌥S)"
+            aria-label="Open Post-Quantum Security Studio"
+            aria-pressed={sidePanelTab === "security"}
+          >
+            <ShieldCheck size={13} strokeWidth={1.5} className={sidePanelTab === "security" ? "text-live" : "text-fg-subtle"} />
+            <span className="hidden lg:inline">Security</span>
+          </button>
 
           {/* Palette trigger / hint */}
           <button

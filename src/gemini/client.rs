@@ -213,15 +213,18 @@ fn shared_http_client(api_key: &str) -> reqwest::Client {
 }
 
 fn build_http_client() -> reqwest::Client {
-    reqwest::ClientBuilder::new()
-        .connect_timeout(CONNECT_TIMEOUT)
+    crate::crypto::tls::build_pqc_reqwest_client(
+        Some(CONNECT_TIMEOUT),
+        None,
         // Long-lived streams must never hit a total timeout.
-        .gzip(true)
+        true,
         // SSE chunks must not sit in Nagle's buffer — deliver each byte
         // burst as soon as it arrives (first-token latency).
-        .tcp_nodelay(true)
-        .build()
-        .expect("reqwest client build cannot fail (no per-request settings)")
+        true,
+        None,
+        false,
+    )
+    .expect("PQC reqwest client build cannot fail")
 }
 
 // ─────────────────────────────────────────────

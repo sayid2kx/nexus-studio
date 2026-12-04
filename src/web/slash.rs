@@ -1504,7 +1504,7 @@ pub(crate) fn help_text() -> String {
     }
     help.push_str(
         "\n### 🛠️ Built-in Tools\n\
-         Nexus can autonomously call tools: `read_file`, `write_file`, `edit_file`, `list_directory`, `search_files`, `run_command`, `grep`, `glob`.\n\
+         Nexus can autonomously call tools: `read_file`, `write_file`, `edit_file`, `list_directory`, `search_files`, `run_command`, `grep`, `glob`, `pqc_crypto`.\n\
          Harness control tools: `ask_user` (structured clarification prompts), `todo_write` (live task checklist), `think_again` (model self-review).",
     );
     help
@@ -1611,6 +1611,21 @@ fn doctor_text(st: &Arc<AppState>) -> String {
         .unwrap_or_else(|| "⚠️ missing".to_string());
     s.push_str(&format!(
         "- 🧪 **Code verification runtime (`run_code`)** — Python: {py_label}\n"
+    ));
+
+    let tls = crate::crypto::tls::tls_posture();
+    let keystore_present = dirs::home_dir()
+        .map(|h| h.join(".nexus-cli/pqc_keystore.json").exists())
+        .unwrap_or(false);
+    let tls_badge = if tls.post_quantum_kex_enabled { "✅" } else { "⚠️" };
+    let ks_state = if keystore_present {
+        "initialized (`~/.nexus-cli/pqc_keystore.json`)"
+    } else {
+        "initializes on first Security Studio / keystore call"
+    };
+    s.push_str(&format!(
+        "- 🔐 **Post-Quantum Cryptography (FIPS 203 / 204)** — {tls_badge} Outbound TLS: `{}` ({}) · Keystore: {ks_state}\n",
+        tls.preferred_kx_group, tls.provider
     ));
 
     ready.extend([
@@ -2051,6 +2066,8 @@ mod tests {
             body.contains("- ✅ **MONGODB_URI configured** — `/sessions` persists")
                 || body.contains("- ⚠️ **MONGODB_URI not set** — `/sessions` falls back")
         );
+        assert!(body.contains("Post-Quantum Cryptography (FIPS 203 / 204)"));
+        assert!(body.contains("X25519MLKEM768"));
     }
 
     #[tokio::test]

@@ -96,6 +96,7 @@ export default function NexusRoot() {
         if (state.scratchpadOpen) { state.setScratchpadOpen(false); return; }
         if (state.statsModalOpen) { state.setStatsModalOpen(false); return; }
         if (state.fileExplorerOpen) { state.setFileExplorerOpen(false); return; }
+        if (state.sidePanelTab) { state.closeSidePanel(); return; }
         if (state.searchBarOpen) { state.setSearchBarOpen(false); return; }
         if (state.workspacePanelOpen) { state.setWorkspacePanelOpen(false); return; }
 
@@ -116,6 +117,16 @@ export default function NexusRoot() {
       if (isCmd && e.key.toLowerCase() === "l") {
         e.preventDefault();
         state.setVault(!state.vault);
+        return;
+      }
+      if (isCmd && e.key.toLowerCase() === "o") {
+        e.preventDefault();
+        state.setFileExplorerOpen(!state.fileExplorerOpen);
+        return;
+      }
+      if (isCmd && e.key.toLowerCase() === "g") {
+        e.preventDefault();
+        state.setGitModalOpen(!state.gitModalOpen);
         return;
       }
       if (isCmd && e.key.toLowerCase() === "b") {
@@ -187,6 +198,16 @@ export default function NexusRoot() {
         try { localStorage.setItem("nexus-theme", next); } catch {}
         return;
       }
+      if (e.altKey && !isCmd && !e.shiftKey && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        if (state.sidePanelTab === "security") {
+          state.closeSidePanel();
+        } else {
+          state.openSidePanel("security");
+        }
+        return;
+      }
+
       if (isCmd && e.altKey && e.key.toLowerCase() === "c") {
         e.preventDefault();
         state.setCodexOpen(!state.codexOpen);

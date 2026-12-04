@@ -44,12 +44,13 @@ export function StatsModal({ open, onClose }: StatsModalProps) {
   useEffect(() => {
     if (!open) return;
     let alive = true;
-    setStats(null);
     queueMicrotask(() => {
-      if (alive) setLoading(true);
+      if (!alive) return;
+      setStats(null);
+      setLoading(true);
     });
-    fetch("/api/stats")
-      .then((res) => res.json())
+    api
+      .stats()
       .then((data) => {
         if (alive && data.ok) setStats(data);
       })

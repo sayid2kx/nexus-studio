@@ -97,13 +97,18 @@ impl AppState {
         if trimmed.is_empty() {
             return false;
         }
-        if self.session_tokens.read().contains(trimmed) {
+        if self
+            .session_tokens
+            .read()
+            .iter()
+            .any(|candidate| crate::crypto::pqc::constant_time_str_eq(candidate, trimmed))
+        {
             return true;
         }
-        if let Some(ref root_tok) = self.auth_token {
-            if root_tok.trim() == trimmed {
-                return true;
-            }
+        if let Some(ref root_tok) = self.auth_token
+            && crate::crypto::pqc::constant_time_str_eq(root_tok.trim(), trimmed)
+        {
+            return true;
         }
         false
     }
