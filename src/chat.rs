@@ -2023,6 +2023,9 @@ impl ChatEngine {
         options: &SendMessageOptions,
     ) -> crate::tools::need::ToolNeed {
         use crate::tools::need::ToolNeed;
+        use crate::types::TaskMode;
+
+        let target_mode = options.mode.unwrap_or_else(|| *self.mode.read());
 
         // 1. User attachments: tools are needed to inspect or process files.
         if !options.attachments.is_empty() {
@@ -2045,27 +2048,47 @@ impl ChatEngine {
             return ToolNeed::Workspace;
         }
 
-        // 5. An unfinished checklist keeps the workspace tool surface warm.
+        // 5. An unfinished checklist keeps the workspace tool surface warm for
+        // coding/planning turns (or explicit workspace follow-ups in Ask).
         if self
             .todos()
             .iter()
             .any(|t| t.status != crate::types::TodoStatus::Completed)
+            && (matches!(
+                target_mode,
+                TaskMode::Code | TaskMode::Debug | TaskMode::Architect
+            ) || crate::tools::need::has_explicit_local_workspace_cues(prompt)
+                || crate::tools::need::is_anaphoric_followup(prompt))
         {
             return ToolNeed::Workspace;
         }
 
-        // 6. Workspace engagement earlier in this session keeps tools for
-        // short follow-ups ("do it", "now fix it"). Read-locked scan of
-        // only the most recent messages — no clone.
-        {
+        // 6. Workspace engagement earlier in this session keeps tools warm ONLY
+        // when this prompt stays on topic (programming/workspace or short follow-up),
+        // not when the user pivots to general Q&A or non-coding planning.
+        let keep_sticky = match target_mode {
+            TaskMode::Code | TaskMode::Debug => {
+                crate::tools::need::is_programming_or_workspace_prompt(prompt)
+                    || crate::tools::need::is_anaphoric_followup(prompt)
+            }
+            TaskMode::Architect => {
+                crate::tools::need::has_explicit_local_workspace_cues(prompt)
+                    || crate::tools::need::is_anaphoric_followup(prompt)
+            }
+            TaskMode::General | TaskMode::Creative | TaskMode::Medical | TaskMode::Tutor => {
+                crate::tools::need::has_explicit_local_workspace_cues(prompt)
+                    || crate::tools::need::is_anaphoric_followup(prompt)
+            }
+        };
+        if keep_sticky {
             let raw = self.raw_history.read();
             if crate::tools::need::workspace_context_in(&raw) {
                 return ToolNeed::Workspace;
             }
         }
 
-        // 7. Otherwise classify from the prompt itself (Workspace / Compute / Knowledge).
-        crate::tools::need::classify_tool_need(prompt)
+        // 7. Mode-aware classification across Ask / Plan / Build.
+        crate::tools::need::classify_tool_need_for_mode(target_mode, prompt)
     }
 
     #[cfg(test)]
@@ -2264,11 +2287,7 @@ impl ChatEngine {
             system_instruction.push_str("\n\n");
             system_instruction.push_str(turn_context);
         }
-        let fingerprint = if tool_need == crate::tools::need::ToolNeed::Workspace
-            || matches!(
-                target_mode,
-                TaskMode::Code | TaskMode::Architect | TaskMode::Debug
-            ) {
+        let fingerprint = if tool_need == crate::tools::need::ToolNeed::Workspace {
             Some(crate::services::fingerprint::detect_cached(&cwd_path).await)
         } else {
             None
@@ -2279,7 +2298,7 @@ impl ChatEngine {
         let verify_code_edits = tool_need == crate::tools::need::ToolNeed::Workspace
             && options.plan_objective.is_none()
             && matches!(target_mode, TaskMode::Code | TaskMode::Debug);
-        let studio_runtime = build_studio_runtime_context(
+        let mut studio_runtime = build_studio_runtime_context(
             fingerprint.as_ref(),
             &runtime_todos,
             runtime_pending_plan.as_ref(),
@@ -2291,6 +2310,17 @@ impl ChatEngine {
             verify_via_code,
             verify_code_edits,
         );
+        if let Some(mode_guidance) = build_mode_behavior_guidance(
+            target_mode,
+            tool_need,
+            &options,
+            &user_msg.content,
+        ) {
+            if !studio_runtime.is_empty() {
+                studio_runtime.push_str("\n\n");
+            }
+            studio_runtime.push_str(mode_guidance);
+        }
         if !studio_runtime.is_empty() {
             system_instruction.push_str("\n\n");
             system_instruction.push_str(&studio_runtime);
@@ -4362,6 +4392,95 @@ mod tests {
         assert!(coding_rendered.contains("Code Generation & Verification Loop"));
     }
 
+    #[tokio::test]
+    async fn ask_plan_and_build_behave_differently_by_prompt_domain() {
+        use crate::tools::need::ToolNeed;
+
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let engine = Arc::new(ChatEngine::new(tx));
+
+        // Seed workspace history from an earlier coding turn.
+        engine.commit(Message::new(
+            Role::Assistant,
+            "Updated module:\n```rust\nfn demo() {}\n```",
+        ));
+
+        // 1. Ask (General): pure conceptual / general-knowledge prompt gets zero workspace tools
+        // even after workspace turns or generic words like "database" / "server".
+        let ask_opts = SendMessageOptions {
+            mode: Some(TaskMode::General),
+            ..Default::default()
+        };
+        assert_eq!(
+            engine.tool_need_for_turn("How do database B-tree indexes work?", &ask_opts),
+            ToolNeed::Knowledge
+        );
+        // Yet explicit local repo paths still get Workspace inspection in Ask.
+        assert_eq!(
+            engine.tool_need_for_turn("Explain src/chat.rs in this repo", &ask_opts),
+            ToolNeed::Workspace
+        );
+
+        // 2. Plan (Architect): tour, house, career planning stay clean of repo tools & Build boundary,
+        // while codebase architecture planning gets read-only Workspace tools.
+        let plan_opts = SendMessageOptions {
+            mode: Some(TaskMode::Architect),
+            ..Default::default()
+        };
+        assert_eq!(
+            engine.tool_need_for_turn("Plan a 5-day tour of Tokyo", &plan_opts),
+            ToolNeed::Knowledge
+        );
+        assert_eq!(
+            engine.tool_need_for_turn("Plan how to build a 2-story house", &plan_opts),
+            ToolNeed::Knowledge
+        );
+        assert_eq!(
+            engine.tool_need_for_turn("Analyze src/web/state.rs and plan caching", &plan_opts),
+            ToolNeed::Workspace
+        );
+        let plan_guidance = build_mode_behavior_guidance(
+            TaskMode::Architect,
+            ToolNeed::Knowledge,
+            &plan_opts,
+            "Plan a 5-day tour of Tokyo",
+        )
+        .expect("Plan non-coding guidance");
+        assert!(plan_guidance.contains("non-coding"));
+
+        // 3. Build (Code): non-programming prompts stay off tools and emit the Coding-Only boundary;
+        // coding tasks remain Workspace-enabled.
+        let build_opts = SendMessageOptions {
+            mode: Some(TaskMode::Code),
+            ..Default::default()
+        };
+        assert_eq!(
+            engine.tool_need_for_turn("Plan a 5-day tour of Tokyo", &build_opts),
+            ToolNeed::Knowledge
+        );
+        let build_boundary = build_mode_behavior_guidance(
+            TaskMode::Code,
+            ToolNeed::Knowledge,
+            &build_opts,
+            "Plan a 5-day tour of Tokyo",
+        )
+        .expect("Build off-domain guidance");
+        assert!(build_boundary.contains("Build — Programming & Coding Only"));
+        assert_eq!(
+            engine.tool_need_for_turn("Write an auth middleware in Rust", &build_opts),
+            ToolNeed::Workspace
+        );
+        assert!(
+            build_mode_behavior_guidance(
+                TaskMode::Code,
+                ToolNeed::Workspace,
+                &build_opts,
+                "Write an auth middleware in Rust",
+            )
+            .is_none()
+        );
+    }
+
     #[test]
     fn model_output_value_preserves_failure_diagnostics() {
         let mut tc = ToolCallEntry::call("run_code", json!({ "language": "python", "code": "x" }));
@@ -4514,6 +4633,45 @@ fn build_studio_runtime_context(
         String::new()
     } else {
         format!("# Live Studio Runtime Context\n\n{}", blocks.join("\n\n"))
+    }
+}
+
+/// Provide turn-scoped behavioral differentiation across Ask, Plan, and Build so
+/// non-coding planning, general knowledge Q&A, and programming-only builds
+/// respond distinctly to the same prompt.
+fn build_mode_behavior_guidance(
+    mode: TaskMode,
+    tool_need: crate::tools::need::ToolNeed,
+    options: &SendMessageOptions,
+    prompt: &str,
+) -> Option<&'static str> {
+    if !options.attachments.is_empty()
+        || options.plan_objective.is_some()
+        || options.prompt_for_model.is_some()
+        || prompt.trim_start().starts_with('/')
+    {
+        return None;
+    }
+
+    match mode {
+        TaskMode::Code | TaskMode::Debug
+            if tool_need != crate::tools::need::ToolNeed::Workspace
+                && !crate::tools::need::is_programming_or_workspace_prompt(prompt) =>
+        {
+            Some(
+                "## Mode Boundary (Build — Programming & Coding Only)\n\
+                 - Build mode is dedicated strictly to programming, software development, debugging, scripts, and Canvas code deliverables.\n\
+                 - This request is outside programming/coding. Do NOT call workspace tools and do NOT answer as a general assistant or travel/house/career planner.\n\
+                 - Respond briefly noting that Build is only for programming and coding, suggest switching to **Ask** (general knowledge) or **Plan** (project, tour, house, or career planning), and ask whether they want software or an interactive app built for this topic instead.",
+            )
+        }
+        TaskMode::Architect if tool_need != crate::tools::need::ToolNeed::Workspace => Some(
+            "## Mode Focus (Plan — Cross-Domain Planning Turn)\n\
+             - This is a non-coding planning turn (project, tour/travel, house, career, or life planning).\n\
+             - Deliver a concrete, well-structured domain plan (phases, schedule/itinerary, budget/resources, risks, and immediate next steps) tailored to the prompt — do not inject repository files or code jargon unless asked.\n\
+             - If the prompt is purely general factual trivia rather than a plan, answer concisely through a decision lens and mention that **Ask** fits general-knowledge Q&A; if direct code edits are asked, supply a plan first and point to **Build**.",
+        ),
+        _ => None,
     }
 }
 

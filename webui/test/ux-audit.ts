@@ -653,9 +653,9 @@ async function auditFlows(page: Page, browser: Browser) {
 
   // 2. pickers: model, mode, router
   for (const [label, aria] of [
-    ["Model picker", "Choose model"],
-    ["Mode picker", "Choose mode"],
-    ["Router picker", "Cognitive Router path"],
+    ["Model picker", "Choose model:"],
+    ["Mode picker", "Choose mode:"],
+    ["Router picker", "Cognitive Router path:"],
   ] as const) {
     try {
       const btn = page.getByLabel(aria).first();
@@ -665,7 +665,7 @@ async function auditFlows(page: Page, browser: Browser) {
       if (visible === 0) {
         add("serious", "flow", `${label} does not open`, `No dialog/menu/listbox appeared after clicking "${aria}".`);
       }
-      await page.screenshot({ path: path.join(SHOT_DIR, `flow-${aria.toLowerCase().replace(/\s+/g, "-")}.png`) });
+      await page.screenshot({ path: path.join(SHOT_DIR, `flow-${aria.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}.png`) });
       await page.keyboard.press("Escape");
       await page.waitForTimeout(250);
     } catch (e) {

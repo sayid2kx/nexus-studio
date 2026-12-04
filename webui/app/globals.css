@@ -227,22 +227,40 @@ body {
   color: var(--fg);
 }
 
-button,
-input,
-textarea {
-  font: inherit;
+@layer base {
+  button,
+  input,
+  textarea {
+    font: inherit;
+  }
+
+  button {
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+
+  button:focus-visible,
+  input:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid var(--live);
+    outline-offset: 2px;
+  }
 }
 
-button {
-  cursor: pointer;
-  touch-action: manipulation;
+/* Composer auto-grow textarea & bottom-edge focus/forced-colors handling */
+.composer-textarea {
+  field-sizing: content;
+  width: 100%;
+  height: auto;
+  min-block-size: 50px;
+  max-block-size: 240px;
 }
 
-button:focus-visible,
-input:focus-visible,
-textarea:focus-visible {
-  outline: 2px solid var(--live);
-  outline-offset: 2px;
+@media (forced-colors: active) {
+  .composer-card:focus-within {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
 }
 
 /* Thin, quiet scrollbars (Section 14, rule 8) */

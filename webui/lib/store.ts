@@ -3,7 +3,7 @@
 // One store, every envelope. Mirrors chat.rs event semantics.
 
 import { create } from "zustand";
-import { isBuildMode } from "@/lib/modes";
+import { isBuildMode, saveConversationIntent } from "@/lib/modes";
 import { api } from "./api";
 import { inferToastTone, type ToastTone } from "./errors";
 import { sounds } from "./sound";
@@ -577,6 +577,9 @@ ${files.map((file) => `<canvas_file path="${file.path}" language="${file.languag
 
   patchSession: (s) =>
     set((st) => {
+      if (s.mode && st.session?.sessionId) {
+        saveConversationIntent(st.session.sessionId, s.mode);
+      }
       const leavesBuild = s.mode !== undefined && !isBuildMode(s.mode);
       const closesCanvas = leavesBuild && (st.sidePanelTab === "canvas" || st.codexOpen);
       return {

@@ -4,6 +4,7 @@ import { memo, useEffect, useState } from "react";
 import type { MessageItem, ToolCallEntry, WelcomeInfo } from "@/types/wire";
 import { useNexus, pushToast } from "@/lib/store";
 import { api } from "@/lib/api";
+import { shortModelName } from "@/lib/modes";
 import { getCachedHighlight, highlightCode } from "@/lib/highlighter";
 import {
   normalizeVerificationLanguage,
@@ -118,8 +119,8 @@ export function WelcomeHero({ w }: { w: WelcomeInfo }) {
   };
 
   return (
-    <div className="mx-auto my-auto w-full max-w-2xl py-6 space-y-6 select-none">
-      <div className="space-y-2">
+    <div className="mx-auto my-0 sm:my-auto w-full max-w-2xl py-1.5 sm:py-6 space-y-3 sm:space-y-6 select-none">
+      <div className="space-y-1.5 sm:space-y-2">
         <h1 className="text-2xl sm:text-[28px] font-semibold tracking-tight text-fg">
           What are we building?
         </h1>
@@ -128,7 +129,7 @@ export function WelcomeHero({ w }: { w: WelcomeInfo }) {
         </p>
 
         {/* Git & Workspace meta line */}
-        <div className="flex items-center gap-4 text-xs font-mono text-fg-subtle pt-1 pb-1">
+        <div className="flex items-center gap-4 text-xs font-mono text-fg-subtle pt-0.5 sm:pt-1 pb-0.5 sm:pb-1">
           <div className="flex items-center gap-1.5">
             <GitBranch size={13} strokeWidth={1.5} className="text-fg-subtle" />
             <span>{gitBranch}</span>
@@ -141,7 +142,7 @@ export function WelcomeHero({ w }: { w: WelcomeInfo }) {
       </div>
 
       {/* Suggestions list on The Thread line */}
-      <div className="relative pl-6 space-y-1.5 pt-1">
+      <div className="relative pl-6 space-y-0.5 sm:space-y-1.5 pt-0.5 sm:pt-1">
         {/* Continuous vertical line */}
         <div className="absolute left-[7px] top-3.5 bottom-3.5 w-px bg-line" />
 
@@ -150,7 +151,7 @@ export function WelcomeHero({ w }: { w: WelcomeInfo }) {
             key={item.num}
             type="button"
             onClick={() => handleSelect(item.prompt)}
-            className="group relative flex w-full items-center justify-between rounded-lg px-3 py-2 text-left transition hover:bg-surface-2/60 active:scale-[0.99] cursor-pointer"
+            className="group relative flex w-full items-center justify-between rounded-lg px-3 py-1.5 sm:py-2 text-left transition hover:bg-surface-2/60 active:scale-[0.99] cursor-pointer"
           >
             {/* Thread node on the vertical line */}
             <div className="absolute -left-6 top-1/2 -translate-y-1/2 flex items-center justify-center">
@@ -190,7 +191,7 @@ export const UserTurn = memo(function UserTurn({ m }: { m: MessageItem }) {
     <div className="group flex flex-col items-end gap-1.5 self-end max-w-[85%]">
       {/* User message: surface-2 block with 12px radius, no avatar (Section 12) */}
       <div className="rounded-xl border border-line bg-surface-2 px-4 py-3 text-fg shadow-raised">
-        {parsed.routeLabel && (
+        {parsed.routeLabel && parsed.routeLabel !== "Auto" && (
           <div className="mb-1.5 inline-flex items-center gap-1 rounded border border-line bg-surface-1 px-2 py-0.5 text-[10.5px] font-medium text-fg-muted">
             <Sparkles size={10} className="text-live" aria-hidden="true" />
             <span>{parsed.routeLabel}</span>
@@ -527,14 +528,20 @@ export const SystemNotice = memo(function SystemNotice({ m }: { m: MessageItem }
 
 /* ── Assistant Turn ─────────────────────────────────────────────────────── */
 
-export const AssistantTurn = memo(function AssistantTurn({ m }: { m: MessageItem }) {
+export const AssistantTurn = memo(function AssistantTurn({
+  m,
+  routeLabel,
+}: {
+  m: MessageItem;
+  routeLabel?: string;
+}) {
   const model = m.modelId ?? "";
   const noOutput = parseNoOutputTurn(m.content, m.toolCalls?.length ?? 0);
 
   return (
     <div className="space-y-3">
       {/* Turn Header */}
-      <TurnHeader model={model} mode={m.modeId} m={m} hideCopy={Boolean(noOutput)} />
+      <TurnHeader model={model} mode={m.modeId} routeLabel={routeLabel} m={m} hideCopy={Boolean(noOutput)} />
 
       {m.thought && <ThinkingDisclosure text={m.thought} />}
 
@@ -586,11 +593,13 @@ export const TurnHeader = memo(function TurnHeader({
   m,
   model,
   mode,
+  routeLabel,
   hideCopy = false,
 }: {
   m: MessageItem;
   model: string;
   mode?: string;
+  routeLabel?: string;
   hideCopy?: boolean;
 }) {
   const [copied, setCopied] = useState(false);
@@ -610,9 +619,11 @@ export const TurnHeader = memo(function TurnHeader({
   };
 
   const modeIcon = mode ? MODE_ICONS[mode.toLowerCase()] : null;
+  const pickedModelLabel = model ? shortModelName(model) : "";
+  const showAutoRoute = routeLabel === "Auto" && pickedModelLabel && pickedModelLabel !== "Model";
 
   return (
-    <div className="group mb-2 flex items-center gap-2.5 text-xs select-none">
+    <div className="group mb-2 flex flex-wrap items-center gap-2 text-xs select-none">
       <div className="flex h-5 w-5 items-center justify-center rounded bg-surface-2 text-live border border-line">
         <Sparkles size={11} strokeWidth={1.5} />
       </div>
@@ -631,6 +642,17 @@ export const TurnHeader = memo(function TurnHeader({
         <span className="inline-flex items-center gap-1 rounded bg-surface-2 border border-line px-1.5 py-0.5 text-2xs font-medium text-fg-muted capitalize">
           {modeIcon}
           <span>{mode}</span>
+        </span>
+      )}
+
+      {showAutoRoute && (
+        <span
+          className="inline-flex items-center gap-1 rounded bg-surface-2 border border-line px-1.5 py-0.5 text-2xs font-medium text-fg-muted"
+          title={`Auto router selected ${pickedModelLabel}`}
+        >
+          <span>Auto</span>
+          <span aria-hidden="true" className="text-fg-subtle">→</span>
+          <span className="text-fg">{pickedModelLabel}</span>
         </span>
       )}
 

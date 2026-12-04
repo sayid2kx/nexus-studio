@@ -69,6 +69,132 @@ pub fn classify_tool_need(prompt: &str) -> ToolNeed {
     }
 }
 
+/// Mode-aware tool surface decision separating Ask (general knowledge Q&A),
+/// Plan (cross-domain & coding planning, read-only), and Build (programming only).
+pub fn classify_tool_need_for_mode(mode: crate::types::TaskMode, prompt: &str) -> ToolNeed {
+    use crate::types::TaskMode;
+
+    let trimmed = strip_router_prefix(prompt);
+    if trimmed.is_empty() {
+        return ToolNeed::Workspace;
+    }
+
+    match mode {
+        // Ask (General / Creative / Medical / Tutor): general knowledge Q&A first.
+        // Only expose workspace filesystem tools when local paths/files/repo are referenced.
+        TaskMode::General | TaskMode::Creative | TaskMode::Medical | TaskMode::Tutor => {
+            if has_explicit_local_workspace_cues(trimmed) {
+                ToolNeed::Workspace
+            } else if has_compute_cues(trimmed) {
+                ToolNeed::Compute
+            } else {
+                ToolNeed::Knowledge
+            }
+        }
+        // Plan (Architect): cross-domain planning (tour/house/career/project) stays free of
+        // local repo tools; coding/architecture planning gets read-only workspace inspection.
+        TaskMode::Architect => {
+            if has_explicit_local_workspace_cues(trimmed) {
+                ToolNeed::Workspace
+            } else if has_compute_cues(trimmed) {
+                ToolNeed::Compute
+            } else {
+                ToolNeed::Knowledge
+            }
+        }
+        // Build (Code / Debug): strictly for programming, debugging & software work.
+        // Non-programming topics receive zero workspace tools so Build can redirect cleanly.
+        TaskMode::Code | TaskMode::Debug => {
+            if !is_programming_or_workspace_prompt(trimmed) {
+                if has_compute_cues(trimmed) {
+                    ToolNeed::Compute
+                } else {
+                    ToolNeed::Knowledge
+                }
+            } else {
+                classify_tool_need(trimmed)
+            }
+        }
+    }
+}
+
+/// True when the prompt explicitly targets local files, paths, repo artifacts, or workspace tools.
+pub fn has_explicit_local_workspace_cues(prompt: &str) -> bool {
+    let fragment = strip_router_prefix(prompt);
+    if fragment.is_empty() {
+        return false;
+    }
+    let lower = fragment.to_lowercase();
+    EXPLICIT_LOCAL_WORD_CUES.is_match(fragment)
+        || PATH_WITH_EXT.is_match(fragment)
+        || LEADING_PATH.is_match(fragment)
+        || WIN_PATH.is_match(fragment)
+        || DOTFILE.is_match(fragment)
+        || MENTION_PATH.is_match(fragment)
+        || MULTI_SEG.find_iter(fragment).any(is_path_candidate)
+        || EXPLICIT_LOCAL_PHRASES
+            .iter()
+            .any(|p| contains_phrase(&lower, p))
+}
+
+/// True when the prompt is genuinely about programming, coding, software architecture,
+/// debugging, or local workspace development rather than trivia or non-coding life planning.
+pub fn is_programming_or_workspace_prompt(prompt: &str) -> bool {
+    let trimmed = strip_router_prefix(prompt);
+    if trimmed.is_empty() {
+        return true;
+    }
+    if has_explicit_local_workspace_cues(trimmed) {
+        return true;
+    }
+    let lower = trimmed.to_lowercase();
+    for &starter in CREATIVE_WRITING_STARTERS {
+        if let Some(rest) = lower.strip_prefix(starter) {
+            return has_explicit_local_workspace_cues(rest) || PROGRAMMING_CUES.is_match(rest);
+        }
+    }
+    // Pure non-coding planning topics (tour, house, career, wedding, diet, etc.) without
+    // explicit software-building intent must not masquerade as coding tasks in Build mode.
+    if NON_CODING_PLAN_CUES.is_match(trimmed) && !DIRECT_SOFTWARE_BUILD_CUES.is_match(trimmed) {
+        return false;
+    }
+    PROGRAMMING_CUES.is_match(trimmed) || has_compute_cues(trimmed)
+}
+
+/// True for brief conversational follow-ups ("do it", "fix it", "continue") that rely
+/// on prior workspace context.
+pub fn is_anaphoric_followup(prompt: &str) -> bool {
+    let trimmed = strip_router_prefix(prompt);
+    if trimmed.is_empty() {
+        return true;
+    }
+    let words = trimmed.split_whitespace().count();
+    if words > 7 || trimmed.len() > 48 {
+        return false;
+    }
+    let lower = trimmed.to_lowercase();
+    matches!(
+        lower.trim_end_matches(['.', '!', '?']),
+        "do it"
+            | "fix it"
+            | "run it"
+            | "build it"
+            | "make it"
+            | "try again"
+            | "go ahead"
+            | "proceed"
+            | "continue"
+            | "yes"
+            | "ok"
+            | "okay"
+            | "now fix it"
+            | "please proceed"
+            | "apply it"
+    ) || lower.contains("that file")
+        || lower.contains("this file")
+        || lower.contains("same file")
+}
+
 /// Strip an optional leading `[Router: ...]` directive injected by the web
 /// composer so router labels do not skew workspace-cue classification.
 fn strip_router_prefix(prompt: &str) -> &str {
@@ -402,6 +528,151 @@ const COMPUTE_PHRASE_CUES: &[&str] = &[
     "verify the calculation",
 ];
 
+/// Strict local-workspace signals (files, dirs, repo diagnostics, VCS/package tooling)
+/// that do not false-positive on everyday conceptual or planning language.
+static EXPLICIT_LOCAL_WORD_CUES: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(concat!(
+        r"(?i)\b(?:",
+        r"files?|folders?|directory|directories|dir\b|repo\w*|codebase|workspace|",
+        r"readme|changelog|dockerfile|makefile|stacktrace\w*|traceback\w*|",
+        r"grep\b|glob\b|file_tree\b|read_file\b|list_directory\b|code_symbols\b|",
+        r"run_command\b|manage_process\b|todo_write\b|pqc_crypto\b|",
+        r"git\b|commit\w*|diff\b|rebase\b|stash\b|cargo\b|rustc\b|npm\b|bun\b|",
+        r"yarn\b|pnpm\b|pytest\b|jest\b|vitest\b|cmake\b|docker\b",
+        r")\b"
+    ))
+    .expect("EXPLICIT_LOCAL_WORD_CUES regex is valid")
+});
+
+const EXPLICIT_LOCAL_PHRASES: &[&str] = &[
+    "set up a new project",
+    "to disk",
+    "this folder",
+    "this directory",
+    "this dir",
+    "this repo",
+    "my repo",
+    "this repository",
+    "this project",
+    "my project",
+    "in the project",
+    "this file",
+    "my file",
+    "my files",
+    "this codebase",
+    "my codebase",
+    "the codebase",
+    "this machine",
+    "my machine",
+    "working directory",
+    "current directory",
+    "in here",
+    "the workspace",
+    "this workspace",
+    "my workspace",
+    "what's in here",
+    "from the documents",
+    "from the downloads",
+    "environment variable",
+    "env var",
+    "my app",
+    "my code",
+    "this app",
+    "this system",
+    "this software",
+    "this backend",
+    "this frontend",
+    "this ui",
+    "this cli",
+    "this architecture",
+    "this feature",
+    "this implementation",
+    "this endpoint",
+    "this component",
+    "this handler",
+    "this route",
+    "the repo",
+    "the repository",
+    "the backend",
+    "the frontend",
+    "the ui",
+    "the cli",
+    "the docs",
+    "git history",
+    "commit history",
+    "recent changes",
+    "recent commits",
+    "recent work",
+    "recent activity",
+    "what changed",
+    "last commit",
+    "latest commit",
+    "review my",
+    "review the",
+    "review changes",
+    "review current",
+    "architectural plan",
+    "implementation plan",
+    "following issue",
+    "technical documentation",
+    "read-only",
+    "read only",
+    "goal checklist",
+    "project structure",
+    "folder structure",
+    "directory tree",
+    "blast radius",
+    "dev server",
+    "background process",
+    "start the server",
+    "stop the server",
+    "code symbols",
+    "dependency tree",
+    "run the tests",
+];
+
+static PROGRAMMING_CUES: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(concat!(
+        r"(?i)\b(?:",
+        r"code|coding|coder|program|programmer|programming|script\w*|algorithm\w*|data\s+structure\w*|",
+        r"functions?|methods?|classes|structs?|enums?|traits?|interfaces?|modules?|packages?|sdk|apis?|endpoints?|",
+        r"middleware|handlers?|controllers?|schemas?|migrations?|queries|sql|nosql|orm|regex|compil\w*|lint\w*|",
+        r"refactor\w*|debug\w*|bugs?|stacktrace\w*|traceback\w*|exceptions?|panics?|segfaults?|unit\s+tests?|integration\s+tests?|",
+        r"async|await|mutex\w*|concurren\w*|websockets?|sse|http|https|graphql|grpc|jwt|oauth|",
+        r"rust|cargo|python|pip|pytest|typescript|javascript|nodejs|node\.js|bun|deno|npm|yarn|pnpm|",
+        r"react|nextjs|next\.js|vue|svelte|astro|tailwind\w*|html|css|scss|tsx|jsx|json|yaml|toml|",
+        r"golang|java|spring\s+boot|kotlin|swift|flutter|dart|c\+\+|cpp|csharp|ruby|rails|php|laravel|",
+        r"bash|shell|powershell|docker|kubernetes|k8s|terraform|github\s+actions|ci/cd|cli|tui|webapp|web\s+app|",
+        r"web\s+page|html\s+page|website|codex|canvas|software|backend|frontend|fullstack|full[- ]stack|",
+        r"implement\w*|scaffold\w*|deploy\w*|build\s+(?:an?\s+|the\s+)?(?:app|api|cli|tool|site|website|service|server|bot|script|game|widget|dashboard|component|module|library|extension|plugin)",
+        r")\b"
+    ))
+    .expect("PROGRAMMING_CUES regex is valid")
+});
+
+static NON_CODING_PLAN_CUES: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(concat!(
+        r"(?i)\b(?:",
+        r"tours?|trips?|travel\w*|itinerar\w*|vacations?|holidays?|flights?|hotels?|sightseeing|",
+        r"houses?|homes?|apartments?|villas?|floor\s*plans?|kitchens?|bedrooms?|bathrooms?|renovat\w*|remodel\w*|interior\s+design|",
+        r"careers?|job\s+search|job\s+hunt|resumes?|cv|promotions?|interview\s+prep|",
+        r"weddings?|birthdays?|diets?|meal\s+plans?|workouts?|fitness|study\s+plans?|study\s+schedules?",
+        r")\b"
+    ))
+    .expect("NON_CODING_PLAN_CUES regex is valid")
+});
+
+static DIRECT_SOFTWARE_BUILD_CUES: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(concat!(
+        r"(?i)(?:\b(?:",
+        r"write|create|build|make|implement|code|develop|generate|fix|debug|refactor",
+        r")\s+(?:an?\s+|the\s+)?(?:\S+\s+){0,4}",
+        r"(?:app|webapp|website|web\s*page|html|script|program|code|api|service|server|bot|tool|calculator|tracker|dashboard|game|component|extension|plugin)\b|",
+        r"\b(?:in|using|with)\s+(?:html|rust|python|typescript|javascript|react|nextjs|next\.js|go|java|sql)\b)"
+    ))
+    .expect("DIRECT_SOFTWARE_BUILD_CUES regex is valid")
+});
+
 /// Segments that are pure English glue — if EVERY segment of a candidate is
 /// in this set, the candidate is not a path (`and/or` → rejected). An
 /// unlisted all-lowercase pair simply fails toward Workspace (fail-open).
@@ -661,5 +932,101 @@ mod tests {
         knowledge("[Router: Codex Canvas]\nwrite a poem about the sea");
         workspace("[Router: Deep Analysis]\nwhat you know about this project");
         workspace("[Router: Auto]");
+    }
+
+    #[test]
+    fn mode_aware_classification_separates_ask_plan_and_build() {
+        use crate::types::TaskMode;
+
+        // Ask (General): pure conceptual / general questions mentioning words like
+        // "database", "server", "build", "career" get zero workspace tools unless local files are named.
+        assert_eq!(
+            classify_tool_need_for_mode(
+                TaskMode::General,
+                "How do relational database indexes make queries faster?"
+            ),
+            ToolNeed::Knowledge
+        );
+        assert_eq!(
+            classify_tool_need_for_mode(
+                TaskMode::General,
+                "Compare Rust and Go for building a web server"
+            ),
+            ToolNeed::Knowledge
+        );
+        assert_eq!(
+            classify_tool_need_for_mode(
+                TaskMode::General,
+                "inspect src/main.rs in this repository"
+            ),
+            ToolNeed::Workspace
+        );
+
+        // Plan (Architect): tour, house, career, project planning keep workspace repo tools off;
+        // repo architecture planning gets Workspace (read-only gated in chat.rs).
+        assert_eq!(
+            classify_tool_need_for_mode(
+                TaskMode::Architect,
+                "Plan how to build a 2-story house with a 3-bedroom layout"
+            ),
+            ToolNeed::Knowledge
+        );
+        assert_eq!(
+            classify_tool_need_for_mode(
+                TaskMode::Architect,
+                "Plan a 5-day family tour to Cox's Bazar"
+            ),
+            ToolNeed::Knowledge
+        );
+        assert_eq!(
+            classify_tool_need_for_mode(
+                TaskMode::Architect,
+                "Design a 6-month career transition plan"
+            ),
+            ToolNeed::Knowledge
+        );
+        assert_eq!(
+            classify_tool_need_for_mode(
+                TaskMode::Architect,
+                "Analyze this codebase read-only and plan Redis caching for src/web/state.rs"
+            ),
+            ToolNeed::Workspace
+        );
+
+        // Build (Code / Debug): non-programming / tour / house / career asks get NO workspace tools.
+        assert_eq!(
+            classify_tool_need_for_mode(
+                TaskMode::Code,
+                "Plan a 5-day tour of Tokyo with hotel ideas"
+            ),
+            ToolNeed::Knowledge
+        );
+        assert_eq!(
+            classify_tool_need_for_mode(
+                TaskMode::Code,
+                "How do I plan a 2-bedroom house renovation?"
+            ),
+            ToolNeed::Knowledge
+        );
+        assert_eq!(
+            classify_tool_need_for_mode(
+                TaskMode::Code,
+                "Career advice for switching to a software engineering role"
+            ),
+            ToolNeed::Knowledge
+        );
+        assert!(!is_programming_or_workspace_prompt(
+            "Plan a 6-month career roadmap to become a software engineer"
+        ));
+        assert!(is_programming_or_workspace_prompt(
+            "Build a travel itinerary web app in HTML"
+        ));
+        assert_eq!(
+            classify_tool_need_for_mode(
+                TaskMode::Code,
+                "Build a React component for task filtering"
+            ),
+            ToolNeed::Workspace
+        );
     }
 }

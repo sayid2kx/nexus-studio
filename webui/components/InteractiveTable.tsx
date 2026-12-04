@@ -191,10 +191,24 @@ export const InteractiveTable = memo(function InteractiveTable({
           )}
 
           {hasNumericData && chartData && (
-            <div className="flex items-center rounded-lg border border-line bg-surface-3 p-0.5 text-xs font-medium">
+            <div
+              role="tablist"
+              aria-label="Table view mode"
+              className="flex items-center rounded-lg border border-line bg-surface-3 p-0.5 text-xs font-medium"
+            >
               <button
                 type="button"
+                role="tab"
+                aria-selected={viewMode === "table"}
+                tabIndex={viewMode === "table" ? 0 : -1}
                 onClick={() => setViewMode("table")}
+                onKeyDown={(e) => {
+                  if (e.key === "ArrowRight" || e.key === "ArrowLeft" || e.key === "End") {
+                    e.preventDefault();
+                    setViewMode("chart");
+                    (e.currentTarget.nextElementSibling as HTMLElement | null)?.focus();
+                  }
+                }}
                 className={`flex items-center gap-1 rounded-md px-2 py-1 text-xs transition ${
                   viewMode === "table"
                     ? "bg-surface-1 text-fg shadow-sm font-medium"
@@ -206,7 +220,17 @@ export const InteractiveTable = memo(function InteractiveTable({
               </button>
               <button
                 type="button"
+                role="tab"
+                aria-selected={viewMode === "chart"}
+                tabIndex={viewMode === "chart" ? 0 : -1}
                 onClick={() => setViewMode("chart")}
+                onKeyDown={(e) => {
+                  if (e.key === "ArrowLeft" || e.key === "ArrowRight" || e.key === "Home") {
+                    e.preventDefault();
+                    setViewMode("table");
+                    (e.currentTarget.previousElementSibling as HTMLElement | null)?.focus();
+                  }
+                }}
                 className={`flex items-center gap-1 rounded-md px-2 py-1 text-xs transition ${
                   viewMode === "chart"
                     ? "bg-surface-1 text-fg shadow-sm font-medium"

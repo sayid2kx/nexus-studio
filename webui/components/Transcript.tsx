@@ -4,6 +4,7 @@ import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState
 import { loadOlderHistory, pushToast, useNexus } from "@/lib/store";
 import { api } from "@/lib/api";
 import { approvePendingPlan } from "@/lib/plans";
+import { parseUserTurn } from "@/lib/errors";
 import { resyncState } from "@/lib/sse";
 import { splitStreaming, VISUAL_LANGS } from "@/lib/fences";
 import { Markdown, StreamingVisualSkeleton } from "./Markdown";
@@ -34,6 +35,7 @@ export default function Transcript() {
   const thought = useNexus((x) => x.thought);
   const thinking = useNexus((x) => x.thinking);
   const liveTools = useNexus((x) => x.liveTools);
+  const routerMode = useNexus((x) => x.routerMode);
   const permission = useNexus((x) => x.permission);
   const question = useNexus((x) => x.question);
   const pendingPlan = s?.pendingPlan;
@@ -146,6 +148,16 @@ export default function Transcript() {
     [deferredDraft],
   );
 
+  const liveRouteLabel = useMemo(() => {
+    const list = s?.history ?? [];
+    for (let i = list.length - 1; i >= 0; i -= 1) {
+      if (list[i].role === "user") {
+        return parseUserTurn(list[i].content).routeLabel ?? (routerMode === "auto" ? "Auto" : undefined);
+      }
+    }
+    return routerMode === "auto" ? "Auto" : undefined;
+  }, [s?.history, routerMode]);
+
   return (
     <div className="relative min-h-0 flex-1 flex flex-col overflow-hidden bg-canvas">
       {searchBarOpen && (
@@ -168,9 +180,9 @@ export default function Transcript() {
       )}
 
       {/* Transcript Scroll Container */}
-      <div ref={scrollRef} id="transcript-scroll" className="h-full overflow-y-auto px-3 sm:px-4 [overflow-anchor:none] scroll-pb-44 md:scroll-pb-36">
+      <div ref={scrollRef} id="transcript-scroll" className="h-full overflow-y-auto px-3 sm:px-4 [overflow-anchor:none] scroll-pb-56 md:scroll-pb-48">
         {/* Left aligned column, max-width 46rem (~736px), 24px gaps between turns (Section 10) */}
-        <div key={reuseKey} className="mx-auto flex w-full max-w-[46rem] flex-col gap-6 px-1 pb-[calc(10.5rem+env(safe-area-inset-bottom,0px))] md:pb-36 pt-6">
+        <div key={reuseKey} className="mx-auto flex w-full max-w-[46rem] flex-col gap-6 px-1 pb-[calc(14rem+env(safe-area-inset-bottom,0px))] md:pb-48 pt-6">
           {s?.historyHasMore && (
             <div className="py-2 text-center font-mono text-2xs text-fg-subtle" aria-live="polite">
               {loadingOlder ? "Loading earlier messages…" : "Scroll up to load earlier messages"}
@@ -183,22 +195,33 @@ export default function Transcript() {
             (welcome ? <WelcomeHero w={welcome} /> : <ConnectingHero />)}
 
           {/* History Messages */}
-          {s?.history.map((m) => (
-            <div key={m.id} id={`msg-${m.id}`}>
-              {m.role === "user" ? (
-                <UserTurn m={m} />
-              ) : m.role === "system" ? (
-                <SystemNotice m={m} />
-              ) : (
-                <AssistantTurn m={m} />
-              )}
-            </div>
-          ))}
+          {s?.history.map((m, idx, arr) => {
+            let routeLabel: string | undefined;
+            if (m.role === "assistant") {
+              for (let j = idx - 1; j >= 0; j -= 1) {
+                if (arr[j].role === "user") {
+                  routeLabel = parseUserTurn(arr[j].content).routeLabel;
+                  break;
+                }
+              }
+            }
+            return (
+              <div key={m.id} id={`msg-${m.id}`}>
+                {m.role === "user" ? (
+                  <UserTurn m={m} />
+                ) : m.role === "system" ? (
+                  <SystemNotice m={m} />
+                ) : (
+                  <AssistantTurn m={m} routeLabel={routeLabel} />
+                )}
+              </div>
+            );
+          })}
 
           {/* Active Live Turn */}
           {(thinking || thought || draft || liveTools.length > 0 || permission || question || pendingPlan) && (
             <div className="space-y-3">
-              <TurnHeader m={liveMessage} model={s?.model ?? ""} mode={s?.mode} />
+              <TurnHeader m={liveMessage} model={s?.model ?? ""} mode={s?.mode} routeLabel={liveRouteLabel} />
 
               {/* Thought block */}
               {thought && <ThinkingDisclosure text={thought} live />}
@@ -290,7 +313,7 @@ export default function Transcript() {
             el?.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
             setPinned(true);
           }}
-          className="glass spring-press absolute bottom-40 md:bottom-28 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium text-fg-muted hover:text-fg shadow-float transition border border-line"
+          className="glass spring-press absolute bottom-52 md:bottom-44 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium text-fg-muted hover:text-fg shadow-float transition border border-line"
         >
           <ArrowDown size={13} strokeWidth={1.5} />
           <span>Jump to latest</span>

@@ -1,12 +1,27 @@
 "use client";
 
-// Composer — Apple Liquid glass slab, keyboard-first: ⌥M/⌥R/⌥X
-// pickers, alt+1..7 mode hotkeys, Enter sends, Esc blurs, drag-to-attach.
+// Composer — 16px card with Ask/Plan/Build intent row, auto-growing textarea,
+// grouped Model/Mode/Router configuration, #, attach, context % + edge bar,
+// Send/Stop states, and upward slash/symbol/dropdown menus.
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { api } from "@/lib/api";
 import { useNexus, pushToast } from "@/lib/store";
-import { isBuildMode } from "@/lib/modes";
+import {
+  COMPOSER_INTENTS,
+  MODES,
+  getModeDefinition,
+  intentForMode,
+  isBuildMode,
+  nextComposerIntent,
+  readConversationIntent,
+  resolveModeForIntent,
+  saveConversationIntent,
+  shortModelName,
+  type ComposerIntent,
+} from "@/lib/modes";
+import { suggest, type CommandHint } from "@/lib/commands";
 import { isHtmlPrompt, isCodingPrompt } from "@/lib/codex";
 import type { SymbolItem } from "@/types/wire";
 import {
@@ -17,6 +32,7 @@ import {
   DropdownMenuLabel,
   DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
+
 import {
   Compass,
   Zap,
@@ -29,27 +45,46 @@ import {
   ChevronDown,
   Sparkles,
   Database,
+  Hash,
+  MessageSquare,
+  Hammer,
+  Code,
+  Blocks,
+  Bug,
+  PenTool,
+  Stethoscope,
+  GraduationCap,
 } from "lucide-react";
 
 type RouterMode = "auto" | "fast" | "deep" | "codex" | "chart";
 
+const INTENT_TABS: ReadonlyArray<{
+  id: ComposerIntent;
+  label: string;
+  icon: typeof MessageSquare;
+}> = [
+  { id: "ask", label: "Ask", icon: MessageSquare },
+  { id: "plan", label: "Plan", icon: Compass },
+  { id: "build", label: "Build", icon: Hammer },
+];
+
+const MODE_ICON_MAP: Record<string, typeof Code> = {
+  code: Code,
+  architect: Blocks,
+  debug: Bug,
+  general: MessageSquare,
+  creative: PenTool,
+  medical: Stethoscope,
+  tutor: GraduationCap,
+};
+
 const ROUTER_ROUTES = [
-  { id: "auto", label: "Auto", icon: Compass, desc: "Adaptive: classifies complexity & domain automatically" },
-  { id: "fast", label: "Fast", icon: Zap, desc: "Instant: concise, direct answer with zero fluff" },
+  { id: "auto", label: "Auto", icon: Compass, desc: "Adaptive: picks reasoning depth & tool access automatically" },
+  { id: "fast", label: "Fast", icon: Zap, desc: "Instant: direct, concise answer with low thinking latency" },
   { id: "deep", label: "Deep think", icon: Layers, desc: "Reasoning: deep architectural breakdown & trade-offs" },
-  { id: "codex", label: "Codex", icon: Layout, desc: "IDE: opens dual-pane workspace for full code & canvas" },
+  { id: "codex", label: "Codex", icon: Layout, desc: "IDE: opens dual-pane workspace for code & live preview" },
   { id: "chart", label: "Chart", icon: BarChart2, desc: "Visual: generates interactive charts & data tables" },
 ] as const;
-
-const MODES = [
-  { id: "code", label: "Coding", color: "var(--color-mode-code)" },
-  { id: "architect", label: "Plan", color: "var(--color-mode-architect)" },
-  { id: "debug", label: "Debug", color: "var(--color-mode-debug)" },
-  { id: "general", label: "General", color: "var(--color-mode-general)" },
-  { id: "creative", label: "Creative", color: "var(--color-mode-creative)" },
-  { id: "medical", label: "Medical", color: "var(--color-mode-medical)" },
-  { id: "tutor", label: "Tutor", color: "var(--color-mode-tutor)" },
-];
 
 const MODELS = [
   {
@@ -70,7 +105,7 @@ const MODELS = [
     full: "Gemini 4 Hydrogen",
     desc: "Deepest reasoning (up to xhigh) for architecture",
   },
-];
+] as const;
 
 export default function Composer() {
   const s = useNexus((x) => x.session);
@@ -89,28 +124,75 @@ export default function Composer() {
   const [objectiveKind, setObjectiveKind] = useState<"plan" | "goal" | null>(null);
   const [objective, setObjective] = useState("");
   const [reviewTarget, setReviewTarget] = useState("");
+  const [menuOffset, setMenuOffset] = useState(96);
+  const [slashSelection, setSlashSelection] = useState({ query: "", index: 0 });
+  const [dismissedSlash, setDismissedSlash] = useState(false);
   const [symbolResults, setSymbolResults] = useState<SymbolItem[]>([]);
   const [symbolIndex, setSymbolIndex] = useState(0);
   const [dismissedSymbolQuery, setDismissedSymbolQuery] = useState<string | null>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
+  const cardRef = useRef<HTMLFormElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const pickerRef = useRef<HTMLDivElement>(null);
+  const slashListRef = useRef<HTMLDivElement>(null);
   const symbolListRef = useRef<HTMLDivElement>(null);
+  const prevValueRef = useRef(value);
+  const lastRestoredSessionRef = useRef<string | null>(null);
 
   const busy = Boolean(s?.busy || s?.planRunning || s?.goal?.status === "running");
-  const buildMode = isBuildMode(s?.mode ?? "code");
-  const canvasIterating = useNexus((x) => x.sidePanelTab === "canvas" && Boolean(x.codexCode.trim()) && isBuildMode(x.session?.mode ?? "code"));
+  const currentModeId = s?.mode ?? "code";
+  const mode = getModeDefinition(currentModeId);
+  const activeIntent = intentForMode(currentModeId);
+  const buildMode = isBuildMode(currentModeId);
+  const canvasIterating = useNexus(
+    (x) => x.sidePanelTab === "canvas" && Boolean(x.codexCode.trim()) && isBuildMode(x.session?.mode ?? "code"),
+  );
   const stopping = useNexus((x) => x.stopping);
 
-  // autogrow
+  // Restore last Ask / Plan / Build choice per conversation when switching sessions
+  useEffect(() => {
+    const sid = s?.sessionId ?? null;
+    if (!sid || sid === lastRestoredSessionRef.current) return;
+    lastRestoredSessionRef.current = sid;
+    const remembered = readConversationIntent(sid);
+    if (!remembered) return;
+    const rememberedMode = remembered.modeByIntent?.[remembered.intent];
+    if (!rememberedMode || rememberedMode === s?.mode || busy) return;
+    const def = getModeDefinition(rememberedMode);
+    void api
+      .setMode(def.id)
+      .then(() => {
+        useNexus.getState().patchSession({ mode: def.id, modeName: def.label });
+        if (!isBuildMode(def.id) && useNexus.getState().routerMode === "codex") {
+          useNexus.getState().setRouterMode("auto");
+        }
+      })
+      .catch(() => undefined);
+  }, [s?.sessionId, s?.mode, busy]);
+
+  // Reset dismissed slash popup when value changes
+  useEffect(() => {
+    if (prevValueRef.current !== value) {
+      prevValueRef.current = value;
+      setDismissedSlash(false);
+    }
+  }, [value]);
+
+  // Auto-grow up to 240px (CSS field-sizing: content handles modern browsers; JS fallback otherwise)
   useEffect(() => {
     const ta = taRef.current;
     if (!ta) return;
-    ta.style.height = "0px";
-    ta.style.height = `${Math.min(ta.scrollHeight, 220)}px`;
+    const supportsFieldSizing =
+      typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports("field-sizing", "content");
+    if (supportsFieldSizing) {
+      ta.style.height = "";
+      return;
+    }
+    ta.style.height = "auto";
+    ta.style.height = `${Math.min(Math.max(ta.scrollHeight, 50), 240)}px`;
   }, [value]);
 
-  // insert text event from templates or file explorer
+  // Insert text event from templates, welcome cards, command palette, or file explorer
   useEffect(() => {
     const handler = (e: Event) => {
       const customEvent = e as CustomEvent<string>;
@@ -123,16 +205,34 @@ export default function Composer() {
     return () => window.removeEventListener("nexus-insert-text", handler);
   }, []);
 
+  // / slash command suggestions
+  const commandQuery =
+    value.startsWith("/") && !value.includes(" ") && !value.includes("\n")
+      ? value.slice(1)
+      : null;
+  const slashHints: CommandHint[] = commandQuery === null ? [] : suggest(commandQuery);
+  const rawSlashSel = slashSelection.query === value ? slashSelection.index : 0;
+  const safeSlashSel = rawSlashSel < slashHints.length ? rawSlashSel : 0;
+  const slashOpen = slashHints.length > 0 && !dismissedSlash;
+
+  useEffect(() => {
+    if (!slashOpen) return;
+    slashListRef.current
+      ?.querySelector<HTMLElement>(`[data-command-index="${safeSlashSel}"]`)
+      ?.scrollIntoView({ block: "nearest" });
+  }, [slashOpen, safeSlashSel, value]);
+
   // # symbol quick-inject suggestions
   const symbolMatch = value.match(/(?:^|\s)#([a-zA-Z0-9_]*)$/);
-  const symbolQuery = symbolMatch !== null ? symbolMatch[1] : null;
+  const symbolQuery = symbolMatch !== null && !value.startsWith("/") ? symbolMatch[1] : null;
   const isSymbolOpen = symbolQuery !== null && dismissedSymbolQuery !== value;
 
   useEffect(() => {
     if (symbolQuery === null) return;
     let active = true;
     const timer = setTimeout(() => {
-      api.symbols(symbolQuery)
+      api
+        .symbols(symbolQuery)
         .then((res) => {
           if (active) {
             setSymbolResults(res.symbols || []);
@@ -157,6 +257,33 @@ export default function Composer() {
       ?.scrollIntoView({ block: "nearest" });
   }, [isSymbolOpen, symbolIndex, symbolResults.length]);
 
+  const applyModeSelection = (targetModeId: string) => {
+    const def = getModeDefinition(targetModeId);
+    saveConversationIntent(s?.sessionId, def.id);
+    if (!isBuildMode(def.id) && routerMode === "codex") {
+      setRouterMode("auto");
+    }
+    void api
+      .setMode(def.id)
+      .then(() => useNexus.getState().patchSession({ mode: def.id, modeName: def.label }))
+      .catch((e) => pushToast(e instanceof Error ? e.message : String(e)));
+  };
+
+  const selectIntent = (intent: ComposerIntent) => {
+    if (busy) {
+      pushToast("Wait for the current turn to finish before switching mode.");
+      return;
+    }
+    const targetModeId = resolveModeForIntent(s?.sessionId, intent);
+    applyModeSelection(targetModeId);
+  };
+
+  const selectCommand = (id: string) => {
+    setValue(`/${id} `);
+    setDismissedSlash(true);
+    taRef.current?.focus();
+  };
+
   const selectSymbol = (item: SymbolItem) => {
     const replacement = `#${item.file}:${item.line} (${item.name}) `;
     setValue((prev) =>
@@ -170,24 +297,82 @@ export default function Composer() {
 
   const submitCommand = (content: string) => {
     setValue("");
+    setDismissedSlash(false);
     void api
       .message(content)
       .catch((e) => pushToast(e instanceof Error ? e.message : String(e)));
   };
 
+  const openComposerSurface = (content: string): boolean => {
+    if (/^\/sessions?\s*$/i.test(content)) {
+      useNexus.getState().setVault(true);
+      return true;
+    }
+    if (/^\/review\s*$/i.test(content)) {
+      setReviewTarget("");
+      setReviewOpen(true);
+      return true;
+    }
+    if (/^\/plan\s*$/i.test(content)) {
+      setObjective("");
+      setObjectiveKind("plan");
+      return true;
+    }
+    if (/^\/goal\s*$/i.test(content)) {
+      setObjective("");
+      setObjectiveKind("goal");
+      return true;
+    }
+    if (/^\/model\s*$/i.test(content)) {
+      setModelOpen(true);
+      return true;
+    }
+    if (/^\/mode\s*$/i.test(content)) {
+      setModeOpen(true);
+      return true;
+    }
+    if (/^\/clear\s*$/i.test(content)) {
+      setClearOpen(true);
+      return true;
+    }
+    if (/^\/compact\s*$/i.test(content)) {
+      setCompactOpen(true);
+      return true;
+    }
+    if (/^\/(?:router|route)\s*$/i.test(content)) {
+      setRouterOpen(true);
+      return true;
+    }
+    if (/^\/context\s*$/i.test(content)) {
+      setContextOpen(true);
+      return true;
+    }
+    return false;
+  };
+
   const send = () => {
     const content = value.trim();
     if (!content || busy) return;
+    if (content.startsWith("/")) {
+      if (openComposerSurface(content)) {
+        setValue("");
+        return;
+      }
+      submitCommand(content);
+      return;
+    }
+
     const state = useNexus.getState();
-    if (buildMode && !content.startsWith("/") && state.sidePanelTab === "canvas" && state.codexCode.trim()) {
+    if (buildMode && state.sidePanelTab === "canvas" && state.codexCode.trim()) {
       setValue("");
       void state.sendCanvasFollowup(content);
       return;
     }
-    const currentRoute = useNexus.getState().routerMode;
+
+    const currentRoute = state.routerMode;
     const shouldOpenCodex = buildMode && (currentRoute === "codex" || isHtmlPrompt(content) || isCodingPrompt(content));
     if (shouldOpenCodex) {
-      useNexus.getState().setPendingCodexAutoOpen(true);
+      state.setPendingCodexAutoOpen(true);
     }
 
     let finalMessage = content;
@@ -199,6 +384,8 @@ export default function Composer() {
       finalMessage = `[Router: Codex Canvas]\n${content}`;
     } else if (currentRoute === "chart") {
       finalMessage = `[Router: Interactive Chart]\n${content}`;
+    } else {
+      finalMessage = `[Router: Auto]\n${content}`;
     }
 
     submitCommand(finalMessage);
@@ -233,12 +420,12 @@ export default function Composer() {
   };
 
   useEffect(() => {
-    if (!modelOpen && !modeOpen && !routerOpen && !reviewOpen && !clearOpen && !compactOpen && !objectiveKind) return;
+    if (!reviewOpen && !clearOpen && !compactOpen && !objectiveKind) return;
     const frame = requestAnimationFrame(() => {
       pickerRef.current?.querySelector<HTMLElement>("button, input, textarea")?.focus();
     });
     return () => cancelAnimationFrame(frame);
-  }, [modelOpen, modeOpen, routerOpen, reviewOpen, clearOpen, compactOpen, objectiveKind]);
+  }, [reviewOpen, clearOpen, compactOpen, objectiveKind]);
 
   const onPickerKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (e.key === "Escape") {
@@ -247,20 +434,6 @@ export default function Composer() {
       e.stopPropagation();
       closePickers();
       return;
-    }
-
-    if (modeOpen && e.key >= "1" && e.key <= "7") {
-      const idx = parseInt(e.key, 10) - 1;
-      if (idx >= 0 && idx < MODES.length) {
-        e.preventDefault();
-        const targetMode = MODES[idx];
-        void api
-          .setMode(targetMode.id)
-          .then(() => useNexus.getState().patchSession({ mode: targetMode.id, modeName: targetMode.label }))
-          .catch((err) => pushToast(err instanceof Error ? err.message : String(err)));
-        closePickers();
-        return;
-      }
     }
 
     const items = Array.from(
@@ -275,53 +448,89 @@ export default function Composer() {
     items[next]?.focus();
   };
 
-  const toggleModel = () => {
-    const current = s?.model ?? "gemini-flash-lite-latest";
-    const idx = MODELS.findIndex((m) => m.id === current);
-    const next = MODELS[(idx >= 0 ? idx + 1 : 1) % MODELS.length];
-    void api
-      .setModel(next.id)
-      .then(() => useNexus.getState().patchSession({ model: next.id, modelName: next.full }))
-      .catch((e) => pushToast(e instanceof Error ? e.message : String(e)));
+  const openDropdown = (which: "model" | "mode" | "router" | "context", next: boolean) => {
+    if (next) {
+      const trigger = cardRef.current?.querySelector<HTMLElement>(`[data-picker="${which}"]`) ?? null;
+      setMenuOffset(computeCardClearOffset(cardRef.current, trigger));
+    }
+    setModelOpen(which === "model" ? next : false);
+    setModeOpen(which === "mode" ? next : false);
+    setRouterOpen(which === "router" ? next : false);
+    setContextOpen(which === "context" ? next : false);
   };
 
-  const onKeyDown = (e: React.KeyboardEvent) => {
+  const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if ((e.altKey && e.key.toLowerCase() === "m") || ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "m")) {
       e.preventDefault();
-      setModeOpen((v) => !v);
-      setModelOpen(false);
-      setRouterOpen(false);
+      openDropdown("mode", !modeOpen);
       return;
     }
     if (e.altKey && e.key.toLowerCase() === "r") {
       e.preventDefault();
-      setRouterOpen((v) => !v);
-      setModelOpen(false);
-      setModeOpen(false);
-      setContextOpen(false);
+      openDropdown("router", !routerOpen);
       return;
     }
     if (e.altKey && e.key.toLowerCase() === "x") {
       e.preventDefault();
-      setContextOpen((v) => !v);
-      setModelOpen(false);
-      setModeOpen(false);
-      setRouterOpen(false);
+      openDropdown("context", !contextOpen);
       return;
     }
     if (e.altKey && e.key.toLowerCase() === "l") {
       e.preventDefault();
-      setModelOpen((v) => !v);
-      setModeOpen(false);
-      setRouterOpen(false);
-      setContextOpen(false);
+      openDropdown("model", !modelOpen);
       return;
     }
 
+    // Shift+Tab cycles Ask -> Plan -> Build -> Ask inside the composer textarea
+    if (e.key === "Tab" && e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey) {
+      e.preventDefault();
+      selectIntent(nextComposerIntent(activeIntent));
+      return;
+    }
+
+    // Slash command completion navigation
+    if (slashOpen) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setSlashSelection({ query: value, index: (safeSlashSel + 1) % slashHints.length });
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setSlashSelection({ query: value, index: (safeSlashSel + slashHints.length - 1) % slashHints.length });
+        return;
+      }
+      if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
+        e.preventDefault();
+        selectCommand(slashHints[safeSlashSel].id);
+        return;
+      }
+      if (e.key === "Escape") {
+        if (busy) return;
+        e.preventDefault();
+        e.stopPropagation();
+        setDismissedSlash(true);
+        return;
+      }
+    }
+
+    // # symbol quick-inject navigation
     if (isSymbolOpen && symbolResults.length > 0) {
-      if (e.key === "ArrowDown") { e.preventDefault(); setSymbolIndex((prev) => (prev + 1) % symbolResults.length); return; }
-      if (e.key === "ArrowUp") { e.preventDefault(); setSymbolIndex((prev) => (prev + symbolResults.length - 1) % symbolResults.length); return; }
-      if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) { e.preventDefault(); selectSymbol(symbolResults[symbolIndex]); return; }
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setSymbolIndex((prev) => (prev + 1) % symbolResults.length);
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setSymbolIndex((prev) => (prev + symbolResults.length - 1) % symbolResults.length);
+        return;
+      }
+      if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
+        e.preventDefault();
+        selectSymbol(symbolResults[symbolIndex]);
+        return;
+      }
       if (e.key === "Escape") {
         if (busy) return;
         e.preventDefault();
@@ -330,422 +539,786 @@ export default function Composer() {
         return;
       }
     }
+
     if (e.key === "Escape" && !value.trim()) {
       taRef.current?.blur();
       return;
     }
+
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
+      if (e.nativeEvent.isComposing || e.keyCode === 229) return;
       send();
     }
   };
 
-  const mode = MODES.find((m) => m.id === s?.mode) ?? MODES[0];
+  // Context window metrics & thresholds (75% amber, 90% red)
+  const totalTokens = s?.tokensUsed ?? 0;
+  const maxTokens = s?.contextWindow || 1_000_000;
+  const contextRatio = Math.min(totalTokens / maxTokens, 1);
+  const contextPercent = Math.round(contextRatio * 100);
+  const contextBarColor =
+    contextPercent >= 90 ? "bg-err" : contextPercent >= 75 ? "bg-attn" : "bg-live";
+
+  const hasText = value.trim().length > 0;
+  const placeholder = stopping
+    ? "Stopping response…"
+    : busy
+      ? "Nexus is working… (Esc to stop)"
+      : canvasIterating
+        ? "Describe what to change in Canvas…"
+        : activeIntent === "plan"
+          ? "Plan a project, tour, house, career, or coding architecture…"
+          : activeIntent === "ask"
+            ? "Ask a general-knowledge question…"
+            : "Write, refactor, debug, or build software & Canvas code…";
 
   return (
-    <div className="absolute bottom-[calc(4rem+env(safe-area-inset-bottom,0px))] md:bottom-5 left-0 right-0 z-30 mx-auto w-full max-w-[48rem] px-3 sm:px-4 pointer-events-none">
-      {/* Symbol Quick-Inject Suggestions */}
-      {isSymbolOpen && symbolResults.length > 0 && (
-        <div className="glass absolute bottom-[calc(100%+8px)] left-4 right-4 sm:left-4 sm:right-auto sm:w-[28rem] z-40 overflow-hidden rounded-[20px] shadow-2xl anim-rise border border-line">
-          <div className="flex items-center justify-between border-b border-line px-3.5 py-2 text-[11px] font-semibold text-fg-muted">
-            <span className="flex items-center gap-1.5 text-live">
-              <span className="font-mono text-sm">#</span>
-              <span>Workspace Symbols</span>
-            </span>
-            <span className="text-[10px] text-fg-subtle">{symbolResults.length} found</span>
-          </div>
-          <div
-            ref={symbolListRef}
-            role="listbox"
-            aria-label="Workspace symbols"
-            className="max-h-[18rem] overflow-y-auto overscroll-contain p-1.5 no-scrollbar"
-          >
-            {symbolResults.map((item, i) => (
-              <button
-                key={`${item.file}:${item.line}:${item.name}`}
-                type="button"
-                role="option"
-                aria-selected={i === symbolIndex}
-                data-symbol-index={i}
-                onClick={() => selectSymbol(item)}
-                className={`flex w-full items-center justify-between gap-3 rounded-[12px] px-3 py-2 text-left text-[12.5px] transition ${
-                  i === symbolIndex
-                    ? "bg-live-soft text-fg font-medium"
-                    : "text-fg-muted hover:bg-surface-2 hover:text-fg"
-                }`}
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    <span className="rounded bg-live-soft px-1.5 py-0.5 font-mono text-[10px] text-live uppercase">
-                      {item.kind}
-                    </span>
-                    <span className="font-mono font-medium text-fg truncate">{item.name}</span>
-                  </div>
-                  <div className="mt-0.5 truncate font-mono text-[11px] text-fg-subtle">
-                    {item.file}:{item.line}
-                  </div>
-                </div>
-                {item.signature && (
-                  <span className="hidden sm:inline-block max-w-[160px] truncate font-mono text-[10.5px] text-fg-subtle/80">
-                    {item.signature}
+    <div className="absolute bottom-[calc(4rem+env(safe-area-inset-bottom,0px))] md:bottom-4 left-0 right-0 z-30 mx-auto w-full max-w-[48rem] px-3 sm:px-4 pointer-events-none">
+        {/* Slash Command Suggestions */}
+        {slashOpen && (
+          <div className="glass absolute bottom-[calc(100%+8px)] left-3 right-3 sm:left-4 sm:right-auto sm:w-[28rem] z-40 overflow-hidden rounded-2xl shadow-float anim-rise border border-line pointer-events-auto">
+            <div className="flex items-center justify-between border-b border-line px-3.5 py-2 text-2xs font-semibold text-fg-muted">
+              <span className="flex items-center gap-1.5 text-live">
+                <span className="font-mono text-sm">/</span>
+                <span>Commands</span>
+              </span>
+              <span className="text-[10px] text-fg-subtle">{slashHints.length} shown</span>
+            </div>
+            <div
+              id="slash-command-options"
+              ref={slashListRef}
+              role="listbox"
+              aria-label="Slash commands"
+              className="max-h-[18rem] overflow-y-auto overscroll-contain p-1.5 no-scrollbar"
+            >
+              {slashHints.map((hi, i) => (
+                <button
+                  key={hi.id}
+                  type="button"
+                  role="option"
+                  aria-selected={i === safeSlashSel}
+                  data-command-index={i}
+                  onClick={() => selectCommand(hi.id)}
+                  className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-[13px] transition ${
+                    i === safeSlashSel
+                      ? "bg-live-soft text-fg font-medium"
+                      : "text-fg-muted hover:bg-surface-2 hover:text-fg"
+                  }`}
+                >
+                  <span className="w-5 text-center leading-none text-live text-[13px] shrink-0" aria-hidden="true">
+                    {hi.icon}
                   </span>
-                )}
-              </button>
-            ))}
+                  <span className="font-mono text-fg text-xs shrink-0">
+                    {hi.syntax.replace(/ \(.*/, "")}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate text-2xs text-fg-subtle">
+                    {hi.description}
+                  </span>
+                </button>
+              ))}
+            </div>
+            {slashHints.length > 1 && (
+              <div className="flex items-center justify-between border-t border-line px-3.5 py-1.5 text-[10.5px] text-fg-subtle">
+                <span>↑↓ navigate</span>
+                <span>↵ or ⇥ insert</span>
+                <span>⎋ dismiss</span>
+              </div>
+            )}
           </div>
-          <div className="flex items-center justify-between border-t border-line px-3.5 py-1.5 text-[10.5px] text-fg-subtle">
-            <span>↑↓ navigate</span>
-            <span>↵ or ⇥ inject</span>
-            <span>⎋ dismiss</span>
-          </div>
-        </div>
-      )}
+        )}
 
-      {/* Composer Dock: 22px radius, glass, floating 16px above status line (Section 10 & 11) */}
-      <div
-        onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); setIsDragging(true); }}
-        onDragLeave={(e) => { e.preventDefault(); e.stopPropagation(); setIsDragging(false); }}
-        onDrop={(e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          setIsDragging(false);
-          if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-            const names = Array.from(e.dataTransfer.files).map((f) => `@${f.name}`).join(" ");
-            setValue((prev) => (prev ? `${prev} ${names} ` : `${names} `));
-            taRef.current?.focus();
-          }
-        }}
-        className={`pointer-events-auto glass relative overflow-hidden rounded-[22px] border transition-all duration-150 ${
-          isDragging
-            ? "border-live bg-live-soft ring-2 ring-live/25"
-            : busy
-              ? "border-line ring-1 ring-live/20"
-              : "border-line shadow-float focus-within:border-field-edge focus-within:ring-2 focus-within:ring-live/15"
-        }`}
-      >
-        {/* Hidden file input for paperclip */}
-        <input
-          ref={fileInputRef}
-          type="file"
-          multiple
-          className="hidden"
-          onChange={(e) => {
-            if (e.target.files && e.target.files.length > 0) {
-              const names = Array.from(e.target.files).map((f) => `@${f.name}`).join(" ");
+        {/* Symbol Quick-Inject Suggestions */}
+        {isSymbolOpen && symbolResults.length > 0 && (
+          <div className="glass absolute bottom-[calc(100%+8px)] left-3 right-3 sm:left-4 sm:right-auto sm:w-[28rem] z-40 overflow-hidden rounded-2xl shadow-float anim-rise border border-line pointer-events-auto">
+            <div className="flex items-center justify-between border-b border-line px-3.5 py-2 text-2xs font-semibold text-fg-muted">
+              <span className="flex items-center gap-1.5 text-live">
+                <span className="font-mono text-sm">#</span>
+                <span>Workspace Symbols</span>
+              </span>
+              <span className="text-[10px] text-fg-subtle">{symbolResults.length} found</span>
+            </div>
+            <div
+              ref={symbolListRef}
+              role="listbox"
+              aria-label="Workspace symbols"
+              className="max-h-[18rem] overflow-y-auto overscroll-contain p-1.5 no-scrollbar"
+            >
+              {symbolResults.map((item, i) => (
+                <button
+                  key={`${item.file}:${item.line}:${item.name}`}
+                  type="button"
+                  role="option"
+                  aria-selected={i === symbolIndex}
+                  data-symbol-index={i}
+                  onClick={() => selectSymbol(item)}
+                  className={`flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-[13px] transition ${
+                    i === symbolIndex
+                      ? "bg-live-soft text-fg font-medium"
+                      : "text-fg-muted hover:bg-surface-2 hover:text-fg"
+                  }`}
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className="rounded bg-live-soft px-1.5 py-0.5 font-mono text-[10px] text-live uppercase">
+                        {item.kind}
+                      </span>
+                      <span className="font-mono font-medium text-fg truncate">{item.name}</span>
+                    </div>
+                    <div className="mt-0.5 truncate font-mono text-2xs text-fg-subtle">
+                      {item.file}:{item.line}
+                    </div>
+                  </div>
+                  {item.signature && (
+                    <span className="hidden sm:inline-block max-w-[160px] truncate font-mono text-[10.5px] text-fg-subtle">
+                      {item.signature}
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+            <div className="flex items-center justify-between border-t border-line px-3.5 py-1.5 text-[10.5px] text-fg-subtle">
+              <span>↑↓ navigate</span>
+              <span>↵ or ⇥ inject</span>
+              <span>⎋ dismiss</span>
+            </div>
+          </div>
+        )}
+
+        {/* Composer Card: 16px radius, 1px hairline border, ring on :focus-within only */}
+        <form
+          ref={cardRef}
+          onSubmit={(e) => {
+            e.preventDefault();
+            send();
+          }}
+          onDragOver={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            setIsDragging(true);
+          }}
+          onDragLeave={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            setIsDragging(false);
+          }}
+          onDrop={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            setIsDragging(false);
+            if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+              const names = Array.from(e.dataTransfer.files)
+                .map((f) => `@${f.name}`)
+                .join(" ");
               setValue((prev) => (prev ? `${prev} ${names} ` : `${names} `));
               taRef.current?.focus();
             }
           }}
-        />
+          className={`composer-card pointer-events-auto relative overflow-hidden rounded-2xl border bg-[var(--glass-fill)] backdrop-blur-xl shadow-float transition-[border-color,box-shadow] duration-150 ${
+            isDragging
+              ? "border-live bg-live-soft ring-2 ring-live/25"
+              : "border-line focus-within:border-live focus-within:ring-2 focus-within:ring-live/25"
+          }`}
+        >
+          {/* Hidden file input for attach */}
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            tabIndex={-1}
+            aria-hidden="true"
+            className="hidden"
+            onChange={(e) => {
+              if (e.target.files && e.target.files.length > 0) {
+                const names = Array.from(e.target.files)
+                  .map((f) => `@${f.name}`)
+                  .join(" ");
+                setValue((prev) => (prev ? `${prev} ${names} ` : `${names} `));
+                taRef.current?.focus();
+              }
+              e.target.value = "";
+            }}
+          />
 
-        {/* Main Textarea Area */}
-        <div className="flex items-start justify-between gap-2 px-4 pb-1 pt-3 sm:px-5 sm:pt-4">
+          {/* Top Row: Intent Switcher (Ask / Plan / Build) + Real Mode Caption */}
+          <div className="flex items-center justify-between gap-3 px-3 pt-2.5 sm:px-4">
+            <div
+              role="tablist"
+              aria-label="Composer intent"
+              className="inline-flex shrink-0 items-center rounded-lg border border-line bg-surface-2/70 p-0.5"
+              onKeyDown={(e) => {
+                if (e.key !== "ArrowLeft" && e.key !== "ArrowRight" && e.key !== "Home" && e.key !== "End") return;
+                e.preventDefault();
+                const currentIdx = COMPOSER_INTENTS.indexOf(activeIntent);
+                let nextIdx = currentIdx;
+                if (e.key === "ArrowRight") nextIdx = (currentIdx + 1) % COMPOSER_INTENTS.length;
+                else if (e.key === "ArrowLeft") nextIdx = (currentIdx + COMPOSER_INTENTS.length - 1) % COMPOSER_INTENTS.length;
+                else if (e.key === "Home") nextIdx = 0;
+                else if (e.key === "End") nextIdx = COMPOSER_INTENTS.length - 1;
+                selectIntent(COMPOSER_INTENTS[nextIdx]);
+              }}
+            >
+              {INTENT_TABS.map((tab) => {
+                const selected = activeIntent === tab.id;
+                const TabIcon = tab.icon;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={selected}
+                    tabIndex={selected ? 0 : -1}
+                    onClick={() => selectIntent(tab.id)}
+                    className={`flex h-7 pointer-coarse:h-8 items-center gap-1.5 rounded-[6px] px-2.5 text-[13px] font-medium transition ${
+                      selected
+                        ? "border border-line-strong bg-surface-1 text-fg shadow-raised"
+                        : "border border-transparent text-fg-muted hover:text-fg"
+                    }`}
+                  >
+                    <TabIcon size={13} strokeWidth={1.65} aria-hidden="true" />
+                    <span>{tab.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <span className="hidden xs:block min-w-0 truncate text-right text-xs text-fg-muted">
+              {mode.caption}
+            </span>
+          </div>
+
+          {/* Middle Row: Textarea (no outline, transparent, auto-grow to ~240px, 14px/16px padding) */}
           <textarea
             ref={taRef}
             value={value}
             rows={1}
+            enterKeyHint="send"
+            data-gramm="false"
+            data-gramm_editor="false"
+            data-enable-grammarly="false"
             onChange={(e) => setValue(e.target.value)}
             onKeyDown={onKeyDown}
+            role="combobox"
             aria-label="Message Nexus"
-            placeholder={
-              stopping
-                ? "Stopping response…"
-                : busy
-                  ? "Nexus is working… (Esc to stop)"
-                  : canvasIterating
-                    ? "Describe what to change in Canvas…"
-                    : "Ask Nexus to plan, build or review"
-            }
-            className="block max-h-[220px] min-h-[44px] w-full resize-none bg-transparent px-1 text-sm leading-relaxed outline-none placeholder:text-fg-subtle focus-visible:outline-none"
+            aria-autocomplete="list"
+            aria-expanded={slashOpen || (isSymbolOpen && symbolResults.length > 0)}
+            aria-controls={slashOpen ? "slash-command-options" : undefined}
+            aria-haspopup="listbox"
+            placeholder={placeholder}
+            className="composer-textarea block w-full resize-none overflow-y-auto bg-transparent px-4 py-[14px] text-base leading-[22px] text-fg outline-none focus-visible:outline-none placeholder:text-fg-subtle"
           />
 
-          {/* Quick Action Chips: [ # ] [ 📎 ] */}
-          <div className="flex shrink-0 items-center gap-1.5 pt-1 text-fg-subtle select-none">
-            <button
-              type="button"
-              onClick={() => {
-                setValue((prev) => (prev ? (prev.endsWith(" ") ? `${prev}#` : `${prev} #`) : "#"));
-                setTimeout(() => taRef.current?.focus(), 50);
-              }}
-              title="Symbol reference (#)"
-              aria-label="Insert symbol reference (#)"
-              className="flex h-6 min-w-6 sm:h-5 sm:min-w-5 pointer-coarse:h-8 pointer-coarse:min-w-8 items-center justify-center rounded border border-line bg-surface-2/40 px-1.5 font-mono text-xs sm:text-2xs text-fg-subtle hover:border-line-strong hover:text-fg transition"
-            >
-              #
-            </button>
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              title="Attach files"
-              aria-label="Attach files"
-              className="flex h-6 w-6 sm:h-5 sm:w-5 pointer-coarse:h-8 pointer-coarse:w-8 items-center justify-center rounded border border-line bg-surface-2/40 text-fg-subtle hover:border-line-strong hover:text-fg transition"
-            >
-              <Paperclip size={12} strokeWidth={1.5} />
-            </button>
-          </div>
-        </div>
-
-        {/* Bottom chip row */}
-        <div className="flex items-center justify-between gap-2 border-t border-line/60 px-3 py-1.5 sm:px-4">
-          <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5 sm:gap-2">
-            <ModelChip
-              session={s}
-              open={modelOpen}
-              onOpenChange={setModelOpen}
-              onPick={(id) => {
-                void api
-                  .setModel(id)
-                  .then(() => useNexus.getState().patchSession({ model: id, modelName: MODELS.find((m) => m.id === id)?.full ?? id }))
-                  .catch((e) => pushToast(e instanceof Error ? e.message : String(e)));
-                closePickers();
-              }}
-            />
-            <ModeChip
-              session={s}
-              mode={mode}
-              open={modeOpen}
-              onOpenChange={setModeOpen}
-              onPick={(id) => {
-                void api
-                  .setMode(id)
-                  .then(() => useNexus.getState().patchSession({ mode: id, modeName: MODES.find((m) => m.id === id)?.label ?? id }))
-                  .catch((e) => pushToast(e instanceof Error ? e.message : String(e)));
-                closePickers();
-              }}
-            />
-            <RouterChip
-              routerMode={routerMode}
-              buildMode={buildMode}
-              open={routerOpen}
-              onOpenChange={setRouterOpen}
-              onPick={(id: RouterMode) => {
-                setRouterMode(id);
-                pushToast(`Router: ${ROUTER_ROUTES.find((r) => r.id === id)?.label} activated`);
-                closePickers();
-              }}
-            />
-            <ContextChip
-              session={s}
-              welcome={welcome}
-              open={contextOpen}
-              onOpenChange={setContextOpen}
-              onCompact={() => {
-                closePickers();
-                void api
-                  .message("/compact")
-                  .then(() => pushToast("Compacting session history…"))
-                  .catch((e) => pushToast(e instanceof Error ? e.message : String(e)));
-              }}
-              onClear={() => {
-                closePickers();
-                setClearOpen(true);
-              }}
-              onOpenStats={() => {
-                closePickers();
-                useNexus.getState().setStatsModalOpen(true);
-              }}
-            />
-          </div>
-
-          <div className="flex shrink-0 items-center gap-2">
-            {busy ? (
-              <button
-                type="button"
-                aria-label={stopping ? "Stopping current response" : "Stop current response"}
-                title={stopping ? "Stopping response… (click again to retry)" : "Stop response (Escape)"}
-                onClick={() => void useNexus.getState().requestStop()}
-                className={`flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium active:scale-95 transition ${
-                  stopping
-                    ? "bg-err/15 text-err border-err/50 animate-pulse"
-                    : "bg-err-soft text-err border-err/30 hover:bg-err/20"
-                }`}
+          {/* Bottom Row: Grouped Config (Model | Mode | Router) + Right Actions (#, Attach, Context %, Send/Stop) */}
+          <div className="flex flex-wrap xs:flex-nowrap items-center justify-between gap-2 px-3 pb-3 sm:px-4">
+            <div className="min-w-0 max-w-full overflow-x-auto no-scrollbar">
+              <div
+                role="group"
+                aria-label="Model, mode, and router configuration"
+                className="inline-flex items-center rounded-lg border border-line bg-surface-1/80 divide-x divide-line overflow-hidden"
               >
-                <Square size={11} fill="currentColor" />
-                <span className="hidden sm:inline">{stopping ? "Stopping" : "Stop"}</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={send}
-                disabled={!value.trim()}
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-surface-2 text-fg border border-line hover:bg-surface-3 active:scale-95 transition disabled:opacity-30 disabled:cursor-not-allowed shadow-sm"
-                aria-label="Send message"
-                title="Send message (Enter)"
-              >
-                <ArrowUp size={15} strokeWidth={2} />
-              </button>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* Backdrop to dismiss interactive surfaces on click outside */}
-      {(reviewOpen || clearOpen || compactOpen || objectiveKind) && (
-        <div
-          className="fixed inset-0 z-30"
-          onClick={closePickers}
-          aria-hidden="true"
-        />
-      )}
-
-      {/* Popovers for Review, Clear, Compact, Plan/Goal */}
-      {(reviewOpen || clearOpen || compactOpen || objectiveKind) && (
-        <div ref={pickerRef} className="contents" onKeyDown={onPickerKeyDown}>
-
-          {reviewOpen && (
-            <Popover title="Code Review Scope">
-              <Row active={false} onClick={() => { setReviewOpen(false); submitCommand("/review staged"); }}>
-                <span className="text-[12.5px] font-medium">Staged changes</span>
-                <span className="text-[10px] text-fg-subtle">staged</span>
-              </Row>
-              <Row active={false} onClick={() => { setReviewOpen(false); submitCommand("/review last 3"); }}>
-                <span className="text-[12.5px] font-medium">Last 3 commits</span>
-                <span className="text-[10px] text-fg-subtle">last 3</span>
-              </Row>
-              <Row active={false} onClick={() => { setReviewOpen(false); submitCommand("/review last 5"); }}>
-                <span className="text-[12.5px] font-medium">Last 5 commits</span>
-                <span className="text-[10px] text-fg-subtle">last 5</span>
-              </Row>
-              <div className="border-t border-line p-2">
-                <input
-                  value={reviewTarget}
-                  aria-label="Custom code review target"
-                  onChange={(e) => setReviewTarget(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && reviewTarget.trim()) {
-                      e.preventDefault();
-                      setReviewOpen(false);
-                      submitCommand(`/review ${reviewTarget.trim()}`);
-                    }
+                <ModelCell
+                  session={s}
+                  sideOffset={menuOffset}
+                  open={modelOpen}
+                  onOpenChange={(next) => openDropdown("model", next)}
+                  onPick={(id) => {
+                    void api
+                      .setModel(id)
+                      .then(() =>
+                        useNexus.getState().patchSession({
+                          model: id,
+                          modelName: MODELS.find((m) => m.id === id)?.full ?? id,
+                        }),
+                      )
+                      .catch((e) => pushToast(e instanceof Error ? e.message : String(e)));
+                    closePickers();
                   }}
-                  placeholder="commit ref, branch name, or file…"
-                  className="w-full rounded-[10px] border border-line bg-surface-2 px-2.5 py-1.5 text-[11.5px] text-fg outline-none placeholder:text-fg-subtle focus:border-live/50"
+                />
+                <ModeCell
+                  mode={mode}
+                  sideOffset={menuOffset}
+                  open={modeOpen}
+                  onOpenChange={(next) => openDropdown("mode", next)}
+                  onPick={(id) => {
+                    applyModeSelection(id);
+                    closePickers();
+                  }}
+                />
+                <RouterCell
+                  routerMode={routerMode}
+                  buildMode={buildMode}
+                  sideOffset={menuOffset}
+                  open={routerOpen}
+                  onOpenChange={(next) => openDropdown("router", next)}
+                  onPick={(id: RouterMode) => {
+                    setRouterMode(id);
+                    pushToast(`Router: ${ROUTER_ROUTES.find((r) => r.id === id)?.label} activated`);
+                    closePickers();
+                  }}
                 />
               </div>
-            </Popover>
-          )}
+            </div>
 
-          {objectiveKind && (
-            <Popover title={objectiveKind === "plan" ? "Plan Implementation" : "Autonomous Goal"}>
-              <div className="p-3">
-                <p id="objective-hint" className="mb-2 text-[11px] leading-relaxed text-fg-subtle">
-                  {objectiveKind === "plan"
-                    ? "Analyze the repository read-only and formulate an approval-gated plan."
-                    : "Nexus will run verified workspace iterations autonomously. Press Escape any time to stop."}
-                </p>
-                <textarea
-                  autoFocus
-                  value={objective}
-                  aria-label={objectiveKind === "plan" ? "Implementation plan objective" : "Autonomous goal objective"}
-                  aria-describedby="objective-hint"
-                  onChange={(e) => setObjective(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-                      e.preventDefault();
-                      submitObjective();
-                    }
+            {/* Right Actions: #, Attach, Context %, Send/Stop */}
+            <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-1.5">
+              <HoverTip content="Insert symbol (#)">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setValue((prev) => (prev ? (prev.endsWith(" ") ? `${prev}#` : `${prev} #`) : "#"));
+                    setTimeout(() => taRef.current?.focus(), 20);
                   }}
-                  placeholder={objectiveKind === "plan" ? "What should Nexus plan?" : "What goal should Nexus accomplish?"}
-                  className="min-h-20 w-full resize-y rounded-[12px] border border-line bg-surface-2 px-3 py-2 text-[12.5px] leading-relaxed text-fg outline-none placeholder:text-fg-subtle focus:border-live/50"
-                />
-                <div className="mt-2.5 flex items-center justify-between gap-2">
-                  <span className="text-[10px] text-fg-subtle">⌘/Ctrl + ↵ to begin</span>
+                  aria-label="Insert symbol reference (#)"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-fg-muted hover:bg-surface-2 hover:text-fg transition"
+                >
+                  <Hash size={15} strokeWidth={1.7} aria-hidden="true" />
+                </button>
+              </HoverTip>
+
+              <HoverTip content="Attach files">
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  aria-label="Attach files"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-fg-muted hover:bg-surface-2 hover:text-fg transition"
+                >
+                  <Paperclip size={15} strokeWidth={1.7} aria-hidden="true" />
+                </button>
+              </HoverTip>
+
+              <ContextCell
+                session={s}
+                welcome={welcome}
+                cardRef={cardRef}
+                sideOffset={menuOffset}
+                contextPercent={contextPercent}
+                open={contextOpen}
+                onOpenChange={(next) => openDropdown("context", next)}
+                onCompact={() => {
+                  closePickers();
+                  void api
+                    .message("/compact")
+                    .then(() => pushToast("Compacting session history…"))
+                    .catch((e) => pushToast(e instanceof Error ? e.message : String(e)));
+                }}
+                onClear={() => {
+                  closePickers();
+                  setClearOpen(true);
+                }}
+                onOpenStats={() => {
+                  closePickers();
+                  useNexus.getState().setStatsModalOpen(true);
+                }}
+              />
+
+              {busy ? (
+                <HoverTip align="end" content={stopping ? "Stopping response…" : "Stop response (Esc)"}>
                   <button
                     type="button"
-                    disabled={!objective.trim() || busy}
-                    onClick={submitObjective}
-                    className="spring-press rounded-full bg-primary px-3.5 py-1.5 text-[11.5px] font-medium text-primary-fg shadow-raised transition hover:opacity-90 active:scale-95 disabled:opacity-40"
+                    aria-label={stopping ? "Stopping current response" : "Stop current response"}
+                    onClick={() => void useNexus.getState().requestStop()}
+                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition active:scale-95 ${
+                      stopping
+                        ? "bg-err text-canvas animate-pulse"
+                        : "bg-primary text-primary-fg shadow-raised hover:opacity-90"
+                    }`}
                   >
-                    {objectiveKind === "plan" ? "Generate Plan" : "Start Goal"}
+                    <Square size={12} fill="currentColor" aria-hidden="true" />
                   </button>
+                </HoverTip>
+              ) : (
+                <HoverTip align="end" content="Send message (Enter)">
+                  <button
+                    type="submit"
+                    disabled={!hasText}
+                    aria-label="Send message"
+                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition ${
+                      hasText
+                        ? "bg-primary text-primary-fg shadow-raised hover:opacity-90 active:scale-95"
+                        : "border border-line-strong bg-surface-3 text-fg-muted cursor-not-allowed"
+                    }`}
+                  >
+                    <ArrowUp size={16} strokeWidth={2.1} aria-hidden="true" />
+                  </button>
+                </HoverTip>
+              )}
+            </div>
+          </div>
+
+          {/* Context bar flush on the card's bottom edge */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] bg-line/40"
+          >
+            <div
+              className={`h-full transition-all duration-300 ${contextBarColor}`}
+              style={{ width: `${totalTokens === 0 ? 0 : Math.max(contextPercent, 2)}%` }}
+            />
+          </div>
+        </form>
+
+        {/* Hint Line below card (12px, muted) */}
+        <p className="pointer-events-auto mt-1.5 sm:mt-2 px-1 text-xs text-fg-muted select-none tracking-[-0.01em] sm:tracking-normal">
+          <kbd className="rounded border border-line bg-surface-2 px-1 sm:px-1.5 py-0.5 font-mono text-[10px] sm:text-[11px] text-fg-muted">
+            Enter
+          </kbd>
+          {" to send · "}
+          <kbd className="rounded border border-line bg-surface-2 px-1 sm:px-1.5 py-0.5 font-mono text-[10px] sm:text-[11px] text-fg-muted">
+            Shift
+          </kbd>
+          +
+          <kbd className="rounded border border-line bg-surface-2 px-1 sm:px-1.5 py-0.5 font-mono text-[10px] sm:text-[11px] text-fg-muted">
+            Enter
+          </kbd>
+          {" for new line · "}
+          <kbd className="rounded border border-line bg-surface-2 px-1 sm:px-1.5 py-0.5 font-mono text-[10px] sm:text-[11px] text-fg-muted">
+            /
+          </kbd>
+          {" for commands"}
+        </p>
+
+        {/* Backdrop to dismiss interactive command popovers on click outside */}
+        {(reviewOpen || clearOpen || compactOpen || objectiveKind) && (
+          <div
+            className="pointer-events-auto fixed inset-0 z-30"
+            onClick={closePickers}
+            aria-hidden="true"
+          />
+        )}
+
+        {/* Popovers for Review, Clear, Compact, Plan/Goal */}
+        {(reviewOpen || clearOpen || compactOpen || objectiveKind) && (
+          <div ref={pickerRef} className="pointer-events-auto contents" onKeyDown={onPickerKeyDown}>
+            {reviewOpen && (
+              <Popover title="Code Review Scope">
+                <Row active={false} onClick={() => { setReviewOpen(false); submitCommand("/review staged"); }}>
+                  <span className="text-[13px] font-medium">Staged changes</span>
+                  <span className="text-2xs text-fg-subtle">staged</span>
+                </Row>
+                <Row active={false} onClick={() => { setReviewOpen(false); submitCommand("/review last 3"); }}>
+                  <span className="text-[13px] font-medium">Last 3 commits</span>
+                  <span className="text-2xs text-fg-subtle">last 3</span>
+                </Row>
+                <Row active={false} onClick={() => { setReviewOpen(false); submitCommand("/review last 5"); }}>
+                  <span className="text-[13px] font-medium">Last 5 commits</span>
+                  <span className="text-2xs text-fg-subtle">last 5</span>
+                </Row>
+                <div className="border-t border-line p-2">
+                  <input
+                    value={reviewTarget}
+                    aria-label="Custom code review target"
+                    onChange={(e) => setReviewTarget(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && reviewTarget.trim()) {
+                        e.preventDefault();
+                        setReviewOpen(false);
+                        submitCommand(`/review ${reviewTarget.trim()}`);
+                      }
+                    }}
+                    placeholder="commit ref, branch name, or file…"
+                    className="w-full rounded-lg border border-line bg-surface-2 px-2.5 py-1.5 text-xs text-fg outline-none placeholder:text-fg-subtle focus:border-live"
+                  />
                 </div>
-              </div>
-            </Popover>
-          )}
+              </Popover>
+            )}
 
-          {clearOpen && (
-            <Popover title="Clear Conversation">
-              <p className="px-3.5 py-2 text-[11.5px] leading-relaxed text-fg-subtle">
-                Start a clean session and clear the transcript view.
-              </p>
-              <Row active={false} onClick={() => { closePickers(); submitCommand("/clear"); }}>
-                <span className="text-[12.5px] font-medium text-err">Clear Chat</span>
-              </Row>
-              <Row active={false} onClick={closePickers}>
-                <span className="text-[12.5px] font-medium">Keep Current</span>
-              </Row>
-            </Popover>
-          )}
+            {objectiveKind && (
+              <Popover title={objectiveKind === "plan" ? "Plan Implementation" : "Autonomous Goal"}>
+                <div className="p-3">
+                  <p id="objective-hint" className="mb-2 text-2xs leading-relaxed text-fg-subtle">
+                    {objectiveKind === "plan"
+                      ? "Analyze the repository read-only and formulate an approval-gated plan."
+                      : "Nexus will run verified workspace iterations autonomously. Press Escape any time to stop."}
+                  </p>
+                  <textarea
+                    autoFocus
+                    value={objective}
+                    aria-label={objectiveKind === "plan" ? "Implementation plan objective" : "Autonomous goal objective"}
+                    aria-describedby="objective-hint"
+                    onChange={(e) => setObjective(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                        e.preventDefault();
+                        submitObjective();
+                      }
+                    }}
+                    placeholder={objectiveKind === "plan" ? "What should Nexus plan?" : "What goal should Nexus accomplish?"}
+                    className="min-h-20 w-full resize-y rounded-xl border border-line bg-surface-2 px-3 py-2 text-[13px] leading-relaxed text-fg outline-none placeholder:text-fg-subtle focus:border-live"
+                  />
+                  <div className="mt-2.5 flex items-center justify-between gap-2">
+                    <span className="text-[10px] text-fg-subtle">⌘/Ctrl + ↵ to begin</span>
+                    <button
+                      type="button"
+                      disabled={!objective.trim() || busy}
+                      onClick={submitObjective}
+                      className="spring-press rounded-full bg-primary px-3.5 py-1.5 text-xs font-medium text-primary-fg shadow-raised transition hover:opacity-90 active:scale-95 disabled:opacity-40"
+                    >
+                      {objectiveKind === "plan" ? "Generate Plan" : "Start Goal"}
+                    </button>
+                  </div>
+                </div>
+              </Popover>
+            )}
 
-          {compactOpen && (
-            <Popover title="Compact Context">
-              <p className="px-3.5 py-2 text-[11.5px] leading-relaxed text-fg-subtle">
-                Condense older messages into a summary to reclaim token space.
-              </p>
-              <Row active={false} onClick={() => { closePickers(); submitCommand("/compact"); }}>
-                <span className="text-[12.5px] font-medium text-live">Compact Now</span>
-              </Row>
-              <Row active={false} onClick={closePickers}>
-                <span className="text-[12.5px] font-medium">Cancel</span>
-              </Row>
-            </Popover>
-          )}
-        </div>
-      )}
-    </div>
+            {clearOpen && (
+              <Popover title="Clear Conversation">
+                <p className="px-3.5 py-2 text-xs leading-relaxed text-fg-subtle">
+                  Start a clean session and clear the transcript view.
+                </p>
+                <Row active={false} onClick={() => { closePickers(); submitCommand("/clear"); }}>
+                  <span className="text-[13px] font-medium text-err">Clear Chat</span>
+                </Row>
+                <Row active={false} onClick={closePickers}>
+                  <span className="text-[13px] font-medium">Keep Current</span>
+                </Row>
+              </Popover>
+            )}
+
+            {compactOpen && (
+              <Popover title="Compact Context">
+                <p className="px-3.5 py-2 text-xs leading-relaxed text-fg-subtle">
+                  Condense older messages into a summary to reclaim token space.
+                </p>
+                <Row active={false} onClick={() => { closePickers(); submitCommand("/compact"); }}>
+                  <span className="text-[13px] font-medium text-live">Compact Now</span>
+                </Row>
+                <Row active={false} onClick={closePickers}>
+                  <span className="text-[13px] font-medium">Cancel</span>
+                </Row>
+              </Popover>
+            )}
+          </div>
+        )}
+      </div>
   );
 }
 
-/* ── Chip components (rendered after main island) ─────────────────────── */
+let activeHoverTipDismiss: (() => void) | null = null;
+let lastHoverTipClosedAt = 0;
 
-function shortModel(name: string): string {
-  if (!name) return "Model";
-  if (/hydrogen/i.test(name)) return "4 Hydrogen";
-  if (/lite/i.test(name)) return "Flash Lite";
-  if (/flash/i.test(name)) return "Flash";
-  return name.replace(/^Gemini\s*/i, "").trim() || name;
+function HoverTip({
+  content,
+  disabled = false,
+  align = "center",
+  clearCardRef,
+  className = "",
+  contentClassName = "",
+  children,
+}: {
+  content: React.ReactNode;
+  disabled?: boolean;
+  align?: "start" | "center" | "end";
+  clearCardRef?: React.RefObject<HTMLFormElement | null>;
+  className?: string;
+  contentClassName?: string;
+  children: React.ReactNode;
+}) {
+  const tipId = useId();
+  const anchorRef = useRef<HTMLSpanElement>(null);
+  const tipRef = useRef<HTMLDivElement>(null);
+  const timerRef = useRef<number | null>(null);
+  const pointerDownRef = useRef(false);
+  const suppressFocusUntilRef = useRef(0);
+  const prevDisabledRef = useRef(disabled);
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState<{ left: number; bottom: number } | null>(null);
+
+  const clearTimer = useCallback(() => {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+  }, []);
+
+  const hide = useCallback(() => {
+    clearTimer();
+    setOpen((was) => {
+      if (was) lastHoverTipClosedAt = Date.now();
+      return false;
+    });
+    setPos(null);
+  }, [clearTimer]);
+
+  const show = useCallback(
+    (delayMs: number) => {
+      clearTimer();
+      if (disabled) return;
+      const run = () => {
+        timerRef.current = null;
+        if (activeHoverTipDismiss && activeHoverTipDismiss !== hide) {
+          activeHoverTipDismiss();
+        }
+        activeHoverTipDismiss = hide;
+        setOpen(true);
+      };
+      if (delayMs <= 0) run();
+      else timerRef.current = window.setTimeout(run, delayMs);
+    },
+    [clearTimer, disabled, hide],
+  );
+
+  // Suppress re-opening on return focus when a dropdown transitions open -> closed (e.g. Escape).
+  useEffect(() => {
+    if (disabled && !prevDisabledRef.current) {
+      hide();
+    } else if (!disabled && prevDisabledRef.current) {
+      suppressFocusUntilRef.current = Date.now() + 300;
+    }
+    prevDisabledRef.current = disabled;
+  }, [disabled, hide]);
+
+  useEffect(() => {
+    return () => {
+      clearTimer();
+      if (activeHoverTipDismiss === hide) activeHoverTipDismiss = null;
+    };
+  }, [clearTimer, hide]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") hide();
+    };
+    const onScroll = () => hide();
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("scroll", onScroll, true);
+    window.addEventListener("blur", hide);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("scroll", onScroll, true);
+      window.removeEventListener("blur", hide);
+    };
+  }, [open, hide]);
+
+  useLayoutEffect(() => {
+    if (!open || !anchorRef.current || !tipRef.current) return;
+    const anchorRect = anchorRef.current.getBoundingClientRect();
+    const cardRect = clearCardRef?.current?.getBoundingClientRect();
+    const tipRect = tipRef.current.getBoundingClientRect();
+    const topBoundary = cardRect ? Math.min(anchorRect.top, cardRect.top) : anchorRect.top;
+    const margin = 12;
+    let left =
+      align === "start"
+        ? anchorRect.left
+        : align === "end"
+          ? anchorRect.right - tipRect.width
+          : anchorRect.left + anchorRect.width / 2 - tipRect.width / 2;
+    left = Math.max(margin, Math.min(left, window.innerWidth - tipRect.width - margin));
+    const maxBottom = window.innerHeight - tipRect.height - margin;
+    const bottom = Math.min(maxBottom, Math.max(margin, window.innerHeight - topBoundary + 8));
+    setPos((prev) => (prev && prev.left === left && prev.bottom === bottom ? prev : { left, bottom }));
+  }, [open, align, clearCardRef]);
+
+  return (
+    <>
+      <span
+        ref={anchorRef}
+        className={`inline-flex ${className}`}
+        aria-describedby={open ? tipId : undefined}
+        onMouseEnter={() => {
+          if (disabled) return;
+          const quick = Date.now() - lastHoverTipClosedAt < 400;
+          show(quick ? 16 : 90);
+        }}
+        onMouseLeave={() => hide()}
+        onPointerDown={() => {
+          pointerDownRef.current = true;
+          hide();
+        }}
+        onFocusCapture={(e) => {
+          const fromPointer = pointerDownRef.current;
+          pointerDownRef.current = false;
+          if (disabled || fromPointer || Date.now() < suppressFocusUntilRef.current) return;
+          const target = e.target as HTMLElement | null;
+          if (target && typeof target.matches === "function" && target.matches(":focus-visible")) {
+            show(60);
+          }
+        }}
+        onBlurCapture={() => {
+          pointerDownRef.current = false;
+          hide();
+        }}
+      >
+        {children}
+      </span>
+      {open && typeof document !== "undefined"
+        ? createPortal(
+            <div
+              ref={tipRef}
+              id={tipId}
+              role="tooltip"
+              style={
+                pos
+                  ? { left: pos.left, bottom: pos.bottom, visibility: "visible" }
+                  : { left: 0, bottom: 0, visibility: "hidden" }
+              }
+              className={`pointer-events-none fixed z-50 rounded-md border border-line bg-surface-3 px-2.5 py-1.5 text-xs text-fg shadow-xl ${contentClassName}`}
+            >
+              {content}
+            </div>,
+            document.body,
+          )
+        : null}
+    </>
+  );
 }
 
-function ModelChip({
+/* ── Grouped Configuration Cells & Context Indicator ──────────────────── */
+
+function computeCardClearOffset(
+  cardEl: HTMLElement | null,
+  triggerEl: HTMLElement | null,
+): number {
+  if (!cardEl || !triggerEl) return 8;
+  const dist = Math.round(triggerEl.getBoundingClientRect().top - cardEl.getBoundingClientRect().top + 8);
+  return Math.max(8, dist);
+}
+
+function ModelCell({
   session,
+  sideOffset,
   open,
   onOpenChange,
   onPick,
 }: {
   session: ReturnType<typeof useNexus.getState>["session"];
+  sideOffset: number;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onPick: (id: string) => void;
 }) {
-  const modelText = shortModel(session?.modelName ?? session?.model ?? "");
+  const modelText = shortModelName(session?.modelName ?? session?.model ?? "");
+
   return (
-    <div className="relative shrink-0">
+    <HoverTip
+      disabled={open}
+      align="start"
+      content={`Model · ${session?.modelName ?? modelText} (Alt+L)`}
+    >
       <DropdownMenu open={open} onOpenChange={onOpenChange} modal={false}>
         <DropdownMenuTrigger asChild>
           <button
+            data-picker="model"
             type="button"
-            aria-label={`Choose model, current: ${session?.modelName ?? "Model"}`}
+            aria-label={`Choose model: ${modelText}`}
             aria-expanded={open}
-            title="Choose model (Alt+L)"
-            className={`flex h-7 pointer-coarse:h-8 items-center gap-1.5 rounded-md border px-2 pointer-coarse:px-2.5 text-xs font-medium transition ${
-              open
-                ? "border-line-strong bg-surface-2 text-fg"
-                : "border-line bg-surface-1 text-fg-muted hover:bg-surface-2 hover:text-fg"
+            className={`flex h-8 items-center gap-1.5 px-2 sm:px-2.5 text-[13px] font-medium transition ${
+              open ? "bg-surface-2 text-fg" : "text-fg-muted hover:bg-surface-2/70 hover:text-fg"
             }`}
           >
-            <Sparkles size={12} strokeWidth={1.5} className="text-fg-subtle" />
-            <span className="max-w-[4.8rem] sm:max-w-[9rem] truncate">{modelText}</span>
-            <ChevronDown size={11} className="text-fg-subtle" />
+            <Sparkles size={14} strokeWidth={1.6} className="shrink-0 text-fg-subtle" aria-hidden="true" />
+            <span className="max-w-[5.2rem] sm:max-w-[8.5rem] truncate">{modelText}</span>
+            <ChevronDown size={13} strokeWidth={1.6} className="shrink-0 text-fg-subtle" aria-hidden="true" />
           </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent
           side="top"
           align="start"
-          sideOffset={8}
+          sideOffset={sideOffset}
           className="w-72 max-w-[calc(100vw-2rem)] glass border border-line p-1 shadow-2xl rounded-xl z-50 anim-rise"
         >
           <DropdownMenuLabel className="px-2.5 py-1.5 text-2xs font-semibold uppercase tracking-wider text-fg-subtle">
-            Model Architecture
+            Model
           </DropdownMenuLabel>
           <DropdownMenuSeparator className="bg-line" />
           {MODELS.map((m) => {
@@ -754,101 +1327,126 @@ function ModelChip({
               <DropdownMenuItem
                 key={m.id}
                 onClick={() => onPick(m.id)}
-                className={`flex items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-xs cursor-pointer transition ${
+                className={`flex items-center justify-between gap-2.5 rounded-lg px-2.5 py-2 cursor-pointer transition ${
                   active ? "bg-surface-2 text-fg font-medium" : "text-fg-muted hover:bg-surface-2 hover:text-fg"
                 }`}
               >
                 <div className="min-w-0 flex-1">
-                  <div className="font-medium truncate">{m.full}</div>
+                  <div className="text-[13px] font-medium text-fg truncate">{m.full}</div>
                   <div className="text-2xs text-fg-subtle truncate">{m.desc}</div>
                 </div>
-                {active && <span className="text-xs text-live font-bold shrink-0">✓</span>}
+                {active && (
+                  <span className="text-xs text-live font-bold shrink-0" aria-hidden="true">
+                    ✓
+                  </span>
+                )}
               </DropdownMenuItem>
             );
           })}
         </DropdownMenuContent>
       </DropdownMenu>
-    </div>
+    </HoverTip>
   );
 }
 
-function ModeChip({
-  session,
+function ModeCell({
   mode,
+  sideOffset,
   open,
   onOpenChange,
   onPick,
 }: {
-  session: ReturnType<typeof useNexus.getState>["session"];
-  mode: (typeof MODES)[number];
+  mode: ReturnType<typeof getModeDefinition>;
+  sideOffset: number;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onPick: (id: string) => void;
 }) {
+  const ActiveIcon = MODE_ICON_MAP[mode.id] ?? MessageSquare;
+
   return (
-    <div className="relative shrink-0">
+    <HoverTip
+      disabled={open}
+      align="center"
+      content={`Mode · ${mode.label} (Alt+M)`}
+    >
       <DropdownMenu open={open} onOpenChange={onOpenChange} modal={false}>
         <DropdownMenuTrigger asChild>
           <button
+            data-picker="mode"
             type="button"
-            aria-label={`Choose mode, current mode ${mode.label}`}
+            aria-label={`Choose mode: ${mode.label}`}
             aria-expanded={open}
-            title="Choose mode (Alt+M)"
-            className={`flex h-7 pointer-coarse:h-8 items-center gap-1.5 rounded-md border px-2 pointer-coarse:px-2.5 text-xs font-medium transition ${
-              open
-                ? "border-line-strong bg-surface-2 text-fg"
-                : "border-line bg-surface-1 text-fg-muted hover:bg-surface-2 hover:text-fg"
+            className={`flex h-8 items-center gap-1.5 px-2 sm:px-2.5 text-[13px] font-medium transition ${
+              open ? "bg-surface-2 text-fg" : "text-fg-muted hover:bg-surface-2/70 hover:text-fg"
             }`}
           >
-            <span className="max-w-[4.8rem] sm:max-w-[8rem] truncate">{mode.label}</span>
-            <ChevronDown size={11} className="text-fg-subtle" />
+            <ActiveIcon size={14} strokeWidth={1.6} className="shrink-0 text-fg-subtle" aria-hidden="true" />
+            <span className="max-w-[5rem] sm:max-w-[7.5rem] truncate">{mode.label}</span>
+            <ChevronDown size={13} strokeWidth={1.6} className="shrink-0 text-fg-subtle" aria-hidden="true" />
           </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent
           side="top"
           align="start"
-          sideOffset={8}
-          className="w-56 max-w-[calc(100vw-2rem)] glass border border-line p-1 shadow-2xl rounded-xl z-50 anim-rise"
+          sideOffset={sideOffset}
+          onKeyDown={(e) => {
+            if (e.key >= "1" && e.key <= "7") {
+              const idx = parseInt(e.key, 10) - 1;
+              const target = MODES[idx];
+              if (target) {
+                e.preventDefault();
+                onPick(target.id);
+              }
+            }
+          }}
+          className="w-72 max-w-[calc(100vw-2rem)] glass border border-line p-1 shadow-2xl rounded-xl z-50 anim-rise"
         >
           <DropdownMenuLabel className="px-2.5 py-1.5 text-2xs font-semibold uppercase tracking-wider text-fg-subtle">
-            Agent Mode (1-7)
+            Mode (1–7)
           </DropdownMenuLabel>
           <DropdownMenuSeparator className="bg-line" />
-          {MODES.map((m, idx) => {
-            const active = m.id === (session?.mode ?? "code");
+          {MODES.map((m) => {
+            const active = m.id === mode.id;
+            const ItemIcon = MODE_ICON_MAP[m.id] ?? MessageSquare;
             return (
               <DropdownMenuItem
                 key={m.id}
                 onClick={() => onPick(m.id)}
-                className={`flex items-center justify-between gap-2.5 rounded-md px-2.5 py-1.5 text-xs cursor-pointer transition ${
+                className={`flex items-center gap-2.5 rounded-lg px-2.5 py-2 cursor-pointer transition ${
                   active ? "bg-surface-2 text-fg font-medium" : "text-fg-muted hover:bg-surface-2 hover:text-fg"
                 }`}
               >
-                <span className="flex items-center gap-2">
-                  <span className="h-2 w-2 rounded-full" style={{ background: m.color }} />
-                  <span>{m.label}</span>
-                </span>
-                <kbd className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-2xs text-fg-subtle border border-line">
-                  {idx + 1}
-                </kbd>
+                <ItemIcon size={14} strokeWidth={1.6} className="shrink-0 text-fg-subtle" aria-hidden="true" />
+                <div className="min-w-0 flex-1">
+                  <div className="text-[13px] font-medium text-fg truncate">{m.label}</div>
+                  <div className="text-2xs text-fg-subtle truncate">{m.description}</div>
+                </div>
+                {active && (
+                  <span className="text-xs text-live font-bold shrink-0" aria-hidden="true">
+                    ✓
+                  </span>
+                )}
               </DropdownMenuItem>
             );
           })}
         </DropdownMenuContent>
       </DropdownMenu>
-    </div>
+    </HoverTip>
   );
 }
 
-function RouterChip({
+function RouterCell({
   routerMode,
   buildMode,
+  sideOffset,
   open,
   onOpenChange,
   onPick,
 }: {
   routerMode: RouterMode;
   buildMode: boolean;
+  sideOffset: number;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onPick: (id: RouterMode) => void;
@@ -856,34 +1454,39 @@ function RouterChip({
   const routes = buildMode ? ROUTER_ROUTES : ROUTER_ROUTES.filter((r) => r.id !== "codex");
   const active = routes.find((r) => r.id === routerMode) ?? routes[0];
   const Icon = active.icon;
+
   return (
-    <div className="relative shrink-0">
+    <HoverTip
+      disabled={open}
+      align="center"
+      content={`Router · ${active.label} (Alt+R)`}
+    >
       <DropdownMenu open={open} onOpenChange={onOpenChange} modal={false}>
         <DropdownMenuTrigger asChild>
           <button
+            data-picker="router"
             type="button"
             aria-label={`Cognitive Router path: ${active.label}`}
             aria-expanded={open}
-            title="Choose cognitive router path (Alt+R)"
-            className={`flex h-7 pointer-coarse:h-8 items-center gap-1.5 rounded-md border px-2 pointer-coarse:px-2.5 text-xs font-medium transition ${
+            className={`flex h-8 items-center gap-1.5 px-2 sm:px-2.5 text-[13px] font-medium transition ${
               open || routerMode !== "auto"
-                ? "border-line-strong bg-surface-2 text-fg"
-                : "border-line bg-surface-1 text-fg-muted hover:bg-surface-2 hover:text-fg"
+                ? "bg-surface-2 text-fg"
+                : "text-fg-muted hover:bg-surface-2/70 hover:text-fg"
             }`}
           >
-            <Icon size={12} strokeWidth={1.5} className="text-fg-subtle" />
-            <span className="hidden sm:inline text-fg-muted">{active.label}</span>
-            <ChevronDown size={11} className="text-fg-subtle" />
+            <Icon size={14} strokeWidth={1.6} className="shrink-0 text-fg-subtle" aria-hidden="true" />
+            <span className="max-w-[5rem] sm:max-w-[7.5rem] truncate">{active.label}</span>
+            <ChevronDown size={13} strokeWidth={1.6} className="shrink-0 text-fg-subtle" aria-hidden="true" />
           </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent
           side="top"
           align="start"
-          sideOffset={8}
-          className="w-64 max-w-[calc(100vw-2rem)] glass border border-line p-1 shadow-2xl rounded-xl z-50 anim-rise"
+          sideOffset={sideOffset}
+          className="w-72 max-w-[calc(100vw-2rem)] glass border border-line p-1 shadow-2xl rounded-xl z-50 anim-rise"
         >
           <DropdownMenuLabel className="px-2.5 py-1.5 text-2xs font-semibold uppercase tracking-wider text-fg-subtle">
-            Cognitive Router Strategy (Alt+R)
+            Router (Alt+R)
           </DropdownMenuLabel>
           <DropdownMenuSeparator className="bg-line" />
           {routes.map((r) => {
@@ -893,35 +1496,35 @@ function RouterChip({
               <DropdownMenuItem
                 key={r.id}
                 onClick={() => onPick(r.id)}
-                className={`flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left cursor-pointer transition ${
+                className={`flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-left cursor-pointer transition ${
                   isSelected ? "bg-surface-2 text-fg font-medium" : "text-fg-muted hover:bg-surface-2 hover:text-fg"
                 }`}
               >
-                <IconComponent size={14} className="shrink-0 text-fg-subtle" />
+                <IconComponent size={14} className="shrink-0 text-fg-subtle" aria-hidden="true" />
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-xs font-medium">{r.label}</span>
-                    {r.id === "auto" && (
-                      <span className="rounded bg-surface-3 px-1 py-0.2 font-mono text-[9px] text-fg-subtle">
-                        Adaptive
-                      </span>
-                    )}
-                  </div>
-                  <span className="block text-2xs text-fg-subtle truncate">{r.desc}</span>
+                  <div className="text-[13px] font-medium text-fg truncate">{r.label}</div>
+                  <div className="text-2xs text-fg-subtle truncate">{r.desc}</div>
                 </div>
-                {isSelected && <span className="text-xs text-live font-bold">✓</span>}
+                {isSelected && (
+                  <span className="text-xs text-live font-bold shrink-0" aria-hidden="true">
+                    ✓
+                  </span>
+                )}
               </DropdownMenuItem>
             );
           })}
         </DropdownMenuContent>
       </DropdownMenu>
-    </div>
+    </HoverTip>
   );
 }
 
-function ContextChip({
+function ContextCell({
   session,
   welcome,
+  cardRef,
+  sideOffset,
+  contextPercent,
   open,
   onOpenChange,
   onCompact,
@@ -930,6 +1533,9 @@ function ContextChip({
 }: {
   session: ReturnType<typeof useNexus.getState>["session"];
   welcome: ReturnType<typeof useNexus.getState>["welcome"];
+  cardRef: React.RefObject<HTMLFormElement | null>;
+  sideOffset: number;
+  contextPercent: number;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onCompact: () => void;
@@ -938,55 +1544,86 @@ function ContextChip({
 }) {
   const totalTokens = session?.tokensUsed ?? 0;
   const maxTokens = session?.contextWindow || 1_000_000;
-  const contextRatio = Math.min(totalTokens / maxTokens, 1);
-  const contextPercent = Math.round(contextRatio * 100);
   const contextFile = session?.contextFile ?? welcome?.contextFile;
   const gitBranch = session?.gitBranch ?? welcome?.gitBranch;
 
   const gaugeColor =
-    contextRatio >= 0.9 ? "bg-err" : contextRatio >= 0.7 ? "bg-attn" : "bg-fg-muted";
+    contextPercent >= 90 ? "bg-err" : contextPercent >= 75 ? "bg-attn" : "bg-live";
+  const pctTextColor =
+    contextPercent >= 90
+      ? "text-err"
+      : contextPercent >= 75
+        ? "text-attn"
+        : "text-fg-muted hover:text-fg";
+
+  const contextDetailsTooltip = (
+    <>
+      <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-line">
+        <span className="text-xs font-semibold text-fg">Context Window</span>
+        <span className="font-mono text-2xs text-fg-muted tabular-nums">{contextPercent}%</span>
+      </div>
+      <div className="pt-2 space-y-1 text-2xs">
+        <div className="flex items-center justify-between text-fg-muted">
+          <span>Used</span>
+          <span className="font-mono text-fg tabular-nums">
+            {totalTokens.toLocaleString()} / {maxTokens.toLocaleString()}
+          </span>
+        </div>
+        <div className="flex items-center justify-between text-fg-muted">
+          <span>Headroom</span>
+          <span className="font-mono text-fg tabular-nums">
+            {Math.max(0, maxTokens - totalTokens).toLocaleString()} tok
+          </span>
+        </div>
+        {contextFile && (
+          <div className="flex items-center justify-between text-fg-muted">
+            <span>Memory</span>
+            <span className="font-mono text-fg truncate max-w-[120px]">{contextFile}</span>
+          </div>
+        )}
+        {gitBranch && (
+          <div className="flex items-center justify-between text-fg-muted">
+            <span>Branch</span>
+            <span className="font-mono text-fg truncate max-w-[120px]">{gitBranch}</span>
+          </div>
+        )}
+      </div>
+      <div className="mt-2 pt-1.5 border-t border-line text-[10px] text-fg-subtle">
+        Click for context actions (Alt+X)
+      </div>
+    </>
+  );
 
   return (
-    <div className="relative shrink-0">
+    <HoverTip
+      disabled={open}
+      align="end"
+      clearCardRef={cardRef}
+      contentClassName="w-60 p-3 text-left"
+      content={contextDetailsTooltip}
+    >
       <DropdownMenu open={open} onOpenChange={onOpenChange} modal={false}>
         <DropdownMenuTrigger asChild>
           <button
+            data-picker="context"
             type="button"
             aria-label={`Context window usage: ${contextPercent}%, ${totalTokens.toLocaleString()} of ${maxTokens.toLocaleString()} tokens`}
             aria-expanded={open}
-            title={`Context used: ${contextPercent}% (${totalTokens.toLocaleString()} / ${maxTokens.toLocaleString()} tokens). Click for details.`}
-            className={`flex h-7 pointer-coarse:h-8 items-center gap-1.5 rounded-md border px-1.5 sm:px-2 pointer-coarse:px-2.5 text-xs font-medium transition cursor-pointer ${
-              open
-                ? "border-line-strong bg-surface-2 text-fg"
-                : "border-line bg-surface-1 text-fg-muted hover:bg-surface-2 hover:text-fg"
+            className={`flex h-8 shrink-0 items-center justify-center rounded-lg px-2 text-[13px] font-medium tabular-nums transition ${
+              open ? "bg-surface-2 text-fg" : `hover:bg-surface-2 ${pctTextColor}`
             }`}
           >
-            <div className="flex items-center gap-1 text-xs text-fg-subtle">
-              <span>Context</span>
-              <span className="tabular-nums font-mono text-fg-muted">{contextPercent}%</span>
-            </div>
-            <div className="h-0.5 w-6 sm:w-8 rounded-full bg-surface-3 overflow-hidden shrink-0">
-              <div
-                className={`h-full ${gaugeColor} transition-all duration-300`}
-                style={{ width: `${Math.max(contextPercent, 2)}%` }}
-              />
-            </div>
-            {contextFile && (
-              <span
-                className="h-1.5 w-1.5 rounded-full bg-live shrink-0"
-                title={`Active project context: ${contextFile}`}
-              />
-            )}
-            <ChevronDown size={10} className="text-fg-subtle shrink-0" />
+            <span>{contextPercent}%</span>
           </button>
         </DropdownMenuTrigger>
+
+        {/* Actions menu on click / Alt+X */}
         <DropdownMenuContent
           side="top"
-          align="start"
-          sideOffset={8}
+          align="end"
+          sideOffset={sideOffset}
           className="w-64 max-w-[calc(100vw-2rem)] glass border border-line p-3 shadow-2xl rounded-xl z-50 anim-rise"
         >
-          {/* Header */}
           <div className="flex items-center justify-between pb-2 border-b border-line">
             <div className="flex items-center gap-1.5">
               <Database size={13} className="text-fg-subtle" />
@@ -997,7 +1634,6 @@ function ContextChip({
             </span>
           </div>
 
-          {/* Progress Bar & Token Stats */}
           <div className="py-2.5">
             <div className="flex items-baseline justify-between text-xs mb-1.5">
               <span className="font-mono font-medium text-fg">{totalTokens.toLocaleString()} tokens</span>
@@ -1006,16 +1642,15 @@ function ContextChip({
             <div className="h-1.5 w-full rounded-full bg-surface-3 overflow-hidden">
               <div
                 className={`h-full ${gaugeColor} transition-all duration-300`}
-                style={{ width: `${Math.max(contextPercent, 2)}%` }}
+                style={{ width: `${totalTokens === 0 ? 0 : Math.max(contextPercent, 2)}%` }}
               />
             </div>
-            <div className="mt-1.5 flex items-center justify-between text-[11px] text-fg-subtle">
+            <div className="mt-1.5 flex items-center justify-between text-2xs text-fg-subtle">
               <span>Remaining headroom</span>
               <span className="font-mono tabular-nums">{Math.max(0, maxTokens - totalTokens).toLocaleString()} tok</span>
             </div>
           </div>
 
-          {/* Active Context Memory (NEXUS.md / AGENTS.md / Git Branch) */}
           <div className="my-1 rounded-lg border border-line bg-surface-2 p-2 space-y-1.5 text-2xs">
             {contextFile ? (
               <div className="flex items-center justify-between text-fg-muted">
@@ -1043,7 +1678,6 @@ function ContextChip({
 
           <DropdownMenuSeparator className="my-1.5 bg-line" />
 
-          {/* Actions */}
           <div className="space-y-0.5 pt-0.5">
             <button
               type="button"
@@ -1091,7 +1725,7 @@ function ContextChip({
           </div>
         </DropdownMenuContent>
       </DropdownMenu>
-    </div>
+    </HoverTip>
   );
 }
 
@@ -1100,7 +1734,7 @@ function Popover({ title, children }: { title: string; children: React.ReactNode
     <div
       role="menu"
       aria-label={title}
-      className="glass absolute bottom-[calc(100%+10px)] left-4 z-40 w-72 overflow-hidden rounded-[20px] shadow-2xl anim-rise border border-line"
+      className="glass absolute bottom-[calc(100%+10px)] left-4 z-40 w-72 overflow-hidden rounded-2xl shadow-2xl anim-rise border border-line"
     >
       <div className="border-b border-line bg-surface-2/60 px-3.5 py-2 text-[10.5px] font-semibold uppercase tracking-[0.1em] text-fg-subtle">
         {title}
@@ -1117,20 +1751,12 @@ function Row({ active, onClick, children }: { active: boolean; onClick: () => vo
       role="menuitemradio"
       aria-checked={active}
       onClick={onClick}
-      className={`flex w-full items-center justify-between rounded-[10px] px-3 py-2 text-left transition ${
+      className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left transition ${
         active ? "bg-live-soft text-fg font-medium" : "text-fg-muted hover:bg-surface-2 hover:text-fg"
       }`}
     >
       {children}
       {active && <span className="text-live text-[13px] font-bold" aria-hidden="true">✓</span>}
     </button>
-  );
-}
-
-function SendGlyph() {
-  return (
-    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" />
-    </svg>
   );
 }

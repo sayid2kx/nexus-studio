@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { AlertCircle, Check, Info, X } from "lucide-react";
 import { openNexusStream, closeNexusStream, resyncState } from "@/lib/sse";
 import { api, ensureAuthToken } from "@/lib/api";
+import { setCommandsCatalog } from "@/lib/commands";
 import { syncVisualLangs } from "@/lib/fences";
 import { syncCdnLibraries } from "@/lib/codex";
 import { pauseToastTimer, pushToast, resumeToastTimer, useNexus } from "@/lib/store";
@@ -37,6 +38,9 @@ export default function NexusRoot() {
         if (!alive) return;
         openNexusStream();
         setPhase("ready");
+        void api.commands().then((res) => {
+          if (alive && res?.commands) setCommandsCatalog(res.commands);
+        }).catch(() => undefined);
         void api.renderConfig().then((res) => {
           if (!alive) return;
           if (res?.visualFences) syncVisualLangs(res.visualFences);
@@ -240,6 +244,17 @@ export default function NexusRoot() {
           ta?.focus();
           return;
         }
+        if (e.key === "/" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+          e.preventDefault();
+          const ta = document.querySelector('textarea[aria-label="Message Nexus"]') as HTMLTextAreaElement | null;
+          if (ta) {
+            ta.focus();
+            if (!ta.value) {
+              window.dispatchEvent(new CustomEvent("nexus-insert-text", { detail: "/" }));
+            }
+          }
+          return;
+        }
         if (
           !e.metaKey &&
           !e.ctrlKey &&
@@ -304,7 +319,7 @@ export default function NexusRoot() {
         {/* Transcript: left-aligned column, max-width 46rem, 24px gaps, The Thread */}
         <Transcript />
 
-        {/* Floating Composer Dock: 22px radius, 48rem max-width, 20px above bottom */}
+        {/* Floating Composer Dock: 16px radius, 48rem max-width */}
         <Composer />
       </div>
 
