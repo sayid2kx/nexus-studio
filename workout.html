@@ -1,0 +1,606 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ZeroGym — Daily Bodyweight Workouts (No Equipment Needed)</title>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    colors: {
+                        brand: {
+                            50: '#ecfdf5',
+                            100: '#d1fae5',
+                            500: '#10b981',
+                            600: '#059669',
+                            700: '#047857',
+                            900: '#064e3b',
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <!-- Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Plus Jakarta Sans', sans-serif; }
+        .glass-card {
+            background: rgba(24, 24, 27, 0.75);
+            backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+        }
+        @keyframes pulse-slow {
+            0%, 100% { transform: scale(1); opacity: 1; }
+            50% { transform: scale(1.05); opacity: 0.9; }
+        }
+        .animate-pulse-slow {
+            animation: pulse-slow 3s infinite ease-in-out;
+        }
+    </style>
+</head>
+<body class="bg-zinc-950 text-zinc-100 min-h-screen selection:bg-emerald-500 selection:text-zinc-950">
+
+    <!-- Header -->
+    <header class="sticky top-0 z-50 glass-card border-b border-zinc-800/80 px-4 lg:px-8 py-4 flex items-center justify-between">
+        <div class="flex items-center gap-3">
+            <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-400 to-teal-600 flex items-center justify-center shadow-lg shadow-emerald-900/40">
+                <i data-lucide="zap" class="w-6 h-6 text-zinc-950 stroke-[2.5]"></i>
+            </div>
+            <div>
+                <h1 class="font-extrabold text-xl tracking-tight bg-gradient-to-r from-emerald-400 to-teal-200 bg-clip-text text-transparent">ZeroGym</h1>
+                <p class="text-xs text-zinc-400">Zero Equipment. Infinite Strength.</p>
+            </div>
+        </div>
+
+        <div class="flex items-center gap-4">
+            <div class="hidden sm:flex items-center gap-2 bg-zinc-900/90 border border-zinc-800 px-3 py-1.5 rounded-full text-sm">
+                <i data-lucide="flame" class="w-4 h-4 text-orange-500 fill-orange-500"></i>
+                <span class="font-bold text-orange-400" id="headerStreak">0</span> <span class="text-zinc-400 text-xs">Day Streak</span>
+            </div>
+            <button onclick="openCustomWorkoutModal()" class="bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-bold px-4 py-2 rounded-xl text-sm transition shadow-lg shadow-emerald-500/20 flex items-center gap-2">
+                <i data-lucide="play" class="w-4 h-4 fill-zinc-950"></i> Start Today's Routine
+            </button>
+        </div>
+    </header>
+
+    <!-- Main Container -->
+    <main class="max-w-7xl mx-auto px-4 lg:px-8 py-8 space-y-12">
+
+        <!-- Hero Banner -->
+        <section class="relative overflow-hidden rounded-3xl bg-gradient-to-br from-zinc-900 via-zinc-900 to-emerald-950/40 border border-zinc-800 p-8 lg:p-12 shadow-2xl">
+            <div class="absolute -right-10 -bottom-10 w-96 h-96 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none"></div>
+            <div class="relative z-10 max-w-2xl space-y-6">
+                <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-xs font-semibold tracking-wide uppercase">
+                    <i data-lucide="sparkles" class="w-3.5 h-3.5"></i> Daily Motivation
+                </div>
+                <h2 class="text-3xl sm:text-5xl font-extrabold tracking-tight leading-tight" id="quoteTitle">
+                    "Your body is your best gym. No excuses."
+                </h2>
+                <p class="text-zinc-400 text-base sm:text-lg" id="quoteBody">
+                    You don't need weights, gym memberships, or machines to build an extraordinary physique. Just 15 minutes a day of gravity and grit.
+                </p>
+                <div class="flex flex-wrap gap-4 pt-2">
+                    <button onclick="scrollToWorkouts()" class="bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-bold px-6 py-3 rounded-xl transition flex items-center gap-2 shadow-lg shadow-emerald-500/25">
+                        <i data-lucide="dumbbell" class="w-5 h-5"></i> Explore Workouts
+                    </button>
+                    <button onclick="openHacks()" class="bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-semibold px-6 py-3 rounded-xl transition border border-zinc-700/60 flex items-center gap-2">
+                        <i data-lucide="lightbulb" class="w-5 h-5 text-amber-400"></i> Household Hacks
+                    </button>
+                </div>
+            </div>
+            <!-- Quick Stats Row inside Hero -->
+            <div class="grid grid-cols-2 sm:grid-cols-3 gap-4 mt-8 pt-8 border-t border-zinc-800/80">
+                <div>
+                    <div class="text-2xl sm:text-3xl font-black text-emerald-400" id="statWorkouts">0</div>
+                    <div class="text-xs text-zinc-400 font-medium">Workouts Completed</div>
+                </div>
+                <div>
+                    <div class="text-2xl sm:text-3xl font-black text-teal-400" id="statMinutes">0</div>
+                    <div class="text-xs text-zinc-400 font-medium">Minutes Sweated</div>
+                </div>
+                <div class="col-span-2 sm:col-span-1">
+                    <div class="text-2xl sm:text-3xl font-black text-orange-400" id="statStreak">0</div>
+                    <div class="text-xs text-zinc-400 font-medium">Current Streak (Days)</div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Workout Categories / Routines -->
+        <section id="workoutsSection" class="space-y-6">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div>
+                    <h3 class="text-2xl font-bold tracking-tight">Zero-Equipment Routines</h3>
+                    <p class="text-sm text-zinc-400">Choose a focused routine designed for maximum calorie burn & muscle activation.</p>
+                </div>
+                <!-- Filter Pills -->
+                <div class="flex flex-wrap gap-2" id="filterPills">
+                    <button onclick="filterWorkouts('all')" class="px-4 py-1.5 rounded-full text-xs font-semibold bg-emerald-500 text-zinc-950 transition filter-btn active" data-filter="all">All</button>
+                    <button onclick="filterWorkouts('strength')" class="px-4 py-1.5 rounded-full text-xs font-semibold bg-zinc-900 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 border border-zinc-800 transition filter-btn" data-filter="strength">Strength</button>
+                    <button onclick="filterWorkouts('cardio')" class="px-4 py-1.5 rounded-full text-xs font-semibold bg-zinc-900 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 border border-zinc-800 transition filter-btn" data-filter="cardio">Cardio HIIT</button>
+                    <button onclick="filterWorkouts('core')" class="px-4 py-1.5 rounded-full text-xs font-semibold bg-zinc-900 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 border border-zinc-800 transition filter-btn" data-filter="core">Core & Abs</button>
+                    <button onclick="filterWorkouts('mobility')" class="px-4 py-1.5 rounded-full text-xs font-semibold bg-zinc-900 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 border border-zinc-800 transition filter-btn" data-filter="mobility">Mobility</button>
+                </div>
+            </div>
+
+            <!-- Workout Grid -->
+            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6" id="workoutGrid">
+                <!-- Injected via JS -->
+            </div>
+        </section>
+
+        <!-- Household Equipment Hacks -->
+        <section class="glass-card rounded-3xl p-6 lg:p-8 space-y-6 border border-zinc-800">
+            <div class="flex items-center justify-between">
+                <div>
+                    <h3 class="text-xl font-bold flex items-center gap-2">
+                        <i data-lucide="wrench" class="w-5 h-5 text-emerald-400"></i> No Weights? No Problem.
+                    </h3>
+                    <p class="text-xs text-zinc-400">Turn everyday household items into resistance tools.</p>
+                </div>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div class="bg-zinc-900/80 p-4 rounded-2xl border border-zinc-800 space-y-2">
+                    <div class="w-10 h-10 rounded-xl bg-emerald-500/10 flex items-center justify-center text-emerald-400 font-bold">🎒</div>
+                    <h4 class="font-bold text-sm">Backpack Weight</h4>
+                    <p class="text-xs text-zinc-400">Fill a backpack with books or water bottles for weighted push-ups, squats, and lunges.</p>
+                </div>
+                <div class="bg-zinc-900/80 p-4 rounded-2xl border border-zinc-800 space-y-2">
+                    <div class="w-10 h-10 rounded-xl bg-teal-500/10 flex items-center justify-center text-teal-400 font-bold">🪑</div>
+                    <h4 class="font-bold text-sm">Sturdy Chair / Couch</h4>
+                    <p class="text-xs text-zinc-400">Use for elevated push-ups, tricep dips, Bulgarian split squats, and step-ups.</p>
+                </div>
+                <div class="bg-zinc-900/80 p-4 rounded-2xl border border-zinc-800 space-y-2">
+                    <div class="w-10 h-10 rounded-xl bg-cyan-500/10 flex items-center justify-center text-cyan-400 font-bold">🚪</div>
+                    <h4 class="font-bold text-sm">Doorframe Grips</h4>
+                    <p class="text-xs text-zinc-400">Hold a sturdy doorframe or table edge for assisted pull movements and rows.</p>
+                </div>
+                <div class="bg-zinc-900/80 p-4 rounded-2xl border border-zinc-800 space-y-2">
+                    <div class="w-10 h-10 rounded-xl bg-orange-500/10 flex items-center justify-center text-orange-400 font-bold">🧴</div>
+                    <h4 class="font-bold text-sm">Water Jug Curls</h4>
+                    <p class="text-xs text-zinc-400">Gallon jugs filled with water or sand make exceptional dumbbell substitutes for curls and presses.</p>
+                </div>
+            </div>
+        </section>
+
+        <!-- Habit Tracker & Weekly Check-in -->
+        <section class="glass-card rounded-3xl p-6 lg:p-8 space-y-6 border border-zinc-800">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div>
+                    <h3 class="text-xl font-bold flex items-center gap-2">
+                        <i data-lucide="calendar-check" class="w-5 h-5 text-emerald-400"></i> Daily Habit Tracker
+                    </h3>
+                    <p class="text-xs text-zinc-400">Consistency is everything. Check in daily to build your unbreakable streak.</p>
+                </div>
+                <button onclick="checkInToday()" id="checkInBtn" class="bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-semibold px-4 py-2 rounded-xl text-xs transition border border-zinc-700">
+                    ✨ Check-In Today
+                </button>
+            </div>
+            <!-- Week Grid -->
+            <div class="grid grid-cols-7 gap-2 sm:gap-4 text-center" id="weeklyGrid">
+                <!-- Rendered dynamically -->
+            </div>
+        </section>
+
+    </main>
+
+    <!-- Footer -->
+    <footer class="border-t border-zinc-900 mt-20 py-8 text-center text-xs text-zinc-500 space-y-2">
+        <p>ZeroGym — Designed to empower anyone, anywhere, with zero equipment.</p>
+        <p class="text-zinc-600">Start small, stay consistent, transform your life.</p>
+    </footer>
+
+    <!-- Workout Modal / Active Player Overlay -->
+    <div id="workoutModal" class="fixed inset-0 z-50 bg-black/80 backdrop-blur-md hidden flex items-center justify-center p-4">
+        <div class="bg-zinc-900 border border-zinc-800 w-full max-w-2xl rounded-3xl p-6 sm:p-8 space-y-6 relative shadow-2xl overflow-hidden">
+            <button onclick="closeWorkoutModal()" class="absolute top-6 right-6 text-zinc-400 hover:text-zinc-100 bg-zinc-800 p-2 rounded-full transition">
+                <i data-lucide="x" class="w-5 h-5"></i>
+            </button>
+
+            <!-- Modal Header -->
+            <div id="modalHeader" class="space-y-1">
+                <div class="text-xs uppercase tracking-wider font-bold text-emerald-400" id="modalCategory">Full Body</div>
+                <h3 class="text-2xl font-black" id="modalTitle">Morning Awakening</h3>
+                <p class="text-xs text-zinc-400" id="modalDesc">Get your blood pumping with zero equipment.</p>
+            </div>
+
+            <!-- Active Exercise View -->
+            <div id="activeExerciseContainer" class="space-y-6 py-4">
+                <div class="bg-zinc-950/60 border border-zinc-800 p-6 rounded-2xl text-center space-y-4">
+                    <div class="text-sm font-semibold text-zinc-400 uppercase tracking-wide" id="exerciseCounter">Exercise 1 of 5</div>
+                    <h4 class="text-3xl font-extrabold text-emerald-400" id="currentExerciseName">Push-Ups</h4>
+                    <p class="text-zinc-300 text-sm max-w-md mx-auto" id="currentExerciseDesc">Keep your core tight and back straight. Lower your chest to the floor.</p>
+                    
+                    <div class="text-5xl sm:text-6xl font-black tracking-tight py-4 text-zinc-100" id="timerDisplay">45s</div>
+
+                    <div class="flex justify-center gap-3">
+                        <button onclick="pauseTimer()" id="pauseBtn" class="bg-zinc-800 hover:bg-zinc-700 px-5 py-2.5 rounded-xl font-bold text-sm transition">Pause</button>
+                        <button onclick="nextExercise()" class="bg-emerald-500 hover:bg-emerald-400 text-zinc-950 px-6 py-2.5 rounded-xl font-bold text-sm transition flex items-center gap-2">
+                            Next Exercise <i data-lucide="arrow-right" class="w-4 h-4"></i>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Exercise List Preview -->
+                <div class="space-y-2">
+                    <h5 class="text-xs font-bold text-zinc-400 uppercase tracking-wider">Routine Circuit</h5>
+                    <div class="space-y-1.5 max-h-40 overflow-y-auto pr-2" id="circuitList">
+                        <!-- Injected -->
+                    </div>
+                </div>
+            </div>
+
+            <!-- Completion Screen -->
+            <div id="completionScreen" class="hidden text-center space-y-6 py-8">
+                <div class="w-20 h-20 bg-emerald-500/20 border border-emerald-500/40 rounded-full flex items-center justify-center mx-auto text-emerald-400">
+                    <i data-lucide="trophy" class="w-10 h-10"></i>
+                </div>
+                <div class="space-y-2">
+                    <h3 class="text-3xl font-black text-emerald-400">Workout Completed!</h3>
+                    <p class="text-zinc-300 text-sm">Amazing discipline! You showed up today and crushed your zero-equipment routine.</p>
+                </div>
+                <div class="flex justify-center gap-4">
+                    <button onclick="finishWorkout()" class="bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-bold px-8 py-3 rounded-xl transition shadow-lg shadow-emerald-500/20">
+                        Claim Victory & Save Streak
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- JavaScript Application Logic -->
+    <script>
+        // Motivational Quotes Bank
+        const quotes = [
+            { title: `"Your body is your best gym. No excuses."`, body: `You don't need weights, gym memberships, or machines to build an extraordinary physique. Just 15 minutes a day of gravity and grit.` },
+            { title: `"Discretion is choosing between what you want now and what you want most."`, body: `Every rep counts. Even on low-energy days, 5 minutes beats zero minutes.` },
+            { title: `"Action is the foundational key to all success."`, body: `Don't wait for motivation. Movement creates motivation. Drop down and do 10 push-ups right now.` },
+            { title: `"Small daily improvements over time lead to stunning results."`, body: `Consistency is the secret sauce. Show up for yourself every single day.` }
+        ];
+
+        // Workouts Data
+        const workouts = [
+            {
+                id: 'full-body-burn',
+                title: 'Full Body Inferno',
+                category: 'strength',
+                duration: '15 mins',
+                calories: '~180 kcal',
+                level: 'Intermediate',
+                desc: 'A high-energy bodyweight circuit hitting every major muscle group.',
+                icon: 'flame',
+                exercises: [
+                    { name: 'Standard Push-Ups', desc: 'Keep core tight, chest to floor.', duration: 45 },
+                    { name: 'Bodyweight Squats', desc: 'Deep squat, chest up, heels flat.', duration: 45 },
+                    { name: 'Mountain Climbers', desc: 'Drive knees to chest rapidly.', duration: 45 },
+                    { name: 'Reverse Lunges', desc: 'Step back, lower hips gently.', duration: 45 },
+                    { name: 'Plank Hold', desc: 'Forearm plank, squeeze glutes and abs.', duration: 45 }
+                ]
+            },
+            {
+                id: 'morning-wake',
+                title: 'Morning Awakening',
+                category: 'mobility',
+                duration: '10 mins',
+                calories: '~90 kcal',
+                level: 'Beginner',
+                desc: 'Gentle mobility and activation to wake up stiff joints and boost energy.',
+                icon: 'sun',
+                exercises: [
+                    { name: 'Arm Circles & Reaches', desc: 'Open up chest and shoulders.', duration: 45 },
+                    { name: 'Cat-Cow Stretch', desc: 'Mobilize spine slowly and deeply.', duration: 45 },
+                    { name: 'World’s Greatest Stretch', desc: 'Lunging thoracic rotation.', duration: 45 },
+                    { name: 'Bodyweight Good Mornings', desc: 'Hinge at hips, flat back.', duration: 45 }
+                ]
+            },
+            {
+                id: 'core-crusher',
+                title: 'Abs & Core Armor',
+                category: 'core',
+                duration: '12 mins',
+                calories: '~140 kcal',
+                level: 'All Levels',
+                desc: 'Bulletproof your midsection with zero equipment core work.',
+                icon: 'shield',
+                exercises: [
+                    { name: 'Crunches / Sit-ups', desc: 'Controlled contraction.', duration: 45 },
+                    { name: 'Bicycle Crunches', desc: 'Elbow to opposite knee.', duration: 45 },
+                    { name: 'Leg Raises', desc: 'Keep lower back pressed to floor.', duration: 45 },
+                    { name: 'Side Plank (Right)', desc: 'Oblique hold.', duration: 30 },
+                    { name: 'Side Plank (Left)', desc: 'Oblique hold.', duration: 30 }
+                ]
+            },
+            {
+                id: 'cardio-hiit',
+                title: 'Sweat Express HIIT',
+                category: 'cardio',
+                duration: '15 mins',
+                calories: '~220 kcal',
+                level: 'Advanced',
+                desc: 'Explosive bodyweight movements designed to spike your heart rate.',
+                icon: 'zap',
+                exercises: [
+                    { name: 'Jumping Jacks', desc: 'High energy full body jumping.', duration: 45 },
+                    { name: 'Burpees (No Pushup)', desc: 'Jump back, explosive upward leap.', duration: 45 },
+                    { name: 'High Knees', desc: 'Drive knees high as possible.', duration: 45 },
+                    { name: 'Squat Jumps', desc: 'Explosive vertical jump from squat.', duration: 45 }
+                ]
+            },
+            {
+                id: 'upper-body',
+                title: 'Upper Body Sculpt',
+                category: 'strength',
+                duration: '15 mins',
+                calories: '~160 kcal',
+                level: 'Intermediate',
+                desc: 'Target chest, shoulders, triceps, and upper back using only gravity.',
+                icon: 'dumbbell',
+                exercises: [
+                    { name: 'Diamond Push-Ups', desc: 'Hands close together for triceps.', duration: 45 },
+                    { name: 'Pike Push-Ups', desc: 'Hips high to target shoulders.', duration: 45 },
+                    { name: 'Arm Swings & Pulses', desc: 'Constant isometric tension.', duration: 45 },
+                    { name: 'Tricep Chair Dips', desc: 'Using a chair or edge.', duration: 45 }
+                ]
+            },
+            {
+                id: 'leg-destroyer',
+                title: 'Lower Body Burner',
+                category: 'strength',
+                duration: '15 mins',
+                calories: '~190 kcal',
+                level: 'Intermediate',
+                desc: 'Build powerful legs, glutes, and hamstrings without a single barbell.',
+                icon: 'activity',
+                exercises: [
+                    { name: 'Jump Squats', desc: 'Explosive power.', duration: 45 },
+                    { name: 'Bulgarian Split Squats (Right)', desc: 'Foot elevated on couch/chair.', duration: 45 },
+                    { name: 'Bulgarian Split Squats (Left)', desc: 'Foot elevated on couch/chair.', duration: 45 },
+                    { name: 'Glute Bridges', desc: 'Squeeze glutes at top.', duration: 45 }
+                ]
+            }
+        ];
+
+        // State Management
+        let userStats = JSON.parse(localStorage.getItem('zerogym_stats')) || {
+            workouts: 0,
+            minutes: 0,
+            streak: 0,
+            lastCheckIn: null,
+            checkedDays: {} // { '2026-03-29': true }
+        };
+
+        let currentActiveWorkout = null;
+        let currentExerciseIndex = 0;
+        let timerInterval = null;
+        let timeLeft = 45;
+        let isPaused = false;
+
+        // Initialize App
+        document.addEventListener('DOMContentLoaded', () => {
+            // Random quote
+            const randQuote = quotes[Math.floor(Math.random() * quotes.length)];
+            document.getElementById('quoteTitle').innerText = randQuote.title;
+            document.getElementById('quoteBody').innerText = randQuote.body;
+
+            updateStatsDisplay();
+            renderWorkouts('all');
+            renderWeeklyGrid();
+            lucide.createIcons();
+        });
+
+        function updateStatsDisplay() {
+            document.getElementById('headerStreak').innerText = userStats.streak;
+            document.getElementById('statWorkouts').innerText = userStats.workouts;
+            document.getElementById('statMinutes').innerText = userStats.minutes;
+            document.getElementById('statStreak').innerText = userStats.streak;
+        }
+
+        function scrollToWorkouts() {
+            document.getElementById('workoutsSection').scrollIntoView({ behavior: 'smooth' });
+        }
+
+        function openHacks() {
+            alert("Tip: Consistency beats intensity. Pick 3 household items today and integrate them into your bodyweight routine!");
+        }
+
+        // Filter workouts
+        function filterWorkouts(category) {
+            document.querySelectorAll('.filter-btn').forEach(btn => {
+                if (btn.dataset.filter === category) {
+                    btn.className = "px-4 py-1.5 rounded-full text-xs font-semibold bg-emerald-500 text-zinc-950 transition filter-btn active";
+                } else {
+                    btn.className = "px-4 py-1.5 rounded-full text-xs font-semibold bg-zinc-900 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 border border-zinc-800 transition filter-btn";
+                }
+            });
+            renderWorkouts(category);
+        }
+
+        function renderWorkouts(category) {
+            const grid = document.getElementById('workoutGrid');
+            const filtered = category === 'all' ? workouts : workouts.filter(w => w.category === category);
+            
+            grid.innerHTML = filtered.map(w => `
+                <div class="glass-card rounded-2xl p-6 flex flex-col justify-between border border-zinc-800/80 hover:border-emerald-500/50 transition group">
+                    <div class="space-y-4">
+                        <div class="flex items-center justify-between">
+                            <span class="px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                                ${w.category}
+                            </span>
+                            <span class="text-xs font-medium text-zinc-400 flex items-center gap-1">
+                                <i data-lucide="clock" class="w-3.5 h-3.5"></i> ${w.duration}
+                            </span>
+                        </div>
+                        <div>
+                            <h4 class="text-xl font-bold group-hover:text-emerald-400 transition">${w.title}</h4>
+                            <p class="text-xs text-zinc-400 mt-1">${w.desc}</p>
+                        </div>
+                        <div class="flex items-center gap-3 text-xs text-zinc-500">
+                            <span class="flex items-center gap-1"><i data-lucide="flame" class="w-3.5 h-3.5 text-orange-400"></i> ${w.calories}</span>
+                            <span>•</span>
+                            <span class="text-zinc-400 font-semibold">${w.level}</span>
+                        </div>
+                    </div>
+                    <div class="pt-6 mt-6 border-t border-zinc-800 flex items-center justify-between">
+                        <span class="text-xs text-zinc-400">${w.exercises.length} Exercises</span>
+                        <button onclick="startWorkout('${w.id}')" class="bg-zinc-800 hover:bg-emerald-500 hover:text-zinc-950 text-zinc-100 font-bold px-4 py-2 rounded-xl text-xs transition flex items-center gap-1.5 shadow-sm">
+                            <i data-lucide="play" class="w-3.5 h-3.5 fill-current"></i> Start Now
+                        </button>
+                    </div>
+                </div>
+            `).join('');
+            lucide.createIcons();
+        }
+
+        // Workout Player Modal
+        function startWorkout(workoutId) {
+            currentActiveWorkout = workouts.find(w => w.id === workoutId);
+            if (!currentActiveWorkout) return;
+
+            currentExerciseIndex = 0;
+            document.getElementById('modalCategory').innerText = currentActiveWorkout.category.toUpperCase();
+            document.getElementById('modalTitle').innerText = currentActiveWorkout.title;
+            document.getElementById('modalDesc').innerText = currentActiveWorkout.desc;
+
+            document.getElementById('activeExerciseContainer').classList.remove('hidden');
+            document.getElementById('completionScreen').classList.add('hidden');
+            document.getElementById('workoutModal').classList.remove('hidden');
+
+            loadExercise();
+        }
+
+        function openCustomWorkoutModal() {
+            // Start default full body burn
+            startWorkout('full-body-burn');
+        }
+
+        function closeWorkoutModal() {
+            clearInterval(timerInterval);
+            document.getElementById('workoutModal').classList.add('hidden');
+        }
+
+        function loadExercise() {
+            clearInterval(timerInterval);
+            const ex = currentActiveWorkout.exercises[currentExerciseIndex];
+            document.getElementById('exerciseCounter').innerText = `Exercise ${currentExerciseIndex + 1} of ${currentActiveWorkout.exercises.length}`;
+            document.getElementById('currentExerciseName').innerText = ex.name;
+            document.getElementById('currentExerciseDesc').innerText = ex.desc;
+
+            // Render circuit list
+            const circuit = document.getElementById('circuitList');
+            circuit.innerHTML = currentActiveWorkout.exercises.map((e, idx) => `
+                <div class="flex items-center justify-between p-2 rounded-xl text-xs ${idx === currentExerciseIndex ? 'bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 font-bold' : 'bg-zinc-950/40 text-zinc-400'}">
+                    <span>${idx + 1}. ${e.name}</span>
+                    <span>${e.duration}s</span>
+                </div>
+            `).join('');
+
+            timeLeft = ex.duration;
+            isPaused = false;
+            document.getElementById('timerDisplay').innerText = timeLeft + 's';
+            document.getElementById('pauseBtn').innerText = 'Pause';
+
+            timerInterval = setInterval(() => {
+                if (!isPaused) {
+                    timeLeft--;
+                    document.getElementById('timerDisplay').innerText = timeLeft + 's';
+                    if (timeLeft <= 0) {
+                        clearInterval(timerInterval);
+                        nextExercise();
+                    }
+                }
+            }, 1000);
+        }
+
+        function pauseTimer() {
+            isPaused = !isPaused;
+            document.getElementById('pauseBtn').innerText = isPaused ? 'Resume' : 'Pause';
+        }
+
+        function nextExercise() {
+            currentExerciseIndex++;
+            if (currentExerciseIndex < currentActiveWorkout.exercises.length) {
+                loadExercise();
+            } else {
+                // Workout completed!
+                clearInterval(timerInterval);
+                document.getElementById('activeExerciseContainer').classList.add('hidden');
+                document.getElementById('completionScreen').classList.remove('hidden');
+                lucide.createIcons();
+            }
+        }
+
+        function finishWorkout() {
+            userStats.workouts += 1;
+            userStats.minutes += parseInt(currentActiveWorkout.duration) || 15;
+            userStats.streak += 1;
+
+            const todayStr = new Date().toISOString().split('T')[0];
+            userStats.checkedDays[todayStr] = true;
+            userStats.lastCheckIn = todayStr;
+
+            localStorage.setItem('zerogym_stats', JSON.stringify(userStats));
+            updateStatsDisplay();
+            renderWeeklyGrid();
+            closeWorkoutModal();
+
+            alert("🎉 Amazing job! Workout logged successfully and streak updated!");
+        }
+
+        // Weekly Habit Tracker Grid
+        function renderWeeklyGrid() {
+            const grid = document.getElementById('weeklyGrid');
+            const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+            
+            // Generate last 7 days starting from Monday or past days
+            const today = new Date();
+            let html = '';
+
+            for (let i = 6; i >= 0; i--) {
+                const d = new Date();
+                d.setDate(today.getDate() - i);
+                const dateKey = d.toISOString().split('T')[0];
+                const dayName = days[(d.getDay() + 6) % 7];
+                const isChecked = userStats.checkedDays[dateKey];
+                const isToday = i === 0;
+
+                html += `
+                    <div class="flex flex-col items-center gap-2">
+                        <div class="text-[10px] uppercase font-bold text-zinc-400">${dayName}</div>
+                        <div class="w-10 h-10 sm:w-12 sm:h-12 rounded-2xl flex items-center justify-center font-bold text-xs transition ${
+                            isChecked 
+                                ? 'bg-emerald-500 text-zinc-950 shadow-lg shadow-emerald-500/30' 
+                                : isToday 
+                                    ? 'bg-zinc-800 border-2 border-emerald-500/60 text-zinc-200' 
+                                    : 'bg-zinc-900 border border-zinc-800 text-zinc-600'
+                        }">
+                            ${isChecked ? '✓' : d.getDate()}
+                        </div>
+                    </div>
+                `;
+            }
+            grid.innerHTML = html;
+        }
+
+        function checkInToday() {
+            const todayStr = new Date().toISOString().split('T')[0];
+            if (userStats.checkedDays[todayStr]) {
+                alert("You've already checked in today! Keep up the momentum.");
+                return;
+            }
+            userStats.checkedDays[todayStr] = true;
+            userStats.streak += 1;
+            userStats.lastCheckIn = todayStr;
+            localStorage.setItem('zerogym_stats', JSON.stringify(userStats));
+            updateStatsDisplay();
+            renderWeeklyGrid();
+            alert("✅ Checked in successfully! Streak is growing!");
+        }
+    </script>
+</body>
+</html>
