@@ -1066,7 +1066,7 @@ mod tests {
     #[test]
     fn request_body_omits_unset_generation_config_and_tools() {
         let req = GenerateRequest {
-            model: crate::types::GeminiModel::FlashLatest,
+            model: crate::types::GeminiModel::Hydrogen4,
             system_instruction: String::new(),
             tools: Vec::new(),
             temperature: None,
@@ -1103,7 +1103,7 @@ mod tests {
     #[test]
     fn request_body_bytes_matches_dom_path_byte_for_byte() {
         let full = GenerateRequest {
-            model: crate::types::GeminiModel::FlashLatest,
+            model: crate::types::GeminiModel::Hydrogen4,
             system_instruction: "SYS".to_string(),
             tools: vec![super::super::types::FunctionDeclaration {
                 name: "read_file".to_string(),

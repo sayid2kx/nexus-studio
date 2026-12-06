@@ -1214,7 +1214,7 @@ export default function SecurityStudioView() {
                       value={secretValue}
                       onChange={(e) => setSecretValue(e.target.value)}
                       placeholder="Paste sensitive token or passphrase…"
-                      className="h-8 flex-1 rounded-md border border-field-edge bg-surface-1 px-2.5 font-mono text-xs text-fg outline-none focus:border-live"
+                      className="h-8 min-w-0 flex-1 rounded-md border border-field-edge bg-surface-1 px-2.5 font-mono text-xs text-fg outline-none focus:border-live"
                     />
                     <Button
                       type="button"
@@ -1429,7 +1429,7 @@ export default function SecurityStudioView() {
                   id={`${baseId}-kem-alg`}
                   value={kemAlg}
                   onChange={(e) => setKemAlg(e.target.value as typeof kemAlg)}
-                  className="h-8 flex-1 rounded-md border border-field-edge bg-surface-1 px-2 text-xs text-fg outline-none focus:border-live"
+                  className="h-8 min-w-0 flex-1 rounded-md border border-field-edge bg-surface-1 px-2 text-xs text-fg outline-none focus:border-live"
                 >
                   <option value="ML-KEM-512">ML-KEM-512 (NIST Cat 1)</option>
                   <option value="ML-KEM-768">ML-KEM-768 (NIST Cat 3)</option>

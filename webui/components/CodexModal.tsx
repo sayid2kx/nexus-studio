@@ -67,7 +67,7 @@ export function CodexModal() {
   const setCodexViewport = useNexus((s) => s.setCodexViewport);
   const setCodexVersionIndex = useNexus((s) => s.setCodexVersionIndex);
   const setCodexFullscreen = useNexus((s) => s.setCodexFullscreen);
-  const setSidePanelWidth = useNexus((s) => s.setSidePanelWidth);
+  const setCanvasWidthRatio = useNexus((s) => s.setCanvasWidthRatio);
   const setCodexActiveFileIndex = useNexus((s) => s.setCodexActiveFileIndex);
   const saveCodexRevision = useNexus((s) => s.saveCodexRevision);
 
@@ -183,30 +183,26 @@ export function CodexModal() {
     return () => window.removeEventListener("mousedown", onClick);
   }, [versionsMenuOpen, cdnMenuOpen]);
 
-  // Escape restores the canvas or closes the side panel.
+  // Escape closes internal dropdowns first; global Escape in page.tsx closes overlay/fullscreen/canvas in priority order.
   useEffect(() => {
     if (!codexOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        e.preventDefault();
         if (cdnMenuOpen) {
+          e.preventDefault();
           setCdnMenuOpen(false);
           return;
         }
         if (versionsMenuOpen) {
+          e.preventDefault();
           setVersionsMenuOpen(false);
           return;
-        }
-        if (codexFullscreen) {
-          setCodexFullscreen(false);
-        } else {
-          setCodexOpen(false);
         }
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [codexOpen, codexFullscreen, cdnMenuOpen, versionsMenuOpen, setCodexFullscreen, setCodexOpen]);
+  }, [codexOpen, cdnMenuOpen, versionsMenuOpen]);
 
   const [debouncedEditableCode, setDebouncedEditableCode] = useState("");
   useEffect(() => {
@@ -579,10 +575,7 @@ export function CodexModal() {
             {/* Toggle between the default 50% and expanded 70% Canvas widths */}
             <button
               type="button"
-              onClick={() => {
-                const width = window.innerWidth;
-                setSidePanelWidth(width * (canvasWidthRatio >= 0.6 ? 0.5 : 0.7));
-              }}
+              onClick={() => setCanvasWidthRatio(canvasWidthRatio >= 0.6 ? 0.5 : 0.7)}
               title="Toggle Canvas width between 50% and 70%"
               aria-label="Toggle Canvas width between 50% and 70%"
               className="spring-press hidden sm:flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-surface-1 text-fg-muted hover:text-fg hover:bg-surface-3 transition"

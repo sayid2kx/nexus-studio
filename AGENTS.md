@@ -59,7 +59,7 @@ TS shapes:
 
 - `Message { id, role, content, model_prompt, timestamp: DateTime<Utc>, is_streaming, tool_calls: Vec<ToolCallEntry>, attachments, turn_started_at, thinking_ms, total_ms, model_id, mode_id }` — serde `camelCase` (Mongo parity).
 - `HistoryItem` enum: `Welcome(WelcomeInfo) | Message(Message)`; serde tag `type` = `welcome|message`.
-- `GeminiModel` (`FlashLiteLatest` default, `FlashLatest`, `Hydrogen4`, `as_str()`, `parse()` accepts ids + `lite`/`flash`/`hydrogen`) · `TaskMode` (`Code` default).
+- `GeminiModel` (`FlashLiteLatest` default, `Hydrogen4`, `as_str()`, `parse()` accepts ids + `lite`/`hydrogen`) · `TaskMode` (`Code` default).
 - `ContentBlock` enum ↔ TS flat object (variant fields documented in types.rs).
 - `InlineSegment`, `Token { token_type, text }`, `TokenType`, `LanguageProfile`.
 - `PermissionRequest { id, tool, action, target, preview }`, `PermissionDecision { Once, Always, No }`, `trait PermissionGate { async fn request(&self, PermissionRequest) -> PermissionDecision }`.

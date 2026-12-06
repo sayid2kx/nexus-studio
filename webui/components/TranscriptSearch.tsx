@@ -43,6 +43,8 @@ export function TranscriptSearch({
             if (e.shiftKey) onPrevMatch();
             else onNextMatch();
           } else if (e.key === "Escape") {
+            e.preventDefault();
+            e.stopPropagation();
             onClose();
           }
         }}

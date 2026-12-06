@@ -180,7 +180,7 @@ export default function Transcript() {
       )}
 
       {/* Transcript Scroll Container */}
-      <div ref={scrollRef} id="transcript-scroll" className="h-full overflow-y-auto px-3 sm:px-4 [overflow-anchor:none] scroll-pb-56 md:scroll-pb-48">
+      <div ref={scrollRef} id="transcript-scroll" className="h-full overflow-y-auto [scrollbar-gutter:stable] px-3 sm:px-4 [overflow-anchor:none] scroll-pb-56 md:scroll-pb-48">
         {/* Left aligned column, max-width 46rem (~736px), 24px gaps between turns (Section 10) */}
         <div key={reuseKey} className="mx-auto flex w-full max-w-[46rem] flex-col gap-6 px-1 pb-[calc(14rem+env(safe-area-inset-bottom,0px))] md:pb-48 pt-6">
           {s?.historyHasMore && (

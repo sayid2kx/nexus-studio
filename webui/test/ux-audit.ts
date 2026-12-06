@@ -80,8 +80,8 @@ async function waitForServer(url: string, timeoutMs = 45000): Promise<void> {
 const SEED = {
   welcome: {
     type: "welcome",
-    model: "gemini-flash-latest",
-    modelId: "gemini-flash-latest",
+    model: "gemini-flash-lite-latest",
+    modelId: "gemini-flash-lite-latest",
     hasApiKey: false,
     mode: "code",
     modeIcon: "⚡",
@@ -197,8 +197,8 @@ async function seed(page: Page) {
     const base = st.session ?? {
       sessionId: "audit-session",
       sessionTitle: "SSE reconnect audit",
-      model: "gemini-flash-latest",
-      modelName: "Flash Latest",
+      model: "gemini-flash-lite-latest",
+      modelName: "Gemini Flash Lite Latest",
       mode: "code",
       modeName: "Coding",
       tokensUsed: 8420,

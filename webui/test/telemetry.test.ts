@@ -13,14 +13,14 @@ describe("render telemetry", () => {
   test("batches queued events and swallows transport failures cleanly", async () => {
     enqueueRenderTelemetry({
       provider: "gemini",
-      model: "gemini-flash-latest",
+      model: "gemini-flash-lite-latest",
       kind: "chart",
       outcome: "ok",
       ms: 12,
     });
     enqueueRenderTelemetry({
       provider: "gemini",
-      model: "gemini-flash-latest",
+      model: "gemini-flash-lite-latest",
       kind: "mermaid",
       outcome: "parse",
       ms: 5,
@@ -36,7 +36,7 @@ describe("render telemetry", () => {
 
     enqueueRenderTelemetry({
       provider: "gemini",
-      model: "gemini-flash-latest",
+      model: "gemini-flash-lite-latest",
       kind: "kpi",
       outcome: "shape",
       ms: 2,

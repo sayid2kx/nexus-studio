@@ -35,7 +35,7 @@ Nexus Studio features a calm, distraction-free interface engineered for deep wor
   - 100% of emojis in chrome have been eliminated. All actions, modes, router paths, and commands use Lucide SVG icons (stroke width 1.5) with sentence-case labels.
 - **Welcome Screen & Composer Redesign**:
   - **Unboxed Welcome Canvas**: Replaced 2×2 card grid with The Thread suggestions list (1. Build a feature, 2. Design a system, 3. Find a root cause, 4. Write documentation) with keys `1` to `4` keyboard shortcuts to fill composer. Removed boxed card container, all-caps "WORKSPACE" label, and chip row.
-  - **Floating Composer Dock**: Centered 22px dock with quiet chip row (`Flash Lite ⌵`, `Flash Latest ⌵`, `4 Hydrogen ⌵`, `Coding ⌵`, `Auto ⌵`), action chips (`#`, `📎`, Context menu), single send button (`↑` / stop square), header quick-stop button, and placeholder "Ask Nexus to plan, build or review".
+  - **Floating Composer Dock**: Centered 22px dock with quiet chip row (`Flash Lite ⌵`, `4 Hydrogen ⌵`, `Coding ⌵`, `Auto ⌵`), action chips (`#`, `📎`, Context menu), single send button (`↑` / stop square), header quick-stop button, and placeholder "Ask Nexus to plan, build or review".
   - **12px Status Line & API Indicator**: Clean 12px status line with API connected indicator dot, context token ratio bar, and permissions state.
   - **Avatar Clearance & Mode Sync**: Guaranteed 10px vertical clearance between rail avatar and window baseline; Header segmented control Chat tab maps to Coding (`code`), ensuring 100% mode chip synchronization.
 - **Interactive Component Gallery**:
@@ -81,7 +81,7 @@ Browser users drive planning, code review, goals, compaction, and diagnostics di
 | `/compact` | `/compact` | Summarize session history to preserve context-window space |
 | `/todo` | `/todo [clear]` | Live task checklist management |
 | `/sessions` | `/sessions` | Interactive chat sessions vault stored in MongoDB |
-| `/model` | `/model [name]` | Switch between models (`flash-lite`, `flash`, `hydrogen` / `gemini-4-hydrogen`) |
+| `/model` | `/model [name]` | Switch between models (`flash-lite`, `hydrogen` / `gemini-4-hydrogen`) |
 | `/mode` | `/mode [name]` | Switch between the 7 task harness modes |
 | `/new` | `/new` | Start a fresh conversation session |
 | `/clear` | `/clear` | Wipe the visible transcript |

@@ -69,8 +69,8 @@ async function main() {
       const base = st.session ?? {
         sessionId: "md-session",
         sessionTitle: "Table render",
-        model: "gemini-flash-latest",
-        modelName: "Flash Latest",
+        model: "gemini-flash-lite-latest",
+        modelName: "Gemini Flash Lite Latest",
         mode: "code",
         modeName: "Coding",
         tokensUsed: 100,

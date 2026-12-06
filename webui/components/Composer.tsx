@@ -54,6 +54,9 @@ import {
   PenTool,
   Stethoscope,
   GraduationCap,
+  Folder,
+  Upload,
+  PanelLeftOpen,
 } from "lucide-react";
 
 type RouterMode = "auto" | "fast" | "deep" | "codex" | "chart";
@@ -92,12 +95,6 @@ const MODELS = [
     label: "Flash Lite",
     full: "Gemini Flash Lite Latest",
     desc: "Fastest responses & lightweight tool loops",
-  },
-  {
-    id: "gemini-flash-latest",
-    label: "Flash Latest",
-    full: "Gemini Flash Latest",
-    desc: "Balanced coding, verification & multimodal tasks",
   },
   {
     id: "gemini-4-hydrogen",
@@ -145,7 +142,7 @@ export default function Composer() {
   const activeIntent = intentForMode(currentModeId);
   const buildMode = isBuildMode(currentModeId);
   const canvasIterating = useNexus(
-    (x) => x.sidePanelTab === "canvas" && Boolean(x.codexCode.trim()) && isBuildMode(x.session?.mode ?? "code"),
+    (x) => x.codexOpen && Boolean(x.codexCode.trim()) && isBuildMode(x.session?.mode ?? "code"),
   );
   const stopping = useNexus((x) => x.stopping);
 
@@ -305,7 +302,7 @@ export default function Composer() {
 
   const openComposerSurface = (content: string): boolean => {
     if (/^\/sessions?\s*$/i.test(content)) {
-      useNexus.getState().setVault(true);
+      useNexus.getState().openSidePanel("sessions");
       return true;
     }
     if (/^\/review\s*$/i.test(content)) {
@@ -363,7 +360,7 @@ export default function Composer() {
     }
 
     const state = useNexus.getState();
-    if (buildMode && state.sidePanelTab === "canvas" && state.codexCode.trim()) {
+    if (buildMode && state.codexOpen && state.codexCode.trim()) {
       setValue("");
       void state.sendCanvasFollowup(content);
       return;
@@ -875,16 +872,50 @@ export default function Composer() {
                 </button>
               </HoverTip>
 
-              <HoverTip content="Attach files">
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  aria-label="Attach files"
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-fg-muted hover:bg-surface-2 hover:text-fg transition"
+              <DropdownMenu modal={false}>
+                <DropdownMenuTrigger asChild>
+                  <button
+                    type="button"
+                    aria-label="Attach files"
+                    title="Attach files"
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-fg-muted hover:bg-surface-2 hover:text-fg transition"
+                  >
+                    <Paperclip size={15} strokeWidth={1.7} aria-hidden="true" />
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent
+                  side="top"
+                  align="end"
+                  sideOffset={10}
+                  className="w-56 glass border border-line p-1 shadow-2xl rounded-xl z-50 anim-rise"
                 >
-                  <Paperclip size={15} strokeWidth={1.7} aria-hidden="true" />
-                </button>
-              </HoverTip>
+                  <DropdownMenuLabel className="px-2.5 py-1.5 text-2xs font-semibold uppercase tracking-wider text-fg-subtle">
+                    Attach to prompt
+                  </DropdownMenuLabel>
+                  <DropdownMenuSeparator className="bg-line" />
+                  <DropdownMenuItem
+                    onClick={() => useNexus.getState().setFileExplorerOpen(true)}
+                    className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs text-fg-muted hover:bg-surface-2 hover:text-fg cursor-pointer"
+                  >
+                    <Folder size={14} className="text-live shrink-0" />
+                    <span>Workspace file picker…</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onClick={() => useNexus.getState().openSidePanel("files")}
+                    className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs text-fg-muted hover:bg-surface-2 hover:text-fg cursor-pointer"
+                  >
+                    <PanelLeftOpen size={14} className="text-fg-subtle shrink-0" />
+                    <span>Browse in Files panel</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onClick={() => fileInputRef.current?.click()}
+                    className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs text-fg-muted hover:bg-surface-2 hover:text-fg cursor-pointer"
+                  >
+                    <Upload size={14} className="text-fg-subtle shrink-0" />
+                    <span>From device…</span>
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
 
               <ContextCell
                 session={s}
@@ -907,7 +938,7 @@ export default function Composer() {
                 }}
                 onOpenStats={() => {
                   closePickers();
-                  useNexus.getState().setStatsModalOpen(true);
+                  useNexus.getState().openSidePanel("stats");
                 }}
               />
 

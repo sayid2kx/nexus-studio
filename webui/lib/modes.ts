@@ -108,7 +108,6 @@ export function shortModelName(name: string | null | undefined): string {
   if (!name) return "Model";
   if (/hydrogen/i.test(name)) return "4 Hydrogen";
   if (/lite/i.test(name)) return "Flash Lite";
-  if (/flash/i.test(name)) return "Flash Latest";
   return name.replace(/^Gemini\s*/i, "").trim() || name;
 }
 

@@ -34,7 +34,7 @@ flowchart TD
     subgraph Storage["External Storage & Environment"]
         Mongo[(MongoDB 3.0: sessions collection)]
         FS[Workspace Filesystem & Git]
-        GeminiAPI[Google Gemini REST SSE API (Flash Lite / Flash Latest / 4 Hydrogen)]
+        GeminiAPI[Google Gemini REST SSE API (Flash Lite / 4 Hydrogen)]
     end
 
     UI --> Store
@@ -92,7 +92,7 @@ nexus-rs/
 │   ├── chat.rs                   # Turn orchestration, lifecycle, and multi-round loops
 │   ├── config/
 │   │   ├── commands.rs           # Slash commands catalog and lookup ladder
-│   │   ├── gemini.rs             # Gemini models (Flash Lite, Flash Latest, 4 Hydrogen), thinkingConfig & temp tuning
+│   │   ├── gemini.rs             # Gemini models (Flash Lite, 4 Hydrogen), thinkingConfig & temp tuning
 │   │   └── modes.rs              # 7 Task Modes (Coding, Architect, Debug, Medical...)
 │   ├── gemini/
 │   │   ├── client.rs             # Direct reqwest SSE parser, thinkingConfig, thoughtSignature & cancel-aware HTTP

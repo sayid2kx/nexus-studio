@@ -7,14 +7,17 @@ import { api, ensureAuthToken } from "@/lib/api";
 import { setCommandsCatalog } from "@/lib/commands";
 import { syncVisualLangs } from "@/lib/fences";
 import { syncCdnLibraries } from "@/lib/codex";
-import { pauseToastTimer, pushToast, resumeToastTimer, useNexus } from "@/lib/store";
+import { pauseToastTimer, pushToast, resumeToastTimer, useNexus, type LeftPanelTab } from "@/lib/store";
 import Spinner from "@/components/Spinner";
+import { TooltipProvider } from "@/components/ui/tooltip";
 
 import Rail from "@/components/Rail";
 import WorkspaceHeader from "@/components/Header";
 import Transcript from "@/components/Transcript";
 import Composer from "@/components/Composer";
 import SidePanel from "@/components/SidePanel";
+import CanvasPane from "@/components/CanvasPane";
+import FilePreviewView from "@/components/FilePreviewView";
 import Modals from "@/components/Modals";
 
 type Phase = "boot" | "ready" | "error";
@@ -26,8 +29,7 @@ export default function NexusRoot() {
   const toast = useNexus((s) => s.toast);
   const toastTone = useNexus((s) => s.toastTone);
   const setToast = useNexus((s) => s.setToast);
-  const sidebarOpen = useNexus((s) => s.sidebarOpen);
-  const setSidebarOpen = useNexus((s) => s.setSidebarOpen);
+  const previewFilePath = useNexus((s) => s.previewFilePath);
 
   useEffect(() => {
     if (phase !== "boot") return;
@@ -78,13 +80,18 @@ export default function NexusRoot() {
 
       // Escape key hierarchy
       if (e.key === "Escape") {
+        if (e.defaultPrevented) return;
         // Close top-most blocking modal overlays first
         if (state.paletteOpen) { state.setPaletteOpen(false); return; }
         if (state.shortcutsModalOpen) { state.setShortcutsModalOpen(false); return; }
-        if (state.codexFullscreen) { state.setCodexFullscreen(false); return; }
         if (state.exportModalOpen) { state.setExportModalOpen(false); return; }
         if (state.templatesModalOpen) { state.setTemplatesModalOpen(false); return; }
         if (state.computeModalOpen) { state.setComputeModalOpen(false); return; }
+        if (state.fileExplorerOpen) { state.setFileExplorerOpen(false); return; }
+        if (state.statsModalOpen) { state.setStatsModalOpen(false); return; }
+        if (state.gitModalOpen) { state.setGitModalOpen(false); return; }
+        if (state.scratchpadOpen) { state.setScratchpadOpen(false); return; }
+        if (state.vault) { state.setVault(false); return; }
         if (state.permission || state.question) return;
 
         // Cancel running turn/plan/goal BEFORE closing non-blocking side panels
@@ -95,12 +102,10 @@ export default function NexusRoot() {
           return;
         }
 
-        if (state.codexOpen) { state.setCodexOpen(false); return; }
-        if (state.vault) { state.setVault(false); return; }
-        if (state.scratchpadOpen) { state.setScratchpadOpen(false); return; }
-        if (state.statsModalOpen) { state.setStatsModalOpen(false); return; }
-        if (state.fileExplorerOpen) { state.setFileExplorerOpen(false); return; }
         if (state.sidePanelTab) { state.closeSidePanel(); return; }
+        if (state.codexFullscreen) { state.setCodexFullscreen(false); return; }
+        if (state.codexOpen) { state.setCodexOpen(false); return; }
+        if (state.previewFilePath) { state.closeFilePreview(); return; }
         if (state.searchBarOpen) { state.setSearchBarOpen(false); return; }
         if (state.workspacePanelOpen) { state.setWorkspacePanelOpen(false); return; }
 
@@ -112,6 +117,11 @@ export default function NexusRoot() {
         return;
       }
 
+      const togglePanel = (tab: LeftPanelTab) => {
+        if (state.sidePanelTab === tab) state.closeSidePanel();
+        else state.openSidePanel(tab);
+      };
+
       // Modifiers: Cmd / Ctrl shortcuts
       if (isCmd && e.key.toLowerCase() === "k") {
         e.preventDefault();
@@ -120,17 +130,17 @@ export default function NexusRoot() {
       }
       if (isCmd && e.key.toLowerCase() === "l") {
         e.preventDefault();
-        state.setVault(!state.vault);
+        togglePanel("sessions");
         return;
       }
       if (isCmd && e.key.toLowerCase() === "o") {
         e.preventDefault();
-        state.setFileExplorerOpen(!state.fileExplorerOpen);
+        togglePanel("files");
         return;
       }
       if (isCmd && e.key.toLowerCase() === "g") {
         e.preventDefault();
-        state.setGitModalOpen(!state.gitModalOpen);
+        togglePanel("git");
         return;
       }
       if (isCmd && e.key.toLowerCase() === "b") {
@@ -150,7 +160,7 @@ export default function NexusRoot() {
       }
       if (isCmd && e.key.toLowerCase() === "s") {
         e.preventDefault();
-        state.setStatsModalOpen(true);
+        togglePanel("stats");
         return;
       }
       if (isCmd && e.key.toLowerCase() === "t") {
@@ -165,7 +175,7 @@ export default function NexusRoot() {
       }
       if (isCmd && e.key.toLowerCase() === "w") {
         e.preventDefault();
-        state.setWorkspacePanelOpen(!state.workspacePanelOpen);
+        togglePanel("tasks");
         return;
       }
       if (isCmd && e.key.toLowerCase() === "u") {
@@ -204,15 +214,11 @@ export default function NexusRoot() {
       }
       if (e.altKey && !isCmd && !e.shiftKey && e.key.toLowerCase() === "s") {
         e.preventDefault();
-        if (state.sidePanelTab === "security") {
-          state.closeSidePanel();
-        } else {
-          state.openSidePanel("security");
-        }
+        togglePanel("security");
         return;
       }
 
-      if (isCmd && e.altKey && e.key.toLowerCase() === "c") {
+      if (e.altKey && !e.shiftKey && e.key.toLowerCase() === "c") {
         e.preventDefault();
         state.setCodexOpen(!state.codexOpen);
         return;
@@ -307,82 +313,93 @@ export default function NexusRoot() {
   }
 
   return (
-    <main className="relative flex h-dvh w-full overflow-hidden bg-canvas text-fg">
-      {/* 56px Rail: expands to 232px on hover or pin */}
-      <Rail />
+    <TooltipProvider delayDuration={250}>
+      <main className="relative flex h-dvh w-full overflow-hidden bg-canvas text-fg">
+        {/* 56px Rail: expands to 232px on toggle */}
+        <Rail />
 
-      {/* Main Workspace Column */}
-      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-canvas">
-        {/* 44px Workspace Header with signature RunLine */}
-        <WorkspaceHeader />
+        {/* Left Side Panel (Icon rail | Panel | Main); overlays in Medium/Narrow/Canvas */}
+        <SidePanel />
 
-        {/* Transcript: left-aligned column, max-width 46rem, 24px gaps, The Thread */}
-        <Transcript />
+        {/* Main Workspace Column */}
+        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-canvas">
+          {/* 44px Workspace Header with signature RunLine */}
+          <WorkspaceHeader />
 
-        {/* Floating Composer Dock: 16px radius, 48rem max-width */}
-        <Composer />
-      </div>
+          {/* Main body: workspace file preview OR chat transcript + composer */}
+          <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+            {previewFilePath && <FilePreviewView />}
+            <div className={previewFilePath ? "hidden" : "flex min-h-0 flex-1 flex-col overflow-hidden"}>
+              {/* Transcript: centered fixed max-width 46rem, 24px gaps, The Thread */}
+              <Transcript />
 
-      {/* Right-side workspace panel; Canvas expands up to 960 px */}
-      <SidePanel />
-
-      {/* Dialogs and Modals (Command Palette ⌘K, Destructive confirmations) */}
-      <Modals />
-
-      {/* Notifications region: stacked so toast & reconnecting never collide */}
-      {(toast || conn === "reconnecting") && (
-        <div
-          className="pointer-events-none fixed left-1/2 top-14 z-50 flex w-full max-w-md -translate-x-1/2 flex-col items-center gap-2 px-3"
-          role="region"
-          aria-label="Notifications"
-        >
-          {toast && (
-            <div
-              role={toastTone === "error" ? "alert" : "status"}
-              onMouseEnter={pauseToastTimer}
-              onMouseLeave={resumeToastTimer}
-              onFocus={pauseToastTimer}
-              onBlur={resumeToastTimer}
-              className={`pointer-events-auto flex max-w-full items-center gap-2 rounded-full border bg-surface-1 px-3.5 py-1.5 text-xs font-medium shadow-float ${
-                toastTone === "error"
-                  ? "border-err/35 text-err"
-                  : toastTone === "success"
-                    ? "border-ok/35 text-ok"
-                    : "border-line-strong text-fg"
-              }`}
-            >
-              <span className="shrink-0" aria-hidden="true">
-                {toastTone === "error" ? (
-                  <AlertCircle size={13} />
-                ) : toastTone === "success" ? (
-                  <Check size={13} />
-                ) : (
-                  <Info size={13} className="text-live" />
-                )}
-              </span>
-              <span className="min-w-0 truncate">{toast}</span>
-              <button
-                type="button"
-                onClick={() => setToast(null)}
-                aria-label="Dismiss notification"
-                className="ml-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-fg-subtle hover:bg-surface-2 hover:text-fg transition"
-              >
-                <X size={12} />
-              </button>
+              {/* Floating Composer Dock: 16px radius, 48rem max-width */}
+              <Composer />
             </div>
-          )}
-          {conn === "reconnecting" && (
-            <div
-              role="status"
-              className="pointer-events-auto flex items-center gap-2 rounded-full border border-attn/35 bg-surface-1 px-4 py-1.5 text-xs font-medium text-attn shadow-float"
-            >
-              <span className="h-2 w-2 rounded-full bg-attn anim-live-pulse" aria-hidden="true" />
-              <span>Reconnecting to workspace…</span>
-            </div>
-          )}
+          </div>
         </div>
-      )}
-    </main>
+
+        {/* Right-side Build Canvas workspace (no docked left panel in Canvas mode) */}
+        <CanvasPane />
+
+        {/* Dialogs and Modals (Command Palette ⌘K, Attach Picker, Destructive confirmations) */}
+        <Modals />
+
+        {/* Notifications region: stacked so toast & reconnecting never collide */}
+        {(toast || conn === "reconnecting") && (
+          <div
+            className="pointer-events-none fixed left-1/2 top-14 z-[60] flex w-full max-w-md -translate-x-1/2 flex-col items-center gap-2 px-3"
+            role="region"
+            aria-label="Notifications"
+          >
+            {toast && (
+              <div
+                role={toastTone === "error" ? "alert" : "status"}
+                onMouseEnter={pauseToastTimer}
+                onMouseLeave={resumeToastTimer}
+                onFocus={pauseToastTimer}
+                onBlur={resumeToastTimer}
+                className={`pointer-events-auto flex max-w-full items-center gap-2 rounded-full border bg-surface-1 px-3.5 py-1.5 text-xs font-medium shadow-float ${
+                  toastTone === "error"
+                    ? "border-err/35 text-err"
+                    : toastTone === "success"
+                      ? "border-ok/35 text-ok"
+                      : "border-line-strong text-fg"
+                }`}
+              >
+                <span className="shrink-0" aria-hidden="true">
+                  {toastTone === "error" ? (
+                    <AlertCircle size={13} />
+                  ) : toastTone === "success" ? (
+                    <Check size={13} />
+                  ) : (
+                    <Info size={13} className="text-live" />
+                  )}
+                </span>
+                <span className="min-w-0 truncate">{toast}</span>
+                <button
+                  type="button"
+                  onClick={() => setToast(null)}
+                  aria-label="Dismiss notification"
+                  className="ml-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-fg-subtle hover:bg-surface-2 hover:text-fg transition"
+                >
+                  <X size={12} />
+                </button>
+              </div>
+            )}
+            {conn === "reconnecting" && (
+              <div
+                role="status"
+                className="pointer-events-auto flex items-center gap-2 rounded-full border border-attn/35 bg-surface-1 px-4 py-1.5 text-xs font-medium text-attn shadow-float"
+              >
+                <span className="h-2 w-2 rounded-full bg-attn anim-live-pulse" aria-hidden="true" />
+                <span>Reconnecting to workspace…</span>
+              </div>
+            )}
+          </div>
+        )}
+      </main>
+    </TooltipProvider>
   );
 }
 

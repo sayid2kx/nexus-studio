@@ -23,7 +23,72 @@ import type {
 } from "@/types/wire";
 
 export type ConnState = "connecting" | "live" | "reconnecting";
-export type SidePanelTab = "sessions" | "canvas" | "git" | "files" | "tasks" | "stats" | "security";
+export type LeftPanelTab = "sessions" | "files" | "git" | "tasks" | "security" | "stats";
+export type SidePanelTab = LeftPanelTab | "canvas";
+
+export const DEFAULT_PANEL_WIDTHS: Record<LeftPanelTab, number> = {
+  sessions: 300,
+  files: 320,
+  git: 350,
+  tasks: 320,
+  security: 360,
+  stats: 320,
+};
+
+const PANEL_WIDTHS_STORAGE_KEY = "nexus:panel-widths";
+
+function safeViewportWidth(viewportWidth?: number): number {
+  if (typeof viewportWidth === "number" && Number.isFinite(viewportWidth) && viewportWidth > 0) {
+    return viewportWidth;
+  }
+  if (
+    typeof window !== "undefined" &&
+    typeof window.innerWidth === "number" &&
+    Number.isFinite(window.innerWidth) &&
+    window.innerWidth > 0
+  ) {
+    return window.innerWidth;
+  }
+  return 1440;
+}
+
+export function maxLeftPanelWidth(viewportWidth?: number): number {
+  const vw = safeViewportWidth(viewportWidth);
+  return Math.max(240, Math.floor(vw * 0.4));
+}
+
+export function clampLeftPanelWidth(width: number, viewportWidth?: number): number {
+  const safeWidth = typeof width === "number" && Number.isFinite(width) ? width : 320;
+  return Math.round(Math.min(Math.max(safeWidth, 240), maxLeftPanelWidth(viewportWidth)));
+}
+
+function readSavedPanelWidths(): Record<LeftPanelTab, number> {
+  const base = { ...DEFAULT_PANEL_WIDTHS };
+  if (typeof window === "undefined") return base;
+  try {
+    const raw = window.localStorage.getItem(PANEL_WIDTHS_STORAGE_KEY);
+    if (!raw) return base;
+    const parsed = JSON.parse(raw) as Partial<Record<LeftPanelTab, unknown>>;
+    (Object.keys(base) as LeftPanelTab[]).forEach((tab) => {
+      const val = parsed[tab];
+      if (typeof val === "number" && Number.isFinite(val)) {
+        base[tab] = Math.round(Math.max(val, 240));
+      }
+    });
+  } catch {
+    // Ignore storage read errors.
+  }
+  return base;
+}
+
+function savePanelWidths(widths: Record<LeftPanelTab, number>): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(PANEL_WIDTHS_STORAGE_KEY, JSON.stringify(widths));
+  } catch {
+    // Ignore storage write errors.
+  }
+}
 
 interface CanvasEditBase {
   requestId: string;
@@ -93,13 +158,8 @@ let pendingDraft = "";
 let pendingThought = "";
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
 
-function canvasWidthForRatio(ratio: number): number {
-  const viewportWidth = typeof window === "undefined" ? 1920 : window.innerWidth;
-  return Math.round(viewportWidth * Math.min(0.7, Math.max(0.5, ratio)));
-}
-
 function canvasRatioForWidth(width: number): number {
-  const viewportWidth = typeof window === "undefined" ? 1920 : window.innerWidth;
+  const viewportWidth = safeViewportWidth();
   return Math.min(0.7, Math.max(0.5, width / viewportWidth));
 }
 
@@ -128,6 +188,7 @@ function flushDeltas(): void {
         const parsedFiles = artifact.files || parseProjectFiles(artifact.code, artifact.language);
         codexUpdate = {
           codexOpen: true,
+          ...(!st.codexOpen ? { sidePanelTab: null } : {}),
           codexCode: artifact.code,
           codexTitle: artifact.title,
           codexLanguage: artifact.language,
@@ -178,15 +239,24 @@ interface NexusState {
   toastTone: ToastTone;
   /** chats vault (sessions sheet) — opened via /sessions, the rail, or ⌘L */
   vault: boolean;
-  /** unified right side panel: closed by default, slides in at 420 to 640 px */
-  sidePanelTab: SidePanelTab | null;
+  /** unified left side panel: closed by default, slides in beside the rail */
+  sidePanelTab: LeftPanelTab | null;
   sidePanelWidth: number;
+  panelWidths: Record<LeftPanelTab, number>;
+  panelWidthsHydrated: boolean;
   canvasWidthRatio: number;
   railPinned: boolean;
   setRailPinned(pinned: boolean): void;
   openSidePanel(tab: SidePanelTab): void;
   closeSidePanel(): void;
   setSidePanelWidth(width: number): void;
+  setCanvasWidthRatio(ratio: number): void;
+  /** Main-area workspace file preview */
+  previewFilePath: string | null;
+  previewFileSize: number | null;
+  previewFromFilesPanel: boolean;
+  openFilePreview(path: string, size?: number | null, fromFilesPanel?: boolean): void;
+  closeFilePreview(): void;
   /** left dock: sidebar with chats, search filter, tools — toggleable via ⌘B or expand/collapse buttons */
   sidebarOpen: boolean;
   setSidebarOpen(open: boolean): void;
@@ -277,52 +347,68 @@ export const useNexus = create<NexusState>((set, get) => ({
   toastTone: "info",
   vault: false,
   sidePanelTab: null,
-  sidePanelWidth: 520,
+  sidePanelWidth: DEFAULT_PANEL_WIDTHS.sessions,
+  panelWidths: { ...DEFAULT_PANEL_WIDTHS },
+  panelWidthsHydrated: false,
   canvasWidthRatio: 0.5,
   railPinned: false,
   setRailPinned: (railPinned) => set({ railPinned, sidebarOpen: railPinned }),
   openSidePanel: (tab) =>
     set((s) => {
-      if (tab === "canvas" && !isBuildMode(s.session?.mode ?? "code")) return s;
+      if (tab === "canvas") {
+        if (!isBuildMode(s.session?.mode ?? "code")) return s;
+        return {
+          codexOpen: true,
+          codexFullscreen: false,
+          sidePanelTab: null,
+        };
+      }
+      const widths = s.panelWidthsHydrated ? s.panelWidths : readSavedPanelWidths();
+      const targetWidth = clampLeftPanelWidth(widths[tab] ?? DEFAULT_PANEL_WIDTHS[tab]);
       return {
         sidePanelTab: tab,
-        vault: tab === "sessions",
-        codexOpen: tab === "canvas",
-        codexFullscreen: false,
-        sidePanelWidth: tab === "canvas"
-          ? canvasWidthForRatio(s.canvasWidthRatio)
-          : Math.min(s.sidePanelWidth, 640),
-        gitModalOpen: tab === "git",
-        fileExplorerOpen: tab === "files",
-        workspacePanelOpen: tab === "tasks",
-        statsModalOpen: tab === "stats",
+        sidePanelWidth: targetWidth,
+        panelWidths: widths,
+        panelWidthsHydrated: true,
       };
     }),
   closeSidePanel: () =>
     set({
       sidePanelTab: null,
-      vault: false,
-      codexOpen: false,
-      gitModalOpen: false,
-      fileExplorerOpen: false,
-      workspacePanelOpen: false,
-      statsModalOpen: false,
-      codexFullscreen: false,
-      pendingCodexAutoOpen: false,
     }),
   setSidePanelWidth: (w) =>
     set((s) => {
-      const isCanvas = s.sidePanelTab === "canvas";
-      if (isCanvas) {
-        const canvasWidthRatio = canvasRatioForWidth(w);
-        return {
-          sidePanelWidth: canvasWidthForRatio(canvasWidthRatio),
-          canvasWidthRatio,
-        };
+      if (!s.sidePanelTab) {
+        if (s.codexOpen) {
+          return { canvasWidthRatio: canvasRatioForWidth(w) };
+        }
+        return s;
       }
+      const clamped = clampLeftPanelWidth(w);
+      const nextWidths = { ...s.panelWidths, [s.sidePanelTab]: clamped };
+      savePanelWidths(nextWidths);
       return {
-        sidePanelWidth: Math.min(Math.max(w, 420), 640),
+        sidePanelWidth: clamped,
+        panelWidths: nextWidths,
+        panelWidthsHydrated: true,
       };
+    }),
+  setCanvasWidthRatio: (ratio) =>
+    set({ canvasWidthRatio: Math.min(0.7, Math.max(0.5, ratio)) }),
+  previewFilePath: null,
+  previewFileSize: null,
+  previewFromFilesPanel: false,
+  openFilePreview: (path, size = null, fromFilesPanel = false) =>
+    set({
+      previewFilePath: path,
+      previewFileSize: size,
+      previewFromFilesPanel: fromFilesPanel,
+    }),
+  closeFilePreview: () =>
+    set({
+      previewFilePath: null,
+      previewFileSize: null,
+      previewFromFilesPanel: false,
     }),
   sidebarOpen: true,
   workspacePanelOpen: false,
@@ -364,22 +450,22 @@ export const useNexus = create<NexusState>((set, get) => ({
       toast,
       toastTone: toast ? (tone ?? inferToastTone(toast)) : "info",
     }),
-  setVault: (vault) => set((s) => ({ vault, sidePanelTab: vault ? "sessions" : s.sidePanelTab === "sessions" ? null : s.sidePanelTab })),
+  setVault: (vault) => set({ vault }),
   setSidebarOpen: (sidebarOpen) => set({ sidebarOpen, railPinned: sidebarOpen }),
   toggleSidebar: () =>
     set((state) => {
       const next = !state.railPinned;
       return { railPinned: next, sidebarOpen: next };
     }),
-  setWorkspacePanelOpen: (open) => set((s) => ({ workspacePanelOpen: open, sidePanelTab: open ? "tasks" : s.sidePanelTab === "tasks" ? null : s.sidePanelTab })),
+  setWorkspacePanelOpen: (workspacePanelOpen) => set({ workspacePanelOpen }),
   setExportModalOpen: (exportModalOpen) => set({ exportModalOpen }),
-  setStatsModalOpen: (statsModalOpen) => set((s) => ({ statsModalOpen, sidePanelTab: statsModalOpen ? "stats" : s.sidePanelTab === "stats" ? null : s.sidePanelTab })),
-  setFileExplorerOpen: (fileExplorerOpen) => set((s) => ({ fileExplorerOpen, sidePanelTab: fileExplorerOpen ? "files" : s.sidePanelTab === "files" ? null : s.sidePanelTab })),
+  setStatsModalOpen: (statsModalOpen) => set({ statsModalOpen }),
+  setFileExplorerOpen: (fileExplorerOpen) => set({ fileExplorerOpen }),
   setTemplatesModalOpen: (templatesModalOpen) => set({ templatesModalOpen }),
   setShortcutsModalOpen: (shortcutsModalOpen) => set({ shortcutsModalOpen }),
   setSearchBarOpen: (searchBarOpen) => set({ searchBarOpen }),
   setScratchpadOpen: (scratchpadOpen) => set({ scratchpadOpen }),
-  setGitModalOpen: (gitModalOpen) => set((s) => ({ gitModalOpen, sidePanelTab: gitModalOpen ? "git" : s.sidePanelTab === "git" ? null : s.sidePanelTab })),
+  setGitModalOpen: (gitModalOpen) => set({ gitModalOpen }),
   setComputeModalOpen: (computeModalOpen) => set({ computeModalOpen }),
   setPaletteOpen: (paletteOpen) => set({ paletteOpen }),
   setAuthRequired: (authRequired) => set({ authRequired }),
@@ -390,10 +476,7 @@ export const useNexus = create<NexusState>((set, get) => ({
         codexOpen,
         codexFullscreen: codexOpen ? s.codexFullscreen : false,
         pendingCodexAutoOpen: codexOpen ? s.pendingCodexAutoOpen : false,
-        sidePanelTab: codexOpen ? "canvas" : s.sidePanelTab === "canvas" ? null : s.sidePanelTab,
-        sidePanelWidth: codexOpen
-          ? canvasWidthForRatio(s.canvasWidthRatio)
-          : s.sidePanelWidth,
+        ...(codexOpen && !s.codexOpen ? { sidePanelTab: null } : {}),
       };
     }),
   setCodexFiles: (codexFiles) => set({ codexFiles }),
@@ -560,12 +643,11 @@ ${files.map((file) => `<canvas_file path="${file.path}" language="${file.languag
     }),
   setCodexFullscreen: (codexFullscreen) => set({ codexFullscreen }),
   setPendingCodexAutoOpen: (pendingCodexAutoOpen) => set({ pendingCodexAutoOpen }),
-  closeCodex: () => set((s) => ({
+  closeCodex: () => set({
     codexOpen: false,
     codexFullscreen: false,
     pendingCodexAutoOpen: false,
-    sidePanelTab: s.sidePanelTab === "canvas" ? null : s.sidePanelTab,
-  })),
+  }),
   toggleMessagePin: (id) =>
     set((st) => {
       if (!st.session) return st;
@@ -581,11 +663,10 @@ ${files.map((file) => `<canvas_file path="${file.path}" language="${file.languag
         saveConversationIntent(st.session.sessionId, s.mode);
       }
       const leavesBuild = s.mode !== undefined && !isBuildMode(s.mode);
-      const closesCanvas = leavesBuild && (st.sidePanelTab === "canvas" || st.codexOpen);
+      const closesCanvas = leavesBuild && st.codexOpen;
       return {
         session: st.session ? { ...st.session, ...s } : st.session,
         ...(closesCanvas ? {
-          sidePanelTab: st.sidePanelTab === "canvas" ? null : st.sidePanelTab,
           codexOpen: false,
           codexFullscreen: false,
           pendingCodexAutoOpen: false,
@@ -661,7 +742,7 @@ ${files.map((file) => `<canvas_file path="${file.path}" language="${file.languag
         // local copy, which is strictly further along and cannot rewind.
         const isActive = Boolean(state.busy || state.planRunning || state.goal?.status === "running");
         const leavesBuild = !isBuildMode(state.mode);
-        const closesCanvas = leavesBuild && (st.sidePanelTab === "canvas" || st.codexOpen);
+        const closesCanvas = leavesBuild && st.codexOpen;
         const watched = sameSession && (st.draft.length > 0 || st.liveTools.length > 0);
         const draft = isActive
           ? st.stopping
@@ -726,7 +807,6 @@ ${files.map((file) => `<canvas_file path="${file.path}" language="${file.languag
           question: state.pendingQuestion ?? null,
           ...(!sameSession ? { canvasEditBase: null } : {}),
           ...(closesCanvas ? {
-            sidePanelTab: st.sidePanelTab === "canvas" ? null : st.sidePanelTab,
             codexOpen: false,
             codexFullscreen: false,
             pendingCodexAutoOpen: false,
@@ -755,6 +835,9 @@ ${files.map((file) => `<canvas_file path="${file.path}" language="${file.languag
           thinking: false,
           stopping: false,
           liveTools: [],
+          previewFilePath: null,
+          previewFileSize: null,
+          previewFromFilesPanel: false,
           codexOpen: false,
           codexCode: "",
           codexTitle: "Interactive Workspace",
@@ -941,8 +1024,9 @@ ${files.map((file) => `<canvas_file path="${file.path}" language="${file.languag
               nextVersions[nextIndex]?.version ?? nextIndex + 1,
             );
 
+            const opensCanvas = isBuildMode(s?.mode ?? "code") && (st.codexOpen || st.pendingCodexAutoOpen);
             codexUpdates = {
-              codexOpen: isBuildMode(s?.mode ?? "code") && (st.codexOpen || st.pendingCodexAutoOpen),
+              codexOpen: opensCanvas,
               codexCode: artifact.code,
               codexTitle: artifact.title,
               codexLanguage: artifact.language,
@@ -951,12 +1035,7 @@ ${files.map((file) => `<canvas_file path="${file.path}" language="${file.languag
               codexVersions: nextVersions,
               codexVersionIndex: nextIndex,
               pendingCodexAutoOpen: false,
-              sidePanelTab: isBuildMode(s?.mode ?? "code") && (st.codexOpen || st.pendingCodexAutoOpen)
-                ? "canvas"
-                : st.sidePanelTab,
-              sidePanelWidth: isBuildMode(s?.mode ?? "code") && (st.codexOpen || st.pendingCodexAutoOpen)
-                ? st.codexOpen ? st.sidePanelWidth : canvasWidthForRatio(st.canvasWidthRatio)
-                : st.sidePanelWidth,
+              ...(!st.codexOpen && opensCanvas ? { sidePanelTab: null } : {}),
               ...(artifact.canPreview ? {} : { codexView: "code" as const }),
             };
             }

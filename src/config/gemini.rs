@@ -22,18 +22,12 @@ pub struct ModelDetail {
 }
 
 /// Per-model details shown in model pickers & welcome card.
-pub const MODEL_DETAILS: [ModelDetail; 3] = [
+pub const MODEL_DETAILS: [ModelDetail; 2] = [
     ModelDetail {
         id: GeminiModel::FlashLiteLatest,
         name: "Gemini Flash Lite Latest",
         description: "Ultra-lightweight, lowest latency & maximum throughput",
         badge: Some("Default"),
-    },
-    ModelDetail {
-        id: GeminiModel::FlashLatest,
-        name: "Gemini Flash Latest",
-        description: "High-speed, intelligent multimodal model for coding & complex tasks",
-        badge: Some("Standard"),
     },
     ModelDetail {
         id: GeminiModel::Hydrogen4,
@@ -56,12 +50,12 @@ pub fn get_model_detail(model: GeminiModel) -> &'static ModelDetail {
 
 /// Effective sampling temperature tuned for Gemini thinking models:
 /// modern Gemini thinking/reasoning architectures (Gemini 4 Hydrogen and
-/// Flash Latest/Lite) perform best at `1.0` — lower temperatures can cause
+/// Flash Lite) perform best at `1.0` — lower temperatures can cause
 /// repetition loops or degraded reasoning.
 pub fn optimal_temperature(model: GeminiModel, mode: TaskMode, mode_temp: Option<f32>) -> f32 {
     let _ = (mode, mode_temp);
     match model {
-        GeminiModel::Hydrogen4 | GeminiModel::FlashLatest | GeminiModel::FlashLiteLatest => 1.0,
+        GeminiModel::Hydrogen4 | GeminiModel::FlashLiteLatest => 1.0,
     }
 }
 
@@ -95,18 +89,12 @@ pub fn thinking_config_for_turn(
                 ThinkingLevel::High
             }
         }
-        GeminiModel::FlashLatest | GeminiModel::FlashLiteLatest => {
+        GeminiModel::FlashLiteLatest => {
             if fast_route {
                 ThinkingLevel::Low
             } else if deep_route || matches!(mode, TaskMode::Architect | TaskMode::Debug | TaskMode::Medical) {
                 ThinkingLevel::High
-            } else if codex_route {
-                if matches!(model, GeminiModel::FlashLatest) {
-                    ThinkingLevel::High
-                } else {
-                    ThinkingLevel::Medium
-                }
-            } else if chart_route {
+            } else if codex_route || chart_route {
                 ThinkingLevel::Medium
             } else if !supply_tools {
                 ThinkingLevel::Low
@@ -135,7 +123,7 @@ pub fn thinking_effort_to_config(model: GeminiModel, effort: Option<&str>) -> Op
         "high" => ThinkingLevel::High,
         "xhigh" => match model {
             GeminiModel::Hydrogen4 => ThinkingLevel::XHigh,
-            GeminiModel::FlashLatest | GeminiModel::FlashLiteLatest => ThinkingLevel::High,
+            GeminiModel::FlashLiteLatest => ThinkingLevel::High,
         },
         _ => return None,
     };
@@ -189,20 +177,18 @@ mod tests {
     #[test]
     fn contains_all_supported_models() {
         let ids: Vec<&str> = GeminiModel::ALL.iter().map(|m| m.as_str()).collect();
-        assert_eq!(ids.len(), 3);
-        assert!(ids.contains(&"gemini-flash-latest"));
+        assert_eq!(ids.len(), 2);
         assert!(ids.contains(&"gemini-flash-lite-latest"));
         assert!(ids.contains(&"gemini-4-hydrogen"));
+        assert!(!ids.contains(&"gemini-flash-latest"));
         assert_eq!(GeminiModel::parse("hydrogen"), Some(GeminiModel::Hydrogen4));
         assert_eq!(GeminiModel::parse("gemini-4-hydrogen"), Some(GeminiModel::Hydrogen4));
+        assert_eq!(GeminiModel::parse("flash"), None);
+        assert_eq!(GeminiModel::parse("gemini-flash-latest"), None);
     }
 
     #[test]
     fn display_names_for_all_models() {
-        assert_eq!(
-            GeminiModel::FlashLatest.display_name(),
-            "Gemini Flash Latest"
-        );
         assert_eq!(
             GeminiModel::FlashLiteLatest.display_name(),
             "Gemini Flash Lite Latest"
@@ -212,7 +198,7 @@ mod tests {
             "Gemini 4 Hydrogen"
         );
         let names: Vec<&str> = GeminiModel::ALL.iter().map(|m| m.display_name()).collect();
-        assert_eq!(names.len(), 3);
+        assert_eq!(names.len(), 2);
     }
 
     /// Port of TS `should default to gemini-flash-lite-latest`.
@@ -224,11 +210,6 @@ mod tests {
 
     #[test]
     fn has_model_details_for_all_models() {
-        let flash = get_model_detail(GeminiModel::FlashLatest);
-        assert_eq!(flash.name, "Gemini Flash Latest");
-        assert!(flash.description.contains("multimodal"));
-        assert_eq!(flash.badge, Some("Standard"));
-
         let lite = get_model_detail(GeminiModel::FlashLiteLatest);
         assert_eq!(lite.name, "Gemini Flash Lite Latest");
         assert!(lite.description.contains("lightweight"));
@@ -261,14 +242,14 @@ mod tests {
         );
         assert_eq!(deep.thinking_level, Some(ThinkingLevel::XHigh));
 
-        let flash_code = thinking_config_for_turn(
-            GeminiModel::FlashLatest,
+        let lite_code = thinking_config_for_turn(
+            GeminiModel::FlashLiteLatest,
             TaskMode::Code,
             "fix main.rs",
             true,
             false,
         );
-        assert_eq!(flash_code.thinking_level, Some(ThinkingLevel::Medium));
+        assert_eq!(lite_code.thinking_level, Some(ThinkingLevel::Medium));
 
         let codex = thinking_config_for_turn(
             GeminiModel::Hydrogen4,
@@ -293,7 +274,7 @@ mod tests {
             Some(ThinkingLevel::XHigh)
         );
         assert_eq!(
-            thinking_effort_to_config(GeminiModel::FlashLatest, Some("xhigh")).unwrap().thinking_level,
+            thinking_effort_to_config(GeminiModel::FlashLiteLatest, Some("xhigh")).unwrap().thinking_level,
             Some(ThinkingLevel::High)
         );
         assert!(is_thinking_config_unsupported_error(

@@ -312,16 +312,6 @@ export function CommandPalette() {
       },
     },
     {
-      id: "model-flash",
-      category: "Modes and models",
-      title: "Model: Gemini Flash",
-      description: "Enhanced reasoning and complex problem solving",
-      icon: <Sparkles size={16} strokeWidth={1.5} />,
-      action: () => {
-        void api.setModel("gemini-flash-latest").finally(() => resyncState().catch(() => undefined));
-      },
-    },
-    {
       id: "model-hydrogen",
       category: "Modes and models",
       title: "Model: Gemini 4 Hydrogen",

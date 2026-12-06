@@ -18,21 +18,18 @@ use std::path::PathBuf;
 pub enum GeminiModel {
     #[default]
     FlashLiteLatest,
-    FlashLatest,
     Hydrogen4,
 }
 
 impl GeminiModel {
-    pub const ALL: [GeminiModel; 3] = [
+    pub const ALL: [GeminiModel; 2] = [
         GeminiModel::FlashLiteLatest,
-        GeminiModel::FlashLatest,
         GeminiModel::Hydrogen4,
     ];
 
     pub const fn as_str(self) -> &'static str {
         match self {
             GeminiModel::FlashLiteLatest => "gemini-flash-lite-latest",
-            GeminiModel::FlashLatest => "gemini-flash-latest",
             GeminiModel::Hydrogen4 => "gemini-4-hydrogen",
         }
     }
@@ -40,13 +37,12 @@ impl GeminiModel {
     pub const fn display_name(self) -> &'static str {
         match self {
             GeminiModel::FlashLiteLatest => "Gemini Flash Lite Latest",
-            GeminiModel::FlashLatest => "Gemini Flash Latest",
             GeminiModel::Hydrogen4 => "Gemini 4 Hydrogen",
         }
     }
 
     pub fn parse(s: &str) -> Option<GeminiModel> {
-        // Accept full ids and shorthands (`lite`, `flash`, `hydrogen`).
+        // Accept full ids and shorthands (`lite`, `hydrogen`).
         for m in Self::ALL {
             if s.eq_ignore_ascii_case(m.as_str()) {
                 return Some(m);
@@ -54,7 +50,6 @@ impl GeminiModel {
         }
         match s.to_ascii_lowercase().as_str() {
             "lite" | "flash-lite" | "flash-lite-latest" => Some(GeminiModel::FlashLiteLatest),
-            "flash" | "flash-latest" => Some(GeminiModel::FlashLatest),
             "hydrogen" | "4-hydrogen" | "hydrogen-4" | "gemini-4" => Some(GeminiModel::Hydrogen4),
             _ => None,
         }

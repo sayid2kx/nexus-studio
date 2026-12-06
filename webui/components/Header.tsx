@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useNexus, pushToast } from "@/lib/store";
+import { isBuildMode } from "@/lib/modes";
 import { api } from "@/lib/api";
 import { resyncState } from "@/lib/sse";
 import { Command, ShieldCheck } from "lucide-react";
@@ -16,6 +17,10 @@ export default function WorkspaceHeader() {
   const sidePanelTab = useNexus((x) => x.sidePanelTab);
   const openSidePanel = useNexus((x) => x.openSidePanel);
   const closeSidePanel = useNexus((x) => x.closeSidePanel);
+  const codexOpen = useNexus((x) => x.codexOpen);
+  const buildMode = useNexus((x) => isBuildMode(x.session?.mode ?? "code"));
+  const isCanvasMode = codexOpen && buildMode;
+  const securityOpen = sidePanelTab === "security";
 
   // Active session title
   const currentSessionId = s?.sessionId;
@@ -60,14 +65,19 @@ export default function WorkspaceHeader() {
               onBlur={handleSaveRename}
               onKeyDown={(e) => {
                 if (e.key === "Enter") handleSaveRename();
-                if (e.key === "Escape") setIsEditingTitle(false);
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setIsEditingTitle(false);
+                }
               }}
               className="h-6 w-full rounded border border-field-edge bg-surface-2 px-2 text-xs text-fg outline-none focus:border-live"
             />
           ) : (
             <button
+              type="button"
               onClick={handleStartRename}
-              className="truncate text-left text-sm font-medium text-fg hover:text-fg-muted transition flex items-center gap-1.5"
+              className="flex min-h-7 pointer-coarse:min-h-8 items-center gap-1.5 rounded px-1 -mx-1 text-left text-sm font-medium text-fg hover:text-fg-muted transition truncate"
               title="Click to rename session"
             >
               <span className="truncate">{title}</span>
@@ -95,20 +105,29 @@ export default function WorkspaceHeader() {
             </div>
           )}
 
-          {/* Security & PQC Studio quick toggle */}
+          {/* Security & PQC Studio quick toggle (controls the same left panel) */}
           <button
             type="button"
-            onClick={() => (sidePanelTab === "security" ? closeSidePanel() : openSidePanel("security"))}
-            className={`flex h-7 pointer-coarse:h-8 items-center gap-1 rounded-md border px-1.5 sm:px-2 text-xs transition ${
-              sidePanelTab === "security"
-                ? "border-live/50 bg-live-soft text-live font-medium"
+            onClick={() => (securityOpen ? closeSidePanel() : openSidePanel("security"))}
+            className={`flex h-7 pointer-coarse:h-8 items-center gap-1.5 rounded-md border px-2 text-xs transition ${
+              securityOpen
+                ? "border-live bg-live-soft text-live font-semibold ring-1 ring-live/30 shadow-inner"
                 : "border-line bg-surface-2 text-fg-muted hover:bg-surface-3 hover:text-fg"
             }`}
-            title="Post-Quantum Security Studio (⌥S)"
-            aria-label="Open Post-Quantum Security Studio"
-            aria-pressed={sidePanelTab === "security"}
+            title={
+              isCanvasMode
+                ? "Post-Quantum Security Studio (⌥S) — Opens as overlay"
+                : "Post-Quantum Security Studio (⌥S)"
+            }
+            aria-label={securityOpen ? "Close Post-Quantum Security Studio" : "Open Post-Quantum Security Studio"}
+            aria-pressed={securityOpen}
+            aria-expanded={securityOpen}
           >
-            <ShieldCheck size={13} strokeWidth={1.5} className={sidePanelTab === "security" ? "text-live" : "text-fg-subtle"} />
+            <ShieldCheck
+              size={13}
+              strokeWidth={securityOpen ? 2 : 1.5}
+              className={securityOpen ? "text-live" : "text-fg-subtle"}
+            />
             <span className="hidden lg:inline">Security</span>
           </button>
 

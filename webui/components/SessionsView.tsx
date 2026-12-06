@@ -131,7 +131,11 @@ export default function SessionsView() {
                             onChange={(e) => setRenameValue(e.target.value)}
                             onKeyDown={(e) => {
                               if (e.key === "Enter") handleSaveRename(it.id);
-                              if (e.key === "Escape") setRenamingId(null);
+                              if (e.key === "Escape") {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                setRenamingId(null);
+                              }
                             }}
                             className="h-6 flex-1 rounded border border-field-edge bg-surface-1 px-1.5 text-xs text-fg"
                           />

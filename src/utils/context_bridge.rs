@@ -2,10 +2,11 @@
 //! (port of `utils/context-bridge.ts`).
 //!
 //! TS parity notes:
-//! - `resolve_model_and_prompt` accepts the full ids plus the TS shorthand
-//!   ladder (`lite`, `flash-lite`, `flash-lite-latest`, `flash`,
-//!   `flash-latest`, and `lite…`/`flash…` prefixes) and returns `None` for
-//!   unknown tokens — **including model words like "messages"**.
+//! - `resolve_model_and_prompt` accepts the full ids plus the shorthand
+//!   ladder (`lite`, `flash-lite`, `flash-lite-latest`, `hydrogen`,
+//!   `4-hydrogen`, `hydrogen-4`, `gemini-4`, and `lite…`/`hydrogen…`/`gemini-4…`
+//!   prefixes) and returns `None` for unknown tokens — **including model words
+//!   like "messages"**.
 //! - `resolve_mode_and_prompt` matches mode ids *and* their TS display names
 //!   (`Coding`, `Architect`, `Debugger`, `General`, `Creative`) by equality or
 //!   prefix — that's why `debugger` resolves to `debug`.
@@ -70,11 +71,11 @@ fn split_first_token(trimmed: &str) -> (&str, &str) {
     }
 }
 
-/// `/model lite|flash [prompt]` → (model, trailing prompt).
+/// `/model lite|hydrogen [prompt]` → (model, trailing prompt).
 ///
-/// Port of the TS `resolveModelAndPrompt` ladder verbatim. Returns `None` for
-/// empty input and for any unknown first token (e.g. `gpt-4o`, `claude-3-opus`,
-/// `messages`) — only the ids and the `lite`/`flash` shorthands resolve.
+/// Returns `None` for empty input and for any unknown first token (e.g.
+/// `gpt-4o`, `claude-3-opus`, `messages`) — only supported model ids and the
+/// `lite`/`hydrogen` shorthands resolve.
 pub fn resolve_model_and_prompt(s: &str) -> Option<(GeminiModel, Option<String>)> {
     let trimmed = s.trim();
     if trimmed.is_empty() {
@@ -87,25 +88,15 @@ pub fn resolve_model_and_prompt(s: &str) -> Option<(GeminiModel, Option<String>)
     let found_model = if matches!(
         lower_first.as_str(),
         "gemini-flash-lite-latest" | "lite" | "flash-lite" | "flash-lite-latest"
-    ) {
+    ) || lower_first.starts_with("lite")
+    {
         GeminiModel::FlashLiteLatest
-    } else if matches!(
-        lower_first.as_str(),
-        "gemini-flash-latest" | "flash" | "flash-latest"
-    ) {
-        GeminiModel::FlashLatest
     } else if matches!(
         lower_first.as_str(),
         "gemini-4-hydrogen" | "hydrogen" | "4-hydrogen" | "hydrogen-4" | "gemini-4"
-    ) {
-        GeminiModel::Hydrogen4
-    } else if lower_first.starts_with("lite") {
-        // (covers the TS `MODEL_IDS` exact match too — the ids are the first
-        // three patterns above)
-        GeminiModel::FlashLiteLatest
-    } else if lower_first.starts_with("flash") {
-        GeminiModel::FlashLatest
-    } else if lower_first.starts_with("hydrogen") || lower_first.starts_with("gemini-4") {
+    ) || lower_first.starts_with("hydrogen")
+        || lower_first.starts_with("gemini-4")
+    {
         GeminiModel::Hydrogen4
     } else {
         return None;
@@ -400,16 +391,12 @@ mod tests {
     #[test]
     fn resolves_model_without_prompt() {
         assert_eq!(
-            resolve_model_and_prompt("flash"),
-            Some((GeminiModel::FlashLatest, None))
-        );
-        assert_eq!(
             resolve_model_and_prompt("lite"),
             Some((GeminiModel::FlashLiteLatest, None))
         );
         assert_eq!(
-            resolve_model_and_prompt("gemini-flash-latest"),
-            Some((GeminiModel::FlashLatest, None))
+            resolve_model_and_prompt("flash-lite"),
+            Some((GeminiModel::FlashLiteLatest, None))
         );
         assert_eq!(
             resolve_model_and_prompt("gemini-flash-lite-latest"),
@@ -428,9 +415,9 @@ mod tests {
     #[test]
     fn resolves_model_with_inline_prompt_text() {
         let (model, prompt) =
-            resolve_model_and_prompt("flash write unit tests for our debugged function")
+            resolve_model_and_prompt("hydrogen write unit tests for our debugged function")
                 .expect("resolves");
-        assert_eq!(model, GeminiModel::FlashLatest);
+        assert_eq!(model, GeminiModel::Hydrogen4);
         assert_eq!(
             prompt.as_deref(),
             Some("write unit tests for our debugged function")
@@ -447,7 +434,10 @@ mod tests {
         assert_eq!(resolve_model_and_prompt(""), None);
         assert_eq!(resolve_model_and_prompt("gpt-4o"), None);
         assert_eq!(resolve_model_and_prompt("claude-3-opus"), None);
-        // "messages" must NOT be treated as a flash-… prefix match
+        assert_eq!(resolve_model_and_prompt("flash"), None);
+        assert_eq!(resolve_model_and_prompt("flash-latest"), None);
+        assert_eq!(resolve_model_and_prompt("gemini-flash-latest"), None);
+        // "messages" must NOT be treated as a prefix match
         assert_eq!(resolve_model_and_prompt("messages"), None);
     }
 
@@ -573,7 +563,7 @@ mod tests {
             assistant_message("Auth middleware fixed with JWT verification."),
         ];
 
-        let options = ContextBridgeOptions::new(GeminiModel::FlashLatest, TaskMode::Creative)
+        let options = ContextBridgeOptions::new(GeminiModel::Hydrogen4, TaskMode::Creative)
             .with_previous(Some(GeminiModel::FlashLiteLatest), Some(TaskMode::Debug));
         let composed = compose_prompt_with_previous_context(
             "Now write a marketing tweet celebrating this update!",
@@ -587,7 +577,7 @@ mod tests {
             "[Current User Request]:\nNow write a marketing tweet celebrating this update!"
         ));
         assert!(composed.contains("Creative"));
-        assert!(composed.contains("Gemini Flash Latest"));
+        assert!(composed.contains("Gemini 4 Hydrogen"));
     }
 
     #[test]

@@ -98,7 +98,7 @@ describe("composer modes, intents, and per-conversation memory", () => {
   test("formats short model names for grouped selector and Auto response badge", () => {
     expect(shortModelName("gemini-flash-lite-latest")).toBe("Flash Lite");
     expect(shortModelName("Gemini Flash Lite Latest")).toBe("Flash Lite");
-    expect(shortModelName("gemini-flash-latest")).toBe("Flash Latest");
     expect(shortModelName("gemini-4-hydrogen")).toBe("4 Hydrogen");
+    expect(shortModelName("Gemini 4 Hydrogen")).toBe("4 Hydrogen");
   });
 });

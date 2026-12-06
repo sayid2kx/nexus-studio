@@ -491,7 +491,7 @@ const TRANSIENT_RETRY_ATTEMPTS: usize = 3;
 
 // ── Context window management (SOTA: never let a session silently rot) ──
 
-/// Both supported Flash models expose a 1M-token context window.
+/// Both supported Gemini models expose a 1M-token context window.
 pub const CONTEXT_WINDOW_TOKENS: i64 = 1_048_576;
 /// Context pressure where the status rail turns amber and (once per
 /// session) a `/compact` hint is emitted.

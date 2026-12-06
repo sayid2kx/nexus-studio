@@ -77,7 +77,7 @@ async fn load_stored_session_restores_backend_state() {
     let stored = StoredSession {
         id: "stored-1".into(),
         title: "Saved Chat".into(),
-        model: GeminiModel::FlashLatest,
+        model: GeminiModel::Hydrogen4,
         mode: TaskMode::Debug,
         created_at: chrono::Utc::now(),
         updated_at: chrono::Utc::now(),
@@ -96,7 +96,7 @@ async fn load_stored_session_restores_backend_state() {
     assert_eq!(items.len(), 3);
     assert_eq!(engine.session_id_snapshot(), "stored-1");
     assert_eq!(engine.token_count(), 4210);
-    assert_eq!(*engine.model.read(), GeminiModel::FlashLatest);
+    assert_eq!(*engine.model.read(), GeminiModel::Hydrogen4);
     assert_eq!(*engine.mode.read(), TaskMode::Debug);
 }
 
@@ -106,9 +106,9 @@ async fn model_and_mode_switches_preserve_history() {
     let engine = std::sync::Arc::new(ChatEngine::new(tx));
     engine.commit(Message::new(Role::User, "earlier prompt"));
     engine.commit(Message::new(Role::Assistant, "earlier answer"));
-    engine.switch_model(GeminiModel::FlashLatest);
+    engine.switch_model(GeminiModel::Hydrogen4);
     engine.switch_mode(TaskMode::Architect);
-    assert_eq!(*engine.model.read(), GeminiModel::FlashLatest);
+    assert_eq!(*engine.model.read(), GeminiModel::Hydrogen4);
     assert_eq!(*engine.mode.read(), TaskMode::Architect);
     let history = engine.snapshot_history();
     assert_eq!(history.len(), 2);

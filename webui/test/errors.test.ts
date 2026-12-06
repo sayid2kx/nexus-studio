@@ -135,7 +135,7 @@ describe("retry helpers & toast tone", () => {
 
   test("fallbackModelFor picks alternative model", () => {
     expect(fallbackModelFor("gemini-4-hydrogen").id).toBe("gemini-flash-lite-latest");
-    expect(fallbackModelFor("gemini-flash-lite-latest").id).toBe("gemini-flash-latest");
+    expect(fallbackModelFor("gemini-flash-lite-latest").id).toBe("gemini-4-hydrogen");
   });
 
   test("inferToastTone distinguishes success, info, and error messages", () => {

@@ -108,7 +108,7 @@ First data frame: `{"type":"state", …bounded snapshot…}`. Then envelopes.
 | `/api/permission` | POST | `{decision: "once"\|"always"\|"no"}` | resolves parked gate |
 | `/api/question` | POST | `{answers: string[]}` | `""` per skipped question (engine contract) |
 | `/api/plan` | POST | `{action: "execute"\|"discard", focus?}` | execute = `/go` (engine consumes pending plan itself) |
-| `/api/model` | POST | `{model}` | FlashLiteLatest / FlashLatest ids |
+| `/api/model` | POST | `{model}` | FlashLiteLatest / Hydrogen4 ids |
 | `/api/mode` | POST | `{mode}` | code/architect/debug/general/creative |
 | `/api/title` | POST | `{title}` | current session title |
 | `/api/session/new` | POST | — | fresh session; broadcasts `sessionStarted` |

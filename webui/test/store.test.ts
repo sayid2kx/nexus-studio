@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { mergeHistory, useNexus } from "../lib/store";
+import {
+  DEFAULT_PANEL_WIDTHS,
+  clampLeftPanelWidth,
+  mergeHistory,
+  useNexus,
+} from "../lib/store";
 import type { MessageItem, SessionState } from "../types/wire";
 
 function message(id: string, timestamp: string, content = id): MessageItem {
@@ -149,5 +154,99 @@ describe("stop and cancellation state", () => {
     expect(useNexus.getState().draft).toBe("");
     expect(useNexus.getState().thought).toBe("");
     expect(useNexus.getState().thinking).toBe(false);
+  });
+});
+
+describe("left side panel, per-panel width memory, and file preview state", () => {
+  test("remembers distinct widths per panel within 240px..40vw bounds", () => {
+    useNexus.setState({
+      panelWidths: { ...DEFAULT_PANEL_WIDTHS },
+      panelWidthsHydrated: true,
+      sidePanelTab: null,
+      codexOpen: false,
+    });
+
+    expect(DEFAULT_PANEL_WIDTHS.security).toBeGreaterThan(DEFAULT_PANEL_WIDTHS.sessions);
+    expect(DEFAULT_PANEL_WIDTHS.sessions).toBeGreaterThanOrEqual(300);
+    expect(DEFAULT_PANEL_WIDTHS.security).toBeLessThanOrEqual(360);
+
+    // Clamps below 240 and above 40% of viewport
+    expect(clampLeftPanelWidth(120, 1440)).toBe(240);
+    expect(clampLeftPanelWidth(900, 1440)).toBe(576);
+
+    const st = useNexus.getState();
+    st.openSidePanel("security");
+    expect(useNexus.getState().sidePanelWidth).toBe(DEFAULT_PANEL_WIDTHS.security);
+    st.setSidePanelWidth(440);
+    expect(useNexus.getState().sidePanelWidth).toBe(440);
+
+    st.openSidePanel("sessions");
+    expect(useNexus.getState().sidePanelWidth).toBe(DEFAULT_PANEL_WIDTHS.sessions);
+    st.setSidePanelWidth(260);
+    expect(useNexus.getState().sidePanelWidth).toBe(260);
+
+    // Switching back restores Security's remembered width
+    st.openSidePanel("security");
+    expect(useNexus.getState().sidePanelWidth).toBe(440);
+    st.closeSidePanel();
+  });
+
+  test("entering Canvas mode clears any docked left panel and keeps file explorer modal decoupled", () => {
+    useNexus.setState({
+      session: {
+        sessionId: "s-canvas",
+        sessionTitle: "Canvas",
+        cwd: "/tmp",
+        model: "gemini-4-hydrogen",
+        modelName: "Gemini 4 Hydrogen",
+        mode: "code",
+        modeName: "Coding",
+        tokensUsed: 0,
+        contextWindow: 1000000,
+        busy: false,
+        planRunning: false,
+        autoMode: false,
+        hasApiKey: true,
+        todos: [],
+        history: [],
+        historyBefore: 0,
+        historyHasMore: false,
+        sessions: [],
+      },
+      sidePanelTab: null,
+      fileExplorerOpen: false,
+      codexOpen: false,
+    });
+
+    const st = useNexus.getState();
+    st.openSidePanel("files");
+    expect(useNexus.getState().sidePanelTab).toBe("files");
+    expect(useNexus.getState().fileExplorerOpen).toBe(false);
+
+    st.setCodexOpen(true);
+    expect(useNexus.getState().codexOpen).toBe(true);
+    expect(useNexus.getState().sidePanelTab).toBeNull();
+
+    // Opening a temporary overlay in Canvas mode does not close Canvas
+    st.openSidePanel("security");
+    expect(useNexus.getState().sidePanelTab).toBe("security");
+    expect(useNexus.getState().codexOpen).toBe(true);
+
+    st.closeSidePanel();
+    expect(useNexus.getState().sidePanelTab).toBeNull();
+    expect(useNexus.getState().codexOpen).toBe(true);
+  });
+
+  test("manages main-area file preview state independently", () => {
+    const st = useNexus.getState();
+    st.openFilePreview("/ws/src/main.rs", 2048, true);
+    expect(useNexus.getState().previewFilePath).toBe("/ws/src/main.rs");
+    expect(useNexus.getState().previewFileSize).toBe(2048);
+    expect(useNexus.getState().previewFromFilesPanel).toBe(true);
+
+    st.closeFilePreview();
+    expect(useNexus.getState().previewFilePath).toBeNull();
+    expect(useNexus.getState().previewFileSize).toBeNull();
+    expect(useNexus.getState().previewFromFilesPanel).toBe(false);
   });
 });

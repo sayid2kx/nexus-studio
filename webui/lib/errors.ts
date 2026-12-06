@@ -507,9 +507,9 @@ export interface FallbackModel {
 export function fallbackModelFor(currentModelId?: string): FallbackModel {
   if (currentModelId === "gemini-flash-lite-latest") {
     return {
-      id: "gemini-flash-latest",
-      label: "Try Flash Latest",
-      fullName: "Gemini Flash Latest",
+      id: "gemini-4-hydrogen",
+      label: "Try 4 Hydrogen",
+      fullName: "Gemini 4 Hydrogen",
     };
   }
   return {

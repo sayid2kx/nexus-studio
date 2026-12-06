@@ -226,7 +226,7 @@ pub async fn handle(st: &Arc<AppState>, action: Action) -> ConsoleResult {
             if arg.is_empty() {
                 // The composer's ⚙ popover is the browser model selector.
                 st.engine.add_system_message(format!(
-                    "Pick a model from the ⚙ chip in the composer, or run `/model {{lite|flash}} [prompt]`. Allowed models: {}.",
+                    "Pick a model from the ⚙ chip in the composer, or run `/model {{lite|hydrogen}} [prompt]`. Allowed models: {}.",
                     model_list()
                 ));
                 return ConsoleResult::ok();
@@ -1453,8 +1453,8 @@ pub(crate) fn help_text() -> String {
          - `/sessions` — Interactive session browser (stored in MongoDB)\n\
          - `/sessions [new|list|load|delete|clear]` — Manage persistent chat sessions\n\
          - `/commands` or `/` — Browse commands in the composer suggestions\n\
-         - `/model` — Interactive model selector (choose **gemini-flash-lite-latest**, **gemini-flash-latest**, or **gemini-4-hydrogen**)\n\
-         - `/model [lite|flash|hydrogen] [prompt]` — Switch model directly and optionally run prompt with session context preserved\n\
+         - `/model` — Interactive model selector (choose **gemini-flash-lite-latest** or **gemini-4-hydrogen**)\n\
+         - `/model [lite|hydrogen] [prompt]` — Switch model directly and optionally run prompt with session context preserved\n\
          - `/mode` — Interactive task harness selector\n\
          - `/mode [code|debug|creative|architect|general|medical|tutor]` — Switch mode directly and optionally run prompt with session context preserved\n\
          - `/quiz <topic>` — Interactive active-recall diagnostic quiz, flashcard deck, and progressive hints\n\
@@ -1480,7 +1480,6 @@ pub(crate) fn help_text() -> String {
          - Run `/init` to generate one, `/memory` to inspect the loaded file\n\n\
          ### ♊ Gemini Models\n\
          - **gemini-flash-lite-latest** — Ultra-lightweight, lowest latency & maximum throughput (Default)\n\
-         - **gemini-flash-latest** — High-speed, multimodal, intelligent model for coding & complex tasks\n\
          - **gemini-4-hydrogen** — High-efficiency workhorse with adaptive depth (up to `xhigh`) for coding & agentic tasks\n\n",
     );
     for mode in TaskMode::ALL {
@@ -1869,12 +1868,20 @@ mod tests {
             "got: {last}"
         );
         assert!(last.contains("`gemini-flash-lite-latest`"));
+        assert!(!last.contains("`gemini-flash-latest`"));
 
-        let prev = *st.engine.model.read();
         handle(&st, Action::Model("flash".into())).await;
         let last = system_texts(&st).pop().unwrap();
         assert!(
-            last.starts_with("Switched model to **") && last.contains("`gemini-flash-latest`"),
+            last.starts_with("Unknown model: `flash`. Allowed models: "),
+            "got: {last}"
+        );
+
+        let prev = *st.engine.model.read();
+        handle(&st, Action::Model("hydrogen".into())).await;
+        let last = system_texts(&st).pop().unwrap();
+        assert!(
+            last.starts_with("Switched model to **") && last.contains("`gemini-4-hydrogen`"),
             "got: {last}"
         );
         assert_ne!(*st.engine.model.read(), prev);

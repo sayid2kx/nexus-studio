@@ -168,14 +168,14 @@ mod tests {
         reset_telemetry_for_tests();
         record_render_event(&RenderTelemetryEvent {
             provider: "gemini".into(),
-            model: "gemini-flash-latest".into(),
+            model: "gemini-flash-lite-latest".into(),
             kind: "chart".into(),
             outcome: RenderOutcome::Ok,
             ms: 12,
         });
         record_render_event(&RenderTelemetryEvent {
             provider: "gemini".into(),
-            model: "gemini-flash-latest".into(),
+            model: "gemini-flash-lite-latest".into(),
             kind: "chart".into(),
             outcome: RenderOutcome::Parse,
             ms: 4,

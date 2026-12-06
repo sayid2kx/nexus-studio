@@ -139,8 +139,8 @@ async function main() {
         session: {
           sessionId: "audit-session",
           sessionTitle: "Refactor Rust Event Queue",
-          model: "gemini-flash-latest",
-          modelName: "Flash Latest",
+          model: "gemini-flash-lite-latest",
+          modelName: "Gemini Flash Lite Latest",
           mode: "code",
           modeName: "Coding",
           tokensUsed: 8420,

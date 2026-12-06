@@ -39,7 +39,7 @@ the full interactive command picker (paged, 10 per page).
 | **`/compact`** | `/compact` | Compact the transcript into a summary; auto-runs at 85% context usage. |
 | **`/init`** | `/init` | Ask the model to generate a `NEXUS.md` project-memory file and write it on approval. |
 | **`/memory`** | `/memory` | Open `NEXUS.md` in `$EDITOR`; the cache reloads when saved. |
-| **`/model`** | `/model [model-id]` | Switch model (`gemini-flash-lite-latest` default, `gemini-flash-latest`, `gemini-4-hydrogen`); context preserved. |
+| **`/model`** | `/model [model-id]` | Switch model (`gemini-flash-lite-latest` default, `gemini-4-hydrogen`); context preserved. |
 | **`/mode`** | `/mode [mode-name]` | Switch task harness mode (`Coding`, `Architect`, `Debugger`, `General`, `Creative`, `Medical`, `Tutor`); context preserved. |
 | **`/clear`** | `/clear` (or `Ctrl+L`) | Clear transcript and start fresh. |
 | **`/help`** | `/help` | Full documentation for commands, modes, tools, attachments. |

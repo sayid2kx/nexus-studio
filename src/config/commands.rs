@@ -166,7 +166,7 @@ static CORE_SLASH_COMMANDS: [SlashCommandDef; 34] = [
         syntax: "/model",
         icon: "⚙️",
         description: "Choose Gemini model or switch with prompt (context preserved)",
-        detailed_help: Some("/model [lite|flash] [prompt]"),
+        detailed_help: Some("/model [lite|hydrogen] [prompt]"),
         aliases: &[],
         show_in_picker: true,
     },

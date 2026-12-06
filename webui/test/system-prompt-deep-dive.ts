@@ -761,7 +761,7 @@ async function runDeepUiUxRecheck(browser: Browser): Promise<{
     await themePage.waitForTimeout(300);
     const modelMenu = await themePage.$("[role='menu'][aria-label='Model architecture']");
     if (modelMenu) {
-      console.log("  ✓ Model Architecture popover opens with Flash Lite & Flash Latest");
+      console.log("  ✓ Model Architecture popover opens with Flash Lite & 4 Hydrogen");
       const shot = path.join(SHOT_DIR, "ui-model-popover.png");
       await themePage.screenshot({ path: shot });
       componentsAudited.push("Model Architecture Popover");

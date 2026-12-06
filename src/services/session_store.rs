@@ -886,7 +886,7 @@ mod tests {
     fn session_from_doc_sanitizes_missing_fields() {
         let mut d = Document::new();
         d.insert("id", Bson::String("s-1".into()));
-        d.insert("model", Bson::String("gemini-flash-latest".into()));
+        d.insert("model", Bson::String("gemini-4-hydrogen".into()));
         d.insert("mode", Bson::String("code".into()));
         d.insert(
             "updatedAt",
@@ -896,13 +896,20 @@ mod tests {
         let s = session_from_doc(&d).expect("id present");
         assert_eq!(s.id, "s-1");
         assert_eq!(s.title, "Untitled Session");
-        assert_eq!(s.model, GeminiModel::FlashLatest);
+        assert_eq!(s.model, GeminiModel::Hydrogen4);
         assert_eq!(s.mode, TaskMode::Code);
         assert_eq!(s.updated_at.to_rfc3339(), "2026-01-02T00:00:00+00:00");
         assert_eq!(s.created_at, epoch_date());
         assert_eq!(s.token_count, 0);
         assert_eq!(s.message_count, 0);
         assert!(s.messages.is_empty());
+
+        // Legacy sessions referencing removed model aliases safely fall back to default.
+        let mut legacy = Document::new();
+        legacy.insert("id", Bson::String("s-legacy".into()));
+        legacy.insert("model", Bson::String("gemini-flash-latest".into()));
+        let legacy_s = session_from_doc(&legacy).expect("id present");
+        assert_eq!(legacy_s.model, GeminiModel::FlashLiteLatest);
     }
 
     #[test]
