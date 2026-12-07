@@ -501,16 +501,80 @@ impl SseParser {
 ///   consecutive identical repeats (same name + args) suppressed defensively;
 /// - the last text-part `thoughtSignature` seen lands in
 ///   `round.text_signature` for the same replay requirement.
+// ── Typed SSE payload ─────────────────────────────────────────────────
+// One borrowed deserialization pass instead of building a `serde_json::Value`
+// DOM per streamed chunk. Only the fields `collectStream` semantics consume
+// are declared; unknown JSON fields are skipped by serde, exactly like the
+// former `Value::get` lookups.
+
+#[derive(serde::Deserialize)]
+struct PayloadWire<'a> {
+    #[serde(default, borrow)]
+    candidates: Vec<CandidateWire<'a>>,
+    #[serde(default, rename = "usageMetadata")]
+    usage_metadata: Option<UsageMetadataWire>,
+    #[serde(default)]
+    error: Option<Value>,
+    #[serde(default, rename = "promptFeedback")]
+    prompt_feedback: Option<PromptFeedbackWire<'a>>,
+}
+
+#[derive(serde::Deserialize)]
+struct CandidateWire<'a> {
+    #[serde(default, rename = "finishReason", borrow)]
+    finish_reason: Option<&'a str>,
+    #[serde(default)]
+    content: Option<ContentWire<'a>>,
+}
+
+#[derive(serde::Deserialize)]
+struct ContentWire<'a> {
+    #[serde(default, borrow)]
+    parts: Vec<PartWire<'a>>,
+}
+
+#[derive(serde::Deserialize)]
+struct PartWire<'a> {
+    #[serde(default, borrow)]
+    text: Option<&'a str>,
+    #[serde(default)]
+    thought: Option<bool>,
+    #[serde(default, rename = "functionCall")]
+    function_call: Option<FunctionCallWire>,
+    #[serde(default, rename = "thoughtSignature", borrow)]
+    thought_signature: Option<&'a str>,
+}
+
+#[derive(serde::Deserialize)]
+struct FunctionCallWire {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    args: Option<Value>,
+}
+
+#[derive(serde::Deserialize)]
+struct UsageMetadataWire {
+    #[serde(default, rename = "totalTokenCount")]
+    total_token_count: Option<i64>,
+}
+
+#[derive(serde::Deserialize)]
+struct PromptFeedbackWire<'a> {
+    #[serde(default, rename = "blockReason", borrow)]
+    block_reason: Option<&'a str>,
+}
+
 pub fn apply_payload(
     round: &mut GenerateRound,
     usage: &mut i64,
     payload: &[u8],
     on_chunk: &mut dyn FnMut(StreamChunk),
 ) -> Result<()> {
-    let chunk: Value = serde_json::from_slice(payload)
+    let chunk: PayloadWire<'_> = serde_json::from_slice(payload)
         .map_err(|e| anyhow!("Gemini stream: malformed SSE payload: {e}"))?;
 
-    if let Some(err_obj) = chunk.get("error") {
+    if let Some(err_obj) = &chunk.error {
         let code = err_obj.get("code").and_then(Value::as_i64);
         let detail = String::from_utf8_lossy(payload);
         if let Some(code) = code {
@@ -519,49 +583,40 @@ pub fn apply_payload(
         bail!("Gemini request failed: {}", detail.trim());
     }
 
-    if let Some(total) = chunk
-        .pointer("/usageMetadata/totalTokenCount")
-        .and_then(Value::as_i64)
-    {
+    if let Some(total) = chunk.usage_metadata.and_then(|u| u.total_token_count) {
         *usage = total;
     }
 
-    if let Some(reason) = chunk
-        .pointer("/candidates/0/finishReason")
-        .and_then(Value::as_str)
+    let candidate = chunk.candidates.first();
+    if let Some(reason) = candidate.and_then(|c| c.finish_reason)
         && !reason.is_empty()
     {
         round.finish_reason = Some(reason.to_string());
     } else if round.finish_reason.is_none()
-        && let Some(block_reason) = chunk
-            .pointer("/promptFeedback/blockReason")
-            .and_then(Value::as_str)
+        && let Some(block_reason) = chunk.prompt_feedback.and_then(|p| p.block_reason)
         && !block_reason.is_empty()
     {
         round.finish_reason = Some(format!("PROMPT_BLOCKED:{block_reason}"));
     }
 
-    let Some(parts) = chunk
-        .pointer("/candidates/0/content/parts")
-        .and_then(Value::as_array)
+    let Some(parts) = candidate.and_then(|c| c.content.as_ref()).map(|c| c.parts.as_slice())
     else {
         return Ok(());
     };
 
     for part in parts {
         let thought_signature = part
-            .get("thoughtSignature")
-            .and_then(Value::as_str)
+            .thought_signature
             .and_then(|s| (!s.is_empty()).then(|| s.to_string()));
 
         // A function call may only stream once, but dedupe identical
         // consecutive repeats defensively (same name + args as the last one).
-        if let Some(fc) = part.get("functionCall") {
-            let name = fc.get("name").and_then(Value::as_str).unwrap_or("");
+        if let Some(fc) = &part.function_call {
+            let name = fc.name.as_str();
             let args = fc
-                .get("args")
+                .args
+                .clone()
                 .filter(|v| !v.is_null())
-                .cloned()
                 .unwrap_or_else(|| Value::Object(serde_json::Map::new()));
             let duplicate = round.function_calls.last().is_some_and(|last| {
                 last.name == name && args_equal(&last.args, &args)
@@ -577,12 +632,8 @@ pub fn apply_payload(
 
         // Thought parts are reasoning summaries — preserve any `thoughtSignature`
         // before skipping answer-text aggregation.
-        if part
-            .get("thought")
-            .and_then(Value::as_bool)
-            .unwrap_or(false)
-        {
-            if let Some(t) = part.get("text").and_then(Value::as_str) {
+        if part.thought.unwrap_or(false) {
+            if let Some(t) = part.text {
                 let safe = sanitize_model_text(t);
                 if !safe.is_empty() {
                     round.thought_chars += safe.chars().count();
@@ -594,10 +645,10 @@ pub fn apply_payload(
             }
             continue;
         }
-        if part.get("text").is_some() && thought_signature.is_some() {
-            round.text_signature = thought_signature.clone();
+        if part.text.is_some() && thought_signature.is_some() {
+            round.text_signature = thought_signature;
         }
-        if let Some(t) = part.get("text").and_then(Value::as_str) {
+        if let Some(t) = part.text {
             let safe = sanitize_model_text(t);
             if !safe.is_empty() {
                 round.text.push_str(&safe);
@@ -613,8 +664,8 @@ fn args_equal(a: &Value, b: &Value) -> bool {
     if a == b {
         return true;
     }
-    let a_empty = a.is_null() || a.as_object().map_or(false, |o| o.is_empty());
-    let b_empty = b.is_null() || b.as_object().map_or(false, |o| o.is_empty());
+    let a_empty = a.is_null() || a.as_object().is_some_and(|o| o.is_empty());
+    let b_empty = b.is_null() || b.as_object().is_some_and(|o| o.is_empty());
     a_empty && b_empty
 }
 

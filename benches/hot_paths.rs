@@ -164,6 +164,7 @@ fn bench_request_body() {
         temperature: Some(0.7),
         top_p: Some(0.95),
         max_output_tokens: Some(8192),
+        thinking: None,
     };
     let elapsed = measure(|| {
         black_box(request_body_bytes(black_box(&req), black_box(&contents)).expect("serializes"));
@@ -184,7 +185,7 @@ fn bench_request_body() {
 fn tool_entry(i: usize) -> ToolCallEntry {
     ToolCallEntry {
         id: format!("call-{i}"),
-        name: if i % 2 == 0 { "read_file" } else { "run_command" }.into(),
+        name: if i.is_multiple_of(2) { "read_file" } else { "run_command" }.into(),
         args: serde_json::json!({ "path": format!("src/module_{i}.rs") }),
         status: ToolStatus::Done,
         output: Some("fn main() {\n    println!(\"hello\");\n}\n".repeat(20)),

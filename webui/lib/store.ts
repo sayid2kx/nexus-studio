@@ -154,16 +154,22 @@ function saveCanvasSnapshot(sessionId: string | undefined, artifact: CodexArtifa
 // short window; every non-delta envelope flushes first, so ordering — and the
 // transcript's append-only contract — is preserved.
 const FLUSH_MS = 50;
+// The codex artifact scan walks the whole draft with several global regexes;
+// during a long generation that is O(draft) work 20×/s. Throttle it while
+// streaming (the preview may lag half a second), but always scan when a fence
+// just closed or on the forced flush that precedes a non-delta envelope.
+const ARTIFACT_SCAN_MS = 500;
 let pendingDraft = "";
 let pendingThought = "";
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
+let lastArtifactScan = 0;
 
 function canvasRatioForWidth(width: number): number {
   const viewportWidth = safeViewportWidth();
   return Math.min(0.7, Math.max(0.5, width / viewportWidth));
 }
 
-function flushDeltas(): void {
+function flushDeltas(force = false): void {
   if (flushTimer !== null) {
     clearTimeout(flushTimer);
     flushTimer = null;
@@ -182,7 +188,12 @@ function flushDeltas(): void {
     const nextDraft = draft ? st.draft + draft : st.draft;
     let codexUpdate = {};
     const shouldCheck = !st.canvasEditBase && isBuildMode(st.session?.mode ?? "code") && (st.pendingCodexAutoOpen || st.codexOpen);
-    if (shouldCheck) {
+    const now = Date.now();
+    // A fence that just closed means the artifact shape may have changed:
+    // scan immediately. Otherwise throttle the O(draft) scan while streaming.
+    const fenceClosed = nextDraft.trimEnd().endsWith("```");
+    if (shouldCheck && (force || fenceClosed || now - lastArtifactScan >= ARTIFACT_SCAN_MS)) {
+      lastArtifactScan = now;
       const artifact = extractCodexArtifact(nextDraft);
       if (artifact && artifact.code) {
         const parsedFiles = artifact.files || parseProjectFiles(artifact.code, artifact.language);
@@ -706,7 +717,7 @@ ${files.map((file) => `<canvas_file path="${file.path}" language="${file.languag
     // Deltas are buffered; anything else is a barrier and must see them
     // applied first (a commit clears the draft, a reset replaces it, …).
     const delta = e.type === "streamDelta" || e.type === "thoughtDelta";
-    if (!delta) flushDeltas();
+    if (!delta) flushDeltas(true);
     const st = get();
     const s = st.session;
     switch (e.type) {

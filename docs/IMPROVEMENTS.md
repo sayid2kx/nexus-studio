@@ -9,6 +9,66 @@ why.
 
 ## 1. Changelog
 
+### Hot-path performance & backend hardening pass (2026-12-07)
+
+Measured with `cargo bench --bench hot_paths` (best of 9, release profile):
+
+| Hot path | Before | After | Change |
+|---|---|---|---|
+| sanitize tool output (ANSI, 4 KiB) | 39.29 µs | **5.13 µs** | **7.7×** |
+| sanitize tool output (clean, 3 KiB) | 3.06 µs | **1.72 µs** | 1.8× |
+| sanitize model text (2 KiB) | 3.21 µs | **~1.9 µs** | 1.7× |
+| sse payload → round | 2.24 µs | **~0.47 µs** | ~4.7× |
+| pump: queue → SSE frames | 288.33 ns/delta | **67.08 ns/delta** | **4.3×** (2000 deltas → 2 frames, was 9) |
+| sse framing (200 B reads) | 9.86 µs | 7.97 µs | 1.24× |
+| envelope: stream delta | 223 ns | 173 ns | 1.29× |
+
+- **`sanitize_tool_bytes` without regex** (`utils/tool_output.rs`): the OSC/CSI
+  `replace_all` passes are replaced by a single left-to-right byte scanner
+  (run copies, OSC terminated by BEL or `ESC \`, CSI `[0-9;]*[A-Za-z]`, C0
+  filtering). Exact parity with the regex implementation is enforced by a
+  differential test over edge cases plus 2000 deterministic generated inputs.
+- **Zero-allocation clean chunks** (`utils/model_text.rs`):
+  `sanitize_model_text` now returns `Cow<'_, str>` - the common clean chunk is
+  borrowed - and the leak-marker scan dispatches on `n`/`N` bytes instead of
+  comparing an 8-byte window at every position.
+- **Typed SSE payloads** (`gemini/client.rs`): `apply_payload` deserializes one
+  borrowed `PayloadWire` instead of building a `serde_json::Value` DOM per
+  streamed event; all collectStream semantics (usage, finishReason,
+  PROMPT_BLOCKED, thought parts, function-call dedupe, thought signatures)
+  are unchanged and covered by the existing suite.
+- **Producer-side delta coalescing** (`chat.rs::ChatEventQueue`): adjacent
+  `StreamDelta`/`ThoughtDelta` events merge into the queue tail (reusing its
+  `String` capacity) while below the soft cap, so the backlog no longer grows
+  one allocation per streamed chunk. Consumer-side coalescing output is
+  unchanged; the hard-cap eviction test now exercises real eviction.
+- Verified: `cargo test` **504 unit + 5 integration**, `cargo clippy
+  --all-targets` **0 warnings**, `tsc --noEmit` clean, web suite **139
+  passed**.
+
+### Browser performance pass — lazy KaTeX, streaming scan throttle (2026-12-07)
+
+- **KaTeX out of the entry bundle** (new `components/MathBlock.tsx`): every
+  KaTeX import now lives in one module behind `React.lazy` boundaries, and
+  `rehype-katex` was replaced by routing remark-math's own
+  `<code class="language-math …">` / `<pre>` output through the existing
+  markdown component overrides (`code` → `MathInline`, `pre` → `MathDisplay`)
+  — no extra tree walk. **First-load JS for `/`: 1.89 MB → 1.33 MB (-28%)**,
+  measured from the prerendered HTML's script list. The Chrome LaTeX probe
+  passes unchanged (10 KaTeX elements, display blocks, currency protection,
+  source toggle, zero overflow at 1440/768/390). `rehype-katex` dropped from
+  the dependencies.
+- **Codex artifact scan throttle** (`lib/store.ts`): the O(draft) artifact
+  extraction that ran on every 50 ms delta flush in Build mode now runs at
+  most every 500 ms while streaming, immediately when a fence closes, and
+  always on the forced flush before a non-delta envelope.
+- **Touch targets** (`components/BlockShell.tsx`): block header buttons are
+  32 px on coarse pointers (28 px with a mouse), clearing the last
+  `audit:ux` touch findings (only a pre-existing minor Scratchpad flow note
+  remains).
+- Verified: `tsc --noEmit` clean, web suite **139 passed**, `next build`
+  clean, Chrome UX audit across 8 viewports and the LaTeX probe pass.
+
 ### Welcome Screen, Floating Composer & Rail Hardening Pass (2026-11-23)
 
 - **Welcome Screen Redesign**:
@@ -406,7 +466,7 @@ The port exists to remove the TS runtime's costs; the contract lives in
 | **Rendering** | React reconciler + Yoga layout | pure `(input, width[, now]) -> Vec<Frame>` functions, pre-measured via `unicode_width` | no framework overhead; no wall-clock reads |
 | **Frames** | per-line flushes | `BufWriter` + DECSET 2026 atomic paint | zero flicker, no mid-paint blanks |
 | **Tool batching** | `Promise.all` partition | `join_all` partition, same gate split | same latency win, native async |
-| **Binary size** | Bun runtime, node_modules | single static binary (`lto = "fat"`, strip, `panic="abort"`) | instant startup, no runtime dependency |
+| **Binary size** | Bun runtime, node_modules | single static binary (`lto = "fat"`, strip) | instant startup, no runtime dependency |
 
 ---
 

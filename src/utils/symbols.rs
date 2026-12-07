@@ -107,8 +107,8 @@ fn extract_with_pattern(
     out: &mut Vec<SymbolInfo>,
 ) {
     for (i, line) in lines.iter().enumerate() {
-        if let Some(caps) = regex.captures(line) {
-            if let Some(name_match) = caps.get(1) {
+        if let Some(caps) = regex.captures(line)
+            && let Some(name_match) = caps.get(1) {
                 out.push(SymbolInfo {
                     name: name_match.as_str().to_string(),
                     kind: kind.clone(),
@@ -116,7 +116,6 @@ fn extract_with_pattern(
                     signature: line.trim().to_string(),
                 });
             }
-        }
     }
 }
 
@@ -284,11 +283,10 @@ pub fn calculate_blast_radius(
         }
 
         let p = entry.path();
-        if let Some(ref tc) = target_canon {
-            if p.canonicalize().ok().as_ref() == Some(tc) {
+        if let Some(ref tc) = target_canon
+            && p.canonicalize().ok().as_ref() == Some(tc) {
                 continue;
             }
-        }
 
         let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("");
         if !matches!(

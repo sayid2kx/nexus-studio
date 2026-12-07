@@ -136,8 +136,8 @@ impl ToolRegistry {
         }
 
         // 4. Automated Post-Edit Verification for mutating file edits
-        if result.success && risk == ToolRisk::Write {
-            if let Some(path_str) = call.args.get("path").and_then(Value::as_str) {
+        if result.success && risk == ToolRisk::Write
+            && let Some(path_str) = call.args.get("path").and_then(Value::as_str) {
                 let target_path = resolve_path_in(&ctx.cwd, path_str);
                 if let Some(verif) = run_post_edit_verification(&ctx.cwd, &target_path).await {
                     let notice = if verif.passed {
@@ -159,7 +159,6 @@ impl ToolRegistry {
                     }
                 }
             }
-        }
 
         result
     }

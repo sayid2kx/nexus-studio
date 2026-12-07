@@ -740,8 +740,7 @@ pub async fn run_goal_engine(options: RunGoalOptions) -> GoalState {
                     .current_dir(&cwd_path)
                     .output()
                     .await
-                {
-                    if !out.status.success() {
+                    && !out.status.success() {
                         let stdout = String::from_utf8_lossy(&out.stdout);
                         let stderr = String::from_utf8_lossy(&out.stderr);
                         push_log(&mut state, format!("[{}] Automated verification `{cmd}` failed before completion.", now_ts()));
@@ -754,7 +753,6 @@ pub async fn run_goal_engine(options: RunGoalOptions) -> GoalState {
                         );
                         continue 'iterations;
                     }
-                }
             }
 
             state

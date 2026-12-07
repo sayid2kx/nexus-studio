@@ -51,9 +51,12 @@ mongodb = "3"
 parking_lot = "0.12"
 axum = "0.8"
 tower-http = { version = "0.6", features = ["cors"] }
+tracing = "0.1"
 
 [profile.release]
 lto = "fat"
 codegen-units = 1
-panic = "abort"
 strip = true
+# NOTE: `panic = "abort"` was deliberately removed. This server must survive a
+# panic in one request/SSE task (the task unwinds; the process keeps serving)
+# rather than aborting every connection at once.

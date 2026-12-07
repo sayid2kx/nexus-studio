@@ -163,11 +163,10 @@ pub fn search_templates(category: Option<&str>, query: Option<&str>) -> Vec<Prom
     let all = get_all_templates();
     all.into_iter()
         .filter(|t| {
-            if let Some(cat) = category {
-                if !cat.is_empty() && cat != "all" && !t.category.eq_ignore_ascii_case(cat) {
+            if let Some(cat) = category
+                && !cat.is_empty() && cat != "all" && !t.category.eq_ignore_ascii_case(cat) {
                     return false;
                 }
-            }
             if let Some(q) = query {
                 let q_lower = q.trim().to_lowercase();
                 if !q_lower.is_empty() {

@@ -4,6 +4,11 @@
 //! stream — API plumbing notes (also tracked upstream as gemini-cli#15257)
 //! that must never reach the transcript, the browser history, or the session
 //! store. `sanitize_model_text` removes them at every ingestion point.
+//!
+//! Returns [`Cow`]: the overwhelmingly common clean chunk is borrowed, so
+//! the per-token streaming path does not allocate.
+
+use std::borrow::Cow;
 
 use once_cell::sync::Lazy;
 use regex::Regex;
@@ -34,22 +39,47 @@ static BLANK_RUN: Lazy<Regex> = Lazy::new(|| Regex::new(r"\n{3,}").unwrap());
 /// Port of `/^\n+|\n{2,}$/g` (string-start/end anchors only).
 static EDGE_BLANKS: Lazy<Regex> = Lazy::new(|| Regex::new(r"^\n+|\n{2,}$").unwrap());
 
+/// Does the text contain `non-text` / `non text` (ASCII case-insensitive)?
+///
+/// Dispatches only on `n`/`N` bytes instead of comparing an 8-byte window at
+/// every position: prose hits the full comparison a handful of times, not
+/// `len` times.
+fn contains_non_text_marker(bytes: &[u8]) -> bool {
+    const NEEDLE_LEN: usize = 8; // "non-text" / "non text"
+    let mut i = 0;
+    while i + NEEDLE_LEN <= bytes.len() {
+        match bytes[i..].iter().position(|b| *b == b'n' || *b == b'N') {
+            Some(rel) => {
+                i += rel;
+                if i + NEEDLE_LEN > bytes.len() {
+                    return false;
+                }
+                let w = &bytes[i..i + NEEDLE_LEN];
+                if w.eq_ignore_ascii_case(b"non-text") || w.eq_ignore_ascii_case(b"non text") {
+                    return true;
+                }
+                i += 1;
+            }
+            None => return false,
+        }
+    }
+    false
+}
+
 /// Scrub known API-infrastructure warnings (non-text-part leak notes)
 /// stripped from model text before commit to the permanent transcript.
 ///
 /// Safe to call repeatedly; passes genuine model content through untouched.
-pub fn sanitize_model_text(text: &str) -> String {
+/// Clean text is returned borrowed (no allocation).
+pub fn sanitize_model_text(text: &str) -> Cow<'_, str> {
     if text.is_empty() {
-        return String::new();
+        return Cow::Borrowed("");
     }
 
     // Hot-path fast exit: if the text lacks leak keywords, avoid the regex engines.
     // BLANK_RUN only triggers on \n{3,}, and EDGE_BLANKS only trims leading \n or \n{2,}$ at the end.
     let bytes = text.as_bytes();
-    let has_leak_markers = bytes.windows(8).any(|w| {
-        w.eq_ignore_ascii_case(b"non-text") || w.eq_ignore_ascii_case(b"non text")
-    });
-    if !has_leak_markers {
+    if !contains_non_text_marker(bytes) {
         let no_lead = text.trim_start_matches('\n');
         let trimmed = if no_lead.ends_with("\n\n") {
             no_lead.trim_end_matches('\n')
@@ -57,14 +87,14 @@ pub fn sanitize_model_text(text: &str) -> String {
             no_lead
         };
         if !trimmed.contains("\n\n\n") {
-            return trimmed.to_string();
+            return Cow::Borrowed(trimmed);
         }
     }
 
     let s = LEAK_LINE.replace_all(text, "");
     let s = LEAK_TAIL.replace_all(&s, "");
     let s = BLANK_RUN.replace_all(&s, "\n\n");
-    EDGE_BLANKS.replace_all(&s, "").into_owned()
+    Cow::Owned(EDGE_BLANKS.replace_all(&s, "").into_owned())
 }
 
 #[cfg(test)]

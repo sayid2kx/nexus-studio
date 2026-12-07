@@ -2,14 +2,11 @@
 
 // Assistant prose and complete, copyable macOS-styled source panels.
 
-import { memo, useEffect, useMemo, useState } from "react";
+import { lazy, memo, Suspense, useEffect, useMemo, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
-import rehypeKatex from "rehype-katex";
-import katex from "katex";
 import type { AnchorHTMLAttributes, ReactNode } from "react";
-import type { PluggableList } from "unified";
 import { prepareLatexMath, repairCompactPipeTables } from "@/lib/markdown";
 import { segment } from "@/lib/fences";
 import { parseLooseJson } from "@/lib/loose-json";
@@ -30,19 +27,17 @@ import { MetricCards } from "./MetricCards";
 import { CodexCard } from "./CodexCard";
 
 const remarkPlugins = [remarkGfm, remarkMath];
-const rehypePlugins: PluggableList = [
-  [
-    rehypeKatex,
-    {
-      throwOnError: false,
-      strict: false,
-    },
-  ],
-];
+
+// KaTeX lives only in components/MathBlock.tsx; these lazy boundaries keep it
+// out of the entry bundle until a message actually contains math.
+const MathInline = lazy(() => import("./MathBlock").then((m) => ({ default: m.MathInline })));
+const MathDisplay = lazy(() => import("./MathBlock").then((m) => ({ default: m.MathDisplay })));
+const MathBlock = lazy(() => import("./MathBlock").then((m) => ({ default: m.MathBlock })));
 
 // Stable component mapping for ReactMarkdown reconciliation
 const markdownComponents = {
   pre: PreBlock,
+  code: CodeSpan,
   table: ({ children }: { children?: ReactNode }) => (
     <InteractiveTable>{children}</InteractiveTable>
   ),
@@ -63,7 +58,6 @@ const MarkdownSegment = memo(function MarkdownSegment({ text }: { text: string }
   return (
     <ReactMarkdown
       remarkPlugins={remarkPlugins}
-      rehypePlugins={rehypePlugins}
       components={markdownComponents}
     >
       {prepared}
@@ -103,13 +97,34 @@ function PreBlock({ children }: { children?: ReactNode }) {
     return <MermaidDiagram code={code} />;
   }
 
-  if (
-    language === "math" ||
-    language === "latex" ||
-    language === "tex" ||
-    language === "katex"
-  ) {
-    return <MathBlock code={code} language={language} />;
+  // `$$…$$` / fenced ```math: remark-math emits <pre><code class="language-math">.
+  // Rendered as plain display math (the old rehype-katex output).
+  if (language === "math") {
+    return (
+      <Suspense
+        fallback={
+          <pre className="m-0 overflow-x-auto font-mono text-[12.5px] text-frost-dim">
+            <code>{code}</code>
+          </pre>
+        }
+      >
+        <MathDisplay code={code} />
+      </Suspense>
+    );
+  }
+
+  if (language === "latex" || language === "tex" || language === "katex") {
+    return (
+      <Suspense
+        fallback={
+          <pre className="m-0 overflow-x-auto font-mono text-[12.5px] text-frost-dim">
+            <code>{code}</code>
+          </pre>
+        }
+      >
+        <MathBlock code={code} language={language} />
+      </Suspense>
+    );
   }
 
   if (
@@ -190,68 +205,6 @@ function isChartJson(code: string): boolean {
   if (Array.isArray(obj.data) && obj.data.length > 0 && typeof obj.data[0] === "object") return true;
   return false;
 }
-
-/** Interactive LaTeX math formula renderer with rendered view, TeX source toggle, and copy action. */
-export const MathBlock = memo(function MathBlock({
-  code,
-  language,
-  title,
-}: {
-  code: string;
-  language: string;
-  title?: string;
-}) {
-  const [viewSource, setViewSource] = useState(false);
-
-  const html = useMemo(() => {
-    try {
-      return katex.renderToString(code.trim(), {
-        displayMode: true,
-        throwOnError: false,
-        strict: false,
-      });
-    } catch {
-      return null;
-    }
-  }, [code]);
-
-  return (
-    <BlockShell
-      kind={language || "math"}
-      title={title || "LaTeX Formula"}
-      state={html ? "ready" : "error"}
-      error={html ? undefined : "Failed to parse LaTeX formula."}
-      source={code}
-      headerExtra={
-        <button
-          type="button"
-          title={viewSource ? "Show rendered math formula" : "Show TeX source"}
-          onClick={() => setViewSource(!viewSource)}
-          className={`spring-press flex shrink-0 items-center gap-1 rounded-full border border-line px-2 py-0.5 text-[10px] transition ${
-            viewSource
-              ? "bg-teal-core/20 text-teal-bright border-teal-core/40"
-              : "bg-panel-soft text-frost-faint hover:text-frost"
-          }`}
-        >
-          <span>{viewSource ? "rendered" : "tex"}</span>
-        </button>
-      }
-    >
-      <div className="max-h-[62vh] overflow-x-auto overflow-y-auto px-4 py-3.5">
-        {viewSource || !html ? (
-          <pre className="m-0 whitespace-pre font-mono text-[12.5px] leading-[1.65] text-frost-dim">
-            <code>{code}</code>
-          </pre>
-        ) : (
-          <div
-            className="katex-display-container my-1 flex justify-center overflow-x-auto text-frost"
-            dangerouslySetInnerHTML={{ __html: html }}
-          />
-        )}
-      </div>
-    </BlockShell>
-  );
-});
 
 /** Shared highlighted source view for markdown fences and generated files with Apple window styling. */
 export const CodeCard = memo(function CodeCard({
@@ -413,6 +366,20 @@ function CodeShell({
       </div>
     </div>
   );
+}
+
+/** Inline code: `$…$` math is routed to the lazy KaTeX renderer, everything
+ * else is a plain code span. */
+function CodeSpan({ className, children }: { className?: string; children?: ReactNode }) {
+  if (className?.split(" ").includes("math-inline")) {
+    const code = extractRawCode(children);
+    return (
+      <Suspense fallback={<code>{code}</code>}>
+        <MathInline code={code} />
+      </Suspense>
+    );
+  }
+  return <code className={className}>{children}</code>;
 }
 
 function countLines(code: string): number {

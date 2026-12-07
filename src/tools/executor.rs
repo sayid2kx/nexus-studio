@@ -1601,8 +1601,8 @@ pub(crate) async fn exec_edit_file(args: &Value, cwd: &Path) -> ToolResult {
             let start = idx.saturating_sub(1);
             let end = (idx + old_lines_ref.len() + 1).min(norm_lines_ref.len());
             let mut snippet = String::new();
-            for i in start..end {
-                snippet.push_str(&format!("{:4} | {}\n", i + 1, norm_lines_ref[i]));
+            for (offset, line) in norm_lines_ref[start..end].iter().enumerate() {
+                snippet.push_str(&format!("{:4} | {line}\n", start + offset + 1));
             }
             format!(
                 "\n\n🔍 Similar lines found at lines {}-{} in {path_str}:\n----------------------------------------\n{}----------------------------------------\nNotice any differences in indentation, quotation marks, or whitespace above. Re-run edit_file using the exact lines from the file.",
@@ -2467,8 +2467,8 @@ pub(crate) fn exec_quiz_generator(args: &serde_json::Value) -> ToolResult {
                 options: vec![
                     format!("First fundamental mechanism of {topic}"),
                     format!("Common antipattern or misconception in {topic}"),
-                    format!("Unrelated historical artifact"),
-                    format!("Deprecated legacy convention"),
+                    "Unrelated historical artifact".to_string(),
+                    "Deprecated legacy convention".to_string(),
                 ],
                 correct_index: 0,
                 explanation: format!("Option A describes the canonical standard practice in {topic}."),
@@ -2834,7 +2834,7 @@ pub(crate) async fn exec_manage_process(args: &serde_json::Value, cwd: &Path) ->
             if procs.is_empty() {
                 return ToolResult::ok("(no managed background processes)", elapsed());
             }
-            procs.sort_by(|a, b| b.started_at.cmp(&a.started_at));
+            procs.sort_by_key(|p| std::cmp::Reverse(p.started_at));
             let lines: Vec<String> = procs
                 .into_iter()
                 .map(|p| {
@@ -2891,8 +2891,8 @@ pub(crate) async fn exec_complete_goal(args: &Value, cwd: &Path) -> ToolResult {
         return ToolResult::err("Missing required argument 'evidence' for complete_goal", 0);
     };
 
-    if let Some(cmd) = args.get("verification_command").and_then(Value::as_str) {
-        if !cmd.trim().is_empty() {
+    if let Some(cmd) = args.get("verification_command").and_then(Value::as_str)
+        && !cmd.trim().is_empty() {
             let mut parts = cmd.split_whitespace();
             if let Some(prog) = parts.next() {
                 let rest: Vec<&str> = parts.collect();
@@ -2929,7 +2929,6 @@ pub(crate) async fn exec_complete_goal(args: &Value, cwd: &Path) -> ToolResult {
                 }
             }
         }
-    }
 
     let dur = start.elapsed().as_millis() as u64;
     ToolResult::ok(

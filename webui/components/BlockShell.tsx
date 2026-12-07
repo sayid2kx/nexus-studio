@@ -154,7 +154,7 @@ export function BlockShell({
               onClick={() => setExpanded(true)}
               title="Expand fullscreen"
               aria-label={`Expand ${title || kind}`}
-              className="h-7 w-7 text-fg-subtle hover:text-fg"
+              className="h-8 w-8 pointer-fine:h-7 pointer-fine:w-7 text-fg-subtle hover:text-fg"
             >
               <Maximize2 className="h-3.5 w-3.5" />
             </Button>
@@ -168,7 +168,7 @@ export function BlockShell({
                   variant="ghost"
                   size="icon-sm"
                   aria-label="Block actions"
-                  className="h-7 w-7 text-fg-subtle hover:text-fg"
+                  className="h-8 w-8 pointer-fine:h-7 pointer-fine:w-7 text-fg-subtle hover:text-fg"
                 >
                   <MoreHorizontal className="h-3.5 w-3.5" />
                 </Button>

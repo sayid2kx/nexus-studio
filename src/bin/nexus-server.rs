@@ -16,13 +16,14 @@ use tokio::sync::broadcast;
 fn main() {
     // Load local configuration before starting the backend.
     let _ = dotenvy::dotenv();
+    nexus_rs::logging::init();
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .expect("tokio runtime");
     if let Err(err) = runtime.block_on(run()) {
-        eprintln!("nexus-server: {err:#}");
+        tracing::error!(target: "nexus_server", error = %format!("{err:#}"), "fatal");
         std::process::exit(1);
     }
 }
@@ -94,11 +95,22 @@ async fn run() -> anyhow::Result<()> {
     let seed_store = engine.store.clone();
     tokio::spawn(async move {
         if let Err(err) = seed_store.seed_admin_user().await {
-            eprintln!("nexus-server security: Warning initializing database user: {err}");
+            tracing::warn!(
+                target: "nexus_server",
+                error = %err,
+                "failed to initialize the database admin user; continuing"
+            );
         }
     });
 
     let listener = tokio::net::TcpListener::bind(bind).await?;
+    tracing::info!(
+        target: "nexus_server",
+        addr = %listener.local_addr()?,
+        workspace = %cwd.display(),
+        auth = if auth_token.is_some() { "token" } else { "disabled" },
+        "nexus-server listening"
+    );
     println!(
         "nexus-server listening on http://{} (workspace: {})",
         listener.local_addr()?,
@@ -126,6 +138,10 @@ async fn run() -> anyhow::Result<()> {
     } else {
         println!("nexus-server security: Authentication disabled (NEXUS_NO_AUTH=1)");
     }
-    axum::serve(listener, web::router(state)).await?;
+    axum::serve(
+        listener,
+        web::router(state).into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .await?;
     Ok(())
 }

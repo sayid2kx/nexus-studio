@@ -10,6 +10,7 @@ pub mod chat;
 pub mod config;
 pub mod crypto;
 pub mod gemini;
+pub mod logging;
 pub mod providers;
 pub mod render;
 pub mod services;

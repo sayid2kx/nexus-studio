@@ -251,8 +251,8 @@ impl LlmProvider for AnthropicProvider {
                                                         thought_acc.push_str(th);
                                                         on_chunk(CanonicalChunk::Thought(th.to_string()));
                                                     }
-                                                } else if delta_type == "input_json_delta" {
-                                                    if let Some(p) = delta.get("partial_json").and_then(Value::as_str) {
+                                                } else if delta_type == "input_json_delta"
+                                                    && let Some(p) = delta.get("partial_json").and_then(Value::as_str) {
                                                         current_tool_args_str.push_str(p);
                                                         on_chunk(CanonicalChunk::ToolCallDelta {
                                                             index: tool_calls.len(),
@@ -261,11 +261,10 @@ impl LlmProvider for AnthropicProvider {
                                                             args_delta: p.to_string(),
                                                         });
                                                     }
-                                                }
                                             }
                                         }
-                                        "content_block_stop" => {
-                                            if !current_tool_name.is_empty() {
+                                        "content_block_stop"
+                                            if !current_tool_name.is_empty() => {
                                                 let args = serde_json::from_str::<Value>(&current_tool_args_str)
                                                     .unwrap_or_else(|_| json!({}));
                                                 tool_calls.push(CanonicalToolCall {
@@ -277,7 +276,6 @@ impl LlmProvider for AnthropicProvider {
                                                 current_tool_name.clear();
                                                 current_tool_args_str.clear();
                                             }
-                                        }
                                         _ => {}
                                     }
                                 }

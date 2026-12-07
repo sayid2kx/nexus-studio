@@ -355,7 +355,7 @@ fn evaluate_chads_vasc(args_str: &str) -> Result<CalcResult, String> {
     );
 
     Ok(CalcResult {
-        expression: format!("chads_vasc(...)"),
+        expression: "chads_vasc(...)".to_string(),
         value: score as f64,
         formatted: format!("{score} pts ({risk_strat})"),
         explanation: Some(explanation),

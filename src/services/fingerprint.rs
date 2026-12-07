@@ -198,8 +198,8 @@ async fn detect_single_workspace(workspace: &Path) -> ProjectFingerprint {
         let mut lint_cmd = Some(format!("{pm} run lint"));
         let mut dev_cmd = Some(if pm == "bun" { "bun dev".into() } else { format!("{pm} run dev") });
 
-        if let Ok(content) = tokio::fs::read_to_string(workspace.join("package.json")).await {
-            if let Ok(pkg) = serde_json::from_str::<serde_json::Value>(&content) {
+        if let Ok(content) = tokio::fs::read_to_string(workspace.join("package.json")).await
+            && let Ok(pkg) = serde_json::from_str::<serde_json::Value>(&content) {
                 if let Some(scripts) = pkg.get("scripts").and_then(|s| s.as_object()) {
                     if !scripts.contains_key("build") {
                         build_cmd = None;
@@ -227,7 +227,6 @@ async fn detect_single_workspace(workspace: &Path) -> ProjectFingerprint {
                 check_deps("dependencies", &mut frameworks);
                 check_deps("devDependencies", &mut frameworks);
             }
-        }
 
         let is_ts = workspace.join("tsconfig.json").exists();
         let stack = if frameworks.iter().any(|f| f == "next") {
@@ -326,15 +325,14 @@ pub async fn detect_cached(workspace: &Path) -> ProjectFingerprint {
 
     let fp = detect_project(workspace).await;
     let mut cache = MEMORY_CACHE.write();
-    if cache.len() >= 16 && !cache.contains_key(workspace) {
-        if let Some(oldest) = cache
+    if cache.len() >= 16 && !cache.contains_key(workspace)
+        && let Some(oldest) = cache
             .iter()
             .min_by_key(|(_, v)| v.at)
             .map(|(k, _)| k.clone())
         {
             cache.remove(&oldest);
         }
-    }
     cache.insert(
         workspace.to_path_buf(),
         CachedEntry {
@@ -350,11 +348,10 @@ pub async fn load_or_detect(workspace: &Path) -> ProjectFingerprint {
     let nexus_dir = workspace.join(".nexus");
     let cache_file = nexus_dir.join("project.json");
 
-    if let Ok(content) = tokio::fs::read_to_string(&cache_file).await {
-        if let Ok(fingerprint) = serde_json::from_str::<ProjectFingerprint>(&content) {
+    if let Ok(content) = tokio::fs::read_to_string(&cache_file).await
+        && let Ok(fingerprint) = serde_json::from_str::<ProjectFingerprint>(&content) {
             return fingerprint;
         }
-    }
 
     let detected = detect_project(workspace).await;
     let _ = tokio::fs::create_dir_all(&nexus_dir).await;

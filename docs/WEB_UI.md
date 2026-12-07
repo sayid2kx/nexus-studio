@@ -171,14 +171,24 @@ Response shim: `{"ok":true}` / `{"ok":false,"error":"…"}` with 400/409.
   (`pop_batch` → `coalesce` → `broadcast`), `BusyGuard` RAII latch,
   `build_state` latest-100 snapshot with the live turn, session summaries,
   and history-page serde. 10 tests.
-- `src/web/routes.rs` — full router above, loopback-only CORS (`localhost`,
-  `127.0.0.0/8`, `[::1]`, any port, plus `NEXUS_CORS_ORIGINS` exact origins),
-  SSE (`stream::unfold` over broadcast receiver + keepalive + lagged resync),
-  turn/plan/permission/question/model/mode/title handlers, health and
-  history-page endpoints, session CRUD. Response shim
-  `ConsoleResult` (`ok`/`error` + codes). `new_session_flow` /
-  `load_session_flow` / `broadcast_session_started` are `pub(crate)` so the
-  slash arms reuse the exact REST flows. 2 tests.
+- `src/web/routes.rs` — router assembly, security middleware (Host /
+  origin validation, Bearer + cookie + GET-only query-token auth, per-IP
+  token-bucket rate limiting → 429 + `Retry-After`), loopback-only CORS
+  (`localhost`, `127.0.0.0/8`, `[::1]`, any port, plus `NEXUS_CORS_ORIGINS`
+  exact origins), request logging, and the shared `ConsoleResult` response
+  shim (`ok`/`error` + codes).
+- `src/web/handlers_*.rs` — handler families split out of the former
+  monolithic routes file: `handlers_workspace` (file/tree/search/git/
+  symbols/stats/templates reads), `handlers_turn` (message, cancel,
+  permission, question), `handlers_sse` (the one live event stream),
+  `handlers_plan`, `handlers_settings` (model/mode/title),
+  `handlers_sessions` (CRUD + new/load flows shared with the slash ladder),
+  `handlers_process` (managed background processes + fingerprint),
+  `handlers_auth` (login/logout/status) and `handlers_pqc` (post-quantum
+  studio). Handler tests stay together in `routes.rs` (they share one
+  `test_state` helper and span several modules).
+- `src/web/rate_limit.rs` — dependency-free per-IP token bucket
+  (`NEXUS_RATE_LIMIT` req/s, `NEXUS_RATE_BURST`; `0` disables). 3 tests.
 - `src/web/slash.rs` — **server-side slash ladder** (port of the CLI
   `App::handle_submit`): `classify(&str) -> Option<Action>` (roots, aliases
   `/h` `/?` `/cls`, `/g` prefix) → `handle(state, Action)`; notice arms

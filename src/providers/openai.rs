@@ -74,14 +74,13 @@ impl OpenAiProvider {
     pub fn to_openai_messages(messages: &[CanonicalMessage], system_prompt: Option<&str>) -> Vec<Value> {
         let mut out = Vec::new();
 
-        if let Some(sys) = system_prompt {
-            if !sys.trim().is_empty() {
+        if let Some(sys) = system_prompt
+            && !sys.trim().is_empty() {
                 out.push(json!({
                     "role": "system",
                     "content": sys,
                 }));
             }
-        }
 
         for msg in messages {
             match msg.role {
@@ -262,8 +261,8 @@ impl LlmProvider for OpenAiProvider {
                                 if data == "[DONE]" {
                                     continue;
                                 }
-                                if let Ok(val) = serde_json::from_str::<Value>(data) {
-                                    if let Some(choices) = val.get("choices").and_then(Value::as_array) {
+                                if let Ok(val) = serde_json::from_str::<Value>(data)
+                                    && let Some(choices) = val.get("choices").and_then(Value::as_array) {
                                         for choice in choices {
                                             if let Some(delta) = choice.get("delta") {
                                                 // 1. Text content
@@ -313,7 +312,6 @@ impl LlmProvider for OpenAiProvider {
                                             }
                                         }
                                     }
-                                }
                             }
                         }
                     }

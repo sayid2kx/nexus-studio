@@ -126,7 +126,17 @@ nexus-rs/
 │   │   └── tree.rs               # Workspace directory hierarchy and ASCII tree builder
 │   └── web/
 │       ├── conv.rs               # Event-to-JSON wire envelope serializers
-│       ├── routes.rs             # Axum router (REST endpoints + SSE event stream)
+│       ├── handlers_auth.rs      # Login / logout / auth-status endpoints
+│       ├── handlers_plan.rs      # Plan approval card (execute / discard)
+│       ├── handlers_pqc.rs       # Post-quantum crypto studio endpoints
+│       ├── handlers_process.rs   # Managed background processes + project fingerprint
+│       ├── handlers_sessions.rs  # Session CRUD + new/load flows
+│       ├── handlers_settings.rs  # Model / mode / title switches
+│       ├── handlers_sse.rs       # The one live SSE event stream
+│       ├── handlers_turn.rs      # Turn lifecycle (message, cancel, permission, question)
+│       ├── handlers_workspace.rs # Workspace reads (files, git, search, symbols, stats …)
+│       ├── rate_limit.rs         # Per-IP token-bucket rate limiter
+│       ├── routes.rs             # Axum router, security middleware, shared response shim
 │       ├── slash.rs              # Server-side slash command dispatcher
 │       └── state.rs              # Shared AppState, burst coalescer, and welcome builder
 └── webui/

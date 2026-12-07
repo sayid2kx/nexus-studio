@@ -126,11 +126,10 @@ impl BackgroundProcessManager {
             let status = child.wait().await;
             let code = status.map(|s| s.code().unwrap_or(-1)).unwrap_or(-1);
             let mgr = &PROCESS_MANAGER;
-            if let Some(entry) = mgr.processes.write().get_mut(&id_for_wait) {
-                if entry.info.status == ProcessStatus::Running {
+            if let Some(entry) = mgr.processes.write().get_mut(&id_for_wait)
+                && entry.info.status == ProcessStatus::Running {
                     entry.info.status = ProcessStatus::Exited(code);
                 }
-            }
         });
 
         Ok(info)

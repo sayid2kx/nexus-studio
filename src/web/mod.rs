@@ -12,6 +12,16 @@
 //! as a 409.
 
 pub mod conv;
+pub mod handlers_auth;
+pub mod handlers_pqc;
+pub mod handlers_process;
+pub mod handlers_sessions;
+pub mod handlers_settings;
+pub mod handlers_plan;
+pub mod handlers_sse;
+pub mod handlers_turn;
+pub mod handlers_workspace;
+pub mod rate_limit;
 pub mod routes;
 pub mod slash;
 pub mod state;

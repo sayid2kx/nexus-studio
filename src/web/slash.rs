@@ -15,7 +15,8 @@ use std::sync::Arc;
 use axum::http::StatusCode;
 use chrono::Local;
 
-use super::routes::{ConsoleResult, load_session_flow, new_session_flow};
+use super::handlers_sessions::{load_session_flow, new_session_flow};
+use super::routes::ConsoleResult;
 use super::state::AppState;
 use crate::chat::{SendMessageOptions, build_plan_prompt, build_redo_prompt, last_exchange};
 use crate::config::commands::{command_requirement, find_command};

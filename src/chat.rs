@@ -169,6 +169,20 @@ impl ChatEventQueue {
 
     fn push(&self, event: ChatEvent) -> Result<(), Box<ChatEvent>> {
         let mut queue = self.inner.lock();
+        // Producer-side coalescing: adjacent presentation deltas concatenate
+        // into the queue tail (reusing its String capacity) instead of
+        // growing the backlog by one allocation per streamed chunk. The
+        // consumer coalesces the same pairs, so the observable output is
+        // unchanged; only below the soft cap so the shedding semantics at
+        // saturation are untouched.
+        if queue.len() < self.soft_cap
+            && let Some(tail) = queue.back_mut()
+            && merge_presentation_delta(tail, &event)
+        {
+            drop(queue);
+            self.notify.notify_one();
+            return Ok(());
+        }
         if queue.len() >= self.soft_cap && event.is_droppable() {
             self.dropped.fetch_add(1, Ordering::Release);
             return Err(Box::new(event));
@@ -228,6 +242,22 @@ impl ChatEventQueue {
     #[cfg(test)]
     pub(crate) fn depth(&self) -> usize {
         self.inner.lock().len()
+    }
+}
+
+/// Merge an incoming presentation delta into the queue tail when they are
+/// the same delta channel. Returns `true` when merged.
+fn merge_presentation_delta(tail: &mut ChatEvent, incoming: &ChatEvent) -> bool {
+    match (tail, incoming) {
+        (ChatEvent::StreamDelta(prev), ChatEvent::StreamDelta(text)) => {
+            prev.push_str(text);
+            true
+        }
+        (ChatEvent::ThoughtDelta(prev), ChatEvent::ThoughtDelta(text)) => {
+            prev.push_str(text);
+            true
+        }
+        _ => false,
     }
 }
 
@@ -1714,7 +1744,7 @@ impl ChatEngine {
         if cancel.is_cancelled() {
             return Ok(());
         }
-        let summary = crate::utils::model_text::sanitize_model_text(&text);
+        let summary = crate::utils::model_text::sanitize_model_text(&text).into_owned();
         if summary.trim().is_empty() {
             return Err(anyhow!("compaction produced an empty summary"));
         }
@@ -1929,7 +1959,7 @@ impl ChatEngine {
             .await
         {
             Ok(_) => {
-                let summary = crate::utils::model_text::sanitize_model_text(&text);
+                let summary = crate::utils::model_text::sanitize_model_text(&text).into_owned();
                 if summary.trim().is_empty() {
                     Err(anyhow!("distillation produced an empty digest"))
                 } else {
@@ -2421,7 +2451,7 @@ impl ChatEngine {
         } else {
             draft_extra.concat()
         };
-        let sanitized_draft = crate::utils::model_text::sanitize_model_text(&draft_canvas);
+        let sanitized_draft = crate::utils::model_text::sanitize_model_text(&draft_canvas).into_owned();
 
         // ── Draft assistant bubble (also the Esc-to-stop path: whatever
         // streamed before the interrupt is committed verbatim) ──
@@ -2628,7 +2658,7 @@ impl ChatEngine {
         tool_calls: Vec<ToolCallEntry>,
         allow_empty: bool,
     ) -> bool {
-        let sanitized = crate::utils::model_text::sanitize_model_text(text);
+        let sanitized = crate::utils::model_text::sanitize_model_text(text).into_owned();
         if sanitized.is_empty() && !allow_empty {
             return false;
         }
@@ -3109,6 +3139,213 @@ struct ToolLoopEnv {
     cancel: CancellationToken,
 }
 
+/// Assemble per-turn dynamic studio guidance for `system_instruction`:
+/// detected project tooling, Architect read-only reminder, live UI todos,
+/// pending unapproved plan notice, running background processes, cognitive
+/// router directive, and on-demand visual contracts.
+#[allow(clippy::too_many_arguments)]
+fn build_studio_runtime_context(
+    fingerprint: Option<&crate::services::fingerprint::ProjectFingerprint>,
+    todos: &[TodoItem],
+    pending_plan: Option<&PlanProposal>,
+    in_plan_turn: bool,
+    processes: &[crate::services::background_process::ProcessInfo],
+    mode: TaskMode,
+    router_directive: Option<&str>,
+    render_contracts: &str,
+    verify_via_code: bool,
+    verify_code_edits: bool,
+) -> String {
+    let mut blocks: Vec<String> = Vec::new();
+
+    if verify_via_code {
+        blocks.push(
+            "## Verification Requirement (Math & Logic — Python)\n\
+             - This prompt involves calculation, unit conversion, or verifiable logic. Run `run_code` (`language=\"python\"`) — or `calc_eval` for trivial one-line arithmetic — to compute and verify the result BEFORE giving your final answer.\n\
+             - Write a self-contained Python script using exact stdlib arithmetic when precision matters (`math`, `fractions.Fraction`, `decimal.Decimal`, `itertools`, `datetime`, `collections`, `statistics`), `assert` key problem constraints/edge cases when appropriate, and `print(...)` clearly labeled checks and final values to `stdout`.\n\
+             - Inspect the actual `stdout`/`stderr` returned: if execution fails, fix the Python script and re-run; ground your final answer in the verified output."
+                .to_string(),
+        );
+    }
+
+    if verify_code_edits {
+        blocks.push(
+            "## Code Generation & Verification Loop\n\
+             - Inspect existing symbols, types, callers, and tests before editing; produce complete, runnable code with explicit error handling and zero TODO stubs.\n\
+             - After `write_file`/`edit_file`, inspect any `[Automated Post-Edit Verification]` feedback immediately, run targeted tests or checks (`run_command` for project suites; `run_code` for standalone Python logic checks), fix any failures from real diagnostics, and re-verify before finishing."
+                .to_string(),
+        );
+    }
+
+    if let Some(fp) = fingerprint
+        && fp.is_known()
+    {
+        blocks.push(fp.format_prompt_block().trim().to_string());
+    }
+
+    if mode == TaskMode::Architect {
+        blocks.push(
+            "## Mode Constraint (Read-Only)\n\
+             - Architect mode disables file mutations (`write_file`, `edit_file`). Use read/search tools to analyze architecture and propose changes without calling mutating file tools."
+                .to_string(),
+        );
+    }
+
+    if !todos.is_empty() {
+        let mut s = String::from("## Active Studio Task Checklist\n");
+        for item in todos.iter().take(12) {
+            let tag = match item.status {
+                TodoStatus::Completed => "completed",
+                TodoStatus::InProgress => "in_progress",
+                TodoStatus::Pending => "pending",
+            };
+            s.push_str(&format!("- `[{tag}]` {}\n", item.content));
+        }
+        s.push_str("Keep these tasks synchronized via `todo_write` as work progresses.");
+        blocks.push(s);
+    }
+
+    if !in_plan_turn
+        && let Some(plan) = pending_plan
+    {
+        blocks.push(format!(
+            "## Pending Execution Plan\n\
+             A draft plan for **\"{}\"** is currently awaiting user approval in the studio Plan panel. Do not start executing its steps unless the user explicitly instructs you to proceed.",
+            plan.objective
+        ));
+    }
+
+    let running: Vec<_> = processes
+        .iter()
+        .filter(|p| p.status == crate::services::background_process::ProcessStatus::Running)
+        .take(6)
+        .collect();
+    if !running.is_empty() {
+        let mut s = String::from("## Running Background Processes\n");
+        for p in running {
+            s.push_str(&format!(
+                "- id=`{}` pid={} cmd=`{}`\n",
+                p.id, p.pid, p.command
+            ));
+        }
+        s.push_str("Inspect output via `manage_process(action=\"logs\", id=...)` or terminate with `manage_process(action=\"stop\", id=...)`.");
+        blocks.push(s);
+    }
+
+    if let Some(directive) = router_directive {
+        blocks.push(format!("## Active Studio Routing\n{directive}"));
+    }
+
+    if !render_contracts.trim().is_empty() {
+        blocks.push(render_contracts.trim().to_string());
+    }
+
+    if blocks.is_empty() {
+        String::new()
+    } else {
+        format!("# Live Studio Runtime Context\n\n{}", blocks.join("\n\n"))
+    }
+}
+
+/// Provide turn-scoped behavioral differentiation across Ask, Plan, and Build so
+/// non-coding planning, general knowledge Q&A, and programming-only builds
+/// respond distinctly to the same prompt.
+fn build_mode_behavior_guidance(
+    mode: TaskMode,
+    tool_need: crate::tools::need::ToolNeed,
+    options: &SendMessageOptions,
+    prompt: &str,
+) -> Option<&'static str> {
+    if !options.attachments.is_empty()
+        || options.plan_objective.is_some()
+        || options.prompt_for_model.is_some()
+        || prompt.trim_start().starts_with('/')
+    {
+        return None;
+    }
+
+    match mode {
+        TaskMode::Code | TaskMode::Debug
+            if tool_need != crate::tools::need::ToolNeed::Workspace
+                && !crate::tools::need::is_programming_or_workspace_prompt(prompt) =>
+        {
+            Some(
+                "## Mode Boundary (Build — Programming & Coding Only)\n\
+                 - Build mode is dedicated strictly to programming, software development, debugging, scripts, and Canvas code deliverables.\n\
+                 - This request is outside programming/coding. Do NOT call workspace tools and do NOT answer as a general assistant or travel/house/career planner.\n\
+                 - Respond briefly noting that Build is only for programming and coding, suggest switching to **Ask** (general knowledge) or **Plan** (project, tour, house, or career planning), and ask whether they want software or an interactive app built for this topic instead.",
+            )
+        }
+        TaskMode::Architect if tool_need != crate::tools::need::ToolNeed::Workspace => Some(
+            "## Mode Focus (Plan — Cross-Domain Planning Turn)\n\
+             - This is a non-coding planning turn (project, tour/travel, house, career, or life planning).\n\
+             - Deliver a concrete, well-structured domain plan (phases, schedule/itinerary, budget/resources, risks, and immediate next steps) tailored to the prompt — do not inject repository files or code jargon unless asked.\n\
+             - If the prompt is purely general factual trivia rather than a plan, answer concisely through a decision lens and mention that **Ask** fits general-knowledge Q&A; if direct code edits are asked, supply a plan first and point to **Build**.",
+        ),
+        _ => None,
+    }
+}
+
+/// Append the next user prompt while merging into an immediately preceding
+/// `user` turn (e.g. a `!` shell carrier or compaction marker) so the wire
+/// `contents` array never contains adjacent same-role entries.
+fn append_user_turn_merged(conversation: &mut Vec<Content>, prompt: &str) {
+    if let Some(last) = conversation.last_mut()
+        && last.role == "user"
+    {
+        last.parts.push(Part::text(prompt));
+        return;
+    }
+    conversation.push(Content::user_text(prompt));
+}
+
+/// Embed the max-iteration wrap-up notice inside the last `functionResponse`
+/// payload so `fn_turn` maintains an exact `N functionCalls == N functionResponses`
+/// match with zero stray text parts.
+fn append_iteration_cap_notice(fn_turn: &mut Content) {
+    const NOTICE: &str = "\n\n[Studio Notice: Maximum tool iterations reached for this turn. Do not call additional tools; provide your complete final answer now using only the tool outputs gathered above.]";
+    if let Some(last_part) = fn_turn.parts.last_mut()
+        && let Some(ref mut fr) = last_part.function_response
+    {
+        match fr.response.get_mut("output") {
+            Some(serde_json::Value::String(s)) => s.push_str(NOTICE),
+            _ => {
+                fr.response["studioNotice"] =
+                    serde_json::Value::String(NOTICE.trim().to_string());
+            }
+        }
+    }
+}
+
+// ─────────────────────────────────────────────
+// Persistence snapshot
+// ─────────────────────────────────────────────
+
+struct StoredSnapshot {
+    id: String,
+    title: String,
+    messages: Vec<Message>,
+    token_count: i64,
+    model: GeminiModel,
+    mode: TaskMode,
+}
+
+impl StoredSnapshot {
+    fn into_stored(self) -> crate::types::StoredSession {
+        crate::types::StoredSession {
+            id: self.id,
+            title: self.title,
+            model: self.model,
+            mode: self.mode,
+            created_at: chrono::Utc::now(),
+            updated_at: chrono::Utc::now(),
+            token_count: self.token_count,
+            message_count: self.messages.len() as i64,
+            messages: self.messages,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3152,15 +3389,42 @@ mod tests {
     #[tokio::test]
     async fn event_queue_evicts_oldest_at_the_hard_cap() {
         // Only droppable events (StreamDelta) can be evicted at the hard cap;
-        // state events are always kept. Use deltas to exercise eviction.
+        // state events are always kept. A barrier between deltas prevents
+        // producer-side coalescing, so the queue can actually fill.
         let (events, queue) = bounded_chat_event_channel(EVENT_QUEUE_HARD_CAP);
-        for _ in 0..=EVENT_QUEUE_HARD_CAP {
-            // The soft-cap drop on the final delta is expected — ignore the Err.
-            let _ = events.send(ChatEvent::StreamDelta("x".into()));
+        for i in 0..EVENT_QUEUE_HARD_CAP / 2 {
+            let _ = events.send(ChatEvent::StreamDelta(format!("x{i}")));
+            let _ = events.send(ChatEvent::Thinking(i % 2 == 0));
         }
+        assert_eq!(queue.depth(), EVENT_QUEUE_HARD_CAP);
+        // Soft cap reached: one more delta is shed without entering the queue…
+        let _ = events.send(ChatEvent::StreamDelta("shed".into()));
         assert_eq!(queue.take_dropped(), 1);
         assert_eq!(queue.depth(), EVENT_QUEUE_HARD_CAP);
-        assert_eq!(queue.pop_batch(EVENT_QUEUE_HARD_CAP).len(), EVENT_QUEUE_HARD_CAP);
+        // …while a state event still lands, evicting the oldest droppable delta.
+        let _ = events.send(ChatEvent::TurnFinished);
+        assert_eq!(queue.take_dropped(), 1);
+        assert_eq!(queue.depth(), EVENT_QUEUE_HARD_CAP);
+        let batch = queue.pop_batch(EVENT_QUEUE_HARD_CAP);
+        assert!(matches!(batch.last(), Some(ChatEvent::TurnFinished)));
+    }
+
+    #[tokio::test]
+    async fn event_queue_merges_adjacent_presentation_deltas() {
+        let (events, queue) = bounded_chat_event_channel(16);
+        events.send(ChatEvent::StreamDelta("Hel".into())).unwrap();
+        events.send(ChatEvent::StreamDelta("lo".into())).unwrap();
+        events.send(ChatEvent::ThoughtDelta("thin".into())).unwrap();
+        events.send(ChatEvent::ThoughtDelta("king".into())).unwrap();
+        events.send(ChatEvent::Thinking(false)).unwrap();
+        events.send(ChatEvent::StreamDelta("!".into())).unwrap();
+        // Adjacent same-channel deltas collapse; the barrier splits the rest.
+        assert_eq!(queue.depth(), 4);
+        let batch = queue.pop_batch(16);
+        assert!(matches!(&batch[0], ChatEvent::StreamDelta(t) if t == "Hello"));
+        assert!(matches!(&batch[1], ChatEvent::ThoughtDelta(t) if t == "thinking"));
+        assert!(matches!(&batch[2], ChatEvent::Thinking(false)));
+        assert!(matches!(&batch[3], ChatEvent::StreamDelta(t) if t == "!"));
     }
 
     #[test]
@@ -3840,16 +4104,15 @@ mod tests {
         // Notice + token event broadcast.
         let mut saw_notice = false;
         let mut saw_tokens = false;
-        while let Some(ev) = rx.try_recv().ok() {
+        while let Ok(ev) = rx.try_recv() {
             match ev {
                 ChatEvent::HistoryCommitted(item) => {
-                    if let HistoryItem::Message(m) = *item {
-                        if m.role == Role::System {
+                    if let HistoryItem::Message(m) = *item
+                        && m.role == Role::System {
                             assert!(m.content.contains("🫧"), "{}", m.content);
                             assert!(m.content.contains("rolling digest"), "{}", m.content);
                             saw_notice = true;
                         }
-                    }
                 }
                 ChatEvent::TokensUpdated(_) => saw_tokens = true,
                 _ => {}
@@ -4525,212 +4788,5 @@ mod tests {
             .unwrap();
         assert!(out.contains("file body"));
         assert!(out.contains("Maximum tool iterations reached"));
-    }
-}
-
-/// Assemble per-turn dynamic studio guidance for `system_instruction`:
-/// detected project tooling, Architect read-only reminder, live UI todos,
-/// pending unapproved plan notice, running background processes, cognitive
-/// router directive, and on-demand visual contracts.
-#[allow(clippy::too_many_arguments)]
-fn build_studio_runtime_context(
-    fingerprint: Option<&crate::services::fingerprint::ProjectFingerprint>,
-    todos: &[TodoItem],
-    pending_plan: Option<&PlanProposal>,
-    in_plan_turn: bool,
-    processes: &[crate::services::background_process::ProcessInfo],
-    mode: TaskMode,
-    router_directive: Option<&str>,
-    render_contracts: &str,
-    verify_via_code: bool,
-    verify_code_edits: bool,
-) -> String {
-    let mut blocks: Vec<String> = Vec::new();
-
-    if verify_via_code {
-        blocks.push(
-            "## Verification Requirement (Math & Logic — Python)\n\
-             - This prompt involves calculation, unit conversion, or verifiable logic. Run `run_code` (`language=\"python\"`) — or `calc_eval` for trivial one-line arithmetic — to compute and verify the result BEFORE giving your final answer.\n\
-             - Write a self-contained Python script using exact stdlib arithmetic when precision matters (`math`, `fractions.Fraction`, `decimal.Decimal`, `itertools`, `datetime`, `collections`, `statistics`), `assert` key problem constraints/edge cases when appropriate, and `print(...)` clearly labeled checks and final values to `stdout`.\n\
-             - Inspect the actual `stdout`/`stderr` returned: if execution fails, fix the Python script and re-run; ground your final answer in the verified output."
-                .to_string(),
-        );
-    }
-
-    if verify_code_edits {
-        blocks.push(
-            "## Code Generation & Verification Loop\n\
-             - Inspect existing symbols, types, callers, and tests before editing; produce complete, runnable code with explicit error handling and zero TODO stubs.\n\
-             - After `write_file`/`edit_file`, inspect any `[Automated Post-Edit Verification]` feedback immediately, run targeted tests or checks (`run_command` for project suites; `run_code` for standalone Python logic checks), fix any failures from real diagnostics, and re-verify before finishing."
-                .to_string(),
-        );
-    }
-
-    if let Some(fp) = fingerprint
-        && fp.is_known()
-    {
-        blocks.push(fp.format_prompt_block().trim().to_string());
-    }
-
-    if mode == TaskMode::Architect {
-        blocks.push(
-            "## Mode Constraint (Read-Only)\n\
-             - Architect mode disables file mutations (`write_file`, `edit_file`). Use read/search tools to analyze architecture and propose changes without calling mutating file tools."
-                .to_string(),
-        );
-    }
-
-    if !todos.is_empty() {
-        let mut s = String::from("## Active Studio Task Checklist\n");
-        for item in todos.iter().take(12) {
-            let tag = match item.status {
-                TodoStatus::Completed => "completed",
-                TodoStatus::InProgress => "in_progress",
-                TodoStatus::Pending => "pending",
-            };
-            s.push_str(&format!("- `[{tag}]` {}\n", item.content));
-        }
-        s.push_str("Keep these tasks synchronized via `todo_write` as work progresses.");
-        blocks.push(s);
-    }
-
-    if !in_plan_turn
-        && let Some(plan) = pending_plan
-    {
-        blocks.push(format!(
-            "## Pending Execution Plan\n\
-             A draft plan for **\"{}\"** is currently awaiting user approval in the studio Plan panel. Do not start executing its steps unless the user explicitly instructs you to proceed.",
-            plan.objective
-        ));
-    }
-
-    let running: Vec<_> = processes
-        .iter()
-        .filter(|p| p.status == crate::services::background_process::ProcessStatus::Running)
-        .take(6)
-        .collect();
-    if !running.is_empty() {
-        let mut s = String::from("## Running Background Processes\n");
-        for p in running {
-            s.push_str(&format!(
-                "- id=`{}` pid={} cmd=`{}`\n",
-                p.id, p.pid, p.command
-            ));
-        }
-        s.push_str("Inspect output via `manage_process(action=\"logs\", id=...)` or terminate with `manage_process(action=\"stop\", id=...)`.");
-        blocks.push(s);
-    }
-
-    if let Some(directive) = router_directive {
-        blocks.push(format!("## Active Studio Routing\n{directive}"));
-    }
-
-    if !render_contracts.trim().is_empty() {
-        blocks.push(render_contracts.trim().to_string());
-    }
-
-    if blocks.is_empty() {
-        String::new()
-    } else {
-        format!("# Live Studio Runtime Context\n\n{}", blocks.join("\n\n"))
-    }
-}
-
-/// Provide turn-scoped behavioral differentiation across Ask, Plan, and Build so
-/// non-coding planning, general knowledge Q&A, and programming-only builds
-/// respond distinctly to the same prompt.
-fn build_mode_behavior_guidance(
-    mode: TaskMode,
-    tool_need: crate::tools::need::ToolNeed,
-    options: &SendMessageOptions,
-    prompt: &str,
-) -> Option<&'static str> {
-    if !options.attachments.is_empty()
-        || options.plan_objective.is_some()
-        || options.prompt_for_model.is_some()
-        || prompt.trim_start().starts_with('/')
-    {
-        return None;
-    }
-
-    match mode {
-        TaskMode::Code | TaskMode::Debug
-            if tool_need != crate::tools::need::ToolNeed::Workspace
-                && !crate::tools::need::is_programming_or_workspace_prompt(prompt) =>
-        {
-            Some(
-                "## Mode Boundary (Build — Programming & Coding Only)\n\
-                 - Build mode is dedicated strictly to programming, software development, debugging, scripts, and Canvas code deliverables.\n\
-                 - This request is outside programming/coding. Do NOT call workspace tools and do NOT answer as a general assistant or travel/house/career planner.\n\
-                 - Respond briefly noting that Build is only for programming and coding, suggest switching to **Ask** (general knowledge) or **Plan** (project, tour, house, or career planning), and ask whether they want software or an interactive app built for this topic instead.",
-            )
-        }
-        TaskMode::Architect if tool_need != crate::tools::need::ToolNeed::Workspace => Some(
-            "## Mode Focus (Plan — Cross-Domain Planning Turn)\n\
-             - This is a non-coding planning turn (project, tour/travel, house, career, or life planning).\n\
-             - Deliver a concrete, well-structured domain plan (phases, schedule/itinerary, budget/resources, risks, and immediate next steps) tailored to the prompt — do not inject repository files or code jargon unless asked.\n\
-             - If the prompt is purely general factual trivia rather than a plan, answer concisely through a decision lens and mention that **Ask** fits general-knowledge Q&A; if direct code edits are asked, supply a plan first and point to **Build**.",
-        ),
-        _ => None,
-    }
-}
-
-/// Append the next user prompt while merging into an immediately preceding
-/// `user` turn (e.g. a `!` shell carrier or compaction marker) so the wire
-/// `contents` array never contains adjacent same-role entries.
-fn append_user_turn_merged(conversation: &mut Vec<Content>, prompt: &str) {
-    if let Some(last) = conversation.last_mut()
-        && last.role == "user"
-    {
-        last.parts.push(Part::text(prompt));
-        return;
-    }
-    conversation.push(Content::user_text(prompt));
-}
-
-/// Embed the max-iteration wrap-up notice inside the last `functionResponse`
-/// payload so `fn_turn` maintains an exact `N functionCalls == N functionResponses`
-/// match with zero stray text parts.
-fn append_iteration_cap_notice(fn_turn: &mut Content) {
-    const NOTICE: &str = "\n\n[Studio Notice: Maximum tool iterations reached for this turn. Do not call additional tools; provide your complete final answer now using only the tool outputs gathered above.]";
-    if let Some(last_part) = fn_turn.parts.last_mut()
-        && let Some(ref mut fr) = last_part.function_response
-    {
-        match fr.response.get_mut("output") {
-            Some(serde_json::Value::String(s)) => s.push_str(NOTICE),
-            _ => {
-                fr.response["studioNotice"] =
-                    serde_json::Value::String(NOTICE.trim().to_string());
-            }
-        }
-    }
-}
-
-// ─────────────────────────────────────────────
-// Persistence snapshot
-// ─────────────────────────────────────────────
-
-struct StoredSnapshot {
-    id: String,
-    title: String,
-    messages: Vec<Message>,
-    token_count: i64,
-    model: GeminiModel,
-    mode: TaskMode,
-}
-
-impl StoredSnapshot {
-    fn into_stored(self) -> crate::types::StoredSession {
-        crate::types::StoredSession {
-            id: self.id,
-            title: self.title,
-            model: self.model,
-            mode: self.mode,
-            created_at: chrono::Utc::now(),
-            updated_at: chrono::Utc::now(),
-            token_count: self.token_count,
-            message_count: self.messages.len() as i64,
-            messages: self.messages,
-        }
     }
 }
