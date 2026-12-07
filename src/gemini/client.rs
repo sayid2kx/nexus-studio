@@ -522,7 +522,7 @@ struct PayloadWire<'a> {
 #[derive(serde::Deserialize)]
 struct CandidateWire<'a> {
     #[serde(default, rename = "finishReason", borrow)]
-    finish_reason: Option<&'a str>,
+    finish_reason: Option<std::borrow::Cow<'a, str>>,
     #[serde(default)]
     content: Option<ContentWire<'a>>,
 }
@@ -535,14 +535,16 @@ struct ContentWire<'a> {
 
 #[derive(serde::Deserialize)]
 struct PartWire<'a> {
+    // `Cow` + `borrow`: borrowed for escape-free strings, owned when the JSON
+    // needs unescaping (`\n`, `\"`, …) — a plain `&str` would reject those.
     #[serde(default, borrow)]
-    text: Option<&'a str>,
+    text: Option<std::borrow::Cow<'a, str>>,
     #[serde(default)]
     thought: Option<bool>,
     #[serde(default, rename = "functionCall")]
     function_call: Option<FunctionCallWire>,
     #[serde(default, rename = "thoughtSignature", borrow)]
-    thought_signature: Option<&'a str>,
+    thought_signature: Option<std::borrow::Cow<'a, str>>,
 }
 
 #[derive(serde::Deserialize)]
@@ -562,7 +564,7 @@ struct UsageMetadataWire {
 #[derive(serde::Deserialize)]
 struct PromptFeedbackWire<'a> {
     #[serde(default, rename = "blockReason", borrow)]
-    block_reason: Option<&'a str>,
+    block_reason: Option<std::borrow::Cow<'a, str>>,
 }
 
 pub fn apply_payload(
@@ -588,7 +590,7 @@ pub fn apply_payload(
     }
 
     let candidate = chunk.candidates.first();
-    if let Some(reason) = candidate.and_then(|c| c.finish_reason)
+    if let Some(reason) = candidate.and_then(|c| c.finish_reason.as_deref())
         && !reason.is_empty()
     {
         round.finish_reason = Some(reason.to_string());
@@ -606,7 +608,7 @@ pub fn apply_payload(
 
     for part in parts {
         let thought_signature = part
-            .thought_signature
+            .thought_signature.as_deref()
             .and_then(|s| (!s.is_empty()).then(|| s.to_string()));
 
         // A function call may only stream once, but dedupe identical
@@ -633,7 +635,7 @@ pub fn apply_payload(
         // Thought parts are reasoning summaries — preserve any `thoughtSignature`
         // before skipping answer-text aggregation.
         if part.thought.unwrap_or(false) {
-            if let Some(t) = part.text {
+            if let Some(t) = part.text.as_deref() {
                 let safe = sanitize_model_text(t);
                 if !safe.is_empty() {
                     round.thought_chars += safe.chars().count();
@@ -648,7 +650,7 @@ pub fn apply_payload(
         if part.text.is_some() && thought_signature.is_some() {
             round.text_signature = thought_signature;
         }
-        if let Some(t) = part.text {
+        if let Some(t) = part.text.as_deref() {
             let safe = sanitize_model_text(t);
             if !safe.is_empty() {
                 round.text.push_str(&safe);
@@ -868,6 +870,24 @@ mod tests {
         )
         .unwrap();
         assert_eq!(round.function_calls.len(), 2);
+    }
+
+    #[test]
+    fn apply_payload_handles_escaped_json_strings() {
+        // Regression: a plain `&str` borrow rejects JSON strings that need
+        // unescaping (`\n`, `\"`); the payload fields are Cow.
+        let payload = br#"{"candidates":[{"content":{"parts":[
+            {"text":"line one\nline two \"quoted\"","thoughtSignature":"sig-1"}
+        ]}}]}"#;
+        let mut round = GenerateRound::default();
+        let mut chunks: Vec<String> = Vec::new();
+        apply_payload(&mut round, &mut 0, payload, &mut |c| match c {
+            StreamChunk::Text(t) | StreamChunk::Thought(t) => chunks.push(t.to_string()),
+        })
+        .unwrap();
+        assert_eq!(round.text, "line one\nline two \"quoted\"");
+        assert_eq!(chunks, vec!["line one\nline two \"quoted\""]);
+        assert_eq!(round.text_signature.as_deref(), Some("sig-1"));
     }
 
     #[test]

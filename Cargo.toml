@@ -9,6 +9,11 @@ license = "MIT"
 name = "nexus-server"
 path = "src/bin/nexus-server.rs"
 
+# CLI client for the workspace (shares the running server's session).
+[[bin]]
+name = "nexus"
+path = "src/bin/nexus.rs"
+
 # Dependency-free micro-benchmarks for the per-turn hot paths.
 [[bench]]
 name = "hot_paths"

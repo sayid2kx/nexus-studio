@@ -23,6 +23,9 @@ Nexus Studio is built for deep computer work across domains:
 - **One browser workspace** over a loopback-only Rust sidecar: streaming markdown,
   tool cards, permission dialogs, todo/plan panels, attachment chips, a session
   sidebar, and a live design-system gallery at `/gallery`.
+- **A CLI for the same workspace** (`nexus`): one prompt in, the streamed answer
+  out on stdout. It drives the same running backend, so the browser and the
+  terminal share one session and can be used at the same time by one person.
 - **Seven task modes** (Coding, Architect, Debugger, General, Creative, Medical,
   Tutor), each with its own mission and system-prompt doctrine.
 - **Schema-validated tool registry** with permission gating and mode-scoped
@@ -162,6 +165,29 @@ cd webui && bun run dev               # Terminal 2: Web UI on localhost:3000
 ```
 
 Open `http://localhost:3000` (or `/gallery` for the component gallery).
+
+### Web and CLI, at the same time
+
+The web UI and the CLI are two faces of one workspace: they share the same
+session, transcript and turn latch, so one person can drive both at once.
+
+```bash
+bun run dev                       # web workspace (backend + browser UI)
+bun run cli -- -p "explain this"   # CLI: one prompt, streamed answer on stdout
+```
+
+The CLI talks to `NEXUS_BACKEND_URL` (default `http://127.0.0.1:7421`): if a
+backend is already running it is reused (so a CLI prompt lands in the session
+open in the browser); otherwise the CLI starts one for the command and stops it
+on exit. Useful forms:
+
+```bash
+nexus -p "explain this repo" | head -20
+echo "summarize README.md" | nexus -p -
+nexus --model hydrogen --mode architect "review the auth flow"
+cd webui && bun run dev:web        # browser UI only (backend already running)
+bun run dev:backend               # backend only
+```
 
 ### Production build
 

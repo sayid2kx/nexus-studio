@@ -13,6 +13,7 @@
     "test": "cargo test",
     "test:web": "cd webui && bun test",
     "bench": "cargo bench --bench hot_paths",
+    "cli": "cargo run --quiet --bin nexus --",
     "lint": "cd webui && bun run lint",
     "start:web": "cd webui && bun run start",
     "start:backend": "cargo run --quiet --release --bin nexus-server"
