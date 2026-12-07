@@ -172,8 +172,8 @@ The web UI and the CLI are two faces of one workspace: they share the same
 session, transcript and turn latch, so one person can drive both at once.
 
 ```bash
-bun run dev                       # web workspace (backend + browser UI)
-bun run cli -- -p "explain this"   # CLI: one prompt, streamed answer on stdout
+bun run dev                     # web workspace (backend + browser UI)
+bun run cli -p "explain this"    # CLI: one prompt, streamed answer on stdout
 ```
 
 The CLI talks to `NEXUS_BACKEND_URL` (default `http://127.0.0.1:7421`): if a
@@ -182,11 +182,9 @@ open in the browser); otherwise the CLI starts one for the command and stops it
 on exit. Useful forms:
 
 ```bash
-nexus -p "explain this repo" | head -20
-echo "summarize README.md" | nexus -p -
-nexus --model hydrogen --mode architect "review the auth flow"
-cd webui && bun run dev:web        # browser UI only (backend already running)
-bun run dev:backend               # backend only
+bun run cli -p "explain this repo" | head -20
+echo "summarize README.md" | bun run cli -p -
+bun run cli --mode architect "review the auth flow"
 ```
 
 ### Production build
