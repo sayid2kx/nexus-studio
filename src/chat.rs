@@ -2236,18 +2236,25 @@ impl ChatEngine {
             .prompt_for_model
             .clone()
             .unwrap_or_else(|| content.to_string());
-        if should_bridge && !self.raw_history.read().is_empty() {
-            effective_prompt = crate::utils::context_bridge::compose_prompt_with_previous_context(
-                &effective_prompt,
-                &self.snapshot_history(),
-                &crate::utils::context_bridge::ContextBridgeOptions {
-                    from_model: change.from_model,
-                    to_model: target_model,
-                    from_mode: change.from_mode,
-                    to_mode: target_mode,
-                },
-            );
-            *self.change_info.write() = ChangeInfo::default(); // consumed
+        if should_bridge {
+            // Borrow the history behind the read lock instead of deep-cloning
+            // every message: the bridge only reads, and on long sessions the
+            // clone cost dwarfs the recap it builds.
+            let raw_history = self.raw_history.read();
+            if !raw_history.is_empty() {
+                effective_prompt =
+                    crate::utils::context_bridge::compose_prompt_with_previous_context(
+                        &effective_prompt,
+                        &raw_history,
+                        &crate::utils::context_bridge::ContextBridgeOptions {
+                            from_model: change.from_model,
+                            to_model: target_model,
+                            from_mode: change.from_mode,
+                            to_mode: target_mode,
+                        },
+                    );
+                *self.change_info.write() = ChangeInfo::default(); // consumed
+            }
         }
 
         // ── Commit user message to permanent history ──
@@ -2291,32 +2298,29 @@ impl ChatEngine {
         })
         .await
         .unwrap_or(None);
-        let mut system_instruction = match memory {
-            Some(ctx) => format!(
-                "{base_system}\n\n{}",
-                crate::services::project_context::system_prompt_section(&ctx)
-            ),
-            None => base_system,
-        };
+        // Suffix sections are generated into locals first so the ~87 KB base
+        // prompt grows exactly once (one reserve, no `format!` re-copy of the
+        // whole base, no doubling reallocations as sections append). Output
+        // text and section order are unchanged.
+        let memory_section = memory
+            .as_ref()
+            .map(|ctx| crate::services::project_context::system_prompt_section(ctx));
         // Compacted-session summary (from `/compact` / auto-compaction)
         // rides on the system prompt — never pruned by the history builder.
-        if let Some(summary) = self.compact_summary.read().clone() {
-            system_instruction.push_str("\n\n");
-            system_instruction.push_str(&compact_summary_section(&summary));
-        }
+        let compact_section = self
+            .compact_summary
+            .read()
+            .clone()
+            .map(|summary| compact_summary_section(&summary));
         // `/plan` turns switch to the read-only planning doctrine.
-        if options.plan_objective.is_some() {
-            system_instruction.push_str("\n\n");
-            system_instruction.push_str(crate::config::modes::PLAN_MODE);
-        }
-        if let Some(turn_context) = options
+        let plan_section = options
+            .plan_objective
+            .is_some()
+            .then_some(crate::config::modes::PLAN_MODE);
+        let turn_context_section = options
             .turn_context
             .as_deref()
-            .filter(|context| !context.trim().is_empty())
-        {
-            system_instruction.push_str("\n\n");
-            system_instruction.push_str(turn_context);
-        }
+            .filter(|context| !context.trim().is_empty());
         let fingerprint = if tool_need == crate::tools::need::ToolNeed::Workspace {
             Some(crate::services::fingerprint::detect_cached(&cwd_path).await)
         } else {
@@ -2350,6 +2354,34 @@ impl ChatEngine {
                 studio_runtime.push_str("\n\n");
             }
             studio_runtime.push_str(mode_guidance);
+        }
+        // Assemble in the original section order with a single exact reserve.
+        let mut system_instruction = base_system;
+        let suffix_len = memory_section.as_ref().map_or(0, |s| s.len() + 2)
+            + compact_section.as_ref().map_or(0, |s| s.len() + 2)
+            + plan_section.map_or(0, |s| s.len() + 2)
+            + turn_context_section.map_or(0, |s| s.len() + 2)
+            + if studio_runtime.is_empty() {
+                0
+            } else {
+                studio_runtime.len() + 2
+            };
+        system_instruction.reserve(suffix_len);
+        if let Some(section) = &memory_section {
+            system_instruction.push_str("\n\n");
+            system_instruction.push_str(section);
+        }
+        if let Some(section) = &compact_section {
+            system_instruction.push_str("\n\n");
+            system_instruction.push_str(section);
+        }
+        if let Some(section) = plan_section {
+            system_instruction.push_str("\n\n");
+            system_instruction.push_str(section);
+        }
+        if let Some(section) = turn_context_section {
+            system_instruction.push_str("\n\n");
+            system_instruction.push_str(section);
         }
         if !studio_runtime.is_empty() {
             system_instruction.push_str("\n\n");
@@ -2396,13 +2428,23 @@ impl ChatEngine {
         // Trailing-user pruning is disabled here: this path immediately
         // appends the fresh user prompt, so carrier turns right before it
         // (compaction markers, `!` shell results) must survive.
-        let raw = self.snapshot_history();
-        // Distilled window: only the recent slice rides verbatim; older
-        // turns are carried by the rolling digest on the system prompt.
-        let window_start = self
-            .model_window_start(&raw)
-            .min(raw.len().saturating_sub(1));
-        let mut conversation = build_gemini_history_opts(&raw[window_start..raw.len() - 1], true);
+        // Borrow the history behind the read lock: `build_gemini_history_opts`
+        // only reads, and it produces fresh owned `Content`s — no need to
+        // deep-clone the whole transcript first (the clone grew linearly
+        // with session length on every turn). The lock is held only for
+        // this synchronous build; writers wait, exactly as they waited for
+        // the lock during the old clone.
+        // (Scoped block: the guard must not be live across the `.await`s
+        // below — an explicit `drop()` does not shrink the generator.)
+        let mut conversation = {
+            let raw = self.raw_history.read();
+            // Distilled window: only the recent slice rides verbatim; older
+            // turns are carried by the rolling digest on the system prompt.
+            let window_start = self
+                .model_window_start(&raw)
+                .min(raw.len().saturating_sub(1));
+            build_gemini_history_opts(&raw[window_start..raw.len() - 1], true)
+        };
         append_user_turn_merged(&mut conversation, &effective_prompt);
 
         let client = self.client_for_key(&api_key);

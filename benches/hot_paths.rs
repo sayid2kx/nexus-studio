@@ -227,6 +227,19 @@ fn bench_history_build() {
         1,
         &format!("200 msgs / {:.0} KiB -> {:.1} MiB/s", bytes as f64 / 1024.0, rate(bytes, elapsed)),
     );
+    // The pre-optimization turn path deep-cloned the whole transcript and
+    // THEN built from the clone; the borrowed build above skips the clone.
+    // This row prices the clone so the saving stays visible as history grows.
+    let clone_elapsed = measure(|| {
+        let cloned = black_box(&messages).clone();
+        black_box(build_gemini_history(black_box(&cloned)));
+    });
+    print_row(
+        "clone+build history (old path)",
+        clone_elapsed,
+        1,
+        &format!("200 msgs / {:.0} KiB incl. deep clone", bytes as f64 / 1024.0),
+    );
 }
 
 // ─────────────────────────────────────────────────────

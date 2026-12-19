@@ -589,11 +589,17 @@ pub fn apply_payload(
         *usage = total;
     }
 
-    let candidate = chunk.candidates.first();
-    if let Some(reason) = candidate.and_then(|c| c.finish_reason.as_deref())
-        && !reason.is_empty()
-    {
-        round.finish_reason = Some(reason.to_string());
+    // Finish/block reasons are extracted (owned) BEFORE `candidates` is
+    // consumed by value below, so the parts loop can move `args` out of
+    // each `FunctionCallWire` instead of deep-cloning the `Value` DOM.
+    let finish_reason = chunk
+        .candidates
+        .first()
+        .and_then(|c| c.finish_reason.as_deref())
+        .filter(|reason| !reason.is_empty())
+        .map(str::to_string);
+    if let Some(reason) = finish_reason {
+        round.finish_reason = Some(reason);
     } else if round.finish_reason.is_none()
         && let Some(block_reason) = chunk.prompt_feedback.and_then(|p| p.block_reason)
         && !block_reason.is_empty()
@@ -601,7 +607,12 @@ pub fn apply_payload(
         round.finish_reason = Some(format!("PROMPT_BLOCKED:{block_reason}"));
     }
 
-    let Some(parts) = candidate.and_then(|c| c.content.as_ref()).map(|c| c.parts.as_slice())
+    let Some(parts) = chunk
+        .candidates
+        .into_iter()
+        .next()
+        .and_then(|c| c.content)
+        .map(|c| c.parts)
     else {
         return Ok(());
     };
@@ -613,19 +624,18 @@ pub fn apply_payload(
 
         // A function call may only stream once, but dedupe identical
         // consecutive repeats defensively (same name + args as the last one).
-        if let Some(fc) = &part.function_call {
-            let name = fc.name.as_str();
+        if let Some(fc) = part.function_call {
             let args = fc
                 .args
-                .clone()
                 .filter(|v| !v.is_null())
                 .unwrap_or_else(|| Value::Object(serde_json::Map::new()));
-            let duplicate = round.function_calls.last().is_some_and(|last| {
-                last.name == name && args_equal(&last.args, &args)
-            });
+            let duplicate = round
+                .function_calls
+                .last()
+                .is_some_and(|last| last.name == fc.name && args_equal(&last.args, &args));
             if !duplicate {
                 round.function_calls.push(FunctionCall {
-                    name: name.to_string(),
+                    name: fc.name,
                     args,
                     thought_signature: thought_signature.clone(),
                 });

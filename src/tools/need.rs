@@ -45,14 +45,20 @@ pub fn classify_tool_need(prompt: &str) -> ToolNeed {
     if trimmed.is_empty() {
         return ToolNeed::Workspace; // fail open
     }
-    let lower = trimmed.to_lowercase();
+    classify_tool_need_in(trimmed, &trimmed.to_lowercase())
+}
 
+/// [`classify_tool_need`] over an already-stripped prompt and its lowercase
+/// form — the mode-aware entry point reuses the one lowercase allocation
+/// instead of re-lowering (and re-running the cue suites) per helper.
+fn classify_tool_need_in(trimmed: &str, lower: &str) -> ToolNeed {
     // Creative-writing openers ("write a poem about …") are answered in
     // band — unless the remainder of the message names workspace context
     // ("write a poem in src/theme.css"), in which case tools stay on.
+    // `rest` is a slice of the lowercase form, so it is its own lowercase.
     for &starter in CREATIVE_WRITING_STARTERS {
         if let Some(rest) = lower.strip_prefix(starter) {
-            return if has_workspace_cues(rest) {
+            return if has_workspace_cues_in(rest, rest) {
                 ToolNeed::Workspace
             } else {
                 ToolNeed::Knowledge
@@ -60,9 +66,9 @@ pub fn classify_tool_need(prompt: &str) -> ToolNeed {
         }
     }
 
-    if has_workspace_cues(trimmed) {
+    if has_workspace_cues_in(trimmed, lower) {
         ToolNeed::Workspace
-    } else if has_compute_cues(trimmed) {
+    } else if has_compute_cues_in(trimmed, lower) {
         ToolNeed::Compute
     } else {
         ToolNeed::Knowledge
@@ -79,13 +85,17 @@ pub fn classify_tool_need_for_mode(mode: crate::types::TaskMode, prompt: &str) -
         return ToolNeed::Workspace;
     }
 
+    // One lowercase allocation serves every cue suite below; the public
+    // helpers used to re-derive it (and re-run suites) several times in the
+    // Code/Debug branch alone.
+    let lower = trimmed.to_lowercase();
     match mode {
         // Ask (General / Creative / Medical / Tutor): general knowledge Q&A first.
         // Only expose workspace filesystem tools when local paths/files/repo are referenced.
         TaskMode::General | TaskMode::Creative | TaskMode::Medical | TaskMode::Tutor => {
-            if has_explicit_local_workspace_cues(trimmed) {
+            if has_explicit_local_workspace_cues_in(trimmed, &lower) {
                 ToolNeed::Workspace
-            } else if has_compute_cues(trimmed) {
+            } else if has_compute_cues_in(trimmed, &lower) {
                 ToolNeed::Compute
             } else {
                 ToolNeed::Knowledge
@@ -94,9 +104,9 @@ pub fn classify_tool_need_for_mode(mode: crate::types::TaskMode, prompt: &str) -
         // Plan (Architect): cross-domain planning (tour/house/career/project) stays free of
         // local repo tools; coding/architecture planning gets read-only workspace inspection.
         TaskMode::Architect => {
-            if has_explicit_local_workspace_cues(trimmed) {
+            if has_explicit_local_workspace_cues_in(trimmed, &lower) {
                 ToolNeed::Workspace
-            } else if has_compute_cues(trimmed) {
+            } else if has_compute_cues_in(trimmed, &lower) {
                 ToolNeed::Compute
             } else {
                 ToolNeed::Knowledge
@@ -105,14 +115,14 @@ pub fn classify_tool_need_for_mode(mode: crate::types::TaskMode, prompt: &str) -
         // Build (Code / Debug): strictly for programming, debugging & software work.
         // Non-programming topics receive zero workspace tools so Build can redirect cleanly.
         TaskMode::Code | TaskMode::Debug => {
-            if !is_programming_or_workspace_prompt(trimmed) {
-                if has_compute_cues(trimmed) {
+            if !is_programming_or_workspace_prompt_in(trimmed, &lower) {
+                if has_compute_cues_in(trimmed, &lower) {
                     ToolNeed::Compute
                 } else {
                     ToolNeed::Knowledge
                 }
             } else {
-                classify_tool_need(trimmed)
+                classify_tool_need_in(trimmed, &lower)
             }
         }
     }
@@ -124,7 +134,12 @@ pub fn has_explicit_local_workspace_cues(prompt: &str) -> bool {
     if fragment.is_empty() {
         return false;
     }
-    let lower = fragment.to_lowercase();
+    has_explicit_local_workspace_cues_in(fragment, &fragment.to_lowercase())
+}
+
+/// [`has_explicit_local_workspace_cues`] over an already-stripped fragment
+/// and its lowercase form.
+fn has_explicit_local_workspace_cues_in(fragment: &str, lower: &str) -> bool {
     EXPLICIT_LOCAL_WORD_CUES.is_match(fragment)
         || PATH_WITH_EXT.is_match(fragment)
         || LEADING_PATH.is_match(fragment)
@@ -134,7 +149,7 @@ pub fn has_explicit_local_workspace_cues(prompt: &str) -> bool {
         || MULTI_SEG.find_iter(fragment).any(is_path_candidate)
         || EXPLICIT_LOCAL_PHRASES
             .iter()
-            .any(|p| contains_phrase(&lower, p))
+            .any(|p| contains_phrase(lower, p))
 }
 
 /// True when the prompt is genuinely about programming, coding, software architecture,
@@ -144,13 +159,23 @@ pub fn is_programming_or_workspace_prompt(prompt: &str) -> bool {
     if trimmed.is_empty() {
         return true;
     }
-    if has_explicit_local_workspace_cues(trimmed) {
+    is_programming_or_workspace_prompt_in(trimmed, &trimmed.to_lowercase())
+}
+
+/// [`is_programming_or_workspace_prompt`] over an already-stripped prompt
+/// and its lowercase form.
+fn is_programming_or_workspace_prompt_in(trimmed: &str, lower: &str) -> bool {
+    if has_explicit_local_workspace_cues_in(trimmed, lower) {
         return true;
     }
-    let lower = trimmed.to_lowercase();
     for &starter in CREATIVE_WRITING_STARTERS {
         if let Some(rest) = lower.strip_prefix(starter) {
-            return has_explicit_local_workspace_cues(rest) || PROGRAMMING_CUES.is_match(rest);
+            // The public helper re-stripped (trimmed) `rest` before the
+            // explicit-cue scan; `rest` is already lowercase, so the
+            // trimmed slice serves as both forms.
+            let rest_trimmed = rest.trim();
+            return has_explicit_local_workspace_cues_in(rest_trimmed, rest_trimmed)
+                || PROGRAMMING_CUES.is_match(rest);
         }
     }
     // Pure non-coding planning topics (tour, house, career, wedding, diet, etc.) without
@@ -158,7 +183,7 @@ pub fn is_programming_or_workspace_prompt(prompt: &str) -> bool {
     if NON_CODING_PLAN_CUES.is_match(trimmed) && !DIRECT_SOFTWARE_BUILD_CUES.is_match(trimmed) {
         return false;
     }
-    PROGRAMMING_CUES.is_match(trimmed) || has_compute_cues(trimmed)
+    PROGRAMMING_CUES.is_match(trimmed) || has_compute_cues_in(trimmed, lower)
 }
 
 /// True for brief conversational follow-ups ("do it", "fix it", "continue") that rely
@@ -209,8 +234,7 @@ fn strip_router_prefix(prompt: &str) -> &str {
 }
 
 /// True when the fragment carries any workspace cue.
-fn has_workspace_cues(fragment: &str) -> bool {
-    let lower = fragment.to_lowercase();
+fn has_workspace_cues_in(fragment: &str, lower: &str) -> bool {
     WORD_CUES.is_match(fragment)
         || PATH_WITH_EXT.is_match(fragment)
         || LEADING_PATH.is_match(fragment)
@@ -218,22 +242,26 @@ fn has_workspace_cues(fragment: &str) -> bool {
         || DOTFILE.is_match(fragment)
         || MENTION_PATH.is_match(fragment)
         || MULTI_SEG.find_iter(fragment).any(is_path_candidate)
-        || PHRASE_CUES.iter().any(|p| contains_phrase(&lower, p))
+        || PHRASE_CUES.iter().any(|p| contains_phrase(lower, p))
 }
 
 /// True when the fragment carries mathematical, unit-conversion, quantitative,
 /// or logical-verification cues that benefit from executing Python (`run_code` /
 /// `calc_eval`) before answering.
 pub fn has_compute_cues(fragment: &str) -> bool {
-    let lower = fragment.to_lowercase();
+    has_compute_cues_in(fragment, &fragment.to_lowercase())
+}
+
+/// [`has_compute_cues`] over a fragment and its lowercase form.
+fn has_compute_cues_in(fragment: &str, lower: &str) -> bool {
     COMPUTE_MATH_EXPR.is_match(fragment)
-        || COMPUTE_CONVERSION.is_match(&lower)
-        || COMPUTE_UNIT_QUESTION.is_match(&lower)
-        || COMPUTE_WORD_CUES.is_match(&lower)
-        || COMPUTE_LOGIC_CUES.is_match(&lower)
+        || COMPUTE_CONVERSION.is_match(lower)
+        || COMPUTE_UNIT_QUESTION.is_match(lower)
+        || COMPUTE_WORD_CUES.is_match(lower)
+        || COMPUTE_LOGIC_CUES.is_match(lower)
         || COMPUTE_PHRASE_CUES
             .iter()
-            .any(|p| contains_phrase(&lower, p))
+            .any(|p| contains_phrase(lower, p))
 }
 
 /// True when `phrase` appears in `lower` delimited by non-alphanumeric

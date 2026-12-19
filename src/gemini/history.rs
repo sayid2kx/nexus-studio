@@ -159,6 +159,12 @@ fn push_truncated(out: &mut String, src: &str) {
         out.push_str(src);
         return;
     }
+    // ASCII fast path: byte 2,000 is char 2,000 — no 2,000-step char walk.
+    if src.is_ascii() {
+        out.push_str(&src[..TOOL_OUTPUT_CAP_CHARS]);
+        out.push_str(TRUNCATION_SUFFIX);
+        return;
+    }
     if let Some((idx, _)) = src.char_indices().nth(TOOL_OUTPUT_CAP_CHARS) {
         out.push_str(&src[..idx]);
         out.push_str(TRUNCATION_SUFFIX);

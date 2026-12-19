@@ -109,6 +109,26 @@ async fn kill_process_group(pgid: i32, signal: &'static str) {
     }
 }
 
+/// Append `bytes` to the bounded tail ring, keeping only the last
+/// `tail_cap` bytes overall. Chunk-wise: a slice extend plus one front
+/// drain per chunk replaces per-byte `pop_front`/`push_back` churn when a
+/// command spews megabytes — the retained bytes are identical.
+fn push_tail(tail: &mut VecDeque<u8>, tail_cap: usize, bytes: &[u8]) {
+    if tail_cap == 0 || bytes.is_empty() {
+        return;
+    }
+    if bytes.len() >= tail_cap {
+        tail.clear();
+        tail.extend(bytes[bytes.len() - tail_cap..].iter().copied());
+        return;
+    }
+    tail.extend(bytes.iter().copied());
+    let excess = tail.len().saturating_sub(tail_cap);
+    if excess > 0 {
+        tail.drain(..excess);
+    }
+}
+
 /// One stream → dual-boundary capped buffer (preserves head + tail).
 /// When output exceeds cap_bytes, retains command start and failure/exit tail
 /// so diagnostics, compiler errors, and test failure summaries are never lost.
@@ -131,25 +151,13 @@ async fn read_stream_to_cap<R: tokio::io::AsyncRead + Unpin>(
             Ok(0) => break,
             Ok(n) => {
                 received += n;
+                let mut rest = &chunk[..n];
                 if head.len() < head_cap {
                     let take_head = n.min(head_cap - head.len());
-                    head.extend_from_slice(&chunk[..take_head]);
-                    if take_head < n && tail_cap > 0 {
-                        for &b in &chunk[take_head..n] {
-                            if tail.len() >= tail_cap {
-                                tail.pop_front();
-                            }
-                            tail.push_back(b);
-                        }
-                    }
-                } else if tail_cap > 0 {
-                    for &b in &chunk[..n] {
-                        if tail.len() >= tail_cap {
-                            tail.pop_front();
-                        }
-                        tail.push_back(b);
-                    }
+                    head.extend_from_slice(&rest[..take_head]);
+                    rest = &rest[take_head..];
                 }
+                push_tail(&mut tail, tail_cap, rest);
 
                 if received > cap_bytes {
                     truncated = true;
@@ -213,6 +221,16 @@ impl<T: Clone + Send + Sync> Slot<T> {
         }
         rx.borrow().clone().expect("slot was just set")
     }
+
+    /// Like [`Slot::wait`] but resolves without cloning the payload — for
+    /// waiters that only need the completion signal (the full output strings
+    /// are cloned once, by the final reader, not per racer).
+    async fn wait_ready(&self) {
+        let mut rx = self.sender.subscribe();
+        while rx.borrow().is_none() {
+            let _ = rx.changed().await;
+        }
+    }
 }
 
 /// Wait until all three spawned tasks of a run finished (their slots set).
@@ -221,9 +239,9 @@ async fn wait_all(
     out_slot: &Slot<(String, bool)>,
     err_slot: &Slot<(String, bool)>,
 ) {
-    let _ = out_slot.wait().await;
-    let _ = err_slot.wait().await;
-    let _ = wait_slot.wait().await;
+    out_slot.wait_ready().await;
+    err_slot.wait_ready().await;
+    wait_slot.wait_ready().await;
 }
 
 /// Scrub sensitive credentials and tokens from the child process environment.
@@ -1711,25 +1729,23 @@ pub(crate) async fn exec_grep(
         flags.push("--include".into());
         flags.push(inc.clone());
     }
-    for dir in [
-        "node_modules",
-        ".git",
-        "target",
-        "dist",
-        "build",
-        ".next",
-        ".cache",
-        "coverage",
-        "venv",
-        ".venv",
-        "__pycache__",
-        ".turbo",
-    ] {
-        flags.push(format!("--exclude-dir={dir}"));
-    }
-
     let mut argv: Vec<&str> = vec!["grep"];
     argv.extend(flags.iter().map(String::as_str));
+    // Static literals — no per-call `format!` allocations for the exclude set.
+    argv.extend([
+        "--exclude-dir=node_modules",
+        "--exclude-dir=.git",
+        "--exclude-dir=target",
+        "--exclude-dir=dist",
+        "--exclude-dir=build",
+        "--exclude-dir=.next",
+        "--exclude-dir=.cache",
+        "--exclude-dir=coverage",
+        "--exclude-dir=venv",
+        "--exclude-dir=.venv",
+        "--exclude-dir=__pycache__",
+        "--exclude-dir=.turbo",
+    ]);
     argv.push("-e");
     argv.push(&pattern);
     argv.push("--");

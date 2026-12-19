@@ -19,12 +19,6 @@ import {
   normalizeLanguage,
 } from "@/lib/codex";
 import { BlockShell } from "./BlockShell";
-import { MermaidDiagram } from "./MermaidDiagram";
-import { InteractiveChart } from "./InteractiveChart";
-import { InteractiveTable } from "./InteractiveTable";
-import { FinancialModel } from "./FinancialModel";
-import { MetricCards } from "./MetricCards";
-import { CodexCard } from "./CodexCard";
 
 const remarkPlugins = [remarkGfm, remarkMath];
 
@@ -34,12 +28,46 @@ const MathInline = lazy(() => import("./MathBlock").then((m) => ({ default: m.Ma
 const MathDisplay = lazy(() => import("./MathBlock").then((m) => ({ default: m.MathDisplay })));
 const MathBlock = lazy(() => import("./MathBlock").then((m) => ({ default: m.MathBlock })));
 
+// Fence-only renderers (charts, mermaid, finance, KPI, canvas cards, enhanced
+// tables) load on first use: each renders only behind a specific fence type
+// or <table>, so statically importing them taxed every page load for visual
+// kinds most transcripts never contain. Until a chunk arrives the raw code
+// (or the plain table) shows — the same fallback the math fences use.
+const MermaidDiagram = lazy(() =>
+  import("./MermaidDiagram").then((m) => ({ default: m.MermaidDiagram })),
+);
+const InteractiveChart = lazy(() =>
+  import("./InteractiveChart").then((m) => ({ default: m.InteractiveChart })),
+);
+const FinancialModel = lazy(() =>
+  import("./FinancialModel").then((m) => ({ default: m.FinancialModel })),
+);
+const MetricCards = lazy(() =>
+  import("./MetricCards").then((m) => ({ default: m.MetricCards })),
+);
+const InteractiveTable = lazy(() =>
+  import("./InteractiveTable").then((m) => ({ default: m.InteractiveTable })),
+);
+const CodexCard = lazy(() =>
+  import("./CodexCard").then((m) => ({ default: m.CodexCard })),
+);
+
+function RawCodeFallback({ code }: { code: string }) {
+  return (
+    <pre className="m-0 overflow-x-auto font-mono text-[12.5px] text-frost-dim">
+      <code>{code}</code>
+    </pre>
+  );
+}
+
 // Stable component mapping for ReactMarkdown reconciliation
 const markdownComponents = {
   pre: PreBlock,
   code: CodeSpan,
   table: ({ children }: { children?: ReactNode }) => (
-    <InteractiveTable>{children}</InteractiveTable>
+    <Suspense fallback={<div className="overflow-x-auto">{children}</div>}>
+      <InteractiveTable>{children}</InteractiveTable>
+    </Suspense>
   ),
   a: (p: AnchorHTMLAttributes<HTMLAnchorElement>) => {
     const href = p.href || "";
@@ -94,20 +122,18 @@ function PreBlock({ children }: { children?: ReactNode }) {
   const language = (extractLang(children) ?? "text").toLowerCase();
 
   if (language === "mermaid") {
-    return <MermaidDiagram code={code} />;
+    return (
+      <Suspense fallback={<RawCodeFallback code={code} />}>
+        <MermaidDiagram code={code} />
+      </Suspense>
+    );
   }
 
   // `$$…$$` / fenced ```math: remark-math emits <pre><code class="language-math">.
   // Rendered as plain display math (the old rehype-katex output).
   if (language === "math") {
     return (
-      <Suspense
-        fallback={
-          <pre className="m-0 overflow-x-auto font-mono text-[12.5px] text-frost-dim">
-            <code>{code}</code>
-          </pre>
-        }
-      >
+      <Suspense fallback={<RawCodeFallback code={code} />}>
         <MathDisplay code={code} />
       </Suspense>
     );
@@ -115,13 +141,7 @@ function PreBlock({ children }: { children?: ReactNode }) {
 
   if (language === "latex" || language === "tex" || language === "katex") {
     return (
-      <Suspense
-        fallback={
-          <pre className="m-0 overflow-x-auto font-mono text-[12.5px] text-frost-dim">
-            <code>{code}</code>
-          </pre>
-        }
-      >
+      <Suspense fallback={<RawCodeFallback code={code} />}>
         <MathBlock code={code} language={language} />
       </Suspense>
     );
@@ -137,7 +157,11 @@ function PreBlock({ children }: { children?: ReactNode }) {
     language === "dataviz" ||
     (language === "json" && isChartJson(code))
   ) {
-    return <InteractiveChart code={code} language={language} />;
+    return (
+      <Suspense fallback={<RawCodeFallback code={code} />}>
+        <InteractiveChart code={code} language={language} />
+      </Suspense>
+    );
   }
 
   if (
@@ -147,15 +171,27 @@ function PreBlock({ children }: { children?: ReactNode }) {
     language === "scenario" ||
     language === "calculator"
   ) {
-    return <FinancialModel code={code} />;
+    return (
+      <Suspense fallback={<RawCodeFallback code={code} />}>
+        <FinancialModel code={code} />
+      </Suspense>
+    );
   }
 
   if (language === "kpi" || language === "metric" || language === "metrics") {
-    return <MetricCards code={code} />;
+    return (
+      <Suspense fallback={<RawCodeFallback code={code} />}>
+        <MetricCards code={code} />
+      </Suspense>
+    );
   }
 
   if (isHtmlCanvasCode(code, language) || isProjectCode(code, language)) {
-    return <CodexCard code={code} language={language} />;
+    return (
+      <Suspense fallback={<RawCodeFallback code={code} />}>
+        <CodexCard code={code} language={language} />
+      </Suspense>
+    );
   }
 
   return <CodeCard code={code} language={language} />;
