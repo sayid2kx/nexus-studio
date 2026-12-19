@@ -1,0 +1,44 @@
+---
+source: src/tui/ui/mod.rs
+expression: "render(&a, 100, 40)"
+---
+⬡ NEXUS  ·  Fix busy-latch TOCTOU                         ⁚ waiting for approval   ⛨ Security    ^K
+────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                                          │
+  you                                                                     │  SESSION
+  Fix the TOCTOU in handlers_settings.rs: claim the latch first.          │  Fix busy-latch TOCTOU
+                                                                          │
+  nexus                                                                   │  CONTEXT
+                                                                          │  ▰▰▰▱▱▱▱▱▱▱ 31%
+  ✓ edit  src/web/handlers_settings.rs                             +1 -1  │  41.2k / 131.1k tokens
+  ╭────────────────────────────────────────────────────────────────╮      │
+  │ @@ -23,6 +23,11 @@                                             │      │  MODIFIED
+  │   23 -    if state.busy() { return conflict(); }                │     │  ~ handlers_settings.…
+  │   23 +    let _g╭──────────────────────────────────────────────────────────╮
+  │   24      let cf│                                                          │
+  ╰─────────────────│   PERMISSION  bash wants to run command                  │ain ±1
+                    │                                                          │
+                    │  ╭────────────────────────────────────────────────────╮  │
+  nexus             │  │ $ cargo test settings                              │  │
+  Claiming the latch│  │ cwd  /home/x/work/nexus-rs                         │  │
+                    │  ╰────────────────────────────────────────────────────╯  │
+                    │                                                          │
+                    │  risk   EXECUTE   runs locally · shell command           │
+                    │                                                          │
+                    │   Allow once    Allow for session    Deny                │
+                    │                                                          │
+                    │   ←/→  select    enter  confirm    esc  deny             │
+                    │                                                          │
+                    ╰──────────────────────────────────────────────────────────╯
+                                                                          │
+                                                                          │
+                                                                          │
+                                                                          │
+                                                                          │
+╭────────────────────────────────────────────────────────────────────────╮│
+│┃ Steer the run, or press esc to interrupt…                             ││
+│┃                                                                       ││
+│┃  BUILD  Flash Lite · Coding · Ask                         ▰▰▱▱▱▱▱▱ 31%││
+╰────────────────────────────────────────────────────────────────────────╯│
+────────────────────────────────────────────────────────────────────────────────────────────────────
+Every command is shown exactly as it will run                                        ● reconnecting…

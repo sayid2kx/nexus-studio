@@ -16,6 +16,7 @@ pub mod providers;
 pub mod render;
 pub mod services;
 pub mod tools;
+pub mod tui;
 pub mod types;
 pub mod utils;
 pub mod web;

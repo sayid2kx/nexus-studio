@@ -4,6 +4,7 @@
   "packageManager": "bun@1.4.4",
   "scripts": {
     "dev": "bun run scripts/dev.ts",
+    "studio": "bun run scripts/studio.ts",
     "dev:web": "cd webui && bun run dev",
     "dev:backend": "cargo run --quiet --bin nexus-server",
     "build": "cargo build --release --bin nexus-server && cd webui && bun run build",

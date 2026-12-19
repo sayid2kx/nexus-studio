@@ -152,6 +152,11 @@ cp .env.example .env    # then edit .env and set GEMINI_API_KEY
 
 # 3. Run everything (Rust backend + Next.js UI)
 bun run dev
+
+# …or the whole studio in one command: backend + Web UI (printed URL)
+# plus the terminal UI (`nexus-tui`) attached in your shell, all on the
+# same shared session. Ctrl+C inside the TUI stops everything it started.
+bun run studio
 ```
 
 `bun run dev` reuses a running backend or starts one on `127.0.0.1:7421`, then

@@ -14,6 +14,11 @@ path = "src/bin/nexus-server.rs"
 name = "nexus"
 path = "src/bin/nexus.rs"
 
+# Interactive terminal UI client (ratatui) for the same shared workspace.
+[[bin]]
+name = "nexus-tui"
+path = "src/bin/nexus-tui.rs"
+
 # Dependency-free micro-benchmarks for the per-turn hot paths.
 [[bench]]
 name = "hot_paths"
@@ -57,6 +62,13 @@ parking_lot = "0.12"
 axum = "0.8"
 tower-http = { version = "0.6", features = ["cors"] }
 tracing = "0.1"
+ratatui = "0.30"
+crossterm = { version = "0.29", features = ["event-stream"] }
+pulldown-cmark = "0.13"
+unicode-width = "0.2"
+
+[dev-dependencies]
+insta = "1"
 
 [profile.release]
 lto = "fat"
