@@ -189,8 +189,8 @@ export const UserTurn = memo(function UserTurn({ m }: { m: MessageItem }) {
   const parsed = parseUserTurn(m.content);
   return (
     <div className="group flex flex-col items-end gap-1.5 self-end max-w-[85%]">
-      {/* User message: surface-2 block with 12px radius, no avatar (Section 12) */}
-      <div className="rounded-xl border border-line bg-surface-2 px-4 py-3 text-fg shadow-raised">
+      {/* User message: surface-2 bubble anchored to the right edge */}
+      <div className="rounded-2xl rounded-br-md border border-line bg-surface-2 px-4 py-3 text-fg shadow-raised">
         {parsed.routeLabel && parsed.routeLabel !== "Auto" && (
           <div className="mb-1.5 inline-flex items-center gap-1 rounded border border-line bg-surface-1 px-2 py-0.5 text-[10.5px] font-medium text-fg-muted">
             <Sparkles size={10} className="text-live" aria-hidden="true" />
@@ -554,7 +554,7 @@ export const AssistantTurn = memo(function AssistantTurn({
       {noOutput ? (
         <NoOutputCard m={m} info={noOutput} />
       ) : (
-        <Markdown text={m.content} />
+        <Markdown text={m.content} large />
       )}
 
       {/* Footer stats */}
@@ -658,8 +658,12 @@ export const TurnHeader = memo(function TurnHeader({
 
       <span className="flex-1" />
 
-      {/* Action buttons (Pin, Copy) */}
-      <div className="flex items-center gap-1">
+      {/* Action buttons (Pin, Copy): quiet until hover/focus (always on touch) */}
+      <div
+        className={`flex items-center gap-1 transition-opacity duration-150 focus-within:opacity-100 group-hover:opacity-100 ${
+          isPinned ? "opacity-100" : "sm:opacity-0 sm:pointer-coarse:opacity-100"
+        }`}
+      >
         <button
           type="button"
           onClick={togglePin}

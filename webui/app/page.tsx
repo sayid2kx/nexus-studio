@@ -11,7 +11,6 @@ import { pauseToastTimer, pushToast, resumeToastTimer, useNexus, type LeftPanelT
 import Spinner from "@/components/Spinner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 
-import Rail from "@/components/Rail";
 import WorkspaceHeader from "@/components/Header";
 import Transcript from "@/components/Transcript";
 import Composer from "@/components/Composer";
@@ -103,11 +102,9 @@ export default function NexusRoot() {
         }
 
         if (state.sidePanelTab) { state.closeSidePanel(); return; }
-        if (state.codexFullscreen) { state.setCodexFullscreen(false); return; }
         if (state.codexOpen) { state.setCodexOpen(false); return; }
         if (state.previewFilePath) { state.closeFilePreview(); return; }
         if (state.searchBarOpen) { state.setSearchBarOpen(false); return; }
-        if (state.workspacePanelOpen) { state.setWorkspacePanelOpen(false); return; }
 
         // Blur input if focused
         if (isInputActive) {
@@ -141,11 +138,6 @@ export default function NexusRoot() {
       if (isCmd && e.key.toLowerCase() === "g") {
         e.preventDefault();
         togglePanel("git");
-        return;
-      }
-      if (isCmd && e.key.toLowerCase() === "b") {
-        e.preventDefault();
-        state.toggleSidebar();
         return;
       }
       if (isCmd && e.key.toLowerCase() === "f") {
@@ -315,10 +307,7 @@ export default function NexusRoot() {
   return (
     <TooltipProvider delayDuration={250}>
       <main className="relative flex h-dvh w-full overflow-hidden bg-canvas text-fg">
-        {/* 56px Rail: expands to 232px on toggle */}
-        <Rail />
-
-        {/* Left Side Panel (Icon rail | Panel | Main); overlays in Medium/Narrow/Canvas */}
+        {/* No sidebar: one centred column. Panels/canvas are overlays. */}
         <SidePanel />
 
         {/* Main Workspace Column */}
@@ -339,7 +328,7 @@ export default function NexusRoot() {
           </div>
         </div>
 
-        {/* Right-side Build Canvas workspace (no docked left panel in Canvas mode) */}
+        {/* Build Canvas overlay sheet */}
         <CanvasPane />
 
         {/* Dialogs and Modals (Command Palette ⌘K, Attach Picker, Destructive confirmations) */}

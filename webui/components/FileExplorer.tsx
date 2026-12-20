@@ -174,7 +174,7 @@ export function FileExplorer({ open, onClose, onAttachFile }: FileExplorerProps)
             className="gap-1.5 text-xs text-fg-muted hover:text-fg"
           >
             <PanelLeftOpen className="h-3.5 w-3.5" />
-            <span>Browse &amp; preview in sidebar</span>
+            <span>Browse &amp; preview files</span>
           </Button>
 
           <div className="flex items-center gap-2 ml-auto">

@@ -248,16 +248,14 @@ interface NexusState {
   /** transient UI notification — auto-cleared (paused while hovered/focused) */
   toast: string | null;
   toastTone: ToastTone;
-  /** chats vault (sessions sheet) — opened via /sessions, the rail, or ⌘L */
+  /** chats vault (sessions sheet) — opened via /sessions or ⌘L */
   vault: boolean;
-  /** unified left side panel: closed by default, slides in beside the rail */
+  /** panel overlay (sessions/files/git/tasks/security/stats): centred sheet, closed by default */
   sidePanelTab: LeftPanelTab | null;
   sidePanelWidth: number;
   panelWidths: Record<LeftPanelTab, number>;
   panelWidthsHydrated: boolean;
   canvasWidthRatio: number;
-  railPinned: boolean;
-  setRailPinned(pinned: boolean): void;
   openSidePanel(tab: SidePanelTab): void;
   closeSidePanel(): void;
   setSidePanelWidth(width: number): void;
@@ -268,13 +266,6 @@ interface NexusState {
   previewFromFilesPanel: boolean;
   openFilePreview(path: string, size?: number | null, fromFilesPanel?: boolean): void;
   closeFilePreview(): void;
-  /** left dock: sidebar with chats, search filter, tools — toggleable via ⌘B or expand/collapse buttons */
-  sidebarOpen: boolean;
-  setSidebarOpen(open: boolean): void;
-  toggleSidebar(): void;
-  /** right dock: workspace panel — todos, goal, transcript search */
-  workspacePanelOpen: boolean;
-  setWorkspacePanelOpen(open: boolean): void;
   exportModalOpen: boolean;
   statsModalOpen: boolean;
   fileExplorerOpen: boolean;
@@ -362,8 +353,6 @@ export const useNexus = create<NexusState>((set, get) => ({
   panelWidths: { ...DEFAULT_PANEL_WIDTHS },
   panelWidthsHydrated: false,
   canvasWidthRatio: 0.5,
-  railPinned: false,
-  setRailPinned: (railPinned) => set({ railPinned, sidebarOpen: railPinned }),
   openSidePanel: (tab) =>
     set((s) => {
       if (tab === "canvas") {
@@ -421,8 +410,6 @@ export const useNexus = create<NexusState>((set, get) => ({
       previewFileSize: null,
       previewFromFilesPanel: false,
     }),
-  sidebarOpen: true,
-  workspacePanelOpen: false,
   exportModalOpen: false,
   statsModalOpen: false,
   fileExplorerOpen: false,
@@ -462,13 +449,6 @@ export const useNexus = create<NexusState>((set, get) => ({
       toastTone: toast ? (tone ?? inferToastTone(toast)) : "info",
     }),
   setVault: (vault) => set({ vault }),
-  setSidebarOpen: (sidebarOpen) => set({ sidebarOpen, railPinned: sidebarOpen }),
-  toggleSidebar: () =>
-    set((state) => {
-      const next = !state.railPinned;
-      return { railPinned: next, sidebarOpen: next };
-    }),
-  setWorkspacePanelOpen: (workspacePanelOpen) => set({ workspacePanelOpen }),
   setExportModalOpen: (exportModalOpen) => set({ exportModalOpen }),
   setStatsModalOpen: (statsModalOpen) => set({ statsModalOpen }),
   setFileExplorerOpen: (fileExplorerOpen) => set({ fileExplorerOpen }),

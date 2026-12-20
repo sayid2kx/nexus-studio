@@ -71,21 +71,75 @@ export function getCommandsCatalog(): CommandHint[] {
   return liveCatalog ?? COMMANDS;
 }
 
-export function suggest(query: string): CommandHint[] {
+/**
+ * Ranked slash-command suggestions. Tiers (best first): exact id → id prefix
+ * → id substring → word-boundary prefix in syntax/description → description
+ * substring → fuzzy subsequence of the id → fuzzy subsequence of the
+ * description. Ties keep catalog order, so the bare `/` list is stable.
+ */
+export function suggest(query: string, limit = 8): CommandHint[] {
   const catalog = getCommandsCatalog();
   const q = query.trim().toLowerCase().replace(/^\//, "");
-  if (!q) return catalog;
+  if (!q) return catalog.slice(0, limit);
 
-  const prefix: CommandHint[] = [];
-  const words: CommandHint[] = [];
+  const scored: Array<{ cmd: CommandHint; score: number; index: number }> = [];
+  catalog.forEach((cmd, index) => {
+    const score = scoreCommand(cmd, q);
+    if (score !== null) scored.push({ cmd, score, index });
+  });
+  scored.sort((a, b) => a.score - b.score || a.index - b.index);
+  return scored.slice(0, limit).map((s) => s.cmd);
+}
 
-  for (const cmd of catalog) {
-    if (cmd.id.startsWith(q)) {
-      prefix.push(cmd);
-    } else if (cmd.description.toLowerCase().includes(q)) {
-      words.push(cmd);
-    }
+function scoreCommand(cmd: CommandHint, q: string): number | null {
+  const id = cmd.id.toLowerCase();
+  if (id === q) return 0;
+  if (id.startsWith(q)) return 1;
+  if (id.includes(q)) return 2;
+  const words = `${cmd.syntax} ${cmd.description}`.toLowerCase().split(/[^a-z0-9]+/);
+  if (words.some((w) => w.startsWith(q))) return 3;
+  if (cmd.description.toLowerCase().includes(q)) return 4;
+  if (isSubsequence(q, id)) return 5;
+  if (isSubsequence(q, cmd.description.toLowerCase().replace(/[^a-z0-9]+/g, ""))) return 6;
+  return null;
+}
+
+function isSubsequence(needle: string, haystack: string): boolean {
+  if (!needle) return true;
+  let i = 0;
+  for (const ch of haystack) {
+    if (ch === needle[i]) i += 1;
+    if (i === needle.length) return true;
   }
+  return false;
+}
 
-  return [...prefix, ...words].slice(0, 6);
+/** A `/query` token ending exactly at the caret (start of line or after whitespace). */
+export interface SlashToken {
+  /** Index of the `/` character. */
+  start: number;
+  /** Caret index (exclusive end of the token). */
+  end: number;
+  query: string;
+}
+
+export function parseSlashQuery(value: string, cursor: number): SlashToken | null {
+  const caret = Math.max(0, Math.min(cursor, value.length));
+  const before = value.slice(0, caret);
+  const match = before.match(/(^|\s)\/([a-zA-Z0-9_-]*)$/);
+  if (!match || match.index === undefined) return null;
+  const query = match[2] ?? "";
+  const start = match.index + (match[1]?.length ?? 0);
+  return { start, end: caret, query };
+}
+
+/** Replace the slash token at the caret with `/${id} `, preserving surrounding text. */
+export function applySlashSelection(
+  value: string,
+  token: SlashToken,
+  id: string,
+): { text: string; cursor: number } {
+  const insert = `/${id} `;
+  const text = value.slice(0, token.start) + insert + value.slice(token.end);
+  return { text, cursor: token.start + insert.length };
 }

@@ -252,7 +252,7 @@ body {
   field-sizing: content;
   width: 100%;
   height: auto;
-  min-block-size: 50px;
+  min-block-size: 46px;
   max-block-size: 240px;
 }
 
@@ -427,6 +427,11 @@ body {
   word-break: break-word;
   text-wrap: pretty;
   max-width: 72ch;
+}
+/* Assistant turns: a touch larger/looser for long-form reading. */
+.nexus-prose-lg {
+  font-size: 15px;
+  line-height: 26px;
 }
 .nexus-prose > * + * { margin-top: 1em; }
 .nexus-prose h1,

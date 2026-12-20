@@ -21,7 +21,12 @@ import {
   shortModelName,
   type ComposerIntent,
 } from "@/lib/modes";
-import { suggest, type CommandHint } from "@/lib/commands";
+import {
+  applySlashSelection,
+  parseSlashQuery,
+  suggest,
+  type CommandHint,
+} from "@/lib/commands";
 import { isHtmlPrompt, isCodingPrompt } from "@/lib/codex";
 import type { SymbolItem } from "@/types/wire";
 import {
@@ -56,7 +61,7 @@ import {
   GraduationCap,
   Folder,
   Upload,
-  PanelLeftOpen,
+  Slash,
 } from "lucide-react";
 
 type RouterMode = "auto" | "fast" | "deep" | "codex" | "chart";
@@ -122,8 +127,9 @@ export default function Composer() {
   const [objective, setObjective] = useState("");
   const [reviewTarget, setReviewTarget] = useState("");
   const [menuOffset, setMenuOffset] = useState(96);
-  const [slashSelection, setSlashSelection] = useState({ query: "", index: 0 });
-  const [dismissedSlash, setDismissedSlash] = useState(false);
+  const [cursor, setCursor] = useState(0);
+  const [slashSel, setSlashSel] = useState({ key: "", index: 0 });
+  const [dismissedSlashKey, setDismissedSlashKey] = useState<string | null>(null);
   const [symbolResults, setSymbolResults] = useState<SymbolItem[]>([]);
   const [symbolIndex, setSymbolIndex] = useState(0);
   const [dismissedSymbolQuery, setDismissedSymbolQuery] = useState<string | null>(null);
@@ -133,7 +139,6 @@ export default function Composer() {
   const pickerRef = useRef<HTMLDivElement>(null);
   const slashListRef = useRef<HTMLDivElement>(null);
   const symbolListRef = useRef<HTMLDivElement>(null);
-  const prevValueRef = useRef(value);
   const lastRestoredSessionRef = useRef<string | null>(null);
 
   const busy = Boolean(s?.busy || s?.planRunning || s?.goal?.status === "running");
@@ -167,14 +172,6 @@ export default function Composer() {
       .catch(() => undefined);
   }, [s?.sessionId, s?.mode, busy]);
 
-  // Reset dismissed slash popup when value changes
-  useEffect(() => {
-    if (prevValueRef.current !== value) {
-      prevValueRef.current = value;
-      setDismissedSlash(false);
-    }
-  }, [value]);
-
   // Auto-grow up to 240px (CSS field-sizing: content handles modern browsers; JS fallback otherwise)
   useEffect(() => {
     const ta = taRef.current;
@@ -194,7 +191,11 @@ export default function Composer() {
     const handler = (e: Event) => {
       const customEvent = e as CustomEvent<string>;
       if (customEvent.detail) {
-        setValue((prev) => (prev ? `${prev}\n\n${customEvent.detail}` : customEvent.detail));
+        setValue((prev) => {
+          const next = prev ? `${prev}\n\n${customEvent.detail}` : customEvent.detail;
+          setCursor(next.length);
+          return next;
+        });
         setTimeout(() => taRef.current?.focus(), 50);
       }
     };
@@ -202,15 +203,17 @@ export default function Composer() {
     return () => window.removeEventListener("nexus-insert-text", handler);
   }, []);
 
-  // / slash command suggestions
-  const commandQuery =
-    value.startsWith("/") && !value.includes(" ") && !value.includes("\n")
-      ? value.slice(1)
-      : null;
-  const slashHints: CommandHint[] = commandQuery === null ? [] : suggest(commandQuery);
-  const rawSlashSel = slashSelection.query === value ? slashSelection.index : 0;
-  const safeSlashSel = rawSlashSel < slashHints.length ? rawSlashSel : 0;
-  const slashOpen = slashHints.length > 0 && !dismissedSlash;
+  // / slash command suggestions — cursor-aware: the `/query` token ending at
+  // the caret (start of input or after whitespace) drives the menu, so it
+  // works mid-message and closes the moment the caret leaves the token.
+  const slashToken = parseSlashQuery(value, cursor);
+  const slashKey = slashToken ? `${slashToken.start}:${slashToken.query}` : "";
+  const slashHints: CommandHint[] = slashToken === null ? [] : suggest(slashToken.query);
+  const safeSlashSel =
+    slashSel.key === slashKey && slashHints.length > 0
+      ? Math.min(slashSel.index, slashHints.length - 1)
+      : 0;
+  const slashOpen = slashToken !== null && slashHints.length > 0 && dismissedSlashKey !== slashKey;
 
   useEffect(() => {
     if (!slashOpen) return;
@@ -275,10 +278,38 @@ export default function Composer() {
     applyModeSelection(targetModeId);
   };
 
-  const selectCommand = (id: string) => {
-    setValue(`/${id} `);
-    setDismissedSlash(true);
-    taRef.current?.focus();
+  /** Insert `/${id} ` in place of the slash token at the caret, keeping surrounding text. */
+  const selectSlashCommand = (id: string) => {
+    const token = parseSlashQuery(value, taRef.current?.selectionStart ?? cursor);
+    if (!token) return;
+    const { text, cursor: caret } = applySlashSelection(value, token, id);
+    setValue(text);
+    setCursor(caret);
+    requestAnimationFrame(() => {
+      const ta = taRef.current;
+      if (!ta) return;
+      ta.focus();
+      ta.setSelectionRange(caret, caret);
+    });
+  };
+
+  /** Insert text at the caret (used by the `/` and `#` toolbar buttons). */
+  const insertAtCursor = (text: string) => {
+    const ta = taRef.current;
+    const start = ta?.selectionStart ?? cursor;
+    const end = ta?.selectionEnd ?? cursor;
+    const prefix = start > 0 && !/\s/.test(value[start - 1] ?? "") ? " " : "";
+    const insertion = `${prefix}${text}`;
+    const next = value.slice(0, start) + insertion + value.slice(end);
+    const caret = start + insertion.length;
+    setValue(next);
+    setCursor(caret);
+    requestAnimationFrame(() => {
+      const el = taRef.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(caret, caret);
+    });
   };
 
   const selectSymbol = (item: SymbolItem) => {
@@ -294,7 +325,8 @@ export default function Composer() {
 
   const submitCommand = (content: string) => {
     setValue("");
-    setDismissedSlash(false);
+    setCursor(0);
+    setDismissedSlashKey(null);
     void api
       .message(content)
       .catch((e) => pushToast(e instanceof Error ? e.message : String(e)));
@@ -345,6 +377,20 @@ export default function Composer() {
       return true;
     }
     return false;
+  };
+
+  /** Run a slash command outright (Enter on an exact match): interactive
+   *  commands open their surface, the rest go through the server ladder. */
+  const executeSlashCommand = (id: string) => {
+    const content = `/${id}`;
+    setValue("");
+    setCursor(0);
+    setDismissedSlashKey(null);
+    if (openComposerSurface(content)) return;
+    if (busy) return;
+    void api
+      .message(content)
+      .catch((e) => pushToast(e instanceof Error ? e.message : String(e)));
   };
 
   const send = () => {
@@ -485,42 +531,86 @@ export default function Composer() {
       return;
     }
 
-    // Slash command completion navigation
-    if (slashOpen) {
-      if (e.key === "ArrowDown") {
+    // Slash command completion navigation: ↑↓ / ⌃N ⌃P step, PgUp/PgDn jump a
+    // page, Home/End jump to the ends. ⇥ always inserts; ↵ inserts too,
+    // unless the typed query already is the highlighted command and the
+    // input holds nothing else — then ↵ runs it (one-keystroke `/new`, …).
+    if (slashOpen && slashToken) {
+      const count = slashHints.length;
+      const move = (next: number) => {
         e.preventDefault();
-        setSlashSelection({ query: value, index: (safeSlashSel + 1) % slashHints.length });
+        setSlashSel({ key: slashKey, index: ((next % count) + count) % count });
+      };
+      if (e.key === "ArrowDown" || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "n")) {
+        move(safeSlashSel + 1);
         return;
       }
-      if (e.key === "ArrowUp") {
-        e.preventDefault();
-        setSlashSelection({ query: value, index: (safeSlashSel + slashHints.length - 1) % slashHints.length });
+      if (e.key === "ArrowUp" || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "p")) {
+        move(safeSlashSel - 1);
         return;
       }
-      if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
+      if (e.key === "PageDown") {
+        move(safeSlashSel + 5);
+        return;
+      }
+      if (e.key === "PageUp") {
+        move(safeSlashSel - 5);
+        return;
+      }
+      if (e.key === "Home") {
+        move(0);
+        return;
+      }
+      if (e.key === "End") {
+        move(count - 1);
+        return;
+      }
+      if (e.key === "Tab") {
         e.preventDefault();
-        selectCommand(slashHints[safeSlashSel].id);
+        selectSlashCommand(slashHints[safeSlashSel].id);
+        return;
+      }
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        const hint = slashHints[safeSlashSel];
+        const exact =
+          slashToken.query.toLowerCase() === hint.id.toLowerCase() &&
+          slashToken.start === 0 &&
+          value.slice(slashToken.end).trim() === "";
+        if (exact && !busy) executeSlashCommand(hint.id);
+        else selectSlashCommand(hint.id);
         return;
       }
       if (e.key === "Escape") {
         if (busy) return;
         e.preventDefault();
         e.stopPropagation();
-        setDismissedSlash(true);
+        setDismissedSlashKey(slashKey);
         return;
       }
     }
 
-    // # symbol quick-inject navigation
+    // # symbol quick-inject navigation (same keys as the slash menu)
     if (isSymbolOpen && symbolResults.length > 0) {
-      if (e.key === "ArrowDown") {
+      const count = symbolResults.length;
+      if (e.key === "ArrowDown" || e.key === "PageDown") {
         e.preventDefault();
-        setSymbolIndex((prev) => (prev + 1) % symbolResults.length);
+        setSymbolIndex((prev) => (prev + (e.key === "PageDown" ? 5 : 1)) % count);
         return;
       }
-      if (e.key === "ArrowUp") {
+      if (e.key === "ArrowUp" || e.key === "PageUp") {
         e.preventDefault();
-        setSymbolIndex((prev) => (prev + symbolResults.length - 1) % symbolResults.length);
+        setSymbolIndex((prev) => (prev - (e.key === "PageUp" ? 5 : 1) + count) % count);
+        return;
+      }
+      if (e.key === "Home") {
+        e.preventDefault();
+        setSymbolIndex(0);
+        return;
+      }
+      if (e.key === "End") {
+        e.preventDefault();
+        setSymbolIndex(count - 1);
         return;
       }
       if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
@@ -571,7 +661,7 @@ export default function Composer() {
             : "Write, refactor, debug, or build software & Canvas code…";
 
   return (
-    <div className="absolute bottom-[calc(4rem+env(safe-area-inset-bottom,0px))] md:bottom-4 left-0 right-0 z-30 mx-auto w-full max-w-[48rem] px-3 sm:px-4 pointer-events-none">
+    <div className="absolute bottom-[calc(0.75rem+env(safe-area-inset-bottom,0px))] sm:bottom-[calc(1rem+env(safe-area-inset-bottom,0px))] left-0 right-0 z-30 mx-auto w-full max-w-[48rem] px-3 sm:px-4 pointer-events-none">
         {/* Slash Command Suggestions */}
         {slashOpen && (
           <div className="glass absolute bottom-[calc(100%+8px)] left-3 right-3 sm:left-4 sm:right-auto sm:w-[28rem] z-40 overflow-hidden rounded-2xl shadow-float anim-rise border border-line pointer-events-auto">
@@ -589,39 +679,66 @@ export default function Composer() {
               aria-label="Slash commands"
               className="max-h-[18rem] overflow-y-auto overscroll-contain p-1.5 no-scrollbar"
             >
-              {slashHints.map((hi, i) => (
-                <button
-                  key={hi.id}
-                  type="button"
-                  role="option"
-                  aria-selected={i === safeSlashSel}
-                  data-command-index={i}
-                  onClick={() => selectCommand(hi.id)}
-                  className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-[13px] transition ${
-                    i === safeSlashSel
-                      ? "bg-live-soft text-fg font-medium"
-                      : "text-fg-muted hover:bg-surface-2 hover:text-fg"
-                  }`}
-                >
-                  <span className="w-5 text-center leading-none text-live text-[13px] shrink-0" aria-hidden="true">
-                    {hi.icon}
-                  </span>
-                  <span className="font-mono text-fg text-xs shrink-0">
-                    {hi.syntax.replace(/ \(.*/, "")}
-                  </span>
-                  <span className="min-w-0 flex-1 truncate text-2xs text-fg-subtle">
-                    {hi.description}
-                  </span>
-                </button>
-              ))}
+              {slashHints.map((hi, i) => {
+                const typed = (slashToken?.query ?? "").toLowerCase();
+                const matched = typed && hi.id.toLowerCase().startsWith(typed) ? hi.id.slice(0, typed.length) : "";
+                return (
+                  <button
+                    key={hi.id}
+                    id={`slash-option-${hi.id}`}
+                    type="button"
+                    role="option"
+                    tabIndex={-1}
+                    aria-selected={i === safeSlashSel}
+                    data-command-index={i}
+                    onMouseEnter={() => setSlashSel({ key: slashKey, index: i })}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      selectSlashCommand(hi.id);
+                    }}
+                    className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-[13px] transition ${
+                      i === safeSlashSel
+                        ? "bg-live-soft text-fg font-medium"
+                        : "text-fg-muted hover:bg-surface-2 hover:text-fg"
+                    }`}
+                  >
+                    <span className="w-5 text-center leading-none text-live text-[13px] shrink-0" aria-hidden="true">
+                      {hi.icon}
+                    </span>
+                    <span className="font-mono text-xs shrink-0" aria-label={hi.syntax.replace(/ \(.*/, "")}>
+                      <span className={matched ? "font-semibold text-live" : "text-fg"}>/{matched}</span>
+                      <span className="text-fg-subtle">{hi.id.slice(matched.length)}</span>
+                    </span>
+                    <span className="min-w-0 flex-1 truncate text-2xs text-fg-subtle">
+                      {hi.description}
+                    </span>
+                    {i === safeSlashSel && (
+                      <span className="shrink-0 font-mono text-[10px] text-fg-subtle" aria-hidden="true">
+                        ↵
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
             </div>
-            {slashHints.length > 1 && (
-              <div className="flex items-center justify-between border-t border-line px-3.5 py-1.5 text-[10.5px] text-fg-subtle">
-                <span>↑↓ navigate</span>
-                <span>↵ or ⇥ insert</span>
-                <span>⎋ dismiss</span>
-              </div>
-            )}
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 border-t border-line px-3.5 py-1.5 text-[10.5px] text-fg-subtle">
+              <span>
+                <kbd className="kbd h-4 min-w-4 px-1 text-[9px]">↑↓</kbd> navigate
+              </span>
+              <span className="hidden sm:inline">
+                <kbd className="kbd h-4 min-w-4 px-1 text-[9px]">PgUp</kbd>
+                <kbd className="kbd h-4 min-w-4 px-1 text-[9px] ml-1">PgDn</kbd> jump
+              </span>
+              <span>
+                <kbd className="kbd h-4 min-w-4 px-1 text-[9px]">↵</kbd> insert / run exact
+              </span>
+              <span>
+                <kbd className="kbd h-4 min-w-4 px-1 text-[9px]">⇥</kbd> insert
+              </span>
+              <span className="ml-auto hidden sm:inline">
+                <kbd className="kbd h-4 min-w-4 px-1 text-[9px]">⎋</kbd> close
+              </span>
+            </div>
           </div>
         )}
 
@@ -646,9 +763,14 @@ export default function Composer() {
                   key={`${item.file}:${item.line}:${item.name}`}
                   type="button"
                   role="option"
+                  tabIndex={-1}
                   aria-selected={i === symbolIndex}
                   data-symbol-index={i}
-                  onClick={() => selectSymbol(item)}
+                  onMouseEnter={() => setSymbolIndex(i)}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    selectSymbol(item);
+                  }}
                   className={`flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-[13px] transition ${
                     i === symbolIndex
                       ? "bg-live-soft text-fg font-medium"
@@ -737,12 +859,42 @@ export default function Composer() {
             }}
           />
 
-          {/* Top Row: Intent Switcher (Ask / Plan / Build) + Real Mode Caption */}
-          <div className="flex items-center justify-between gap-3 px-3 pt-2.5 sm:px-4">
+          {/* Textarea: no outline, transparent, auto-grow. The intent pill,
+              model/mode/router chips and actions share the one toolbar row
+              below it — a two-row card instead of three. */}
+          <textarea
+            ref={taRef}
+            value={value}
+            rows={1}
+            enterKeyHint="send"
+            data-gramm="false"
+            data-gramm_editor="false"
+            data-enable-grammarly="false"
+            onChange={(e) => {
+              setValue(e.target.value);
+              setCursor(e.target.selectionStart ?? e.target.value.length);
+            }}
+            onSelect={(e) => setCursor(e.currentTarget.selectionStart ?? cursor)}
+            onKeyDown={onKeyDown}
+            role="combobox"
+            aria-label="Message Nexus"
+            aria-autocomplete="list"
+            aria-expanded={slashOpen || (isSymbolOpen && symbolResults.length > 0)}
+            aria-controls={slashOpen ? "slash-command-options" : undefined}
+            aria-activedescendant={
+              slashOpen ? `slash-option-${slashHints[safeSlashSel]?.id}` : undefined
+            }
+            aria-haspopup="listbox"
+            placeholder={placeholder}
+            className="composer-textarea block w-full resize-none overflow-y-auto bg-transparent px-4 pb-1 pt-3.5 text-[15px] leading-[22px] text-fg outline-none focus-visible:outline-none placeholder:text-fg-subtle"
+          />
+
+          {/* Toolbar row: intent pill · Model | Mode | Router chips …… # · / · attach · context % · send */}
+          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1.5 px-2.5 pb-2.5 sm:px-3">
             <div
               role="tablist"
               aria-label="Composer intent"
-              className="inline-flex shrink-0 items-center rounded-lg border border-line bg-surface-2/70 p-0.5"
+              className="inline-flex shrink-0 items-center rounded-full border border-line bg-surface-2/70 p-0.5"
               onKeyDown={(e) => {
                 if (e.key !== "ArrowLeft" && e.key !== "ArrowRight" && e.key !== "Home" && e.key !== "End") return;
                 e.preventDefault();
@@ -765,53 +917,29 @@ export default function Composer() {
                     role="tab"
                     aria-selected={selected}
                     tabIndex={selected ? 0 : -1}
+                    aria-label={tab.label}
+                    title={tab.label}
                     onClick={() => selectIntent(tab.id)}
-                    className={`flex h-7 pointer-coarse:h-8 items-center gap-1.5 rounded-[6px] px-2.5 text-[13px] font-medium transition ${
+                    className={`flex h-7 pointer-coarse:h-8 items-center gap-1.5 rounded-full px-2 sm:px-2.5 text-[13px] font-medium transition ${
                       selected
-                        ? "border border-line-strong bg-surface-1 text-fg shadow-raised"
-                        : "border border-transparent text-fg-muted hover:text-fg"
+                        ? "bg-surface-1 text-fg shadow-raised"
+                        : "text-fg-muted hover:text-fg"
                     }`}
                   >
                     <TabIcon size={13} strokeWidth={1.65} aria-hidden="true" />
-                    <span>{tab.label}</span>
+                    <span className="hidden sm:inline">{tab.label}</span>
                   </button>
                 );
               })}
             </div>
 
-            <span className="hidden xs:block min-w-0 truncate text-right text-xs text-fg-muted">
-              {mode.caption}
-            </span>
-          </div>
+            <span className="hidden h-5 w-px shrink-0 bg-line sm:block" aria-hidden="true" />
 
-          {/* Middle Row: Textarea (no outline, transparent, auto-grow to ~240px, 14px/16px padding) */}
-          <textarea
-            ref={taRef}
-            value={value}
-            rows={1}
-            enterKeyHint="send"
-            data-gramm="false"
-            data-gramm_editor="false"
-            data-enable-grammarly="false"
-            onChange={(e) => setValue(e.target.value)}
-            onKeyDown={onKeyDown}
-            role="combobox"
-            aria-label="Message Nexus"
-            aria-autocomplete="list"
-            aria-expanded={slashOpen || (isSymbolOpen && symbolResults.length > 0)}
-            aria-controls={slashOpen ? "slash-command-options" : undefined}
-            aria-haspopup="listbox"
-            placeholder={placeholder}
-            className="composer-textarea block w-full resize-none overflow-y-auto bg-transparent px-4 py-[14px] text-base leading-[22px] text-fg outline-none focus-visible:outline-none placeholder:text-fg-subtle"
-          />
-
-          {/* Bottom Row: Grouped Config (Model | Mode | Router) + Right Actions (#, Attach, Context %, Send/Stop) */}
-          <div className="flex flex-wrap xs:flex-nowrap items-center justify-between gap-2 px-3 pb-3 sm:px-4">
-            <div className="min-w-0 max-w-full overflow-x-auto no-scrollbar">
+            <div className="min-w-0 max-w-full">
               <div
                 role="group"
                 aria-label="Model, mode, and router configuration"
-                className="inline-flex items-center rounded-lg border border-line bg-surface-1/80 divide-x divide-line overflow-hidden"
+                className="inline-flex items-center overflow-hidden rounded-full border border-line bg-surface-1/80 divide-x divide-line"
               >
                 <ModelCell
                   session={s}
@@ -861,14 +989,22 @@ export default function Composer() {
               <HoverTip content="Insert symbol (#)">
                 <button
                   type="button"
-                  onClick={() => {
-                    setValue((prev) => (prev ? (prev.endsWith(" ") ? `${prev}#` : `${prev} #`) : "#"));
-                    setTimeout(() => taRef.current?.focus(), 20);
-                  }}
+                  onClick={() => insertAtCursor("#")}
                   aria-label="Insert symbol reference (#)"
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-fg-muted hover:bg-surface-2 hover:text-fg transition"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-fg-muted hover:bg-surface-2 hover:text-fg transition"
                 >
                   <Hash size={15} strokeWidth={1.7} aria-hidden="true" />
+                </button>
+              </HoverTip>
+
+              <HoverTip content="Slash commands ( / )">
+                <button
+                  type="button"
+                  onClick={() => insertAtCursor("/")}
+                  aria-label="Insert slash command (/)"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-line bg-surface-2/60 font-mono text-sm font-medium text-fg-muted hover:bg-surface-2 hover:text-fg transition"
+                >
+                  <Slash size={14} strokeWidth={2} aria-hidden="true" />
                 </button>
               </HoverTip>
 
@@ -878,7 +1014,7 @@ export default function Composer() {
                     type="button"
                     aria-label="Attach files"
                     title="Attach files"
-                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-fg-muted hover:bg-surface-2 hover:text-fg transition"
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-fg-muted hover:bg-surface-2 hover:text-fg transition"
                   >
                     <Paperclip size={15} strokeWidth={1.7} aria-hidden="true" />
                   </button>
@@ -904,8 +1040,8 @@ export default function Composer() {
                     onClick={() => useNexus.getState().openSidePanel("files")}
                     className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs text-fg-muted hover:bg-surface-2 hover:text-fg cursor-pointer"
                   >
-                    <PanelLeftOpen size={14} className="text-fg-subtle shrink-0" />
-                    <span>Browse in Files panel</span>
+                    <Folder size={14} className="text-fg-subtle shrink-0" />
+                    <span>Browse workspace files</span>
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     onClick={() => fileInputRef.current?.click()}
@@ -948,7 +1084,7 @@ export default function Composer() {
                     type="button"
                     aria-label={stopping ? "Stopping current response" : "Stop current response"}
                     onClick={() => void useNexus.getState().requestStop()}
-                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition active:scale-95 ${
+                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition active:scale-95 ${
                       stopping
                         ? "bg-err text-canvas animate-pulse"
                         : "bg-primary text-primary-fg shadow-raised hover:opacity-90"
@@ -963,10 +1099,10 @@ export default function Composer() {
                     type="submit"
                     disabled={!hasText}
                     aria-label="Send message"
-                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition ${
+                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition ${
                       hasText
                         ? "bg-primary text-primary-fg shadow-raised hover:opacity-90 active:scale-95"
-                        : "border border-line-strong bg-surface-3 text-fg-muted cursor-not-allowed"
+                        : "border border-line bg-surface-3 text-fg-subtle cursor-not-allowed"
                     }`}
                   >
                     <ArrowUp size={16} strokeWidth={2.1} aria-hidden="true" />
@@ -988,24 +1124,10 @@ export default function Composer() {
           </div>
         </form>
 
-        {/* Hint Line below card (12px, muted) */}
-        <p className="pointer-events-auto mt-1.5 sm:mt-2 px-1 text-xs text-fg-muted select-none tracking-[-0.01em] sm:tracking-normal">
-          <kbd className="rounded border border-line bg-surface-2 px-1 sm:px-1.5 py-0.5 font-mono text-[10px] sm:text-[11px] text-fg-muted">
-            Enter
-          </kbd>
-          {" to send · "}
-          <kbd className="rounded border border-line bg-surface-2 px-1 sm:px-1.5 py-0.5 font-mono text-[10px] sm:text-[11px] text-fg-muted">
-            Shift
-          </kbd>
-          +
-          <kbd className="rounded border border-line bg-surface-2 px-1 sm:px-1.5 py-0.5 font-mono text-[10px] sm:text-[11px] text-fg-muted">
-            Enter
-          </kbd>
-          {" for new line · "}
-          <kbd className="rounded border border-line bg-surface-2 px-1 sm:px-1.5 py-0.5 font-mono text-[10px] sm:text-[11px] text-fg-muted">
-            /
-          </kbd>
-          {" for commands"}
+        {/* Hint line below the card */}
+        <p className="pointer-events-auto mt-2 hidden px-1 text-xs text-fg-muted select-none sm:block">
+          <kbd className="kbd">↵</kbd> send · <kbd className="kbd">⇧↵</kbd> new line ·{" "}
+          <kbd className="kbd">/</kbd> commands · <kbd className="kbd">⌘K</kbd> palette
         </p>
 
         {/* Backdrop to dismiss interactive command popovers on click outside */}

@@ -2,7 +2,7 @@
  * Playwright + Chrome test harness for:
  * 1. Slash command suggestions dropdown on `/`
  * 2. Model, Mode, and Router ShadCN dropdown menus
- * 3. Simplified Rail sidebar with inline Recent Chats list
+ * 3. No-sidebar layout: header navigation + centred sessions overlay
  */
 
 import { chromium, type Browser, type Page } from "playwright";
@@ -207,12 +207,24 @@ async function main() {
     const dismissedAfterEsc = !(await slashOptions.isVisible());
     assert(dismissedAfterEsc, "Slash Suggestions", "Escape key dismisses suggestions");
 
+    // Keyboard: ↓ moves the highlight (aria-activedescendant follows), ↵ inserts
+    await textarea.fill("/se");
+    await page.waitForTimeout(200);
+    await page.keyboard.press("ArrowDown");
+    await page.waitForTimeout(150);
+    const activeDesc = await textarea.getAttribute("aria-activedescendant");
+    assert(Boolean(activeDesc), "Slash Keyboard", "aria-activedescendant tracks ArrowDown selection");
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(200);
+    const inserted = await textarea.inputValue();
+    assert(/^\/\S+ $/.test(inserted), "Slash Keyboard", `Enter inserts highlighted command (${inserted.trim()})`);
+
     // Clear textarea
     await textarea.fill("");
 
     // ── TEST 2: Model Chip & ShadCN Dropdown ───────────────────────────────
     console.log("\n► Testing Model Chip ShadCN Dropdown...");
-    const modelBtn = page.locator('button[title^="Choose model"]');
+    const modelBtn = page.locator('button[aria-label^="Choose model"]');
     await modelBtn.click();
     await page.waitForTimeout(300);
 
@@ -234,7 +246,7 @@ async function main() {
 
     // ── TEST 3: Mode Chip & ShadCN Dropdown ────────────────────────────────
     console.log("\n► Testing Mode Chip ShadCN Dropdown...");
-    const modeBtn = page.locator('button[title^="Choose mode ("]');
+    const modeBtn = page.locator('button[aria-label^="Choose mode:"]');
     await modeBtn.click();
     await page.waitForTimeout(300);
 
@@ -254,7 +266,7 @@ async function main() {
 
     // ── TEST 4: Cognitive Router Chip & ShadCN Dropdown ────────────────────
     console.log("\n► Testing Router Chip ShadCN Dropdown...");
-    const routerBtn = page.locator('button[title^="Choose cognitive router"]');
+    const routerBtn = page.locator('button[aria-label^="Cognitive Router path"]');
     await routerBtn.click();
     await page.waitForTimeout(300);
 
@@ -272,224 +284,82 @@ async function main() {
     await page.mouse.click(500, 300);
     await page.waitForTimeout(300);
 
-    // ── TEST 5: Rail Sidebar & Inline Recent Chats ─────────────────────────
-    console.log("\n► Testing Rail Sidebar & Inline Recent Chats...");
-    const rail = page.locator("aside nav");
-    const isRailVisible = await rail.isVisible();
-    assert(isRailVisible, "Sidebar", "Rail sidebar is visible and mounted");
+    // ── TEST 5: No sidebar — header navigation + sessions overlay ────────────
+    console.log("\n► Testing No-Sidebar Layout & Header Navigation...");
+    const sidebarNav = page.locator('aside[aria-label="Sidebar navigation"]');
+    assert((await sidebarNav.count()) === 0, "No Sidebar", "No sidebar navigation rail is rendered");
+    const mobileNav = page.locator('nav[aria-label="Mobile navigation"]');
+    assert((await mobileNav.count()) === 0, "No Sidebar", "No mobile bottom navigation bar is rendered");
 
-    const recentChatsHeader = page.locator('text="Recent Chats"');
-    const hasRecentHeader = (await recentChatsHeader.count()) > 0;
-    assert(hasRecentHeader, "Sidebar", "Recent Chats section header rendered");
+    const sessionsBtn = page.locator('button[aria-label="Sessions"]');
+    assert(await sessionsBtn.isVisible(), "Header Nav", "Sessions button present in header");
+    const newBtn = page.locator('button[aria-label="New session"]');
+    assert(await newBtn.isVisible(), "Header Nav", "New session button present in header");
 
-    const todayHeader = page.locator('text="Today"');
-    const hasTodayGroup = (await todayHeader.count()) > 0;
-    assert(hasTodayGroup, "Sidebar Temporal Grouping", "Temporal group header 'Today' rendered");
+    await sessionsBtn.click();
+    await page.waitForTimeout(300);
+    const overlay = page.locator('[data-side-panel="sessions"]');
+    assert(await overlay.isVisible(), "Sessions Overlay", "Sessions opens as a centred overlay");
+    assert((await page.locator('text="Refactor Rust Event Queue"').count()) > 0, "Sessions Overlay", "Seeded chat rendered in overlay");
+    assert((await page.locator('text="Next.js Tailwind v4 Redesign"').count()) > 0, "Sessions Overlay", "Second seeded chat rendered in overlay");
+    assert((await page.locator('text="Today"').count()) > 0, "Sessions Overlay", "Temporal group header 'Today' rendered");
 
-    const chatItems = page.locator('button[title="Refactor Rust Event Queue"]');
-    const hasChat1 = (await chatItems.count()) > 0;
-    assert(hasChat1, "Sidebar", "Chat 'Refactor Rust Event Queue' rendered inline in sidebar");
-
-    const chatItem2 = page.locator('text="Next.js Tailwind v4 Redesign"');
-    const hasChat2 = (await chatItem2.count()) > 0;
-    assert(hasChat2, "Sidebar", "Chat 'Next.js Tailwind v4 Redesign' rendered with mode/turns metadata");
-
-    // Test Search / Instant Filter
-    console.log("\n► Testing Sidebar Instant Chat Filter...");
-    const filterInput = page.locator('input[placeholder*="Filter chats"]');
-    const hasFilter = (await filterInput.count()) > 0;
-    assert(hasFilter, "Sidebar Search", "Search filter input rendered in sidebar");
-
-    if (hasFilter) {
+    console.log("\n► Testing Sessions Overlay Instant Filter...");
+    const filterInput = page.locator('input[placeholder*="Search sessions"]');
+    assert((await filterInput.count()) > 0, "Sessions Search", "Search filter input rendered in overlay");
+    if ((await filterInput.count()) > 0) {
       await filterInput.fill("Tailwind");
       await page.waitForTimeout(200);
-
-      const filteredCount = await page.locator('text="Next.js Tailwind v4 Redesign"').count();
-      const hiddenCount = await page.locator('button[title="Refactor Rust Event Queue"]').count();
-      assert(filteredCount > 0 && hiddenCount === 0, "Sidebar Search", "Filter query narrows down chats in real-time");
-
-      // Clear filter
-      const clearBtn = page.locator('button[title="Clear filter"]');
-      if ((await clearBtn.count()) > 0) {
-        await clearBtn.click();
-        await page.waitForTimeout(200);
-        const restoredCount = await page.locator('button[title="Refactor Rust Event Queue"]').count();
-        assert(restoredCount > 0, "Sidebar Search", "Clear filter button restores full chat list");
-      }
+      const shown = await page.locator('text="Next.js Tailwind v4 Redesign"').count();
+      const hidden = await page.locator('text="Refactor Rust Event Queue"').count();
+      assert(shown > 0 && hidden === 0, "Sessions Search", "Filter narrows chats in real-time");
+      await filterInput.fill("");
+      await page.waitForTimeout(200);
+      assert((await page.locator('text="Refactor Rust Event Queue"').count()) > 0, "Sessions Search", "Clearing filter restores full chat list");
     }
 
-    // Test Inline Rename Interaction
-    console.log("\n► Testing Inline Rename Interaction...");
-    const renameBtn = page.locator('button[aria-label^="Rename chat"]').first();
-    const hasRenameBtn = (await renameBtn.count()) > 0;
-    assert(hasRenameBtn, "Sidebar Rename", "Rename action button available on chat item");
+    assert((await page.locator('button[aria-label="Close panel"]').count()) > 0, "Sessions Overlay", "Close button present in overlay header");
 
-    if (hasRenameBtn) {
-      await renameBtn.click();
-      await page.waitForTimeout(200);
-      const renameInput = page.locator('aside form input[type="text"]');
-      const isInputActive = (await renameInput.count()) > 0;
-      assert(isInputActive, "Sidebar Rename", "Clicking rename replaces label with inline input");
+    await page.screenshot({ path: path.join(SHOT_DIR, "05-sessions-overlay.png") });
 
-      // Press Escape to cancel rename
-      await page.keyboard.press("Escape");
-      await page.waitForTimeout(200);
-      const isInputDismissed = (await page.locator('aside form input[type="text"]').count()) === 0;
-      assert(isInputDismissed, "Sidebar Rename", "Escape cancels rename without losing state");
-    }
+    // ── TEST 6: Overlay keyboard behaviour (Esc, ⌘L), no ⌘B sidebar ─────────
+    console.log("\n► Testing Overlay Keyboard Behaviour...");
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(300);
+    assert(!(await overlay.isVisible()), "Sessions Overlay", "Escape closes the sessions overlay");
 
-    // Test Safe Delete Confirmation
-    console.log("\n► Testing Safe Delete Confirmation...");
-    const deleteBtn = page.locator('button[aria-label^="Delete chat"]').first();
-    const hasDeleteBtn = (await deleteBtn.count()) > 0;
-    assert(hasDeleteBtn, "Sidebar Delete", "Delete button available on chat item");
+    await page.keyboard.press("Meta+l");
+    await page.waitForTimeout(300);
+    assert(await overlay.isVisible(), "Sessions Overlay", "⌘L reopens the sessions overlay");
 
-    if (hasDeleteBtn) {
-      await deleteBtn.click();
-      await page.waitForTimeout(200);
-      const confirmNotice = page.locator('text="Delete chat?"');
-      const hasConfirm = (await confirmNotice.count()) > 0;
-      assert(hasConfirm, "Sidebar Delete", "Clicking delete shows inline two-step confirmation");
+    await page.keyboard.press("Meta+b");
+    await page.waitForTimeout(300);
+    assert((await page.locator('aside[aria-label="Sidebar navigation"]').count()) === 0, "No Sidebar", "⌘B no longer toggles a sidebar");
 
-      const cancelBtn = page.locator('aside button:has-text("Cancel")');
-      if ((await cancelBtn.count()) > 0) {
-        await cancelBtn.click();
-        await page.waitForTimeout(200);
-        const confirmGone = (await page.locator('text="Delete chat?"').count()) === 0;
-        assert(confirmGone, "Sidebar Delete", "Cancel dismisses confirmation without deleting");
-      }
-    }
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(200);
 
-    // ── TEST: Multi-Select Chats & Batch Deletion ─────────────────────────
-    console.log("\n► Testing Multi-Select Chats & Batch Deletion...");
-    const selectBtn = page.locator('button[aria-label="Select chats"]');
-    const hasSelectBtn = (await selectBtn.count()) > 0;
-    assert(hasSelectBtn, "Batch Selection", "Select action button present in Recent Chats header");
-
-    if (hasSelectBtn) {
-      await selectBtn.click();
-      await page.waitForTimeout(200);
-
-      const selectAllLabel = page.locator('label:has-text("Select All")');
-      const isSelectionActive = (await selectAllLabel.count()) > 0;
-      assert(isSelectionActive, "Batch Selection", "Selection toolbar rendered with Select All option");
-
-      const chatCheckbox = page.locator('input[type="checkbox"][aria-label^="Select chat"]').first();
-      if ((await chatCheckbox.count()) > 0) {
-        await chatCheckbox.click();
-        await page.waitForTimeout(200);
-        const hasSelectedCount = (await page.locator('text="1 of 2 selected"').count()) > 0;
-        assert(hasSelectedCount, "Batch Selection", "Selecting chat updates selection counter");
-
-        const deleteSelectedBtn = page.locator('button:has-text("Delete Selected (1)")');
-        const isDeleteEnabled = (await deleteSelectedBtn.count()) > 0;
-        assert(isDeleteEnabled, "Batch Selection", "Delete Selected button activates with count");
-      }
-
-      // Cancel selection mode
-      const cancelSelectBtn = page.locator('aside button:has-text("Cancel")').first();
-      await cancelSelectBtn.click();
-      await page.waitForTimeout(200);
-      const isSelectionClosed = (await page.locator('label:has-text("Select All")').count()) === 0;
-      assert(isSelectionClosed, "Batch Selection", "Cancel exits selection mode cleanly");
-    }
-
-    // ── TEST: Clear Whole History ──────────────────────────────────────────
-    console.log("\n► Testing Clear Whole History Action...");
-    const clearAllBtn = page.locator('button[aria-label="Clear whole history"]');
-    const hasClearAllBtn = (await clearAllBtn.count()) > 0;
-    assert(hasClearAllBtn, "Clear All History", "Clear whole history button present in header");
-
-    if (hasClearAllBtn) {
-      await clearAllBtn.click();
-      await page.waitForTimeout(200);
-
-      const confirmClearCard = page.locator('text="Clear entire chat history?"');
-      const hasClearConfirm = (await confirmClearCard.count()) > 0;
-      assert(hasClearConfirm, "Clear All History", "Clicking clear history shows inline confirmation card");
-
-      const cancelClearBtn = page.locator('aside button:has-text("Cancel")').first();
-      await cancelClearBtn.click();
-      await page.waitForTimeout(200);
-      const isClearDismissed = (await page.locator('text="Clear entire chat history?"').count()) === 0;
-      assert(isClearDismissed, "Clear All History", "Cancel dismisses clear whole history confirmation");
-    }
-
-    // Check Footer Bar & Controls
-    console.log("\n► Testing Sidebar Footer & Controls...");
-    const readyPill = page.locator('footer:has-text("Ready")');
-    assert((await readyPill.count()) > 0, "Sidebar Footer", "Status indicator 'Ready' present in footer");
-
-    const shortcutsBtn = page.locator('footer button[aria-label="Shortcuts"]');
-    assert((await shortcutsBtn.count()) > 0, "Sidebar Footer", "Keyboard shortcuts button present in footer");
-
-    const signOutBtn = page.locator('footer button[aria-label="Sign Out"]');
-    assert((await signOutBtn.count()) > 0, "Sidebar Footer", "Sign out button present in footer");
-
-    // Check More Tools dropdown in simplified Workspace (contains Dark Mode toggle)
-    console.log("\n► Testing More Tools Dropdown & Dark Mode Toggle...");
-    const moreToolsBtn = page.locator('button:has-text("More Tools")');
-    const hasMoreTools = (await moreToolsBtn.count()) > 0;
-    assert(hasMoreTools, "Sidebar", "Simplified Workspace has 'More Tools' ShadCN dropdown menu");
-
-    if (hasMoreTools) {
-      await moreToolsBtn.click();
+    // Theme toggle lives in the header now
+    const themeBtn = page.locator('button[aria-label="Toggle light and dark appearance"]');
+    if ((await themeBtn.count()) > 0) {
+      const beforeTheme = await page.evaluate(() => document.documentElement.getAttribute("data-theme"));
+      await themeBtn.click();
       await page.waitForTimeout(250);
-      const hasComputeItem = (await page.locator('[role="menuitem"]:has-text("Compute Workbench")').count()) > 0;
-      assert(hasComputeItem, "Sidebar Tools", "More Tools dropdown contains Compute, Stats, Export, Templates");
-
-      const themeMenuItem = page.locator('[role="menuitem"][aria-label="Toggle light and dark appearance"]');
-      const hasThemeInMenu = (await themeMenuItem.count()) > 0;
-      assert(hasThemeInMenu, "Sidebar Tools", "Dark mode toggle placed inside More Tools dropdown menu");
-
-      if (hasThemeInMenu) {
-        const initialTheme = await page.evaluate(() => document.documentElement.getAttribute("data-theme"));
-        await themeMenuItem.click();
-        await page.waitForTimeout(250);
-        const nextTheme = await page.evaluate(() => document.documentElement.getAttribute("data-theme"));
-        assert(initialTheme !== nextTheme, "Sidebar Tools", `Clicking theme toggle in More Tools switched theme (${initialTheme} → ${nextTheme})`);
-      } else {
-        await page.mouse.click(500, 300);
-      }
+      const afterTheme = await page.evaluate(() => document.documentElement.getAttribute("data-theme"));
+      assert(beforeTheme !== afterTheme, "Header Nav", `Theme toggle in header switched theme (${beforeTheme} → ${afterTheme})`);
     }
 
-    // ── TEST 6: Expand & Close Sidebar ─────────────────────────────────────
-    console.log("\n► Testing Expand and Close Sidebar...");
-    const closeSidebarBtn = page.locator('button[aria-label="Close sidebar"]');
-    const hasCloseBtn = (await closeSidebarBtn.count()) > 0;
-    assert(hasCloseBtn, "Sidebar Expand/Close", "Close sidebar button rendered in sidebar header");
+    await page.screenshot({ path: path.join(SHOT_DIR, "06-no-sidebar.png") });
 
-    if (hasCloseBtn) {
-      // Click close sidebar
-      await closeSidebarBtn.click();
-      await page.waitForTimeout(300);
-      const isRailHidden = !(await page.locator("aside nav").isVisible());
-      assert(isRailHidden, "Sidebar Expand/Close", "Clicking close sidebar hides the sidebar");
-
-      // Verify expand button appeared
-      const expandBtn = page.locator('button[aria-label="Expand sidebar"]');
-      const hasExpandBtn = await expandBtn.isVisible();
-      assert(hasExpandBtn, "Sidebar Expand/Close", "Expand sidebar button visible when sidebar is closed");
-
-      // Click expand sidebar
-      await expandBtn.click();
-      await page.waitForTimeout(300);
-      const isRailRestored = await page.locator("aside nav").isVisible();
-      assert(isRailRestored, "Sidebar Expand/Close", "Clicking expand sidebar restores the sidebar");
-
-      // Test ⌘B toggle
-      await page.keyboard.press("Meta+b");
-      await page.waitForTimeout(300);
-      const isClosedViaKbd = !(await page.locator("aside nav").isVisible());
-      assert(isClosedViaKbd, "Sidebar Expand/Close", "Pressing ⌘B toggles sidebar closed");
-
-      await page.keyboard.press("Meta+b");
-      await page.waitForTimeout(300);
-      const isOpenedViaKbd = await page.locator("aside nav").isVisible();
-      assert(isOpenedViaKbd, "Sidebar Expand/Close", "Pressing ⌘B again toggles sidebar open");
-    }
-
-    await page.screenshot({ path: path.join(SHOT_DIR, "05-sidebar-recent-chats.png") });
+    // ── TEST 7: Enter on an exact slash match runs it immediately ─────────────
+    console.log("\n► Testing Slash Enter-to-Run on Exact Match...");
+    await textarea.click();
+    await textarea.fill("/new");
+    await page.waitForTimeout(200);
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(500);
+    const afterRun = await textarea.inputValue();
+    assert(afterRun === "", "Slash Keyboard", "Enter on exact /new executes and clears input");
 
     console.log("\n================================================================================");
     console.log("📊 AUDIT RESULTS SUMMARY:");

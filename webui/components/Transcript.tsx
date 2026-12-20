@@ -180,9 +180,9 @@ export default function Transcript() {
       )}
 
       {/* Transcript Scroll Container */}
-      <div ref={scrollRef} id="transcript-scroll" className="h-full overflow-y-auto [scrollbar-gutter:stable] px-3 sm:px-4 [overflow-anchor:none] scroll-pb-56 md:scroll-pb-48">
-        {/* Left aligned column, max-width 46rem (~736px), 24px gaps between turns (Section 10) */}
-        <div key={reuseKey} className="mx-auto flex w-full max-w-[46rem] flex-col gap-6 px-1 pb-[calc(14rem+env(safe-area-inset-bottom,0px))] md:pb-48 pt-6">
+      <div ref={scrollRef} id="transcript-scroll" className="h-full overflow-y-auto [scrollbar-gutter:stable] px-3 sm:px-4 [overflow-anchor:none] scroll-pb-40">
+        {/* One centred column (48rem, matching the composer dock), 24px gaps between turns */}
+        <div key={reuseKey} className="mx-auto flex min-h-full w-full max-w-[48rem] flex-col gap-6 px-1 pb-[calc(10.5rem+env(safe-area-inset-bottom,0px))] pt-6">
           {s?.historyHasMore && (
             <div className="py-2 text-center font-mono text-2xs text-fg-subtle" aria-live="polite">
               {loadingOlder ? "Loading earlier messages…" : "Scroll up to load earlier messages"}
@@ -288,7 +288,7 @@ export default function Transcript() {
               {/* Live Streaming draft */}
               {streaming && (
                 <>
-                  {streaming.stable && <Markdown text={streaming.stable} />}
+                  {streaming.stable && <Markdown text={streaming.stable} large />}
                   {streaming.pending && <StreamingVisualSkeleton kind={streaming.pending.lang} />}
                 </>
               )}
@@ -313,7 +313,7 @@ export default function Transcript() {
             el?.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
             setPinned(true);
           }}
-          className="glass spring-press absolute bottom-52 md:bottom-44 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium text-fg-muted hover:text-fg shadow-float transition border border-line"
+          className="glass spring-press absolute bottom-[10.5rem] left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium text-fg-muted hover:text-fg shadow-float transition border border-line"
         >
           <ArrowDown size={13} strokeWidth={1.5} />
           <span>Jump to latest</span>

@@ -93,7 +93,7 @@ const MarkdownSegment = memo(function MarkdownSegment({ text }: { text: string }
   );
 });
 
-export const Markdown = memo(function Markdown({ text }: { text: string }) {
+export const Markdown = memo(function Markdown({ text, large = false }: { text: string; large?: boolean }) {
   const parts = useMemo(() => {
     if (!text) return [];
     if (REF_DEF_RE.test(text)) return [text];
@@ -101,7 +101,7 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
   }, [text]);
 
   return (
-    <div className="nexus-prose">
+    <div className={large ? "nexus-prose nexus-prose-lg" : "nexus-prose"}>
       {parts.map((part, idx) => (
         <MarkdownSegment key={idx} text={part} />
       ))}
@@ -358,13 +358,30 @@ function CodeShell({
 
   return (
     <div className="group relative my-3 overflow-hidden rounded-xl border border-line bg-surface-1 shadow-raised">
-      {/* Code block header: language and ghost Copy button (Section 11) */}
+      {/* Code block header: language · line count · wrap toggle · copy */}
       <div className="flex h-8 items-center justify-between border-b border-line bg-surface-2 px-3 text-xs">
-        <span className="font-mono text-2xs text-fg-muted font-medium" title={title}>
-          {language || "code"}
+        <span className="flex min-w-0 items-center gap-2">
+          <span className="font-mono text-2xs text-fg-muted font-medium" title={title}>
+            {language || "code"}
+          </span>
+          <span className="hidden font-mono text-[10px] tabular-nums text-fg-subtle sm:inline">
+            {lineCount} {lineCount === 1 ? "line" : "lines"}
+          </span>
         </span>
 
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setWrap((v) => !v)}
+            aria-pressed={wrap}
+            aria-label={wrap ? "Turn off line wrap" : "Wrap long lines"}
+            title={wrap ? "Wrap on" : "Wrap off"}
+            className={`flex min-h-[24px] pointer-coarse:min-h-[32px] items-center px-1.5 py-0.5 rounded text-2xs transition ${
+              wrap ? "bg-live-soft text-live font-medium" : "text-fg-subtle hover:text-fg hover:bg-surface-3"
+            }`}
+          >
+            wrap
+          </button>
           {canvasEnabled && (code.length > 50 || isHtml) && (
             <button
               type="button"
