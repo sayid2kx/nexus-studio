@@ -1,13 +1,15 @@
 # 🛠️ nexus-rs — Port Workbook for Agents
 
-> **Current product architecture (2026-11-01):** this repository is a Bun-run
-> browser app backed by Rust. The terminal UI, interactive CLI, and headless
-> CLI have been removed. Terminal-specific port notes below are historical;
-> do not restore terminal presentation code.
+> **Current product architecture (2026-12-21):** this project supports a Rust
+> interactive terminal UI (`nexus-tui`), a one-shot/piped Rust CLI (`nexus`),
+> and a Next.js browser UI. Both interactive UIs connect to the same Rust
+> backend and can be used at the same time. Terminal presentation is owned by
+> `src/tui/`; browser presentation is owned by `webui/`.
 
-> **Read me first.** This is the single-source-of-truth contract for every agent
-> porting **nexus-cli** (TypeScript/Bun/Ink) into **nexus-rs** (Rust).
-> The TS tree is the behavioral source of truth; this crate is the port.
+> **Read me first.** This is the shared-engine and module-ownership contract
+> for `nexus-rs`. The TypeScript tree remains a behavioral reference for the
+> shared engine and browser client. The terminal UI is a native Rust client;
+> its Ratatui views are not implemented in TSX.
 
 | Role | Path |
 |---|---|
@@ -42,12 +44,12 @@ all `mod.rs` files.
 |---|---|---|
 | **A config** | `src/config/gemini.rs`, `src/config/modes.rs`, `src/config/commands.rs` | `src/config/gemini.ts`, `system-prompts.ts`, `commands.ts` + their `.test.ts` |
 | **B tools** | `src/tools/executor.rs`, `src/tools/definitions.rs`, (may add `src/tools/*.rs` helpers) | `src/tools/executor.ts`, `tools/definitions.ts`, `tools/executor.test.ts` |
-| **C utils-core** | `src/utils/model_text.rs`, `src/utils/tool_output.rs`, `src/utils/text.rs`, `src/utils/path.rs` | `src/utils/model-text.ts`, `tool-output.ts` (sanitizer only — the terminal markdown/syntax renderers were deleted with the TUI) |
+| **C utils-core** | `src/utils/model_text.rs`, `src/utils/tool_output.rs`, `src/utils/text.rs`, `src/utils/path.rs` | `src/utils/model-text.ts`, `tool-output.ts` (shared text and sanitizer behavior; terminal rendering lives in `src/tui/`) |
 | **D attachments** | `src/utils/file_attachments.rs`, `src/utils/context_bridge.rs` | `src/utils/file-attachments.ts`, `context-bridge.ts` + `.test.ts` files |
 | **E services** | `src/services/session_store.rs`, `src/services/git_review.rs`, `src/services/goal_engine.rs` | `src/services/session-store.ts`, `git-review.ts`, `goal-engine.ts` + `.test.ts` files |
 | **F gemini** | `src/gemini/client.rs`, `src/gemini/history.rs`, (may add `src/gemini/sse.rs`) | `src/hooks/useChat.ts` (buildGeminiHistory + stream aggregation), `src/utils/tool-protocol.ts`, Gemini REST API semantics |
 | **G web-adapter** | `src/web/*.rs` | Browser REST + SSE protocol and engine adapter |
-| **H web-ui** | `webui/app/`, `webui/components/` | Browser experience (Next.js + Bun) |
+| **H user interfaces** | `src/tui/`, `webui/app/`, `webui/components/` | Native Ratatui terminal client and browser experience (Next.js + Bun); keep presentation in its owning client |
 
 If you need a change in a locked/type file → **do not edit it**; implement
 against the documented signature and report the gap in your final summary.
@@ -115,7 +117,7 @@ ChatEngine::send_message(content, options) — port of useChat.sendMessage lifec
    return types); add extra `pub` items freely.
 6. Guard rails from the TS AGENTS.md still apply: resilient MongoDB ops
    (never crash the backend), tool safety caps, context continuity on
-   model/mode switches, and browser-safe error reporting.
+   model/mode switches, and client-safe error reporting.
 
 ## 4. Performance contract (why we ported to Rust — measure & keep it)
 
@@ -136,6 +138,9 @@ ChatEngine::send_message(content, options) — port of useChat.sendMessage lifec
 - **Browser rendering:** keep streamed markdown responsive; avoid re-running
   expensive syntax highlighting for every token; preserve full generated
   source and wrap wide tables inside their own scroll container.
+- **Terminal rendering:** keep `src/tui/` cell-bounded, dark-themed, and
+  responsive to streamed events; preserve keyboard access to mode and
+  workbench navigation.
 - **Concurrency (agent E/B at integration):** read-only tools run concurrently
   (`futures_util::future::join_all`), gated calls sequential; MongoDB saves
   fire-and-forget with a serialized save chain (already in SessionStore stub).
@@ -145,15 +150,16 @@ ChatEngine::send_message(content, options) — port of useChat.sendMessage lifec
 ## 5. Integration sequence (after agents land)
 
 Current workflow: Rust `ChatEngine` + tools/services → `src/web/` REST/SSE
-adapter → `webui/` browser app → `bun run check` and `bun run build`.
+adapter → `webui/` and `src/tui/` clients. `bun run studio` starts the backend,
+browser app, and terminal UI together; `bun run check` verifies Rust and web.
 
 ---
 
 ## Historical implementation notes
 
-The entries below document the earlier terminal-port implementation and its
-Rust behavior parity. They are retained as implementation history; the
-current product surface is only the browser UI.
+The entries below retain historical implementation details. The browser and
+terminal interfaces are both supported product surfaces; `nexus` also remains
+available for headless prompt workflows.
 
 ## Browser-hardening & performance pass (2026-11-02)
 
@@ -904,6 +910,25 @@ Four user-facing features plus a perf sweep; the TS-parity surface
 - **Status rail (`ui/status_bar.rs`)**: mode colors use palette constants
   directly, and the gradient wordmark is cached with borrowed glyph spans.
 - `cargo check` clean.
+
+### Dual-client product surface & terminal UI refresh (2026-12-21)
+
+- **Terminal UI is an active project feature**: `nexus-tui` is the interactive
+  Ratatui client in `src/tui/`; `nexus` remains the one-shot/piped CLI. The
+  terminal UI and `webui/` browser app are separate clients of the same
+  `nexus-server` backend and may stay connected at the same time.
+- **Dark terminal redesign** (`src/tui/theme.rs`, `src/tui/ui/`): charcoal
+  panels, warm orange identity and focus, cream text, two-column Home, Ask /
+  Plan / Build mode navigation, and a Conversation + Workbench layout with
+  Diff / Tests / Plan / Files tabs.
+- **Inline approval flow**: pending tool permission prompts occupy the bottom
+  strip with command context and choices while the composer stays locked.
+- **Shared launch path**: `bun run studio` launches/reuses the backend, starts
+  the browser UI, and attaches the terminal client. `bun run dev` remains the
+  web-only development runner; `cargo run --bin nexus-tui` runs the TUI alone.
+- **Docs**: `docs/TERMINAL_UI.md` covers the TUI and one-shot CLI;
+  `docs/ARCHITECTURE.md` documents shared transport and clients;
+  `docs/WEB_UI.md` stays specific to the browser interface.
 
 *Agents: finish by reporting files changed, tests added/passing (`cargo test`),
 and any interface gaps or deviations.*

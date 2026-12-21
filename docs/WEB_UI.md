@@ -1,13 +1,16 @@
 # nexus — Web UI Blueprint & Build Record
 
-> Single source of truth for building **nexus web**: a browser-native
+> Surface guide for building **nexus web**: a browser-native
 > ChatGPT-class assistant driven by the Rust engine (`ChatEngine`, tool
 > harness, sessions, plan mode).
 >
 > **Owner mandate:** premium + unique design language — *not* a ChatGPT or
-> Claude.ai clone. Browser is now the primary (and only) surface.
+> Claude.ai clone. This document covers the browser client. The project also
+> ships a native Rust terminal UI and a one-shot CLI; see
+> [`TERMINAL_UI.md`](TERMINAL_UI.md).
 >
-> Last updated: 2026-11-27 · Rust: **473 unit + 5 integration passed** · web:
+> Surface model updated: 2026-12-21 · Last browser verification (2026-11-27):
+> Rust: **473 unit + 5 integration passed** · web:
 > `bun test` **117 passed** · `tsc --noEmit` **0 errors** · `next build` clean · Playwright audit: **`audit:ux` 0 findings across all 8 device viewports (1920×1080 down to 360×740)** ·
 > `audit:visual` **0 contrast issues across 8 surfaces × 2 themes** · `audit:connecting` **PASS** · `audit:markdown` **PASS** ·
 > Full implementation of the Nexus Studio Design Guideline (Version 1.0, November 2026).
@@ -21,10 +24,14 @@
 | Engine | **Rust** — `ChatEngine` owns the turn lifecycle, persistence and model/tool loop; production event delivery is bounded and browser history is paged. |
 | Server | axum 0.8 in-repo (`src/web/` + `nexus-server` bin target) — REST for actions, ONE SSE stream for events |
 | Frontend | **Next.js (App Router) + Bun**, Tailwind **v4**, `webui/` folder (monorepo) |
-| Data | Optional MongoDB (`SessionStore`) for browser session persistence |
+| Data | Optional MongoDB (`SessionStore`) for sessions shared by connected clients |
 | v1 scope | Streaming, tools + permission/question dialogs, todos, plan→go, sessions |
-| Auth | Deferred; the local API is open on localhost for now |
+| Auth | Loopback bearer token and HttpOnly session cookie; SSE query tokens are accepted only on GET/HEAD |
 | Fonts styling | Tailwind v4 `@theme` tokens; no UI-kit clone |
+
+The browser and terminal are separate clients of the same Rust engine and
+backend. When pointed at the same server they share the active workspace state;
+the server's turn latch prevents overlapping generations.
 
 Why Rust core won: the TS tree (`nexus-cli`) no longer exists on disk;
 nexus-rs is the live, most-advanced engine (think_again, ask_user, todo_write,
@@ -50,11 +57,11 @@ session CRUD: /api/session/…         sessionStarted, historyBatch
 ```
 
 Key invariants worth keeping:
-- **One engine per server process.** Browser sessions load into it
+- **One engine per server process.** Browser and terminal clients load sessions into it
   (`load_stored_session`) and share its turn state.
 - **Single-turn latch** (`AppState.busy`): claim → 409 "A turn is already
   running"; released exactly when the spawned turn/plan task completes
-  (permission pauses keep the browser composer disabled).
+  (permission pauses keep connected client composers disabled).
 - **Cancel mirrors Esc priority**: `post_cancel` clears any goal handle and triggers `cancel_plan()` or `cancel_turn()`, while `ToolContext.cancel` aborts running subprocesses/fetches immediately and `requestStop()` freezes UI stream deltas on the first click / `Esc` press (partial text commits; `TurnFinished` still fires — cancellation is never shown as an error).
 - **Reconnection = re-open SSE + bounded state snapshot.** The snapshot also
   carries the in-flight turn (`liveDraft`, `liveThought`, `liveTools`), so a
@@ -146,8 +153,8 @@ framing, request-body serialization, history building, envelope encoding,
 burst coalescing, sanitizers, and the pump end-to-end. Current numbers live
 in `AGENTS.md` ("Browser-hardening & performance pass").
 
-Authentication is deferred; all API routes are currently open on the local
-server.
+The web client authenticates with the local token and session-cookie flow
+described above; query-token access is restricted to GET/HEAD for SSE.
 
 Response shim: `{"ok":true}` / `{"ok":false,"error":"…"}` with 400/409.
 
@@ -528,9 +535,9 @@ headless-Chromium (Playwright) runs against the real stack.
 
 ---
 
-### v1 deviations (web vs CLI), documented on purpose
+### Web and terminal interaction differences
 
-| CLI | Web v1 | Why |
+| Terminal client | Web client | Why |
 |---|---|---|
 | bare `/sessions`, `/review` | chats vault / review scope picker | Web UI owns these interactive surfaces |
 | `/commands` | text list commits as a system notice | composer suggestions provide keyboard command discovery |

@@ -1,10 +1,17 @@
 # 🎨 Design Patterns & Engineering Principles — nexus-rs
 
 This document details the architectural patterns, trade-offs, and engineering
-principles used across `nexus-rs`. Each pattern is the Rust translation of a
-pattern documented for the TypeScript original
+principles used across the shared `nexus-rs` engine and its native terminal
+client. The browser client is implemented separately in `webui/` and connects
+to the same engine through `src/web/`. Each shared pattern is the Rust
+translation of a pattern documented for the TypeScript original
 ([`../nexus-cli/docs/DESIGN_PATTERNS.md`](../../nexus-cli/docs/DESIGN_PATTERNS.md)),
-adjusted for tokio/ratatui idiom.
+adjusted for Tokio and Ratatui idioms.
+
+The terminal presentation belongs in `src/tui/`; browser components belong in
+`webui/`. Keep UI-specific rendering in those clients while preserving the
+shared chat lifecycle, session state, tool safety, and permission behavior in
+the Rust engine.
 
 ---
 

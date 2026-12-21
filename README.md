@@ -1,8 +1,10 @@
 # Nexus Studio
 
-A browser-based autonomous AI workspace: a high-performance asynchronous **Rust**
-engine (`nexus-rs`) serving REST + SSE, and a **Next.js 16 / React 19** interface
-designed around the Nexus Studio Design Guideline.
+An autonomous AI workspace with a high-performance asynchronous **Rust** core
+(`nexus-rs`) and two interactive clients: a **Ratatui terminal UI** and a
+**Next.js 16 / React 19 web UI**. Both connect to the same REST + SSE backend
+and can run at the same time. A separate Rust CLI supports one-shot and piped
+prompts for shell workflows.
 
 Nexus Studio is built for deep computer work across domains:
 
@@ -20,12 +22,14 @@ Nexus Studio is built for deep computer work across domains:
 
 ## Highlights
 
-- **One browser workspace** over a loopback-only Rust sidecar: streaming markdown,
-  tool cards, permission dialogs, todo/plan panels, attachment chips, a session
-  sidebar, and a live design-system gallery at `/gallery`.
-- **A CLI for the same workspace** (`nexus`): one prompt in, the streamed answer
-  out on stdout. It drives the same running backend, so the browser and the
-  terminal share one session and can be used at the same time by one person.
+- **Interactive terminal workspace** (`nexus-tui`): a dark Rust TUI with
+  Ask/Plan/Build modes, a Diff/Tests/Plan/Files workbench, streaming turns,
+  permission prompts, and keyboard-driven navigation.
+- **Browser workspace** over the same loopback-only Rust sidecar: streaming
+  markdown, tool cards, permission dialogs, todo/plan panels, attachment chips,
+  a session sidebar, and a live design-system gallery at `/gallery`.
+- **One-shot CLI** (`nexus`): one prompt in, the streamed answer out on stdout;
+  accepts piped prompts and can target the backend shared with both UIs.
 - **Seven task modes** (Coding, Architect, Debugger, General, Creative, Medical,
   Tutor), each with its own mission and system-prompt doctrine.
 - **Schema-validated tool registry** with permission gating and mode-scoped
@@ -43,7 +47,7 @@ Nexus Studio is built for deep computer work across domains:
 
 ---
 
-## Design System
+## Web Design System
 
 Nexus Studio features a calm, distraction-free interface engineered for deep work:
 
@@ -64,6 +68,10 @@ Nexus Studio features a calm, distraction-free interface engineered for deep wor
   nodes (Tide pulse, Warm Brass waiting, Graphite user turn, Ring assistant turn,
   Dotted notice); the RunLine sweeps under the 44px header during active turns.
 - **Zero-Emoji Chrome**: Lucide SVG icons (stroke 1.5) and sentence-case labels.
+
+The terminal client has its own dark charcoal and warm orange palette, sized for
+terminal cells. Its layout and keyboard controls are documented in
+[docs/TERMINAL_UI.md](docs/TERMINAL_UI.md).
 
 ---
 
@@ -139,64 +147,68 @@ The assistant gets a schema-validated tool registry
 **Prerequisites**
 
 - **Rust** 1.99+ (edition 2024)
-- **Bun** 1.4+
+- **Bun** 1.4+ (for the web UI and `bun run studio`)
 - **MongoDB** (optional — sessions fall back to in-memory when unavailable)
 - A **Gemini API key**
 
 ```bash
-# 1. Install web dependencies
+# 1. Install web dependencies (skip for terminal-only use)
 cd webui && bun install && cd ..
 
 # 2. Configure the environment
 cp .env.example .env    # then edit .env and set GEMINI_API_KEY
 
-# 3. Run everything (Rust backend + Next.js UI)
+# 3. Run the web client and backend
 bun run dev
 
-# …or the whole studio in one command: backend + Web UI (printed URL)
-# plus the terminal UI (`nexus-tui`) attached in your shell, all on the
-# same shared session. Ctrl+C inside the TUI stops everything it started.
+# Or launch the backend, Web UI, and terminal UI together
 bun run studio
 ```
 
 `bun run dev` reuses a running backend or starts one on `127.0.0.1:7421`, then
 serves the web UI on the first free port of `3000, 3100, …` and prints the URL.
 
-Or run the two halves yourself:
+`bun run studio` starts or reuses the Rust backend, starts the browser app, and
+attaches `nexus-tui`. Both clients show the same workspace session. Exiting the
+TUI stops only the processes that `studio` started; a backend that was already
+running is left alone.
+
+To run the clients separately:
 
 ```bash
 cargo run --bin nexus-server          # Terminal 1: Rust API on 127.0.0.1:7421
 cd webui && bun run dev               # Terminal 2: Web UI on localhost:3000
+cargo run --bin nexus-tui             # Terminal 3: interactive terminal UI
 ```
 
 Open `http://localhost:3000` (or `/gallery` for the component gallery).
 
-### Web and CLI, at the same time
+### Web and terminal, at the same time
 
-The web UI and the CLI are two faces of one workspace: they share the same
-session, transcript and turn latch, so one person can drive both at once.
+The web UI and `nexus-tui` attach to the same backend and mirror the active
+session and transcript. They can stay open together; the backend turn latch
+allows one generation at a time.
 
 ```bash
-bun run dev                     # web workspace (backend + browser UI)
-bun run cli -p "explain this"    # CLI: one prompt, streamed answer on stdout
+bun run studio                    # backend + browser UI + interactive TUI
 ```
 
-The CLI talks to `NEXUS_BACKEND_URL` (default `http://127.0.0.1:7421`): if a
-backend is already running it is reused (so a CLI prompt lands in the session
-open in the browser); otherwise the CLI starts one for the command and stops it
-on exit. Useful forms:
+The headless `nexus` CLI is available separately for automation. It talks to
+`NEXUS_BACKEND_URL` (default `http://127.0.0.1:7421`) and reuses the running
+backend when available:
 
 ```bash
-bun run cli -p "explain this repo" | head -20
-echo "summarize README.md" | bun run cli -p -
-bun run cli --mode architect "review the auth flow"
+cargo run --bin nexus -- -p "explain this repo" | head -20
+echo "summarize README.md" | cargo run --bin nexus -- -p -
+cargo run --bin nexus -- --mode architect "review the auth flow"
 ```
 
 ### Production build
 
 ```bash
-bun run build     # cargo build --release + next build
-bun run start     # serve the built app
+bun run build                                      # Rust backend + Web UI
+cargo build --release --bin nexus-tui              # interactive terminal UI
+bun run start                                      # serve the built Web UI
 ```
 
 ---
@@ -204,12 +216,16 @@ bun run start     # serve the built app
 ## Repository Layout
 
 ```
-src/                     Rust backend (library + nexus-server binary)
+src/                     Rust engine, backend, and terminal clients
+  bin/nexus-server.rs    REST/SSE backend server
+  bin/nexus-tui.rs       interactive Ratatui client
+  bin/nexus.rs           one-shot/piped CLI client
   chat.rs                Chat engine: turn lifecycle, tools loop, events
   gemini/                Gemini REST streaming client + history builder
   tools/                 Tool registry, executor, definitions, verification
   services/              Sessions (MongoDB), permissions, goals, checkpoints…
   web/                   Axum REST/SSE adapter (router, handlers, slash ladder)
+  tui/                   Ratatui terminal UI, state reducer, and workbench
   config/                Models, modes & system prompts, command catalog
   crypto/                Post-quantum crypto engine + keystore
   utils/                 Attachments, sanitizers, text/workspace helpers
@@ -217,7 +233,7 @@ webui/                   Next.js 16 / React 19 browser workspace
   app/                   App Router entry (/ and /gallery)
   components/            Transcript, composer, panels, modals, ShadCN primitives
   lib/                   Store (zustand), SSE client, REST client, markdown…
-docs/                    ARCHITECTURE.md, DESIGN_PATTERNS.md, WEB_UI.md, FEATURES.md
+docs/                    architecture, shared features, terminal UI, and web UI docs
 benches/                 Dependency-free hot-path benchmarks
 tests/                   Integration tests
 ```
@@ -262,8 +278,9 @@ reverse proxy in front of it.
 | `bun run audit:markdown` | GFM table rendering | Valid delimiter rows render as `<table>` |
 | `bun run build` | Production build | Prerenders `/`, `/_not-found`, `/api/auth-token`, `/gallery` |
 
-See [docs/WEB_UI.md](docs/WEB_UI.md) for UI architecture,
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for system topology, and
+See [docs/TERMINAL_UI.md](docs/TERMINAL_UI.md) for the interactive terminal UI,
+[docs/WEB_UI.md](docs/WEB_UI.md) for the browser client,
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for shared system topology, and
 [docs/IMPROVEMENTS.md](docs/IMPROVEMENTS.md) for the changelog.
 
 ---

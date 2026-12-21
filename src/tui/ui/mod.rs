@@ -9,10 +9,11 @@ pub mod home;
 pub mod sidebar;
 pub mod transcript;
 pub mod widgets;
+pub mod workbench;
 
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Style;
-use ratatui::widgets::Block;
+use ratatui::widgets::{Block, BorderType, Borders};
 use ratatui::Frame;
 
 use crate::tui::app::App;
@@ -33,68 +34,121 @@ pub fn draw(f: &mut Frame, app: &App) {
     header::draw(f, header_area, app);
 
     let suggestions = app.suggestions();
-    let sugg_h = if suggestions.is_empty() || app.busy {
+    let sugg_h = if suggestions.is_empty() || app.busy || !app.permissions.is_empty() {
         0
     } else {
-        (suggestions.len().min(5)) as u16
+        suggestions.len().min(5) as u16
     };
-
     let home = app.is_home() && app.permissions.is_empty();
-    if home {
-        // Centered composer under the home content.
+
+    if !app.permissions.is_empty() {
+        let approval_h = if app
+            .permissions
+            .front()
+            .is_some_and(|request| request.preview.is_some())
+        {
+            7
+        } else {
+            6
+        };
+        let [workspace, approval] =
+            Layout::vertical([Constraint::Fill(1), Constraint::Length(approval_h)]).areas(body);
+        draw_workspace(f, workspace, app);
+        dialog::draw_permission(f, approval, app);
+    } else {
         let cols = Layout::vertical([
             Constraint::Fill(1),
             Constraint::Length(sugg_h),
             Constraint::Length(composer::composer_height()),
         ])
         .split(body);
-        home::draw(f, cols[0], app);
-        let cw = composer_width(body.width, true);
-        let cx = body.x + (body.width.saturating_sub(cw)) / 2;
-        let comp = Rect { x: cx, width: cw, ..cols[2] };
+        if home {
+            home::draw(f, cols[0], app);
+        } else {
+            draw_workspace(f, cols[0], app);
+        }
         if sugg_h > 0 {
-            let srect = Rect { x: cx, width: cw, ..cols[1] };
+            let cw = if home {
+                composer_width(body.width, true)
+            } else {
+                body.width
+            };
+            let cx = body.x + (body.width.saturating_sub(cw)) / 2;
+            let srect = Rect {
+                x: cx,
+                width: cw,
+                ..cols[1]
+            };
             composer::draw_suggestions(f, srect, app, &suggestions);
         }
-        composer::draw(f, comp, app);
-    } else {
-        let show_sidebar = app.sidebar_visible && body.width >= 100;
-        let main_area = if show_sidebar {
-            Layout::horizontal([Constraint::Fill(1), Constraint::Length(26)]).split(body)[0]
+        let cw = if home {
+            composer_width(body.width, true)
         } else {
-            body
+            body.width
         };
-        let cols = Layout::vertical([
-            Constraint::Fill(1),
-            Constraint::Length(sugg_h),
-            Constraint::Length(composer::composer_height()),
-        ])
-        .split(main_area);
-        transcript::draw(f, cols[0], app);
-        if sugg_h > 0 {
-            composer::draw_suggestions(f, cols[1], app, &suggestions);
-        }
-        composer::draw(f, cols[2], app);
-        if show_sidebar {
-            let side = Layout::horizontal([Constraint::Fill(1), Constraint::Length(26)])
-                .split(body)[1];
-            sidebar::draw(f, side, app);
-        }
+        let cx = body.x + (body.width.saturating_sub(cw)) / 2;
+        composer::draw(
+            f,
+            Rect {
+                x: cx,
+                width: cw,
+                ..cols[2]
+            },
+            app,
+        );
     }
 
     footer::draw(f, footer_area, app);
 
-    if app.permissions.front().is_some() {
-        dialog::draw_permission(f, area, app);
-    }
     if app.palette_open {
         dialog::draw_palette(f, area, app);
     }
 }
 
+fn draw_workspace(f: &mut Frame, area: Rect, app: &App) {
+    let show_workbench =
+        app.is_build_mode() && !app.is_home() && app.sidebar_visible && area.width >= 84;
+    if show_workbench {
+        let [conversation, workbench_area] =
+            Layout::horizontal([Constraint::Percentage(42), Constraint::Percentage(58)])
+                .areas(area);
+        draw_conversation(f, conversation, app);
+        workbench::draw(f, workbench_area, app);
+        return;
+    }
+
+    let show_sidebar = !app.is_build_mode() && app.sidebar_visible && area.width >= 100;
+    let main_area = if show_sidebar {
+        Layout::horizontal([Constraint::Fill(1), Constraint::Length(26)]).areas::<2>(area)[0]
+    } else {
+        area
+    };
+    draw_conversation(f, main_area, app);
+    if show_sidebar {
+        let side =
+            Layout::horizontal([Constraint::Fill(1), Constraint::Length(26)]).areas::<2>(area)[1];
+        sidebar::draw(f, side, app);
+    }
+}
+
+fn draw_conversation(f: &mut Frame, area: Rect, app: &App) {
+    let t = &app.theme;
+    let block = Block::default()
+        .title(" CONVERSATION ")
+        .borders(Borders::ALL)
+        .border_type(BorderType::Plain)
+        .border_style(Style::new().fg(t.line))
+        .style(Style::new().bg(t.bg));
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    transcript::draw(f, inner, app);
+}
+
 fn composer_width(body_width: u16, home: bool) -> u16 {
     if home {
-        ((body_width as u32 * 2 / 3) as u16).clamp(40, 110).min(body_width)
+        ((body_width as u32 * 9 / 10) as u16)
+            .clamp(44, 140)
+            .min(body_width)
     } else {
         body_width
     }

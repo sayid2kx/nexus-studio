@@ -1,6 +1,10 @@
 # 🏛️ Nexus Studio Architecture & System Blueprint
 
-Nexus Studio is an ultra-fast, autonomous intelligence workspace and coding co-driver. It combines an asynchronous, zero-allocation **Rust core backend (`nexus-rs`)** with a fluid, Apple-inspired **Next.js 16 / React 19 web application (`webui`)** orchestrated by Bun.
+Nexus Studio is an autonomous intelligence workspace with a shared asynchronous
+**Rust core (`nexus-rs`)** and three clients: the **Ratatui terminal UI**
+(`nexus-tui`), the **Next.js 16 / React 19 browser UI** (`webui`), and the
+one-shot/piped **Rust CLI** (`nexus`). The interactive terminal and browser
+clients can connect to the same backend at the same time.
 
 ---
 
@@ -8,11 +12,20 @@ Nexus Studio is an ultra-fast, autonomous intelligence workspace and coding co-d
 
 ```mermaid
 flowchart TD
-    subgraph Browser["Client Workspace (Next.js 16 + React 19 + Bun)"]
+    subgraph Browser["Browser Client (Next.js 16 + React 19 + Bun)"]
         UI[Apple Liquid UI: Composer, Turns, Hero, Rail]
         Store[Zustand Store: lib/store.ts]
         SSE_Client[Event Stream Consumer: lib/sse.ts]
         Shiki[Shiki Core + JS Regex Engine + LRU Cache]
+    end
+
+    subgraph Terminal["Interactive Terminal Client (Rust + Ratatui)"]
+        Tui[nexus-tui: Home, Conversation, Workbench]
+        TuiNet[REST + SSE client: src/tui/net.rs]
+    end
+
+    subgraph Headless["One-shot CLI (Rust)"]
+        Cli[nexus: prompt / stdin → streamed stdout]
     end
 
     subgraph Transport["Local Transport Boundary (Loopback Only)"]
@@ -39,10 +52,15 @@ flowchart TD
 
     UI --> Store
     Store --> REST
+    Tui --> TuiNet
+    TuiNet --> REST
+    Cli --> REST
     REST --> Axum
     Axum --> Bus
     Bus --> SSE_Stream
     SSE_Stream --> SSE_Client
+    SSE_Stream --> TuiNet
+    SSE_Stream --> Cli
     SSE_Client --> Store
     Store --> Shiki
 
@@ -80,6 +98,27 @@ The browser app in `webui/` provides a calm, distraction-free workspace experien
 - **Micro-Paged Transcript Navigation**: Session transcripts are paginated in 100-message windows (`loadOlderHistory`), maintaining high 60fps scrolling even with multi-thousand-turn conversation histories.
 - **Interactive Component Gallery**: Live reference at `/gallery` showcasing all tokens, buttons, inputs, thread nodes, cards, and diffs.
 
+### 2.3 Native Terminal Client (`nexus-tui`)
+
+The Ratatui client is a first-class interactive surface implemented in Rust
+under `src/tui/`. It attaches to the same backend over REST and SSE as the
+browser client, so either UI can stay open while sharing the active session
+and transcript. A backend turn latch serializes generation when both are open.
+
+- **Dark terminal theme**: charcoal surfaces, warm orange emphasis, and
+  terminal-safe contrast.
+- **Workspace flow**: Ask, Plan, and Build modes; Build sessions show the
+  Conversation beside a Workbench with Diff, Tests, Plan, and Files tabs.
+- **Inline decisions**: permission approvals stay in the terminal frame while
+  the prompt is locked.
+- **Keyboard navigation**: `Alt+A/P/B` selects a workspace mode;
+  `Alt+1–4` or `Alt+←/→` selects a Workbench tab.
+- **One-shot CLI**: `nexus` is a separate non-interactive client for shell
+  scripts and piped prompts; it writes streamed answers to stdout.
+
+See [TERMINAL_UI.md](TERMINAL_UI.md) for launch commands and client-sharing
+details.
+
 ---
 
 ## 3. Directory & Module Structure
@@ -88,7 +127,10 @@ The browser app in `webui/` provides a calm, distraction-free workspace experien
 nexus-rs/
 ├── src/
 │   ├── bin/
-│   │   └── nexus-server.rs       # HTTP/SSE sidecar binary (127.0.0.1:7421)
+│   │   ├── nexus-server.rs       # HTTP/SSE sidecar binary (127.0.0.1:7421)
+│   │   ├── nexus-tui.rs          # Interactive Ratatui client
+│   │   └── nexus.rs              # One-shot/piped CLI client
+│   ├── cli.rs                    # Headless CLI HTTP + SSE workflow
 │   ├── chat.rs                   # Turn orchestration, lifecycle, and multi-round loops
 │   ├── config/
 │   │   ├── commands.rs           # Slash commands catalog and lookup ladder
@@ -124,7 +166,7 @@ nexus-rs/
 │   │   ├── templates.rs          # Curated domain prompt templates
 │   │   ├── tool_output.rs        # Fast ANSI/OSC/C0 escape code sanitizer
 │   │   └── tree.rs               # Workspace directory hierarchy and ASCII tree builder
-│   └── web/
+│   ├── web/
 │       ├── conv.rs               # Event-to-JSON wire envelope serializers
 │       ├── handlers_auth.rs      # Login / logout / auth-status endpoints
 │       ├── handlers_plan.rs      # Plan approval card (execute / discard)
@@ -139,6 +181,11 @@ nexus-rs/
 │       ├── routes.rs             # Axum router, security middleware, shared response shim
 │       ├── slash.rs              # Server-side slash command dispatcher
 │       └── state.rs              # Shared AppState, burst coalescer, and welcome builder
+│   └── tui/
+│       ├── app.rs                # Terminal state reducer and key handling
+│       ├── net.rs                # REST/SSE client for nexus-server
+│       ├── theme.rs              # Dark terminal palette and glyph choices
+│       └── ui/                   # Home, conversation, dialogs, and workbench
 └── webui/
     ├── app/                      # Next.js 16 App Router (layout, page, error boundaries)
     │   ├── gallery/page.tsx      # Interactive Design System Gallery (/gallery)

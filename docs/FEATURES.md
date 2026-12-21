@@ -1,10 +1,26 @@
 # ⚡ Features Catalog — nexus-rs
 
-A complete reference of user-facing capabilities, commands, and tools. The port
-is 1:1 with the TypeScript original: same user-facing texts, caps, truncations,
-regex behaviors, error strings, and ordering
+A shared reference of user-facing capabilities, commands, and tools for the
+interactive terminal UI, one-shot Rust CLI, and browser UI. Engine behavior
+keeps parity with the TypeScript reference where applicable: user-facing texts,
+caps, truncations, regex behaviors, error strings, and ordering
 ([Features Catalog of `nexus-cli`](../../nexus-cli/docs/FEATURES.md)) — this
-page lists them with Rust-side pointers.
+page lists them with Rust-side pointers. The clients share a backend when
+configured with the same `NEXUS_BACKEND_URL`, and the terminal and browser UIs
+can be open together.
+
+## Client surfaces
+
+| Surface | Launch | Best for |
+|---|---|---|
+| Interactive terminal UI | `cargo run --bin nexus-tui` | Keyboard-driven workspace, streaming chat, Build workbench, and approvals |
+| One-shot CLI | `cargo run --bin nexus -- -p "…"` | Shell scripts, pipes, and streamed stdout |
+| Browser UI | `bun run dev` | Browser workspace, responsive panels, and visual tools |
+| All interactive surfaces | `bun run studio` | Start or reuse the backend and launch the browser UI with `nexus-tui` |
+
+The TUI uses a dark charcoal and orange theme. Its Ask/Plan/Build mode keys,
+workbench tabs, and shared-session behavior are covered in
+[`TERMINAL_UI.md`](TERMINAL_UI.md).
 
 ---
 

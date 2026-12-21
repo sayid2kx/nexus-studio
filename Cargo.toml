@@ -2,7 +2,7 @@
 name = "nexus-rs"
 version = "1.0.0"
 edition = "2024"
-description = "Nexus Rust backend for the browser workspace"
+description = "Nexus Studio Rust engine, terminal clients, and web backend"
 license = "MIT"
 
 [[bin]]

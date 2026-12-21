@@ -2,6 +2,11 @@
 
 Browser application for **Nexus Studio** — an autonomous AI workspace and coding co-driver. Built on Next.js 16 (App Router), React 19, Tailwind v4, and Bun, backed by the asynchronous Rust engine (`nexus-rs`) over REST and a unified Server-Sent Events (SSE) stream.
 
+This directory contains the browser client only. The project also ships the
+interactive Rust terminal client (`nexus-tui`) and the one-shot Rust CLI
+(`nexus`). The browser and terminal clients can run together against the same
+backend and share the active session; see [`../docs/TERMINAL_UI.md`](../docs/TERMINAL_UI.md).
+
 Implemented in strict accordance with the **Nexus Studio Design Guideline (Version 1.0, November 2026)**.
 
 ---

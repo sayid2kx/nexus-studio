@@ -1,100 +1,100 @@
-//! Home screen (empty session): the violet prompt, workspace facts,
-//! and the numbered starter list.
+//! Home screen: a short build brief and a two-column starter card grid.
 
-use ratatui::layout::Rect;
+use ratatui::Frame;
+use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::Paragraph;
-use ratatui::Frame;
+use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 
 use crate::tui::app::{App, STARTERS};
-use crate::tui::ui::widgets::{inset, keycap, pad_line, text_width};
+use crate::tui::ui::widgets::{inset, wrap_plain};
 
 pub fn draw(f: &mut Frame, area: Rect, app: &App) {
     let t = &app.theme;
-    let x = (area.width / 8).max(2);
-    let w = (area.width.saturating_sub(x * 2)).min(118);
-    let mut rect = area;
-    rect.x = area.x + x;
-    rect.width = w;
+    let margin = (area.width / 12).clamp(2, 8);
+    let width = area.width.saturating_sub(margin.saturating_mul(2)).min(150);
+    let left = area.x + (area.width.saturating_sub(width)) / 2;
+    let content = Rect {
+        x: left,
+        width,
+        ..area
+    };
 
-    let spacer = (area.height / 5).saturating_sub(1);
-    let mut lines: Vec<Line> = Vec::new();
-    for _ in 0..spacer {
-        lines.push(Line::raw(""));
-    }
-    lines.push(Line::from(Span::styled(
-        "What are we building?",
-        Style::new().fg(t.violet).add_modifier(Modifier::BOLD),
-    )));
-    lines.push(Line::from(Span::styled(
-        "Plan, build, review and verify code with local safety gates.",
-        Style::new().fg(t.mute),
-    )));
-    // Workspace facts: branch + folder.
-    let branch = app.branch.clone().unwrap_or_else(|| "main".into());
-    let folder = app
-        .cwd
-        .trim_end_matches('/')
-        .rsplit('/')
-        .next()
-        .unwrap_or("")
-        .to_string();
-    let mut meta: Vec<Span> = vec![
-        Span::styled(app.glyphs.branch.to_string(), Style::new().fg(t.violet)),
-        Span::styled(format!(" {branch}"), Style::new().fg(t.text)),
+    let cards_height = 13.min(area.height.saturating_sub(8));
+    let [top, intro, gap, cards, bottom] = Layout::vertical([
+        Constraint::Fill(1),
+        Constraint::Length(4),
+        Constraint::Length(1),
+        Constraint::Length(cards_height),
+        Constraint::Fill(1),
+    ])
+    .areas(content);
+    let _ = top;
+    let _ = bottom;
+
+    let intro_lines = vec![
+        Line::from(Span::styled(
+            "What are we building?",
+            Style::new().fg(t.text).add_modifier(Modifier::BOLD),
+        )),
+        Line::from(Span::styled("━━━━━━━━", Style::new().fg(t.violet))),
+        Line::from(Span::styled(
+            "Plan, build, review and verify code with local safety gates.",
+            Style::new().fg(t.mute),
+        )),
     ];
-    if !folder.is_empty() {
-        meta.push(Span::raw("   "));
-        meta.push(Span::styled(
-            app.glyphs.folder.to_string(),
-            Style::new().fg(t.violet),
-        ));
-        meta.push(Span::styled(format!(" {folder}"), Style::new().fg(t.text)));
-    }
-    lines.push(Line::from(meta));
-    lines.push(Line::raw(""));
-    lines.push(Line::raw(""));
+    f.render_widget(Paragraph::new(intro_lines), intro);
 
-    let row_w = rect.width as usize;
-    let label_col = 30usize;
-    for (i, (label, desc, _)) in STARTERS.iter().enumerate() {
-        let selected = i == app.home_index;
-        let mut spans: Vec<Span> = Vec::new();
-        if selected {
-            spans.push(Span::styled(
-                format!("{} ", app.glyphs.dot),
-                Style::new().fg(t.violet),
-            ));
-        } else {
-            spans.push(Span::styled(
-                format!("{} ", app.glyphs.circle),
-                Style::new().fg(t.mute),
-            ));
-        }
-        let label_style = if selected {
-            Style::new().fg(t.text).add_modifier(Modifier::BOLD)
-        } else {
-            Style::new().fg(t.text)
-        };
-        spans.push(Span::styled(format!("{label:<label_col$}"), label_style));
-        let used: usize = spans.iter().map(|s| text_width(&s.content)).sum();
-        let num = (i + 1).to_string();
-        let key_w = num.len() + 2;
-        let desc_avail = row_w.saturating_sub(used + key_w + 2);
-        let desc_text: String = desc.chars().take(desc_avail).collect();
-        spans.push(Span::styled(desc_text, Style::new().fg(t.mute)));
-        spans.push(Span::raw("  "));
-        spans.push(keycap(t, &num));
-        let mut line = Line::from(spans);
-        if selected {
-            line = pad_line(line, row_w, Style::new().bg(t.panel));
-            line.style = Style::new().bg(t.panel);
-        }
-        lines.push(line);
-        lines.push(Line::raw(""));
+    let card_rows = Layout::vertical([
+        Constraint::Fill(1),
+        Constraint::Length(1),
+        Constraint::Fill(1),
+    ])
+    .split(cards);
+    for row in 0..2 {
+        let row_rects = Layout::horizontal([
+            Constraint::Fill(1),
+            Constraint::Length(2),
+            Constraint::Fill(1),
+        ])
+        .split(card_rows[row * 2]);
+        draw_card(f, row_rects[0], app, row * 2);
+        draw_card(f, row_rects[2], app, row * 2 + 1);
     }
+    let _ = gap;
+}
 
-    let para = Paragraph::new(lines);
-    f.render_widget(para, inset(rect, 0, 0));
+fn draw_card(f: &mut Frame, area: Rect, app: &App, index: usize) {
+    let t = &app.theme;
+    let Some((label, description, _)) = STARTERS.get(index) else {
+        return;
+    };
+    let selected = app.home_index == index;
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(if selected {
+            BorderType::Double
+        } else {
+            BorderType::Plain
+        })
+        .border_style(Style::new().fg(if selected { t.violet } else { t.line }))
+        .style(Style::new().bg(t.panel));
+    let inner = inset(block.inner(area), 1, 0);
+    f.render_widget(block, area);
+
+    let title = Line::from(vec![
+        Span::styled(
+            format!("[{}]  ", index + 1),
+            Style::new()
+                .fg(if selected { t.violet } else { t.mute })
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(*label, Style::new().fg(t.text).add_modifier(Modifier::BOLD)),
+    ]);
+    let desc_lines = wrap_plain(description, Style::new().fg(t.mute), inner.width as usize);
+    let lines = vec![title, Line::raw("")]
+        .into_iter()
+        .chain(desc_lines)
+        .collect::<Vec<_>>();
+    f.render_widget(Paragraph::new(lines), inner);
 }

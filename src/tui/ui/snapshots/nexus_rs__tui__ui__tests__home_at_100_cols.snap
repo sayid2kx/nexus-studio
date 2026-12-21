@@ -2,43 +2,43 @@
 source: src/tui/ui/mod.rs
 expression: "render(&home_app(), 100, 40)"
 ---
-⬡ NEXUS  ·  nexus-rs · main                                               ● idle   ⛨ Security    ^K
+■ NEXUS   ASK   PLAN   BUILD                                  nexus-rs   ● idle    ⛨ Security    ^K
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 
 
 
 
 
-            What are we building?
-            Plan, build, review and verify code with local safety gates.
-            ⎇ main   ▢ nexus-rs
 
 
-            ● Build a feature               Architect it, run the tests, review the   1
-
-            ○ Design a system               Weigh trade-offs and draft specs or RFC   2
-
-            ○ Find a root cause             Investigate panics and reproduce race c   3
-
-            ○ Write documentation           Guides, design docs and manuals   4
+        What are we building?
+        ━━━━━━━━
+        Plan, build, review and verify code with local safety gates.
 
 
+        ╔═══════════════════════════════════════╗  ┌───────────────────────────────────────┐
+        ║ [1]  Build a feature                  ║  │ [2]  Design a system                  │
+        ║                                       ║  │                                       │
+        ║ Architect it, run the tests, review   ║  │ Weigh trade-offs and draft specs or   │
+        ║ the diff                              ║  │ RFCs                                  │
+        ╚═══════════════════════════════════════╝  └───────────────────────────────────────┘
 
-
-
-
-
-
-
-
-
+        ┌───────────────────────────────────────┐  ┌───────────────────────────────────────┐
+        │ [3]  Find a root cause                │  │ [4]  Write documentation              │
+        │                                       │  │                                       │
+        │ Investigate panics and reproduce      │  │ Guides, design docs and manuals       │
+        │ race conditions                       │  │                                       │
+        └───────────────────────────────────────┘  └───────────────────────────────────────┘
 
 
 
-                 ╭────────────────────────────────────────────────────────────────╮
-                 │┃ Write, refactor, debug, or build software…                    │
-                 │┃                                                               │
-                 │┃  BUILD  Flash Lite · Coding · Ask                  ▱▱▱▱▱▱▱▱ 0%│
-                 ╰────────────────────────────────────────────────────────────────╯
+
+
+
+     ╭────────────────────────────────────────────────────────────────────────────────────────╮
+     │┃ Write, refactor, debug, or build software…                                            │
+     │┃                                                                                       │
+     │┃  BUILD  Flash Lite · Coding · Ask                                          ▱▱▱▱▱▱▱▱ 0%│
+     ╰────────────────────────────────────────────────────────────────────────────────────────╯
 ────────────────────────────────────────────────────────────────────────────────────────────────────
  enter  send   shift+enter  newline   /  commands   tab  mod ^K  palette   ^B  sidebar   ● sidecar d

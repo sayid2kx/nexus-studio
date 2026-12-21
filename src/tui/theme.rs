@@ -1,8 +1,7 @@
-//! Aurora theme tokens + terminal capability detection.
+//! Porcelain Workbench tokens + terminal capability detection.
 //!
-//! Truecolor when `COLORTERM` advertises it; an indexed-color fallback
-//! otherwise (with `bg`/`panel` as `Reset` so the terminal's own
-//! background shows through). `NO_COLOR` forces a monochrome theme.
+//! Truecolor when `COLORTERM` advertises it; indexed dark surfaces and
+//! quantized accents otherwise. `NO_COLOR` forces a monochrome theme.
 
 use ratatui::style::Color;
 
@@ -27,36 +26,36 @@ pub struct Theme {
     pub del_bg: Color,
 }
 
-/// Truecolor Aurora palette (the design-system source of truth).
+/// Truecolor dark palette (the design-system source of truth).
 pub const AURORA: Theme = Theme {
-    bg: rgb(0x07090d),
-    panel: rgb(0x0d1117),
-    line: rgb(0x1b222c),
-    text: rgb(0xdfe4ec),
-    mute: rgb(0x7f889b),
-    violet: rgb(0xa78bfa),
-    cyan: rgb(0x5ee0ff),
-    mint: rgb(0x5ff0b5),
-    amber: rgb(0xffc66b),
-    rose: rgb(0xff7a8a),
-    add_bg: rgb(0x0e2a22),
-    del_bg: rgb(0x2f1219),
+    bg: rgb(0x171611),
+    panel: rgb(0x211f1a),
+    line: rgb(0x49463e),
+    text: rgb(0xf1eee7),
+    mute: rgb(0xaaa69b),
+    violet: rgb(0xf05216),
+    cyan: rgb(0x8caaff),
+    mint: rgb(0x68d6a0),
+    amber: rgb(0xff8958),
+    rose: rgb(0xe77b76),
+    add_bg: rgb(0x183428),
+    del_bg: rgb(0x3b201b),
 };
 
-/// 256-color fallback: same hues, quantized; surfaces stay `Reset`.
+/// 256-color fallback with the same warm dark surfaces and accent hues.
 pub const AURORA_256: Theme = Theme {
-    bg: Color::Reset,
-    panel: Color::Reset,
-    line: Color::Indexed(59),
+    bg: Color::Indexed(234),
+    panel: Color::Indexed(235),
+    line: Color::Indexed(240),
     text: Color::Indexed(255),
-    mute: Color::Indexed(245),
-    violet: Color::Indexed(141),
-    cyan: Color::Indexed(87),
-    mint: Color::Indexed(85),
-    amber: Color::Indexed(221),
-    rose: Color::Indexed(210),
-    add_bg: Color::Indexed(235),
-    del_bg: Color::Indexed(235),
+    mute: Color::Indexed(248),
+    violet: Color::Indexed(202),
+    cyan: Color::Indexed(111),
+    mint: Color::Indexed(78),
+    amber: Color::Indexed(209),
+    rose: Color::Indexed(203),
+    add_bg: Color::Indexed(22),
+    del_bg: Color::Indexed(52),
 };
 
 /// `NO_COLOR` theme: everything inherits the terminal.
@@ -172,15 +171,15 @@ mod tests {
 
     #[test]
     fn aurora_rgb_values_match_the_design_tokens() {
-        assert_eq!(AURORA.bg, rgb(0x07090d));
-        assert_eq!(AURORA.violet, rgb(0xa78bfa));
-        assert_eq!(AURORA.del_bg, rgb(0x2f1219));
+        assert_eq!(AURORA.bg, rgb(0x171611));
+        assert_eq!(AURORA.violet, rgb(0xf05216));
+        assert_eq!(AURORA.del_bg, rgb(0x3b201b));
     }
 
     #[test]
-    fn indexed_fallback_keeps_surfaces_reset() {
-        assert_eq!(AURORA_256.bg, Color::Reset);
-        assert_eq!(AURORA_256.panel, Color::Reset);
-        assert_eq!(AURORA_256.violet, Color::Indexed(141));
+    fn indexed_fallback_uses_dark_surfaces() {
+        assert_eq!(AURORA_256.bg, Color::Indexed(234));
+        assert_eq!(AURORA_256.panel, Color::Indexed(235));
+        assert_eq!(AURORA_256.violet, Color::Indexed(202));
     }
 }

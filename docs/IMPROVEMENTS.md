@@ -9,6 +9,21 @@ why.
 
 ## 1. Changelog
 
+### Dual interactive clients and terminal UI refresh (2026-12-21)
+
+- **Terminal UI retained as a product feature**: `nexus-tui` is the native
+  Ratatui client in `src/tui/`, with a dark charcoal and orange palette,
+  Ask/Plan/Build mode navigation, a two-column home screen, and a Build
+  workbench for Diff, Tests, Plan, and Files.
+- **Web and terminal can run together**: both interactive clients connect to
+  the same Rust backend and reflect the same workspace session. The server's
+  turn latch serializes generation. `bun run studio` launches the backend,
+  browser app, and TUI; the one-shot `nexus` CLI remains available for shell
+  automation and piped prompts.
+- **Documentation split by surface**: `TERMINAL_UI.md` covers the native
+  client, `WEB_UI.md` covers browser-specific behavior, and `ARCHITECTURE.md`
+  describes their shared engine and transport.
+
 ### Hot-path performance & backend hardening pass (2026-12-07)
 
 Measured with `cargo bench --bench hot_paths` (best of 9, release profile):
@@ -294,10 +309,10 @@ model-decided rethinking — no user command, no depth guessing.
 
 ### Universal computer-work system prompt — Skill Calibration + capability maps (2026-11-05)
 
-The browser product is no longer a coding assistant with extras; it is a
-general computer-work harness (programming in every sector, office documents,
-writing, data, automation) for users of every skill level and language. The
-system prompt was reorganized around that contract. TS-parity sections and
+Nexus Studio is a general computer-work harness (programming in every sector,
+office documents, writing, data, automation) for users of every skill level
+and language. The browser and terminal clients use this shared engine
+contract. The system prompt was reorganized around it. TS-parity sections and
 string-locks are untouched; everything new is Rust-native and composed into
 all five modes.
 

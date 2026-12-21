@@ -12,13 +12,18 @@ use crate::tui::ui::widgets::{keycap, text_width};
 
 pub fn draw(f: &mut Frame, area: Rect, app: &App) {
     let t = &app.theme;
+    let panel_label = if app.is_build_mode() && !app.is_home() {
+        "workbench"
+    } else {
+        "sidebar"
+    };
     let block = Block::default()
         .borders(Borders::TOP)
         .border_style(Style::new().fg(t.line));
     let inner = block.inner(area);
     f.render_widget(block, area);
 
-    // Idle footer also carries the palette/sidebar hints (Home mockup);
+    // Idle footer also carries the palette/workbench hints (Home mockup);
     // busy/permission footers keep the narrower status-only cluster.
     let idle_hints =
         !app.busy && app.permissions.front().is_none() && !app.palette_open;
@@ -51,7 +56,7 @@ pub fn draw(f: &mut Frame, area: Rect, app: &App) {
         spans.push(keycap(t, "^K"));
         spans.push(Span::styled(" palette  ", Style::new().fg(t.mute)));
         spans.push(keycap(t, "^B"));
-        spans.push(Span::styled(" sidebar", Style::new().fg(t.mute)));
+        spans.push(Span::styled(format!(" {panel_label}"), Style::new().fg(t.mute)));
     } else {
         spans.push(keycap(t, "enter"));
         spans.push(Span::styled(" send  ", Style::new().fg(t.mute)));
@@ -77,7 +82,7 @@ pub fn draw(f: &mut Frame, area: Rect, app: &App) {
         right_spans.push(keycap(t, "^K"));
         right_spans.push(Span::styled(" palette  ", Style::new().fg(t.mute)));
         right_spans.push(keycap(t, "^B"));
-        right_spans.push(Span::styled(" sidebar   ", Style::new().fg(t.mute)));
+        right_spans.push(Span::styled(format!(" {panel_label}   "), Style::new().fg(t.mute)));
     }
     right_spans.push(Span::styled(
         app.glyphs.dot.to_string(),

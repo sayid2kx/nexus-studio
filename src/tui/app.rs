@@ -140,6 +140,7 @@ pub struct App {
     pub composer: String,
     pub cursor: usize,
     pub home_index: usize,
+    pub workbench_index: usize,
     pub sidebar_visible: bool,
     pub palette_open: bool,
     pub palette_query: String,
@@ -190,6 +191,7 @@ impl App {
             composer: String::new(),
             cursor: 0,
             home_index: 0,
+            workbench_index: 0,
             sidebar_visible: true,
             palette_open: false,
             palette_query: String::new(),
@@ -234,6 +236,10 @@ impl App {
 
     pub fn effective_mode(&self) -> TaskMode {
         self.mode_override.unwrap_or(self.server_mode)
+    }
+
+    pub fn is_build_mode(&self) -> bool {
+        matches!(self.effective_mode(), TaskMode::Code | TaskMode::Debug)
     }
 
     pub fn model_short(&self) -> &'static str {
@@ -658,6 +664,23 @@ impl App {
         }
         if ctrl && key.code == KeyCode::Char('b') {
             self.sidebar_visible = !self.sidebar_visible;
+            self.touch();
+            return Vec::new();
+        }
+
+        if key.modifiers.contains(KeyModifiers::ALT) && !ctrl {
+            match key.code {
+                KeyCode::Char('a' | 'A') => self.mode_override = Some(TaskMode::General),
+                KeyCode::Char('p' | 'P') => self.mode_override = Some(TaskMode::Architect),
+                KeyCode::Char('b' | 'B') => self.mode_override = Some(TaskMode::Code),
+                KeyCode::Char('1') => self.workbench_index = 0,
+                KeyCode::Char('2') => self.workbench_index = 1,
+                KeyCode::Char('3') => self.workbench_index = 2,
+                KeyCode::Char('4') => self.workbench_index = 3,
+                KeyCode::Left => self.workbench_index = self.workbench_index.saturating_sub(1),
+                KeyCode::Right => self.workbench_index = (self.workbench_index + 1).min(3),
+                _ => return Vec::new(),
+            }
             self.touch();
             return Vec::new();
         }
