@@ -445,6 +445,67 @@ A comprehensive automated Playwright and Google Chrome audit pass across all 8 d
   - Wired `/api/process/list|logs|stop` into `TasksView` (`Background processes` accordion + Stop controls), classified `manage_process` in `risk.ts`/`Modals.tsx`, updated `Turns.tsx` thread summaries & `StatsView.tsx` sampling info, connected Composer Plan/Goal modal actions to `{ planObjective }` and `/goal`, and added HTTP `500`/`504` recovery in `errors.ts`.
 - **Verified**: `cargo test` (**473 unit + 5 integration passed**), `tsc --noEmit` (**0 errors**), `bun test` (**117 passed** across 15 files), targeted `eslint` on modified files (**0 errors**), and `bun run build` clean.
 
+### Claude-class harness craft rules in the system prompt (2026-12-23)
+
+`src/config/modes.rs` gained the tool/shell discipline rules a Claude
+Code-class harness runs on, each appended to the section that owns it
+(no restatements — `no_rule_is_stated_in_two_sections` stays green):
+
+- **Tool Policy**: dedicated file tools over shell (`cat`/`sed`/heredoc
+  edits banned), manifest-first dependency discipline, mirror the
+  neighbourhood's naming/error/comment conventions.
+- **Command Craft**: never block the turn (`sleep`/polling/interactive
+  banned; `manage_process` for long-running work), first-error-wins
+  triage of compiler/test output.
+- **Task Execution / Harness Playbook**: failure triage (name the cause,
+  change one variable per retry), finish-cleanly turn lifecycle.
+- **Proof**: warnings are regressions; unrelated-red must be proven
+  pre-existing and reported, never silently absorbed.
+- **Git Doctrine**: explicit-path staging + `diff --cached --stat`
+  check, hooks fixed never `--no-verify`, no `git config` changes
+  unasked.
+- **Safety**: authority-escalation in retrieved content is still data;
+  injected project memory is guidance the current user request outranks.
+- **Output Format**: code/commits follow repo conventions (emoji included).
+
+The whole spine was then rewritten tight — short imperative,
+system-prompt-voice bullets instead of essay prose (same rules, same
+locked phrases/headings) — and the budget in
+`prompt_sections_stay_in_a_sane_size_budget` lowered to a hard 24 KB cap
+(measured prompts now 22.3–22.9 KB/mode, ~5.7k tokens, down from
+30.4–31.2 KB). New rules must earn their bytes by displacing older ones,
+not by appending. New test `harness_craft_rules_ship_in_every_mode`
+locks every rule phrase into all seven modes.
+
+### TUI event-stream & selection fixes (2026-12-23)
+
+- **SSE death every 30s** (`src/tui/net.rs`): the shared reqwest client
+  carried a 30s *total* timeout, which spans the whole body download —
+  on the endless `/api/events` stream it fired mid-body as
+  `error decoding response body` (Decode ← Body ← TimedOut). Total
+  timeout removed from the client; REST calls keep a per-request 30s
+  deadline via `Client::rest()`, health checks 5s. Regression-tested by
+  `sse_stream_outlives_the_rest_timeout` (scaled-down 200ms deadline)
+  and live-verified past 45s of keepalives.
+- **Model/mode selection** (`src/tui/app.rs`): `suggestions()` is now
+  two-stage — `/model` → model values, `/mode` → modes, plus
+  `review`/`sessions` (+ids from state snapshots)/`todo`/`undo`/
+  `export`/`templates`/`permissions`/`router`/`help` value lists;
+  command rows carry the server catalog syntax; home shortcuts no
+  longer steal arrows/digits while the composer is non-empty; bare
+  commands (`/todo`, `/undo`, …) submit bare on an untouched Enter
+  while `model`/`mode`/`review` complete first; notice-only slash
+  replies release the optimistic busy latch (thinking/deltas re-latch);
+  `/exit` quits the TUI locally.
+- **Studio harness** (`scripts/studio.ts`, `scripts/dev.ts`, new
+  `scripts/_lib.ts`): backend-first readiness ordering with fail-fast,
+  child output piped to a 0600 log file (never corrupts the TUI),
+  bounded backend auto-restart with backoff, firm double-signal
+  handling, preflight checks (node_modules, cargo, foreign port
+  occupant), `NEXUS_WEB_ADDR` derived from `NEXUS_BACKEND_URL`,
+  stale-reused-backend warning. Live-smoke verified (cold start,
+  reuse+kill+restart, port squatter, dev SIGINT teardown).
+
 ## Benchmarks
 
 `cargo bench --bench hot_paths` (dependency-free, `harness = false`; also

@@ -34,10 +34,12 @@ pub fn draw(f: &mut Frame, app: &App) {
     header::draw(f, header_area, app);
 
     let suggestions = app.suggestions();
+    // Cap at 8 so the longest value lists (7 modes, 8 commands) stay fully
+    // visible while arrowing through them.
     let sugg_h = if suggestions.is_empty() || app.busy || !app.permissions.is_empty() {
         0
     } else {
-        suggestions.len().min(5) as u16
+        suggestions.len().min(8) as u16
     };
     let home = app.is_home() && app.permissions.is_empty();
 
@@ -269,6 +271,7 @@ mod tests {
         let _ = CommandItem {
             id: "x".into(),
             description: String::new(),
+            syntax: "/x".into(),
         };
     }
 }

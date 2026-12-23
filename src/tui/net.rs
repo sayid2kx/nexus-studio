@@ -27,6 +27,19 @@ use super::app::CommandItem;
 /// backpressures the stream instead of growing memory without bound.
 pub const SSE_CHANNEL_CAPACITY: usize = 256;
 
+/// Total deadline for finite REST calls (state snapshot, commands, message
+/// POST, permission/question replies). Applied **per request**, never to
+/// the SSE stream and never on the shared client builder: reqwest's total
+/// timeout spans the entire body download, so on the endless
+/// `/api/events` stream it fired mid-body every 30s and surfaced as
+/// `error decoding response body` (Decode ← Body ← TimedOut), tearing the
+/// stream down on a 30s cycle no matter what the user was doing.
+const REST_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Deadline for the unauthenticated liveness probe, polled while a
+/// spawned backend is still booting.
+const HEALTH_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// One stamped envelope frame.
 #[derive(Debug, Clone)]
 pub struct Frame {
@@ -76,24 +89,36 @@ fn token_path() -> Option<PathBuf> {
 }
 
 /// HTTP client for the sidecar REST surface.
+///
+/// The shared `reqwest::Client` deliberately carries **no** total
+/// timeout: reqwest applies a total timeout from connect until the
+/// response body finishes, which on the endless SSE stream is a death
+/// sentence at the deadline (`error decoding response body`). Finite
+/// REST calls opt into [`Client::REST_TIMEOUT`] per request instead
+/// (see `rest()`); only the connect phase is bounded client-wide.
 #[derive(Clone)]
 pub struct Client {
     http: reqwest::Client,
     base: String,
     token: Option<String>,
+    rest_timeout: Duration,
 }
 
 impl Client {
     pub fn new(token: Option<String>) -> Result<Self> {
+        Self::build(token, backend_url(), REST_TIMEOUT)
+    }
+
+    fn build(token: Option<String>, base: String, rest_timeout: Duration) -> Result<Self> {
         let _ = crate::crypto::tls::ensure_pqc_crypto_provider();
         let http = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(5))
-            .timeout(Duration::from_secs(30))
             .build()?;
         Ok(Self {
             http,
-            base: backend_url(),
+            base,
             token,
+            rest_timeout,
         })
     }
 
@@ -108,9 +133,20 @@ impl Client {
         }
     }
 
+    /// Auth + the finite-REST total deadline. Every short-lived call goes
+    /// through here; the SSE stream must use `auth()` alone so no total
+    /// deadline is ever applied to its endless body.
+    fn rest(&self, req: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        self.auth(req).timeout(self.rest_timeout)
+    }
+
     pub async fn health_ok(&self) -> bool {
         matches!(
-            self.http.get(format!("{}/api/health", self.base)).send().await,
+            self.http
+                .get(format!("{}/api/health", self.base))
+                .timeout(HEALTH_TIMEOUT)
+                .send()
+                .await,
             Ok(res) if res.status().is_success()
         )
     }
@@ -153,7 +189,7 @@ impl Client {
 
     pub async fn fetch_state(&self) -> Result<Value> {
         let res = self
-            .auth(self.http.get(format!("{}/api/state", self.base)))
+            .rest(self.http.get(format!("{}/api/state", self.base)))
             .send()
             .await?;
         check_status(res, "fetching state").await
@@ -161,7 +197,7 @@ impl Client {
 
     pub async fn fetch_commands(&self) -> Result<Vec<CommandItem>> {
         let res = self
-            .auth(self.http.get(format!("{}/api/commands", self.base)))
+            .rest(self.http.get(format!("{}/api/commands", self.base)))
             .send()
             .await?;
         let value = check_status(res, "fetching commands").await?;
@@ -170,7 +206,7 @@ impl Client {
 
     pub async fn send_message(&self, body: &Value) -> Result<()> {
         let res = self
-            .auth(
+            .rest(
                 self.http
                     .post(format!("{}/api/message", self.base))
                     .json(body),
@@ -183,7 +219,7 @@ impl Client {
 
     pub async fn cancel(&self) -> Result<()> {
         let res = self
-            .auth(self.http.post(format!("{}/api/cancel", self.base)))
+            .rest(self.http.post(format!("{}/api/cancel", self.base)))
             .send()
             .await?;
         check_status(res, "interrupting").await?;
@@ -192,7 +228,7 @@ impl Client {
 
     pub async fn permission_reply(&self, id: &str, decision: &str) -> Result<()> {
         let res = self
-            .auth(
+            .rest(
                 self.http
                     .post(format!("{}/api/permission", self.base))
                     .json(&json!({ "decision": decision, "id": id })),
@@ -205,7 +241,7 @@ impl Client {
 
     pub async fn question_skip(&self, id: &str) -> Result<()> {
         let res = self
-            .auth(
+            .rest(
                 self.http
                     .post(format!("{}/api/question", self.base))
                     .json(&json!({ "answers": [], "id": id })),
@@ -219,6 +255,12 @@ impl Client {
     /// Open the SSE stream. The first frame is always the `state`
     /// snapshot (server contract), so a fresh connect renders
     /// immediately with no separate round-trip.
+    ///
+    /// Deliberately uses `auth()` only — **no total timeout**. The body
+    /// is endless; any total deadline kills it mid-stream (reqwest wraps
+    /// the resulting `TimedOut` as a `Decode` error: "error decoding
+    /// response body"). The connect timeout on the shared client still
+    /// bounds establishing the connection.
     pub async fn open_events(&self) -> Result<reqwest::Response> {
         let res = self
             .auth(self.http.get(format!("{}/api/events", self.base)))
@@ -293,39 +335,76 @@ pub fn parse_commands(value: &Value) -> Vec<CommandItem> {
             .as_str()
             .unwrap_or_default()
             .to_string();
-        out.push(CommandItem { id, description });
+        // Server catalog syntax ("/review [commit|last|branch|staged]"):
+        // the row hint that teaches a command's arguments. Fall back to
+        // the bare command when a payload omits it.
+        let syntax = item["syntax"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("/{id}"));
+        out.push(CommandItem {
+            id,
+            description,
+            syntax,
+        });
     }
     out
 }
 
-/// Shared fallback when `/api/commands` is unreachable.
+/// Shared fallback when `/api/commands` is unreachable. Syntax strings
+/// mirror the server catalog (`config/commands.rs`) so rows teach each
+/// command's arguments even offline.
 pub fn fallback_commands() -> Vec<CommandItem> {
     [
-        ("plan", "Research read-only, then propose a plan"),
-        ("go", "Execute the approved plan task by task"),
-        ("goal", "Autonomous milestone engine"),
-        ("review", "Code review (commit / branch / staged / tree)"),
-        ("undo", "Restore the last checkpointed file state"),
-        ("redo", "Re-solve the previous turn with feedback"),
-        ("compact", "Summarize history to reclaim context"),
-        ("todo", "Live task checklist"),
-        ("sessions", "Session vault (MongoDB)"),
-        ("model", "Switch model (flash-lite, hydrogen)"),
+        ("plan", "Research read-only, then propose a plan", "/plan <objective>"),
+        ("go", "Execute the approved plan task by task", "/go [focus]"),
+        ("goal", "Autonomous milestone engine", "/goal <objective>"),
+        (
+            "review",
+            "Code review (commit / branch / staged / tree)",
+            "/review [commit|last|branch|staged]",
+        ),
+        ("undo", "Restore the last checkpointed file state", "/undo [list]"),
+        (
+            "redo",
+            "Re-solve the previous turn with feedback",
+            "/redo [what was wrong]",
+        ),
+        ("compact", "Summarize history to reclaim context", "/compact"),
+        ("todo", "Live task checklist", "/todo [clear]"),
+        (
+            "sessions",
+            "Session vault (MongoDB)",
+            "/sessions [new|list|load|delete|clear]",
+        ),
+        (
+            "model",
+            "Switch model (flash-lite, hydrogen)",
+            "/model [lite|hydrogen] [prompt]",
+        ),
         (
             "mode",
             "Switch task mode (coding, architect, debug, …)",
+            "/mode [code|architect|debug|general|creative] [prompt]",
         ),
-        ("new", "Start a fresh session"),
-        ("clear", "Wipe the visible transcript"),
-        ("doctor", "Environment diagnostics"),
-        ("help", "Command help"),
-        ("export", "Export the conversation"),
-        ("stats", "Session telemetry"),
+        ("new", "Start a fresh session", "/new"),
+        ("clear", "Wipe the visible transcript", "/clear"),
+        ("doctor", "Environment diagnostics", "/doctor"),
+        ("help", "Command help", "/help"),
+        (
+            "export",
+            "Export the conversation",
+            "/export [md|html|json]",
+        ),
+        ("stats", "Session telemetry", "/stats"),
+        ("exit", "Quit the terminal UI", "/exit"),
     ]
     .iter()
-    .map(|(id, description)| CommandItem {
+    .map(|(id, description, syntax)| CommandItem {
         id: (*id).to_string(),
         description: (*description).to_string(),
+        syntax: (*syntax).to_string(),
     })
     .collect()
 }
@@ -405,5 +484,128 @@ mod tests {
         assert!(is_local_base("http://127.0.0.1:7421"));
         assert!(is_local_base("http://localhost:7421"));
         assert!(!is_local_base("http://example.com:7421"));
+    }
+
+    /// Read one HTTP request head (up to the blank line) off a test socket.
+    async fn read_head(sock: &mut tokio::net::TcpStream) {
+        use tokio::io::AsyncReadExt as _;
+        let mut buf = [0u8; 2048];
+        let mut n = 0;
+        while n < buf.len() {
+            match sock.read(&mut buf[n..]).await {
+                Ok(0) | Err(_) => break,
+                Ok(m) => {
+                    n += m;
+                    if buf[..n].windows(4).any(|w| w == b"\r\n\r\n") {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Regression: the shared client once carried a 30s **total** timeout.
+    /// Reqwest's total timeout spans the whole body download, so the
+    /// endless SSE stream died at exactly 30s with
+    /// `error decoding response body` (Decode <- Body <- TimedOut) and
+    /// reconnected on a 30s cycle. Scaled down here: a 200ms REST deadline
+    /// must bound finite calls while the SSE stream sails straight past it.
+    #[tokio::test]
+    async fn sse_stream_outlives_the_rest_timeout() {
+        use futures_util::StreamExt as _;
+        use std::time::Instant;
+        use tokio::io::AsyncWriteExt as _;
+
+        let rest_timeout = Duration::from_millis(200);
+
+        // Minimal SSE server: one chunked frame every 50ms, forever.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let Ok((mut sock, _)) = listener.accept().await else {
+                return;
+            };
+            read_head(&mut sock).await;
+            let _ = sock
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\
+                      transfer-encoding: chunked\r\n\r\n",
+                )
+                .await;
+            let frame = b"data: {\"type\":\"state\"}\n\n";
+            loop {
+                let mut chunk = format!("{:x}\r\n", frame.len()).into_bytes();
+                chunk.extend_from_slice(frame);
+                chunk.extend_from_slice(b"\r\n");
+                if sock.write_all(&chunk).await.is_err() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        });
+
+        let client = Client::build(None, format!("http://{addr}"), rest_timeout).unwrap();
+
+        // The wiring itself: REST carries the deadline, SSE carries none.
+        let rest_req = client
+            .rest(client.http.get("http://127.0.0.1/api/state"))
+            .build()
+            .unwrap();
+        assert_eq!(rest_req.timeout(), Some(&rest_timeout));
+        let sse_req = client
+            .auth(client.http.get("http://127.0.0.1/api/events"))
+            .build()
+            .unwrap();
+        assert_eq!(sse_req.timeout(), None);
+
+        // Behaviour: frames keep arriving far beyond the REST deadline,
+        // with no decode error tearing the stream down.
+        let res = client.open_events().await.unwrap();
+        let mut stream = res.bytes_stream();
+        let started = Instant::now();
+        let mut chunks = 0usize;
+        while started.elapsed() < rest_timeout * 6 {
+            match tokio::time::timeout(Duration::from_millis(300), stream.next()).await {
+                Ok(Some(Ok(_))) => chunks += 1,
+                Ok(Some(Err(err))) => {
+                    panic!("SSE died after {:?}: {err}", started.elapsed())
+                }
+                Ok(None) => panic!("SSE ended after {:?}", started.elapsed()),
+                Err(_) => {}
+            }
+        }
+        assert!(
+            chunks >= 5,
+            "expected repeated frames past the REST deadline, got {chunks} in {:?}",
+            started.elapsed()
+        );
+    }
+
+    /// The per-request REST deadline is real: a stalling endpoint fails
+    /// fast instead of hanging the UI.
+    #[tokio::test]
+    async fn rest_calls_keep_their_total_timeout() {
+        use std::time::Instant;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            if let Ok((mut sock, _)) = listener.accept().await {
+                read_head(&mut sock).await;
+                // Stall: accept the request, never respond.
+                tokio::time::sleep(Duration::from_secs(10)).await;
+            }
+        });
+
+        let client =
+            Client::build(None, format!("http://{addr}"), Duration::from_millis(200)).unwrap();
+        let started = Instant::now();
+        let res = client.fetch_state().await;
+        assert!(res.is_err(), "stalled REST call must fail, got {res:?}");
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "REST deadline did not fire promptly: {:?}",
+            started.elapsed()
+        );
     }
 }

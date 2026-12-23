@@ -178,10 +178,13 @@ pub fn draw_palette(f: &mut Frame, area: Rect, app: &App) {
             ),
         ];
         if !item.description.is_empty() {
+            // Description + usage syntax (e.g. "/review [commit|last|…]")
+            // so argument-taking commands teach their arguments here too.
+            let hint = crate::tui::app::syntax_hint(item);
             spans.push(Span::styled(
                 format!(
                     "  {}",
-                    truncate(&item.description, inner_w.saturating_sub(item.id.len() + 4))
+                    truncate(&hint, inner_w.saturating_sub(item.id.len() + 4))
                 ),
                 Style::new().fg(t.mute),
             ));

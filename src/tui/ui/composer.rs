@@ -110,8 +110,15 @@ fn draw_meta(f: &mut Frame, area: Rect, app: &App) {
     f.render_widget(Paragraph::new(Line::from(spans)), area);
 }
 
-/// Slash-command suggestions rendered above the composer.
-pub fn draw_suggestions(f: &mut Frame, area: Rect, app: &App, items: &[crate::tui::app::CommandItem]) {
+/// Slash suggestions rendered above the composer: command names at the
+/// first stage, accepted values (`gemini-4-hydrogen`, `architect`,
+/// session titles, …) at the second.
+pub fn draw_suggestions(
+    f: &mut Frame,
+    area: Rect,
+    app: &App,
+    items: &[crate::tui::app::SuggestionItem],
+) {
     let t = &app.theme;
     let mut lines: Vec<Line> = Vec::new();
     for (i, item) in items.iter().enumerate() {
@@ -124,11 +131,11 @@ pub fn draw_suggestions(f: &mut Frame, area: Rect, app: &App, items: &[crate::tu
         }
         spans.push(if selected {
             Span::styled(
-                format!("/{}", item.id),
+                item.label.clone(),
                 Style::new().fg(t.text).add_modifier(Modifier::BOLD),
             )
         } else {
-            Span::styled(format!("/{}", item.id), Style::new().fg(t.text))
+            Span::styled(item.label.clone(), Style::new().fg(t.text))
         });
         if !item.description.is_empty() {
             spans.push(Span::styled(

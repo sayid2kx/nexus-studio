@@ -52,6 +52,32 @@ impl PermissionView {
 pub struct CommandItem {
     pub id: String,
     pub description: String,
+    /// Usage syntax from the server catalog (e.g. `/review [commit|last|…]`),
+    /// shown next to the description so argument-taking commands teach
+    /// their arguments before the user commits to one.
+    pub syntax: String,
+}
+
+/// One stored session from the server's state snapshot, offered as a
+/// completion value for `/sessions load <id>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionHint {
+    pub id: String,
+    pub title: String,
+}
+
+/// One row in the composer's suggestion list. Two stages share the list:
+/// the command stage (`/model`) and — once the command takes a value —
+/// the value stage after the space (`/model ` → the available models,
+/// `/mode ` → the available modes), so picking a model/mode never needs
+/// guesswork about what values exist.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SuggestionItem {
+    /// Row label (`/model`, `gemini-4-hydrogen`, `architect`, …).
+    pub label: String,
+    /// Full composer text produced by accepting the row.
+    pub insert: String,
+    pub description: String,
 }
 
 /// Side effects the event loop executes on the app's behalf.
@@ -146,8 +172,23 @@ pub struct App {
     pub palette_query: String,
     pub palette_index: usize,
     pub commands: Vec<CommandItem>,
+    /// Stored sessions from the latest state snapshot (completion values
+    /// for `/sessions load <id>`).
+    pub sessions: Vec<SessionHint>,
     pub sugg_index: usize,
     sugg_suppressed: bool,
+    /// The user arrowed through the current suggestion list. Enter right
+    /// after a trailing space with no navigation/typing submits the bare
+    /// command (the primary action for `/todo`, `/undo`, `/export`, …);
+    /// once touched, Enter accepts the highlighted value instead.
+    sugg_touched: bool,
+    /// A `/` submit is in flight. Notice-only slash arms on the server
+    /// (model/mode switches, todo, export, help, …) answer with a system
+    /// commit and never emit `turnFinished` or a `busy` envelope, so the
+    /// optimistic latch from `submit()` is released when that system
+    /// commit lands — unless turn activity (`thinking`/`streamDelta`)
+    /// shows a real turn took over, which re-latches via those arms.
+    slash_pending: bool,
     pub spinner: usize,
     pub turn_started: Option<Instant>,
     /// Transient status line (send failures, skips, auth warnings).
@@ -197,8 +238,11 @@ impl App {
             palette_query: String::new(),
             palette_index: 0,
             commands: Vec::new(),
+            sessions: Vec::new(),
             sugg_index: 0,
             sugg_suppressed: false,
+            sugg_touched: false,
+            slash_pending: false,
             spinner: 0,
             turn_started: None,
             notice: None,
@@ -230,6 +274,7 @@ impl App {
     /// A failed send must clear the optimistic busy latch.
     pub fn note_send_failed(&mut self, msg: String) {
         self.busy = false;
+        self.slash_pending = false;
         self.turn_started = None;
         self.set_notice(msg);
     }
@@ -267,25 +312,163 @@ impl App {
         self.touch();
     }
 
-    /// Slash suggestions for the current composer text ("/" prefix, no
-    /// space yet). Empty when suppressed (Esc dismissed them).
-    pub fn suggestions(&self) -> Vec<CommandItem> {
+    /// Slash suggestions for the current composer text. Two stages:
+    ///
+    /// * `/mo` — command names (prefix-filtered).
+    /// * `/model `, `/review `, `/sessions load `, … — the *values* that
+    ///   command accepts, keyed by the tokens already typed. Completion
+    ///   always ends the composer with a space, so the next Enter submits.
+    ///
+    /// Commands whose argument is free text (objectives, prompts, paths)
+    /// offer no values: the typed text submits directly. Empty when
+    /// suppressed (Esc dismissed the list).
+    pub fn suggestions(&self) -> Vec<SuggestionItem> {
         if self.sugg_suppressed {
             return Vec::new();
         }
-        let Some(query) = self.composer.strip_prefix('/') else {
+        let Some(body) = self.composer.strip_prefix('/') else {
             return Vec::new();
         };
-        if query.contains(' ') || query.contains('\n') {
+        if body.contains('\n') {
             return Vec::new();
         }
-        let q = query.to_ascii_lowercase();
-        self.commands
-            .iter()
-            .filter(|c| c.id.to_ascii_lowercase().starts_with(&q))
-            .take(8)
-            .cloned()
-            .collect()
+        // Tokens already completed vs. the token being typed ("" right
+        // after a space). "/model hy" → head ["model"], typing "hy";
+        // "/model" → head [], typing "model" (command stage).
+        let mut parts = body.split(' ');
+        let typing = parts.next_back().unwrap_or("").to_ascii_lowercase();
+        let head: Vec<String> = parts.map(|p| p.to_ascii_lowercase()).collect();
+        if head.is_empty() {
+            return self
+                .commands
+                .iter()
+                .filter(|c| c.id.to_ascii_lowercase().starts_with(&typing))
+                .take(8)
+                .map(|c| SuggestionItem {
+                    label: format!("/{}", c.id),
+                    insert: format!("/{} ", c.id),
+                    description: syntax_hint(c),
+                })
+                .collect();
+        }
+        self.value_suggestions(&head, &typing)
+    }
+
+    /// Value-stage rows for the completed tokens in `head`. Only commands
+    /// with an enumerable argument set appear here; each entry mirrors
+    /// what the server's slash ladder actually accepts.
+    fn value_suggestions(&self, head: &[String], typing: &str) -> Vec<SuggestionItem> {
+        let head: Vec<&str> = head.iter().map(String::as_str).collect();
+        let insert_for = |value: &str| format!("/{} {} ", head.join(" "), value);
+        let pick = |values: &[(&str, &str)]| -> Vec<SuggestionItem> {
+            values
+                .iter()
+                .filter(|(v, _)| v.to_ascii_lowercase().starts_with(typing))
+                .map(|(v, d)| SuggestionItem {
+                    label: (*v).to_string(),
+                    insert: insert_for(v),
+                    description: (*d).to_string(),
+                })
+                .collect()
+        };
+        match head.as_slice() {
+            ["model"] => GeminiModel::ALL
+                .iter()
+                .filter(|m| model_value_matches(**m, typing))
+                .map(|m| {
+                    let current = GeminiModel::parse(&self.model_id) == Some(*m);
+                    SuggestionItem {
+                        label: m.as_str().to_string(),
+                        insert: insert_for(m.as_str()),
+                        description: format!(
+                            "{}{}",
+                            m.display_name(),
+                            if current { " · current" } else { "" }
+                        ),
+                    }
+                })
+                .collect(),
+            ["mode"] => TaskMode::ALL
+                .iter()
+                .filter(|m| m.as_str().starts_with(typing))
+                .map(|m| {
+                    let current = self.effective_mode() == *m;
+                    SuggestionItem {
+                        label: m.as_str().to_string(),
+                        insert: insert_for(m.as_str()),
+                        description: format!(
+                            "{}{}",
+                            mode_chip_label(*m),
+                            if current { " · current" } else { "" }
+                        ),
+                    }
+                })
+                .collect(),
+            ["review"] => pick(&[
+                ("staged", "Review staged changes"),
+                ("commit", "Review a commit — type its ref next"),
+                ("last", "Review recent commits — optional count next"),
+                ("branch", "Review a branch — type its name next"),
+            ]),
+            ["sessions"] | ["session"] => pick(&[
+                ("new", "Start a new session"),
+                ("list", "List stored sessions"),
+                ("load", "Resume a stored session — pick one next"),
+            ]),
+            ["sessions", "load"] | ["session", "load"] => self
+                .sessions
+                .iter()
+                .filter(|s| {
+                    typing.is_empty()
+                        || s.id.to_ascii_lowercase().starts_with(typing)
+                        || s.title.to_ascii_lowercase().contains(typing)
+                })
+                .take(8)
+                .map(|s| SuggestionItem {
+                    label: truncate(&s.title, 40),
+                    insert: insert_for(&s.id),
+                    description: s.id.clone(),
+                })
+                .collect(),
+            ["todo"] => pick(&[("clear", "Reset the checklist")]),
+            ["undo"] => pick(&[("list", "List file edit checkpoints")]),
+            ["export"] | ["download"] => pick(&[
+                ("md", "Markdown transcript"),
+                ("html", "Standalone HTML file"),
+                ("json", "JSON transcript"),
+            ]),
+            ["templates"] | ["template"] => pick(&[
+                ("coding", "Coding templates"),
+                ("content", "Content templates"),
+                ("medical", "Medical templates"),
+                ("education", "Education templates"),
+            ]),
+            ["permissions"] | ["permission"] | ["yolo"] | ["auto"] => pick(&[
+                ("on", "Auto-approve gated tools (YOLO)"),
+                ("off", "Ask before gated tools"),
+                ("status", "Show the permission profile"),
+                ("clear", "Clear session permission grants"),
+            ]),
+            ["router"] | ["route"] => pick(&[
+                ("auto", "Adaptive routing"),
+                ("fast", "Fast, concise route — then your query"),
+                ("deep", "Deep reasoning route — then your query"),
+                ("codex", "Codex canvas route — then your query"),
+                ("chart", "Chart route — then your query"),
+            ]),
+            ["help"] | ["h"] => self
+                .commands
+                .iter()
+                .filter(|c| c.id.to_ascii_lowercase().starts_with(typing))
+                .take(8)
+                .map(|c| SuggestionItem {
+                    label: format!("/{}", c.id),
+                    insert: insert_for(&c.id),
+                    description: syntax_hint(c),
+                })
+                .collect(),
+            _ => Vec::new(),
+        }
     }
 
     /// Palette rows filtered by the palette query.
@@ -407,16 +590,35 @@ impl App {
         match env["type"].as_str() {
             Some("state") => {
                 self.apply_snapshot_fields(env);
+                // Busy is now server-authoritative; drop the optimistic flag.
+                self.slash_pending = false;
                 Vec::new()
             }
             Some("historyCommitted") => {
                 if let Ok(item) = serde_json::from_value::<HistoryItem>(env["item"].clone()) {
                     let is_assistant = matches!(&item, HistoryItem::Message(m) if m.role == Role::Assistant);
+                    let is_system = matches!(&item, HistoryItem::Message(m) if m.role == Role::System);
                     self.history.push(item);
                     if is_assistant {
                         self.draft.clear();
                         self.thought.clear();
                         self.tools.clear();
+                    }
+                    // Notice-only slash answer: release the optimistic latch
+                    // (the server sends no turnFinished for these). Guarded
+                    // on no turn activity so a mid-turn system notice (e.g.
+                    // the "/plan" preamble before its turn starts) is
+                    // re-latched by the thinking/streamDelta arms instead
+                    // of unlocking the composer for the whole turn.
+                    if is_system
+                        && self.slash_pending
+                        && self.draft.is_empty()
+                        && self.tools.is_empty()
+                        && !self.thinking
+                    {
+                        self.busy = false;
+                        self.slash_pending = false;
+                        self.turn_started = None;
                     }
                 }
                 self.touch();
@@ -439,6 +641,9 @@ impl App {
                 Vec::new()
             }
             Some("streamDelta") => {
+                // Turn activity: a real turn owns the latch now.
+                self.busy = true;
+                self.slash_pending = false;
                 if let Some(text) = env["text"].as_str() {
                     self.draft.push_str(text);
                 }
@@ -454,8 +659,14 @@ impl App {
             }
             Some("thinking") => {
                 self.thinking = env["active"].as_bool().unwrap_or(false);
-                if self.thinking && self.turn_started.is_none() {
-                    self.turn_started = Some(Instant::now());
+                if self.thinking {
+                    // Turn activity re-latches (e.g. a turn-spawning slash
+                    // command whose preamble notice already landed).
+                    self.busy = true;
+                    self.slash_pending = false;
+                    if self.turn_started.is_none() {
+                        self.turn_started = Some(Instant::now());
+                    }
                 }
                 self.touch();
                 Vec::new()
@@ -474,6 +685,7 @@ impl App {
             }
             Some("busy") => {
                 self.busy = env["busy"].as_bool().unwrap_or(false);
+                self.slash_pending = false;
                 if !self.busy {
                     self.thinking = false;
                 }
@@ -529,6 +741,7 @@ impl App {
                 self.thought.clear();
                 self.thinking = false;
                 self.busy = false;
+                self.slash_pending = false;
                 self.turn_started = None;
                 self.touch();
                 Vec::new()
@@ -624,6 +837,17 @@ impl App {
                 })
                 .collect();
         }
+        if let Some(items) = snap["sessions"].as_array() {
+            self.sessions = items
+                .iter()
+                .filter_map(|s| {
+                    Some(SessionHint {
+                        id: s["id"].as_str()?.to_string(),
+                        title: s["title"].as_str().unwrap_or_default().to_string(),
+                    })
+                })
+                .collect();
+        }
         if self.busy && self.turn_started.is_none() {
             self.turn_started = Some(Instant::now());
         }
@@ -685,8 +909,12 @@ impl App {
             return Vec::new();
         }
 
-        // Home starters.
-        if self.is_home() {
+        // Home starters — only while the composer is empty. With text in
+        // it (e.g. a `/model` query), the arrows/digits belong to the
+        // suggestion list and normal editing below; letting the home
+        // shortcuts win made suggestion selection impossible on a fresh
+        // (still-home) screen.
+        if self.is_home() && self.composer.is_empty() {
             match key.code {
                 KeyCode::Char(d @ '1'..='4') if !ctrl => {
                     self.home_index = (d as usize) - ('1' as usize);
@@ -717,18 +945,52 @@ impl App {
             match key.code {
                 KeyCode::Up => {
                     self.sugg_index = self.sugg_index.saturating_sub(1);
+                    self.sugg_touched = true;
                     self.touch();
                     return Vec::new();
                 }
                 KeyCode::Down => {
                     self.sugg_index = (self.sugg_index + 1).min(sugg.len() - 1);
+                    self.sugg_touched = true;
                     self.touch();
                     return Vec::new();
                 }
                 KeyCode::Enter if !ctrl => {
                     let item = &sugg[self.sugg_index.min(sugg.len() - 1)];
-                    self.set_composer(format!("/{id} ", id = item.id));
-                    return Vec::new();
+                    // Value stage with the value already typed out in full
+                    // ("/model gemini-4-hydrogen"): Enter submits instead of
+                    // pointlessly "completing" it to itself. The command
+                    // stage (no space yet) still completes to "/model " so
+                    // the value list opens.
+                    let already_complete = self.composer.contains(' ')
+                        && item
+                            .insert
+                            .trim()
+                            .eq_ignore_ascii_case(self.composer.trim());
+                    // Untouched value stage ("/todo " + Enter, no arrows,
+                    // no typed prefix): submit the *bare* command — its
+                    // primary action (list/restore/default-export/…) —
+                    // instead of silently completing the first value
+                    // (`clear`!). Commands whose bare form is useless
+                    // (`/model`, `/mode`, `/review` only post guidance)
+                    // complete first so their value list is the fast path.
+                    let head_cmd = self
+                        .composer
+                        .trim_start_matches('/')
+                        .split(' ')
+                        .next()
+                        .unwrap_or("")
+                        .to_ascii_lowercase();
+                    let complete_first = matches!(head_cmd.as_str(), "model" | "mode" | "review");
+                    let untouched_bare = self.composer.ends_with(' ')
+                        && !self.sugg_touched
+                        && self.sugg_index == 0
+                        && !complete_first;
+                    if !already_complete && !untouched_bare {
+                        let insert = item.insert.clone();
+                        self.set_composer(insert);
+                        return Vec::new();
+                    }
                 }
                 KeyCode::Esc => {
                     self.sugg_suppressed = true;
@@ -921,6 +1183,23 @@ impl App {
     }
 
     fn submit(&mut self) -> Vec<Effect> {
+        let content = self.composer.trim().to_string();
+        if content.is_empty() {
+            return Vec::new();
+        }
+        // `/exit` is a TUI-local command: the server's arm tells *browser*
+        // users to close their tab, which is meaningless here. Quit the
+        // client (the shared backend keeps running for other surfaces).
+        let head = content.split_whitespace().next().unwrap_or("");
+        if head.eq_ignore_ascii_case("/exit")
+            || head.eq_ignore_ascii_case("/quit")
+            || head.eq_ignore_ascii_case("/q")
+        {
+            self.set_composer(String::new());
+            self.quit = true;
+            self.touch();
+            return Vec::new();
+        }
         // Single-turn latch (client side): the engine does not enforce
         // exclusivity itself, so Enter is ignored while busy. Esc is the
         // interrupt path.
@@ -928,12 +1207,9 @@ impl App {
             self.set_notice("A turn is already running — esc interrupts it");
             return Vec::new();
         }
-        let content = self.composer.trim().to_string();
-        if content.is_empty() {
-            return Vec::new();
-        }
         self.set_composer(String::new());
         self.busy = true;
+        self.slash_pending = content.starts_with('/');
         self.turn_started = Some(Instant::now());
         self.touch();
         vec![Effect::SendMessage {
@@ -952,6 +1228,7 @@ impl App {
         self.cursor = self.composer.len();
         self.sugg_suppressed = false;
         self.sugg_index = 0;
+        self.sugg_touched = false;
         self.touch();
     }
 
@@ -1060,6 +1337,36 @@ fn trim_decimal(v: f64, places: usize, suffix: &str) -> String {
     format!("{s}{suffix}")
 }
 
+/// Row description for a command: its description, plus the usage syntax
+/// when the syntax says more than the bare command name does.
+pub fn syntax_hint(cmd: &CommandItem) -> String {
+    let bare = format!("/{}", cmd.id);
+    if cmd.syntax.is_empty() || cmd.syntax.eq_ignore_ascii_case(&bare) {
+        cmd.description.clone()
+    } else {
+        format!("{} · {}", cmd.description, cmd.syntax)
+    }
+}
+
+/// Does a typed value prefix match this model — by full id, display name,
+/// or the shorthands the server accepts (`lite`, `hydrogen`, …)?
+fn model_value_matches(model: GeminiModel, prefix: &str) -> bool {
+    if prefix.is_empty()
+        || model.as_str().starts_with(prefix)
+        || model
+            .display_name()
+            .to_ascii_lowercase()
+            .starts_with(prefix)
+    {
+        return true;
+    }
+    let aliases: &[&str] = match model {
+        GeminiModel::FlashLiteLatest => &["lite", "flash-lite", "flash"],
+        GeminiModel::Hydrogen4 => &["hydrogen", "gemini-4"],
+    };
+    aliases.iter().any(|a| a.starts_with(prefix))
+}
+
 /// Short display name for a model id (composer meta row).
 pub fn model_short_name(model_id: &str) -> &'static str {
     match GeminiModel::parse(model_id) {
@@ -1107,6 +1414,18 @@ mod tests {
 
     fn app() -> App {
         App::default()
+    }
+
+    fn cmd(id: &str, description: &str, syntax: &str) -> CommandItem {
+        CommandItem {
+            id: id.into(),
+            description: description.into(),
+            syntax: syntax.into(),
+        }
+    }
+
+    fn labels(a: &App) -> Vec<String> {
+        a.suggestions().iter().map(|s| s.label.clone()).collect()
     }
 
     #[test]
@@ -1238,16 +1557,280 @@ mod tests {
             CommandItem {
                 id: "plan".into(),
                 description: "Plan".into(),
+                syntax: "/plan <objective>".into(),
             },
             CommandItem {
                 id: "go".into(),
                 description: "Go".into(),
+                syntax: "/go".into(),
             },
         ]);
         a.set_composer("/p".into());
         assert_eq!(a.suggestions().len(), 1);
         a.on_key(key(KeyCode::Enter));
         assert_eq!(a.composer, "/plan ");
+    }
+
+    #[test]
+    fn model_values_are_suggested_selected_and_submitted() {
+        let mut a = app();
+        a.set_commands(vec![cmd(
+            "model",
+            "Switch model",
+            "/model [lite|hydrogen] [prompt]",
+        )]);
+        a.set_composer("/model".into());
+        assert_eq!(a.suggestions()[0].label, "/model");
+        assert!(
+            a.suggestions()[0].description.contains("[lite|hydrogen]"),
+            "syntax hint teaches the arguments: {}",
+            a.suggestions()[0].description
+        );
+        a.on_key(key(KeyCode::Enter));
+        assert_eq!(a.composer, "/model ");
+        let sugg = a.suggestions();
+        assert_eq!(sugg.len(), 2, "both available models are offered");
+        assert_eq!(sugg[0].label, "gemini-flash-lite-latest");
+        assert!(sugg[0].description.contains("current"));
+        assert_eq!(sugg[1].label, "gemini-4-hydrogen");
+        a.on_key(key(KeyCode::Down));
+        a.on_key(key(KeyCode::Enter));
+        assert_eq!(a.composer, "/model gemini-4-hydrogen ");
+        assert!(a.suggestions().is_empty(), "completed value submits next");
+        let effects = a.on_key(key(KeyCode::Enter));
+        assert_eq!(
+            effects,
+            vec![Effect::SendMessage {
+                content: "/model gemini-4-hydrogen".into(),
+                model: None,
+                mode: None,
+            }]
+        );
+    }
+
+    #[test]
+    fn model_value_prefix_matches_ids_and_aliases() {
+        let mut a = app();
+        a.set_composer("/model hy".into());
+        let sugg = a.suggestions();
+        assert_eq!(sugg.len(), 1);
+        assert_eq!(sugg[0].label, "gemini-4-hydrogen");
+        a.set_composer("/model li".into());
+        let sugg = a.suggestions();
+        assert_eq!(sugg.len(), 1);
+        assert_eq!(sugg[0].label, "gemini-flash-lite-latest");
+    }
+
+    #[test]
+    fn mode_values_are_suggested_selected_and_submitted() {
+        let mut a = app();
+        a.set_composer("/mode ".into());
+        let sugg = a.suggestions();
+        assert_eq!(sugg.len(), TaskMode::ALL.len());
+        assert_eq!(sugg[0].label, "code");
+        assert!(sugg[0].description.contains("current"));
+        assert!(sugg.iter().any(|s| s.label == "architect"));
+        a.set_composer("/mode ar".into());
+        assert_eq!(labels(&a), ["architect"]);
+        a.on_key(key(KeyCode::Enter));
+        assert_eq!(a.composer, "/mode architect ");
+        assert!(a.suggestions().is_empty());
+        let effects = a.on_key(key(KeyCode::Enter));
+        assert_eq!(
+            effects,
+            vec![Effect::SendMessage {
+                content: "/mode architect".into(),
+                model: None,
+                mode: None,
+            }]
+        );
+    }
+
+    #[test]
+    fn other_commands_offer_their_accepted_values() {
+        let mut a = app();
+        a.set_commands(vec![
+            cmd("review", "Review git changes", "/review [commit|last|branch|staged]"),
+            cmd("sessions", "Session vault", "/sessions [new|list|load]"),
+            cmd("model", "Switch model", "/model [lite|hydrogen]"),
+            cmd("help", "Command help", "/help"),
+        ]);
+        a.set_composer("/review ".into());
+        assert_eq!(labels(&a), ["staged", "commit", "last", "branch"]);
+
+        a.sessions = vec![
+            SessionHint {
+                id: "sess-1".into(),
+                title: "Fix bug".into(),
+            },
+            SessionHint {
+                id: "sess-2".into(),
+                title: "Refactor".into(),
+            },
+        ];
+        a.set_composer("/sessions ".into());
+        assert_eq!(labels(&a), ["new", "list", "load"]);
+        a.set_composer("/sessions load ".into());
+        let sugg = a.suggestions();
+        assert_eq!(sugg.len(), 2);
+        assert_eq!(sugg[0].label, "Fix bug");
+        assert_eq!(sugg[0].description, "sess-1");
+        // Arrow first (bare "/sessions load" would just list sessions);
+        // Enter then accepts the highlighted session.
+        a.on_key(key(KeyCode::Down));
+        a.on_key(key(KeyCode::Enter));
+        assert_eq!(a.composer, "/sessions load sess-2 ");
+        assert!(a.suggestions().is_empty());
+        a.set_composer("/sessions load sess-2".into());
+        assert_eq!(a.suggestions().len(), 1);
+        // Fully typed id: Enter submits directly (no completion round-trip).
+        let effects = a.on_key(key(KeyCode::Enter));
+        assert_eq!(
+            effects,
+            vec![Effect::SendMessage {
+                content: "/sessions load sess-2".into(),
+                model: None,
+                mode: None,
+            }]
+        );
+
+        a.set_composer("/help mo".into());
+        let sugg = a.suggestions();
+        assert_eq!(sugg.len(), 1);
+        assert_eq!(sugg[0].label, "/model");
+        assert_eq!(sugg[0].insert, "/help model ");
+
+        for (typed, want) in [
+            ("/todo ", "clear"),
+            ("/undo ", "list"),
+            ("/export ", "md"),
+            ("/export h", "html"),
+            ("/templates ", "coding"),
+            ("/permissions ", "on"),
+            ("/router ", "fast"),
+        ] {
+            a.set_composer(typed.into());
+            assert!(
+                a.suggestions().iter().any(|s| s.label == want),
+                "{typed} should offer {want}, got {:?}",
+                labels(&a)
+            );
+        }
+
+        // Free-text arguments offer nothing — the typed text submits as-is.
+        a.set_composer("/goal build a thing".into());
+        assert!(a.suggestions().is_empty());
+        a.set_composer("/plan investigate the parser".into());
+        assert!(a.suggestions().is_empty());
+    }
+
+    #[test]
+    fn bare_command_submits_before_value_completion_when_untouched() {
+        // "/todo " + Enter runs the bare command (show the list) — it must
+        // NOT silently complete to "/todo clear". Arrow-then-Enter accepts
+        // the value; "/model " is the exception (bare form only posts
+        // browser-chip guidance, so completion stays the fast path).
+        let mut a = app();
+        a.set_composer("/todo ".into());
+        let effects = a.on_key(key(KeyCode::Enter));
+        assert_eq!(
+            effects,
+            vec![Effect::SendMessage {
+                content: "/todo".into(),
+                model: None,
+                mode: None,
+            }]
+        );
+
+        let mut a = app();
+        a.set_composer("/todo ".into());
+        a.on_key(key(KeyCode::Down));
+        a.on_key(key(KeyCode::Enter));
+        assert_eq!(a.composer, "/todo clear ");
+        let effects = a.on_key(key(KeyCode::Enter));
+        assert_eq!(
+            effects,
+            vec![Effect::SendMessage {
+                content: "/todo clear".into(),
+                model: None,
+                mode: None,
+            }]
+        );
+
+        let mut a = app();
+        a.set_composer("/model ".into());
+        a.on_key(key(KeyCode::Enter));
+        assert_eq!(a.composer, "/model gemini-flash-lite-latest ");
+    }
+
+    #[test]
+    fn exit_quits_the_tui_locally() {
+        let mut a = app();
+        a.set_composer("/exit ".into());
+        let effects = a.on_key(key(KeyCode::Enter));
+        assert!(effects.is_empty(), "no server round-trip for /exit");
+        assert!(a.quit);
+    }
+
+    #[test]
+    fn fully_typed_value_submits_on_enter() {
+        let mut a = app();
+        a.set_composer("/model gemini-4-hydrogen".into());
+        assert_eq!(a.suggestions().len(), 1, "exact value still listed");
+        let effects = a.on_key(key(KeyCode::Enter));
+        assert_eq!(
+            effects,
+            vec![Effect::SendMessage {
+                content: "/model gemini-4-hydrogen".into(),
+                model: None,
+                mode: None,
+            }],
+            "fully typed value submits on the first Enter"
+        );
+    }
+
+    #[test]
+    fn slash_notice_releases_the_optimistic_busy_latch() {
+        // Notice-only slash arms (`/model <id>` with no prompt, `/todo`, …)
+        // answer with a system commit and never emit turnFinished — the
+        // optimistic latch must not stick (it hid suggestions and blocked
+        // every later submit).
+        let mut a = app();
+        a.set_composer("/model gemini-4-hydrogen".into());
+        a.on_key(key(KeyCode::Enter));
+        assert!(a.busy, "optimistic latch on submit");
+        let item = serde_json::to_value(HistoryItem::Message(Message::new(
+            Role::System,
+            "Switched model",
+        )))
+        .unwrap();
+        a.apply(&json!({"type":"historyCommitted","item":item}), 1);
+        assert!(!a.busy, "system notice releases the latch");
+        // …and the composer accepts the next command right away.
+        a.set_composer("/todo clear".into());
+        let effects = a.on_key(key(KeyCode::Enter));
+        assert_eq!(effects.len(), 1, "next submit is not blocked: {effects:?}");
+    }
+
+    #[test]
+    fn turn_activity_relatches_after_a_slash_preamble_notice() {
+        // Turn-spawning slash commands (`/plan <objective>`, …) post a
+        // system preamble first; the thinking that follows must restore
+        // the latch until turnFinished.
+        let mut a = app();
+        a.set_composer("/plan do the thing".into());
+        a.on_key(key(KeyCode::Enter));
+        assert!(a.busy);
+        let item = serde_json::to_value(HistoryItem::Message(Message::new(
+            Role::System,
+            "Planning mode",
+        )))
+        .unwrap();
+        a.apply(&json!({"type":"historyCommitted","item":item}), 1);
+        a.apply(&json!({"type":"thinking","active":true}), 2);
+        assert!(a.busy, "thinking re-latches for the running turn");
+        a.apply(&json!({"type":"turnFinished"}), 3);
+        assert!(!a.busy);
     }
 
     #[test]
