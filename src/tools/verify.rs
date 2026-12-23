@@ -176,6 +176,70 @@ pub async fn run_post_edit_verification(
     None
 }
 
+/// Format one edited file with the ecosystem formatter when available
+/// (OpenCode/Claude-Code `formatOnEdit` behavior). Returns `None` when the
+/// extension has no formatter or the binary is not installed — formatting
+/// is an enhancement, never a hard dependency. The result reuses
+/// [`VerificationResult`]: `passed` = formatter exited cleanly, `command`
+/// is the display string, `output` is capped diagnostics.
+pub async fn run_formatter(workspace: &Path, modified_file: &Path) -> Option<VerificationResult> {
+    let ext = modified_file
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let abs_file = if modified_file.is_absolute() {
+        modified_file.to_path_buf()
+    } else {
+        workspace.join(modified_file)
+    };
+    let file_arg = abs_file.to_string_lossy().into_owned();
+    let display_file = modified_file.display().to_string();
+    let bin = |candidates: &[&str]| {
+        crate::tools::executor::resolve_runtime_binary(candidates)
+            .map(|p| p.to_string_lossy().into_owned())
+    };
+
+    let (prog, args, display): (String, Vec<String>, String) = match ext.as_str() {
+        "rs" => (
+            bin(&["rustfmt"])?,
+            vec![file_arg.clone()],
+            format!("rustfmt {display_file}"),
+        ),
+        "go" => (
+            bin(&["gofmt"])?,
+            vec!["-w".into(), file_arg.clone()],
+            format!("gofmt -w {display_file}"),
+        ),
+        "py" => {
+            if let Some(ruff) = bin(&["ruff"]) {
+                (ruff, vec!["format".into(), file_arg.clone()], format!("ruff format {display_file}"))
+            } else {
+                let black = bin(&["black"])?;
+                (black, vec![file_arg.clone()], format!("black {display_file}"))
+            }
+        }
+        "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "json" | "css" | "scss" | "html" | "md" => {
+            // Prefer the project's local prettier (version-pinned), else PATH.
+            let local = find_project_root(workspace, modified_file, |d| d.join("package.json").exists())
+                .map(|root| root.join("node_modules").join(".bin").join("prettier"))
+                .filter(|p| p.exists());
+            let prog = match local {
+                Some(p) => p.to_string_lossy().into_owned(),
+                None => bin(&["prettier"])?,
+            };
+            (
+                prog,
+                vec!["--write".into(), file_arg.clone()],
+                format!("prettier --write {display_file}"),
+            )
+        }
+        _ => return None,
+    };
+    let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    run_command_hook(workspace, &prog, &arg_refs, &display, Duration::from_secs(10)).await
+}
+
 async fn run_command_hook(
     cwd: &Path,
     prog: &str,
@@ -262,6 +326,28 @@ mod tests {
             assert!(!sh_bad.passed, "unclosed bash block should fail bash -n");
         }
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn formatter_rewrites_unformatted_rust_when_rustfmt_exists() {
+        if crate::tools::executor::resolve_runtime_binary(&["rustfmt"]).is_none() {
+            return; // formatter optional by design
+        }
+        let dir = std::env::temp_dir().join(format!("nexus-fmt-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("main.rs");
+        std::fs::write(&file, "fn  main( ){println!(\"hi\")}\n").unwrap();
+        let res = run_formatter(&dir, &file).await.expect("rustfmt result");
+        assert!(res.passed, "rustfmt should succeed: {}", res.output);
+        assert!(res.command.contains("rustfmt"));
+        let after = std::fs::read_to_string(&file).unwrap();
+        assert!(after.contains("fn main()"), "formatted output: {after}");
+        assert!(!after.contains("fn  main"), "double space should be gone: {after}");
+        // Unknown extension → no formatter, no error.
+        let txt = dir.join("notes.txt");
+        std::fs::write(&txt, "hello").unwrap();
+        assert!(run_formatter(&dir, &txt).await.is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -8,7 +8,7 @@
 //! echo "summarize README.md" | nexus -p -
 //! ```
 
-use nexus_rs::cli::{CliAction, HELP_TEXT, parse_cli, run_prompt};
+use nexus_rs::cli::{CliAction, HELP_TEXT, parse_cli, run_eval, run_prompt};
 
 fn main() -> anyhow::Result<()> {
     let _ = dotenvy::dotenv();
@@ -30,6 +30,13 @@ fn main() -> anyhow::Result<()> {
                 .enable_all()
                 .build()?;
             let code = runtime.block_on(run_prompt(opts))?;
+            std::process::exit(code);
+        }
+        CliAction::Eval(opts) => {
+            let runtime = tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()?;
+            let code = runtime.block_on(run_eval(opts))?;
             std::process::exit(code);
         }
     }

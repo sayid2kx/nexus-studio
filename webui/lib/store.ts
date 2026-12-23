@@ -248,6 +248,9 @@ interface NexusState {
   /** transient UI notification — auto-cleared (paused while hovered/focused) */
   toast: string | null;
   toastTone: ToastTone;
+  /** One-shot composer prefill (edit-and-branch): Composer loads `text`
+   * into its textarea whenever `nonce` changes. */
+  composerPrefill: { text: string; nonce: number } | null;
   /** chats vault (sessions sheet) — opened via /sessions or ⌘L */
   vault: boolean;
   /** panel overlay (sessions/files/git/tasks/security/stats): centred sheet, closed by default */
@@ -329,6 +332,7 @@ interface NexusState {
   sendCanvasFollowup(prompt: string): Promise<void>;
   closeCodex(): void;
   toggleMessagePin(id: string): void;
+  requestComposerPrefill(text: string): void;
   requestStop(): Promise<void>;
   applyEnvelope(e: Envelope): void;
   patchSession(s: Partial<SessionState>): void;
@@ -347,6 +351,7 @@ export const useNexus = create<NexusState>((set, get) => ({
   question: null,
   toast: null,
   toastTone: "info",
+  composerPrefill: null,
   vault: false,
   sidePanelTab: null,
   sidePanelWidth: DEFAULT_PANEL_WIDTHS.sessions,
@@ -647,6 +652,11 @@ ${files.map((file) => `<canvas_file path="${file.path}" language="${file.languag
       );
       return { session: { ...st.session, history } };
     }),
+
+  requestComposerPrefill: (text) =>
+    set((st) => ({
+      composerPrefill: { text, nonce: (st.composerPrefill?.nonce ?? 0) + 1 },
+    })),
 
   patchSession: (s) =>
     set((st) => {

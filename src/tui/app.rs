@@ -1363,6 +1363,7 @@ fn model_value_matches(model: GeminiModel, prefix: &str) -> bool {
     let aliases: &[&str] = match model {
         GeminiModel::FlashLiteLatest => &["lite", "flash-lite", "flash"],
         GeminiModel::Hydrogen4 => &["hydrogen", "gemini-4"],
+        GeminiModel::Helium => &["helium", "gemini-helium"],
     };
     aliases.iter().any(|a| a.starts_with(prefix))
 }
@@ -1371,6 +1372,7 @@ fn model_value_matches(model: GeminiModel, prefix: &str) -> bool {
 pub fn model_short_name(model_id: &str) -> &'static str {
     match GeminiModel::parse(model_id) {
         Some(GeminiModel::Hydrogen4) => "Hydrogen 4",
+        Some(GeminiModel::Helium) => "Helium",
         _ => "Flash Lite",
     }
 }
@@ -1589,7 +1591,7 @@ mod tests {
         a.on_key(key(KeyCode::Enter));
         assert_eq!(a.composer, "/model ");
         let sugg = a.suggestions();
-        assert_eq!(sugg.len(), 2, "both available models are offered");
+        assert_eq!(sugg.len(), 3, "all available models are offered");
         assert_eq!(sugg[0].label, "gemini-flash-lite-latest");
         assert!(sugg[0].description.contains("current"));
         assert_eq!(sugg[1].label, "gemini-4-hydrogen");

@@ -316,7 +316,7 @@ static WORD_CUES: Lazy<Regex> = Lazy::new(|| {
         r"webui\b|endpoints?\b|milestones?\b|checkpoints?\b|symbols?\b|stacktrace\w*|traceback\w*|",
         // tool names & inspection/debug verbs
         r"debug\w*|inspect\w*|grep\b|glob\b|file_tree\b|read_file\b|list_directory\b|",
-        r"code_symbols\b|run_command\b|web_fetch\b|manage_process\b|data_visualize\b|todo_write\b|pqc_crypto\b|",
+        r"code_symbols\b|run_command\b|web_fetch\b|manage_process\b|data_visualize\b|todo_write\b|pqc_crypto\b|semantic_search\b|",
         r"ml[-_]?kem\w*|ml[-_]?dsa\w*|post[- ]quantum|pqc\b|kyber\w*|dilithium\w*|sha3[-_]?(?:256|512)\b|x25519\b|encrypt\w*|decrypt\w*|keypair\w*|",
         // language/ecosystem plumbing (package managers, build tools, VCS)
         r"build\w*|compile\w*|rebuild\w*|lint\w*|test\w*|spec\b|git\b|commit\w*|branch\w*|",
@@ -563,7 +563,7 @@ static EXPLICIT_LOCAL_WORD_CUES: Lazy<Regex> = Lazy::new(|| {
         r"(?i)\b(?:",
         r"files?|folders?|directory|directories|dir\b|repo\w*|codebase|workspace|",
         r"readme|changelog|dockerfile|makefile|stacktrace\w*|traceback\w*|",
-        r"grep\b|glob\b|file_tree\b|read_file\b|list_directory\b|code_symbols\b|",
+        r"grep\b|glob\b|file_tree\b|read_file\b|list_directory\b|code_symbols\b|semantic_search\b|",
         r"run_command\b|manage_process\b|todo_write\b|pqc_crypto\b|",
         r"git\b|commit\w*|diff\b|rebase\b|stash\b|cargo\b|rustc\b|npm\b|bun\b|",
         r"yarn\b|pnpm\b|pytest\b|jest\b|vitest\b|cmake\b|docker\b",

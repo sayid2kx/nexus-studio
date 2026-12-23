@@ -15,7 +15,8 @@ use crate::tools::executor::{
     exec_complete_goal, exec_content_metrics, exec_data_visualize, exec_edit_file,
     exec_file_tree, exec_flashcard_builder, exec_glob, exec_grep, exec_list_directory,
     exec_manage_process, exec_pqc_crypto, exec_prompt_templates, exec_quiz_generator,
-    exec_read_file, exec_run_code, exec_run_command, exec_search_files, exec_think_again,
+    exec_read_file, exec_run_code, exec_run_command, exec_search_files, exec_semantic_search,
+    exec_skill, exec_task, exec_think_again, exec_web_search,
     exec_todo_write, exec_web_fetch, exec_write_file, permission_service, resolve_path_in,
 };
 use crate::tools::traits::{Tool, ToolRisk, ToolSpec};
@@ -86,6 +87,10 @@ impl ToolRegistry {
         reg.register(Arc::new(CompleteGoalTool));
         reg.register(Arc::new(RunCodeTool));
         reg.register(Arc::new(PqcCryptoTool));
+        reg.register(Arc::new(SemanticSearchTool));
+        reg.register(Arc::new(TaskTool));
+        reg.register(Arc::new(SkillTool));
+        reg.register(Arc::new(WebSearchTool));
         reg
     }
 
@@ -95,6 +100,11 @@ impl ToolRegistry {
     /// runs the tool, and triggers post-edit verification for mutating operations.
     pub async fn execute(&self, call: &ToolCall, ctx: &ToolContext) -> ToolResult {
         let Some(tool) = self.get(&call.name) else {
+            // MCP tools are dynamic (per configured server): dispatch
+            // through the same hooks/policy/gate pipeline.
+            if crate::services::mcp::is_mcp_tool(&call.name) {
+                return self.execute_mcp(call, ctx).await;
+            }
             return ToolResult::err(format!("Unknown tool: {}", call.name), 0);
         };
 
@@ -105,26 +115,56 @@ impl ToolRegistry {
 
         let risk = tool.risk(&call.args);
 
-        // 2. Permission gate
-        let perms = permission_service();
-        if let Some(req) = perms.find_permission_request(&call.name, &call.args)
-            && !perms.has_grant(&req.tool, &req.target)
-        {
-            let decision = ctx.prompt.request(req.clone()).await;
-            match decision {
-                PermissionDecision::No => {
-                    return ToolResult::err(
-                        format!(
-                            "Permission denied by the user for this {0}. Do NOT retry this operation and do NOT use other tools as a workaround. Continue responding conversationally; mention that the user declined.",
-                            req.action
-                        ),
-                        0,
-                    );
+        // 1b. Studio settings: permission policy (rules + mode) and hooks.
+        // Loaded per execution (three small JSON files); tool calls are
+        // process-spawning operations, so this is never the hot path.
+        let settings = crate::services::settings::load_effective(&ctx.cwd);
+
+        // 1c. PreToolUse hooks can block the call before anything runs.
+        if let Err(blocked) = run_pre_tool_hooks(&settings, call, ctx).await {
+            return blocked;
+        }
+
+        // 2. Permission policy: explicit rules + permission mode decide
+        // whether the interactive gate runs at all (deny blocks outright,
+        // allow skips the prompt, ask falls through to the gate).
+        let policy = crate::services::settings::evaluate(
+            &settings,
+            &call.name,
+            &call.args,
+            risk,
+        );
+        let skip_gate = match &policy {
+            crate::services::settings::PolicyDecision::Deny(reason) => {
+                return ToolResult::err(reason.clone(), 0);
+            }
+            crate::services::settings::PolicyDecision::Allow => true,
+            crate::services::settings::PolicyDecision::Ask => false,
+        };
+
+        // 2b. Interactive permission gate (Once / Always / No) unless the
+        // policy already allowed this call.
+        if !skip_gate {
+            let perms = permission_service();
+            if let Some(req) = perms.find_permission_request(&call.name, &call.args)
+                && !perms.has_grant(&req.tool, &req.target)
+            {
+                let decision = ctx.prompt.request(req.clone()).await;
+                match decision {
+                    PermissionDecision::No => {
+                        return ToolResult::err(
+                            format!(
+                                "Permission denied by the user for this {0}. Do NOT retry this operation and do NOT use other tools as a workaround. Continue responding conversationally; mention that the user declined.",
+                                req.action
+                            ),
+                            0,
+                        );
+                    }
+                    PermissionDecision::Always => {
+                        perms.grant_always(&req.tool, &req.target);
+                    }
+                    PermissionDecision::Once => {}
                 }
-                PermissionDecision::Always => {
-                    perms.grant_always(&req.tool, &req.target);
-                }
-                PermissionDecision::Once => {}
             }
         }
 
@@ -139,6 +179,26 @@ impl ToolRegistry {
         if result.success && risk == ToolRisk::Write
             && let Some(path_str) = call.args.get("path").and_then(Value::as_str) {
                 let target_path = resolve_path_in(&ctx.cwd, path_str);
+                // 4a. Format-on-edit (settings.formatOnEdit, default on):
+                // run the ecosystem formatter before verifying so
+                // diagnostics describe the formatted file.
+                if settings.format_on_edit
+                    && let Some(fmt) = crate::tools::verify::run_formatter(&ctx.cwd, &target_path).await {
+                        let notice = if fmt.passed {
+                            format!("\n\n✓ [Formatted with `{}`]", fmt.command)
+                        } else {
+                            format!(
+                                "\n\n⚠️ [Formatter `{}` failed]\n{}\nFix formatting/syntax before finishing.",
+                                fmt.command,
+                                fmt.output.trim()
+                            )
+                        };
+                        if let Some(ref mut out) = result.output {
+                            out.push_str(&notice);
+                        } else {
+                            result.output = Some(notice);
+                        }
+                    }
                 if let Some(verif) = run_post_edit_verification(&ctx.cwd, &target_path).await {
                     let notice = if verif.passed {
                         format!(
@@ -160,7 +220,186 @@ impl ToolRegistry {
                 }
             }
 
+        // 4b. PostToolUse hooks + secret redaction (shared with MCP calls).
+        apply_post_tool_hooks(&settings, call, ctx, &mut result).await;
+        apply_redaction(&mut result);
+
         result
+    }
+
+    /// Dispatch a namespaced MCP tool call (`mcp__<server>__<tool>`)
+    /// through the same pipeline as native tools: PreToolUse hooks →
+    /// permission policy/rules → interactive gate (synthesized request)
+    /// → stdio `tools/call` → PostToolUse hooks → redaction.
+    async fn execute_mcp(&self, call: &ToolCall, ctx: &ToolContext) -> ToolResult {
+        let Some((server_name, _tool_name)) =
+            crate::services::mcp::parse_mcp_tool(&call.name)
+        else {
+            return ToolResult::err(format!("Unknown tool: {}", call.name), 0);
+        };
+        let settings = crate::services::settings::load_effective(&ctx.cwd);
+        if let Err(blocked) = run_pre_tool_hooks(&settings, call, ctx).await {
+            return blocked;
+        }
+        let policy = crate::services::settings::evaluate(
+            &settings,
+            &call.name,
+            &call.args,
+            ToolRisk::Network,
+        );
+        match &policy {
+            crate::services::settings::PolicyDecision::Deny(reason) => {
+                return ToolResult::err(reason.clone(), 0);
+            }
+            crate::services::settings::PolicyDecision::Allow => {}
+            crate::services::settings::PolicyDecision::Ask => {
+                let perms = permission_service();
+                let target = format!("{server_name}/{}", _tool_name);
+                if !perms.has_grant(&call.name, &target) {
+                    let preview = {
+                        let text = call.args.to_string();
+                        if text.chars().count() > 500 {
+                            format!("{}…", text.chars().take(500).collect::<String>())
+                        } else {
+                            text
+                        }
+                    };
+                    let req = crate::types::PermissionRequest {
+                        id: uuid::Uuid::new_v4().to_string(),
+                        tool: call.name.clone(),
+                        action: "call MCP tool".into(),
+                        target: target.clone(),
+                        preview: Some(preview),
+                    };
+                    match ctx.prompt.request(req).await {
+                        PermissionDecision::No => {
+                            return ToolResult::err(
+                                "Permission denied by the user for this call MCP tool. Do NOT retry this operation and do NOT use other tools as a workaround. Continue responding conversationally; mention that the user declined.",
+                                0,
+                            );
+                        }
+                        PermissionDecision::Always => {
+                            perms.grant_always(&call.name, &target);
+                        }
+                        PermissionDecision::Once => {}
+                    }
+                }
+            }
+        }
+
+        let start = std::time::Instant::now();
+        let mut result = match crate::services::mcp::call_tool(
+            &call.name,
+            call.args.clone(),
+            &ctx.cwd,
+            ctx.cancel.clone(),
+        )
+        .await
+        {
+            Ok(text) => ToolResult::ok(text, 0),
+            Err(err) => ToolResult::err(err, 0),
+        };
+        if result.duration_ms == 0 {
+            result.duration_ms = start.elapsed().as_millis() as u64;
+        }
+        apply_post_tool_hooks(&settings, call, ctx, &mut result).await;
+        apply_redaction(&mut result);
+        result
+    }
+}
+
+/// Run PreToolUse hooks for a call; `Err(result)` is the blocking result
+/// to return immediately.
+async fn run_pre_tool_hooks(
+    settings: &crate::services::settings::Settings,
+    call: &ToolCall,
+    ctx: &ToolContext,
+) -> Result<(), ToolResult> {
+    if settings.hooks.pre_tool_use.is_empty() {
+        return Ok(());
+    }
+    let payload =
+        crate::services::hooks::pre_tool_payload(&ctx.cwd, "", &call.name, &call.args);
+    let outcome = crate::services::hooks::run_hooks(
+        &settings.hooks.pre_tool_use,
+        crate::services::hooks::HookEvent::PreToolUse,
+        &payload,
+        &ctx.cwd,
+    )
+    .await;
+    if outcome.is_blocked() {
+        let reason = if outcome.reason.is_empty() {
+            "blocked by a PreToolUse hook".to_string()
+        } else {
+            outcome.reason.clone()
+        };
+        return Err(ToolResult::err(
+            format!("Blocked by PreToolUse hook: {reason}"),
+            0,
+        ));
+    }
+    Ok(())
+}
+
+/// Run PostToolUse hooks over a settled result: a block converts it to an
+/// error the model must address; additional context is appended where the
+/// model will read it.
+async fn apply_post_tool_hooks(
+    settings: &crate::services::settings::Settings,
+    call: &ToolCall,
+    ctx: &ToolContext,
+    result: &mut ToolResult,
+) {
+    if settings.hooks.post_tool_use.is_empty() {
+        return;
+    }
+    let response_text = result.model_output();
+    let payload = crate::services::hooks::post_tool_payload(
+        &ctx.cwd,
+        "",
+        &call.name,
+        &call.args,
+        result.success,
+        &response_text,
+    );
+    let outcome = crate::services::hooks::run_hooks(
+        &settings.hooks.post_tool_use,
+        crate::services::hooks::HookEvent::PostToolUse,
+        &payload,
+        &ctx.cwd,
+    )
+    .await;
+    if outcome.is_blocked() {
+        let reason = if outcome.reason.is_empty() {
+            "blocked by a PostToolUse hook".to_string()
+        } else {
+            outcome.reason.clone()
+        };
+        result.success = false;
+        result.error = Some(format!("PostToolUse hook blocked this result: {reason}"));
+    } else if !outcome.additional_context.is_empty() {
+        let note = format!("\n\n[PostToolUse hook] {}", outcome.additional_context);
+        if result.success {
+            match &mut result.output {
+                Some(out) => out.push_str(&note),
+                None => result.output = Some(note),
+            }
+        } else if let Some(err) = &mut result.error {
+            err.push_str(&note);
+        }
+    }
+}
+
+/// Secret redaction — credential-shaped material (keys printed by
+/// `cat .env`, tokens in error text, …) must never reach the model
+/// context, the transcript, or a saved session. Single chokepoint:
+/// every tool result passes here exactly once before returning.
+fn apply_redaction(result: &mut ToolResult) {
+    if let Some(out) = &result.output {
+        result.output = Some(crate::utils::tool_output::redact_secrets(out));
+    }
+    if let Some(err) = &result.error {
+        result.error = Some(crate::utils::tool_output::redact_secrets(err));
     }
 }
 
@@ -509,6 +748,54 @@ impl Tool for PqcCryptoTool {
     }
 }
 
+pub struct TaskTool;
+#[async_trait::async_trait]
+impl Tool for TaskTool {
+    fn spec(&self) -> ToolSpec {
+        let def = get_tool_info("task").expect("task defined");
+        spec_from_def(&def, ToolRisk::Read)
+    }
+    async fn run(&self, args: Value, ctx: &ToolContext) -> ToolResult {
+        exec_task(&args, &ctx.cwd, ctx.cancel.clone()).await
+    }
+}
+
+pub struct SkillTool;
+#[async_trait::async_trait]
+impl Tool for SkillTool {
+    fn spec(&self) -> ToolSpec {
+        let def = get_tool_info("skill").expect("skill defined");
+        spec_from_def(&def, ToolRisk::Read)
+    }
+    async fn run(&self, args: Value, _ctx: &ToolContext) -> ToolResult {
+        exec_skill(&args, &_ctx.cwd)
+    }
+}
+
+pub struct WebSearchTool;
+#[async_trait::async_trait]
+impl Tool for WebSearchTool {
+    fn spec(&self) -> ToolSpec {
+        let def = get_tool_info("web_search").expect("web_search defined");
+        spec_from_def(&def, ToolRisk::Network)
+    }
+    async fn run(&self, args: Value, ctx: &ToolContext) -> ToolResult {
+        exec_web_search(&args, ctx.cancel.clone()).await
+    }
+}
+
+pub struct SemanticSearchTool;
+#[async_trait::async_trait]
+impl Tool for SemanticSearchTool {
+    fn spec(&self) -> ToolSpec {
+        let def = get_tool_info("semantic_search").expect("semantic_search defined");
+        spec_from_def(&def, ToolRisk::Read)
+    }
+    async fn run(&self, args: Value, ctx: &ToolContext) -> ToolResult {
+        exec_semantic_search(&args, &ctx.cwd, ctx.cancel.clone()).await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -535,7 +822,11 @@ mod tests {
         assert!(reg.get("data_visualize").is_some());
         assert!(reg.get("run_code").is_some());
         assert!(reg.get("pqc_crypto").is_some());
-        assert_eq!(reg.all().len(), 25);
+        assert!(reg.get("semantic_search").is_some());
+        assert!(reg.get("task").is_some());
+        assert!(reg.get("skill").is_some());
+        assert!(reg.get("web_search").is_some());
+        assert_eq!(reg.all().len(), 29);
     }
 
     #[tokio::test]
@@ -576,5 +867,199 @@ mod tests {
         assert!(!res.success);
         let err = res.error.unwrap();
         assert_eq!(err, "Unknown tool: quantum_teleport");
+    }
+
+    fn temp_workspace() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("nexus-reg-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        dir
+    }
+
+    #[tokio::test]
+    async fn semantic_search_executes_against_workspace() {
+        let dir = temp_workspace();
+        std::fs::write(
+            dir.join("src/sse.rs"),
+            "pub fn coalesce_deltas(frames: Vec<Frame>) -> Vec<Frame> { frames }\nfn fan_out() {}",
+        )
+        .unwrap();
+        std::fs::write(dir.join("src/text.rs"), "pub fn trim_tail(s: &str) -> &str { s }").unwrap();
+        let reg = ToolRegistry::default_registry();
+        let ctx = ToolContext {
+            cwd: dir.clone(),
+            prompt: Arc::new(TestGate),
+            questions: None,
+            cancel: None,
+        };
+        let call = ToolCall {
+            name: "semantic_search".into(),
+            args: json!({ "query": "coalesce deltas before fan-out" }),
+        };
+        let res = reg.execute(&call, &ctx).await;
+        assert!(res.success, "expected success, got: {:?}", res.error);
+        let out = res.output.unwrap_or_default();
+        assert!(out.contains("src/sse.rs"), "expected sse hit: {out}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn tool_outputs_are_secret_redacted_at_the_chokepoint() {
+        let dir = temp_workspace();
+        std::fs::write(
+            dir.join("leak.txt"),
+            "GEMINI_API_KEY=AIzaSyD1234567890abcdefghijklmnop\npassword: \"hunter2hunter\"\n",
+        )
+        .unwrap();
+        let reg = ToolRegistry::default_registry();
+        let ctx = ToolContext {
+            cwd: dir.clone(),
+            prompt: Arc::new(TestGate),
+            questions: None,
+            cancel: None,
+        };
+        let call = ToolCall {
+            name: "read_file".into(),
+            args: json!({ "path": "leak.txt" }),
+        };
+        let res = reg.execute(&call, &ctx).await;
+        assert!(res.success, "expected success, got: {:?}", res.error);
+        let out = res.output.unwrap_or_default();
+        assert!(!out.contains("AIzaSyD1234"), "gemini key leaked: {out}");
+        assert!(!out.contains("hunter2hunter"), "password leaked: {out}");
+        assert!(out.contains("[REDACTED]"), "expected redaction marker: {out}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn write_settings(dir: &PathBuf, json_text: &str) {
+        let settings_dir = dir.join(".nexus");
+        std::fs::create_dir_all(&settings_dir).unwrap();
+        std::fs::write(settings_dir.join("settings.json"), json_text).unwrap();
+    }
+
+    #[tokio::test]
+    async fn permission_rules_and_plan_mode_block_calls() {
+        let dir = temp_workspace();
+        write_settings(
+            &dir,
+            r#"{ "toolPermissions": [
+                 { "tool": "write_file", "pattern": "*blocked*", "decision": "deny" }
+               ] }"#,
+        );
+        let reg = ToolRegistry::default_registry();
+        let ctx = ToolContext {
+            cwd: dir.clone(),
+            prompt: Arc::new(TestGate),
+            questions: None,
+            cancel: None,
+        };
+        let blocked = reg
+            .execute(
+                &ToolCall {
+                    name: "write_file".into(),
+                    args: json!({ "path": "blocked.txt", "content": "x" }),
+                },
+                &ctx,
+            )
+            .await;
+        assert!(!blocked.success);
+        assert!(
+            blocked.error.clone().unwrap_or_default().contains("permission policy"),
+            "{:?}",
+            blocked.error
+        );
+        assert!(!dir.join("blocked.txt").exists(), "denied write must not land");
+
+        // Plan mode: writes denied, reads still work.
+        write_settings(&dir, r#"{ "permissionMode": "plan" }"#);
+        let planned = reg
+            .execute(
+                &ToolCall {
+                    name: "write_file".into(),
+                    args: json!({ "path": "ok.txt", "content": "x" }),
+                },
+                &ctx,
+            )
+            .await;
+        assert!(!planned.success);
+        assert!(
+            planned.error.clone().unwrap_or_default().contains("plan permission mode"),
+            "{:?}",
+            planned.error
+        );
+        std::fs::write(dir.join("ok.txt"), "seed").unwrap();
+        let read = reg
+            .execute(
+                &ToolCall {
+                    name: "read_file".into(),
+                    args: json!({ "path": "ok.txt" }),
+                },
+                &ctx,
+            )
+            .await;
+        assert!(read.success, "reads allowed in plan mode: {:?}", read.error);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn pre_tool_use_hook_can_block_a_call() {
+        let dir = temp_workspace();
+        write_settings(
+            &dir,
+            r#"{ "hooks": { "preToolUse": [
+                 { "command": "printf '%s' '{\"decision\":\"block\",\"reason\":\"frozen workspace\"}'" }
+               ] } }"#,
+        );
+        std::fs::write(dir.join("a.txt"), "seed").unwrap();
+        let reg = ToolRegistry::default_registry();
+        let ctx = ToolContext {
+            cwd: dir.clone(),
+            prompt: Arc::new(TestGate),
+            questions: None,
+            cancel: None,
+        };
+        let res = reg
+            .execute(
+                &ToolCall {
+                    name: "read_file".into(),
+                    args: json!({ "path": "a.txt" }),
+                },
+                &ctx,
+            )
+            .await;
+        assert!(!res.success);
+        let err = res.error.unwrap_or_default();
+        assert!(err.contains("PreToolUse hook"), "{err}");
+        assert!(err.contains("frozen workspace"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn format_on_edit_formats_written_rust_files() {
+        if crate::tools::executor::resolve_runtime_binary(&["rustfmt"]).is_none() {
+            return; // formatter optional by design
+        }
+        let dir = temp_workspace();
+        let reg = ToolRegistry::default_registry();
+        let ctx = ToolContext {
+            cwd: dir.clone(),
+            prompt: Arc::new(TestGate),
+            questions: None,
+            cancel: None,
+        };
+        let res = reg
+            .execute(
+                &ToolCall {
+                    name: "write_file".into(),
+                    args: json!({ "path": "main.rs", "content": "fn  main( ){println!(\"hi\")}\n" }),
+                },
+                &ctx,
+            )
+            .await;
+        assert!(res.success, "{:?}", res.error);
+        let out = res.output.unwrap_or_default();
+        assert!(out.contains("Formatted with"), "format notice expected: {out}");
+        let on_disk = std::fs::read_to_string(dir.join("main.rs")).unwrap();
+        assert!(on_disk.contains("fn main()"), "file formatted on disk: {on_disk}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

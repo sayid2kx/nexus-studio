@@ -19,18 +19,21 @@ pub enum GeminiModel {
     #[default]
     FlashLiteLatest,
     Hydrogen4,
+    Helium,
 }
 
 impl GeminiModel {
-    pub const ALL: [GeminiModel; 2] = [
+    pub const ALL: [GeminiModel; 3] = [
         GeminiModel::FlashLiteLatest,
         GeminiModel::Hydrogen4,
+        GeminiModel::Helium,
     ];
 
     pub const fn as_str(self) -> &'static str {
         match self {
             GeminiModel::FlashLiteLatest => "gemini-flash-lite-latest",
             GeminiModel::Hydrogen4 => "gemini-4-hydrogen",
+            GeminiModel::Helium => "gemini-helium",
         }
     }
 
@@ -38,6 +41,7 @@ impl GeminiModel {
         match self {
             GeminiModel::FlashLiteLatest => "Gemini Flash Lite Latest",
             GeminiModel::Hydrogen4 => "Gemini 4 Hydrogen",
+            GeminiModel::Helium => "Gemini Helium",
         }
     }
 
@@ -51,6 +55,7 @@ impl GeminiModel {
         match s.to_ascii_lowercase().as_str() {
             "lite" | "flash-lite" | "flash-lite-latest" => Some(GeminiModel::FlashLiteLatest),
             "hydrogen" | "4-hydrogen" | "hydrogen-4" | "gemini-4" => Some(GeminiModel::Hydrogen4),
+            "helium" | "gemini-helium" => Some(GeminiModel::Helium),
             _ => None,
         }
     }

@@ -2099,6 +2099,97 @@ pub(crate) async fn exec_code_symbols(args: &serde_json::Value, cwd: &Path) -> T
     }
 }
 
+pub(crate) async fn exec_web_search(
+    args: &serde_json::Value,
+    cancel: Option<CancellationToken>,
+) -> ToolResult {
+    let start = Instant::now();
+    let query = str_arg(args, "query");
+    if query.trim().is_empty() {
+        return ToolResult::err(
+            "web_search requires a non-empty string `query`.",
+            0,
+        );
+    }
+    let limit = args
+        .get("max_results")
+        .and_then(|v| v.as_u64())
+        .map(|n| (n as usize).clamp(1, 20))
+        .unwrap_or(8);
+    match crate::services::web_search::search(query.trim(), limit, cancel).await {
+        Ok((provider, hits)) => ToolResult::ok(
+            crate::services::web_search::format_results(&provider, query.trim(), &hits),
+            start.elapsed().as_millis() as u64,
+        ),
+        Err(err) => ToolResult::err(err, start.elapsed().as_millis() as u64),
+    }
+}
+
+pub(crate) async fn exec_semantic_search(
+    args: &serde_json::Value,
+    cwd: &Path,
+    cancel: Option<CancellationToken>,
+) -> ToolResult {
+    let start = Instant::now();
+    let query = str_arg(args, "query");
+    if query.trim().is_empty() {
+        return ToolResult::err(
+            "semantic_search requires a non-empty string `query` (concepts, identifiers, or error text).",
+            0,
+        );
+    }
+    if cancel.as_ref().is_some_and(CancellationToken::is_cancelled) {
+        return ToolResult::err("Search aborted by user", start.elapsed().as_millis() as u64);
+    }
+    let sub = str_arg(args, "path");
+    let root = resolve_path_in(cwd, if sub.trim().is_empty() { "." } else { &sub });
+    if !root.is_dir() {
+        return ToolResult::err(
+            format!("semantic_search path is not a directory: {}", root.display()),
+            start.elapsed().as_millis() as u64,
+        );
+    }
+    let limit = args
+        .get("max_results")
+        .and_then(|v| v.as_u64())
+        .map(|n| (n as usize).clamp(1, 20))
+        .unwrap_or(8);
+    // Display prefix: hits are root-relative; re-anchor them at the
+    // workspace cwd when a subdirectory was searched.
+    let prefix = {
+        let rel = relative_path(cwd, &root);
+        if rel.is_empty() || rel == "." || rel.starts_with("..") {
+            String::new()
+        } else {
+            rel
+        }
+    };
+    let query_owned = query.clone();
+    let run = tokio::task::spawn_blocking(move || {
+        crate::utils::semantic::search_workspace(&root, &query_owned, limit)
+    })
+    .await;
+    let (mut hits, chunk_count) = match run {
+        Ok(v) => v,
+        Err(err) => {
+            return ToolResult::err(
+                format!("semantic_search task failed: {err}"),
+                start.elapsed().as_millis() as u64,
+            );
+        }
+    };
+    if cancel.as_ref().is_some_and(CancellationToken::is_cancelled) {
+        return ToolResult::err("Search aborted by user", start.elapsed().as_millis() as u64);
+    }
+    if !prefix.is_empty() {
+        for hit in hits.iter_mut() {
+            hit.path = format!("{prefix}/{}", hit.path);
+        }
+    }
+    let rendered = crate::utils::semantic::format_hits(&query, &hits, chunk_count);
+    ToolResult::ok(rendered, start.elapsed().as_millis() as u64)
+}
+
 pub(crate) fn exec_calc_eval(args: &serde_json::Value) -> ToolResult {
     let start = Instant::now();
     let Some(expr) = args.get("expression").and_then(|v| v.as_str()) else {
@@ -2885,6 +2976,118 @@ pub(crate) async fn exec_manage_process(args: &serde_json::Value, cwd: &Path) ->
 /// this static ack is upgraded to the budget-aware response by the chat
 /// engine (`chat::rethink_response`) when the call runs inside a turn, so
 /// the model learns how many rethink rounds remain.
+pub(crate) async fn exec_task(
+    args: &serde_json::Value,
+    cwd: &Path,
+    cancel: Option<CancellationToken>,
+) -> ToolResult {
+    let start = Instant::now();
+    let prompt = str_arg(args, "prompt");
+    if prompt.trim().is_empty() {
+        return ToolResult::err(
+            "task requires a non-empty string `prompt` (the subagent sees nothing else — make it self-contained).",
+            0,
+        );
+    }
+    let agent_name = {
+        let raw = str_arg(args, "agent");
+        if raw.trim().is_empty() {
+            "general".to_string()
+        } else {
+            raw.trim().to_string()
+        }
+    };
+    let mut agent = match crate::services::agents::resolve_agent(&agent_name, cwd) {
+        Some(a) => a,
+        None => {
+            let available: Vec<String> = crate::services::agents::discover_agents(cwd)
+                .iter()
+                .map(|a| a.name.clone())
+                .collect();
+            return ToolResult::err(
+                format!(
+                    "Unknown agent `{agent_name}`. Available agents: {}.",
+                    available.join(", ")
+                ),
+                start.elapsed().as_millis() as u64,
+            );
+        }
+    };
+    if let Some(model_raw) = args.get("model").and_then(|v| v.as_str()) {
+        match crate::types::GeminiModel::parse(model_raw) {
+            Some(m) => agent.model = Some(m),
+            None => {
+                return ToolResult::err(
+                    format!("Unknown model `{model_raw}` for task (use flash-lite, hydrogen, or helium)."),
+                    start.elapsed().as_millis() as u64,
+                );
+            }
+        }
+    }
+    let description = {
+        let raw = str_arg(args, "description");
+        if raw.trim().is_empty() {
+            prompt.trim().chars().take(80).collect::<String>()
+        } else {
+            raw.trim().to_string()
+        }
+    };
+    let agent_label = agent.name.clone();
+    let opts = crate::services::subagent::SubagentOptions {
+        description: description.clone(),
+        prompt,
+        agent,
+        cwd: cwd.to_path_buf(),
+        cancel: cancel.unwrap_or_default(),
+    };
+    match crate::services::subagent::run_subagent(opts).await {
+        Ok(text) => ToolResult::ok(
+            format!("Subagent report ({agent_label}):\n\n{text}"),
+            start.elapsed().as_millis() as u64,
+        ),
+        Err(err) => ToolResult::err(
+            format!("Subagent failed: {err}"),
+            start.elapsed().as_millis() as u64,
+        ),
+    }
+}
+
+pub(crate) fn exec_skill(args: &serde_json::Value, cwd: &Path) -> ToolResult {
+    let start = Instant::now();
+    let name = str_arg(args, "name");
+    if name.trim().is_empty() {
+        return ToolResult::err("skill requires a non-empty string `name`.", 0);
+    }
+    match crate::services::skills::load_skill(name.trim(), cwd) {
+        Some(skill) => {
+            const BODY_CAP: usize = 16_000;
+            let body = if skill.body.chars().count() > BODY_CAP {
+                let kept: String = skill.body.chars().take(BODY_CAP).collect();
+                format!("{kept}\n… [skill body truncated at {BODY_CAP} chars]")
+            } else {
+                skill.body.clone()
+            };
+            ToolResult::ok(
+                format!("# Skill: {}\n\n{}\n\n---\nFollow the instructions above for the matching part of this task.", skill.name, body),
+                start.elapsed().as_millis() as u64,
+            )
+        }
+        None => {
+            let available: Vec<String> = crate::services::skills::discover_skills(cwd)
+                .iter()
+                .map(|s| s.name.clone())
+                .collect();
+            ToolResult::err(
+                format!(
+                    "Unknown skill `{name}`. Available skills: {}.",
+                    if available.is_empty() { "(none discovered)".to_string() } else { available.join(", ") }
+                ),
+                start.elapsed().as_millis() as u64,
+            )
+        }
+    }
+}
+
 pub(crate) fn exec_think_again() -> ToolResult {
     ToolResult::ok(
         "♻ Rethink round granted. Re-verify your previous answer against the user's \

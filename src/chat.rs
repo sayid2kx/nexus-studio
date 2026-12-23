@@ -507,6 +507,10 @@ pub struct ChatEngine {
     /// snapshots broadcast to the UI and the reconnect snapshot read the same
     /// list (only one turn can run at a time).
     live_tools: RwLock<Vec<ToolCallEntry>>,
+    /// SessionStart hooks fired (lazily, awaited inside the first turn of a
+    /// session so their additional context lands in that turn). Reset on
+    /// new-session / restore / fresh-session roll.
+    session_start_fired: RwLock<bool>,
 }
 
 #[derive(Default, Debug, Clone)]
@@ -1153,6 +1157,7 @@ impl ChatEngine {
             live_draft: RwLock::new(String::new()),
             live_thought: RwLock::new(String::new()),
             live_tools: RwLock::new(Vec::new()),
+            session_start_fired: RwLock::new(false),
         }
     }
 
@@ -1438,6 +1443,54 @@ impl ChatEngine {
         }
     }
 
+    /// Branch the conversation at a user turn ("edit & resend"): truncate
+    /// the raw history to just BEFORE that message and return its exact
+    /// content so the caller can load it into the composer for editing.
+    /// Everything after the branch point — answers, tool calls, the pending
+    /// plan, the todo list — is dropped from this session (no separate
+    /// branch copy is kept; the pre-branch transcript remains in MongoDB
+    /// only until the next save overwrites it, which is exactly the
+    /// ChatGPT/Claude edit semantics).
+    ///
+    /// Returns `None` when the id is unknown or the message is not a user
+    /// turn. Callers must not invoke this while a turn is in flight (the
+    /// web handler claims the busy latch first).
+    pub fn branch_at(self: &Arc<Self>, message_id: &str) -> Option<String> {
+        let (idx, prompt) = {
+            let history = self.raw_history.read();
+            let pos = history.iter().position(|m| m.id == message_id)?;
+            if history[pos].role != Role::User {
+                return None;
+            }
+            (pos, history[pos].content.clone())
+        };
+        {
+            let mut history = self.raw_history.write();
+            history.truncate(idx);
+        }
+        // A distillation boundary past the cut would skip live turns when
+        // building the model window — reset the digest state instead (the
+        // rolled digest text in the system prompt stays valid: those turns
+        // are all before the branch point by construction... except turns
+        // the digest folded that lived after it. The boundary only ever
+        // advances over turns already folded, and folding requires the
+        // boundary index to exist in the pre-truncation history; if the
+        // boundary sits beyond the cut, some folded turns may be dropped —
+        // resetting keeps the model window exact at the cost of one
+        // re-distillation later.)
+        if *self.distill_boundary.read() != NO_DISTILL_BOUNDARY
+            && *self.distill_boundary.read() > idx
+        {
+            self.reset_distill_state();
+        }
+        *self.pending_plan.write() = None;
+        self.reset_live_turn();
+        self.clear_todo_state();
+        *self.token_count.write() = self.estimate_model_context_tokens();
+        self.persist(*self.model.read(), *self.mode.read());
+        Some(prompt)
+    }
+
     /// System notice: lands in raw history AND the visible transcript.
     pub fn add_system_message(&self, content: impl Into<String>) {
         self.commit(Message::new(Role::System, content.into()));
@@ -1506,6 +1559,7 @@ impl ChatEngine {
         *self.compact_warned.write() = false;
         *self.compact_summary.write() = None;
         self.reset_distill_state();
+        *self.session_start_fired.write() = false;
         *self.pending_plan.write() = None;
         self.reset_live_turn();
         self.clear_todo_state();
@@ -1543,6 +1597,7 @@ impl ChatEngine {
         *self.compact_warned.write() = false;
         *self.compact_summary.write() = None;
         self.reset_distill_state();
+        *self.session_start_fired.write() = false;
         *self.pending_plan.write() = None;
         self.reset_live_turn();
         self.clear_todo_state();
@@ -2006,7 +2061,11 @@ impl ChatEngine {
     /// result inline.
     pub fn commit_shell_command(&self, report: &ShellRunReport) {
         let status = report.status_label();
-        let model_body = report.combined_capped(SHELL_MODEL_CAP_CHARS);
+        // `!` output never passes the tool registry — redact here so a
+        // pasted key (`! cat .env`) cannot reach the model or the saved
+        // transcript either.
+        let model_body =
+            crate::utils::tool_output::redact_secrets(&report.combined_capped(SHELL_MODEL_CAP_CHARS));
         let mut msg = Message::new(Role::User, format!("! {}", report.command));
         msg.model_prompt = Some(format!(
             "[The user ran this shell command directly via nexus `!` passthrough.]\n\
@@ -2015,11 +2074,12 @@ impl ChatEngine {
             cmd = report.command
         ));
         self.commit(msg);
+        let display_body = crate::utils::tool_output::redact_secrets(
+            &report.combined_capped(SHELL_DISPLAY_CAP_CHARS),
+        );
         self.add_system_message(format!(
             "**`{}`** · {}\n```text\n{}\n```",
-            report.command,
-            status,
-            report.combined_capped(SHELL_DISPLAY_CAP_CHARS),
+            report.command, status, display_body,
         ));
     }
 
@@ -2135,6 +2195,24 @@ impl ChatEngine {
         if let Err(err) = self.send_message_inner(content, options).await {
             self.handle_turn_error(anyhow!("{err}")).await;
         }
+        // Stop hooks observe every finalized turn (success or error path).
+        // Observe-only by design: a block here cannot un-finalize a turn
+        // that already committed; reasons are logged by the hook runner.
+        let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let settings = crate::services::settings::load_effective(&cwd);
+        if !settings.hooks.stop.is_empty() {
+            let payload = crate::services::hooks::stop_payload(
+                &cwd,
+                &self.session_id_snapshot(),
+            );
+            let _ = crate::services::hooks::run_hooks(
+                &settings.hooks.stop,
+                crate::services::hooks::HookEvent::Stop,
+                &payload,
+                &cwd,
+            )
+            .await;
+        }
     }
 
     async fn send_message_inner(
@@ -2171,6 +2249,75 @@ impl ChatEngine {
         let supply_tools = tool_need != crate::tools::need::ToolNeed::Knowledge;
         let verify_via_code = tool_need == crate::tools::need::ToolNeed::Compute
             || crate::tools::need::has_compute_cues(&content);
+
+        // ── Lifecycle hooks: SessionStart (first turn of a session,
+        // awaited so its context lands in-turn) + UserPromptSubmit
+        // (may block the prompt or inject context). Fail-open on errors.
+        let hook_cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let studio_settings = crate::services::settings::load_effective(&hook_cwd);
+        let mut hook_context = String::new();
+        if !*self.session_start_fired.read() {
+            *self.session_start_fired.write() = true;
+            if !studio_settings.hooks.session_start.is_empty() {
+                let source = if self.raw_history.read().is_empty() {
+                    "startup"
+                } else {
+                    "resume"
+                };
+                let payload = crate::services::hooks::session_payload(
+                    crate::services::hooks::HookEvent::SessionStart,
+                    &hook_cwd,
+                    &self.session_id_snapshot(),
+                    source,
+                );
+                let outcome = crate::services::hooks::run_hooks(
+                    &studio_settings.hooks.session_start,
+                    crate::services::hooks::HookEvent::SessionStart,
+                    &payload,
+                    &hook_cwd,
+                )
+                .await;
+                if !outcome.additional_context.is_empty() {
+                    hook_context.push_str(&outcome.additional_context);
+                }
+            }
+        }
+        if !studio_settings.hooks.user_prompt_submit.is_empty() {
+            let payload = crate::services::hooks::prompt_payload(
+                &hook_cwd,
+                &self.session_id_snapshot(),
+                &content,
+            );
+            let outcome = crate::services::hooks::run_hooks(
+                &studio_settings.hooks.user_prompt_submit,
+                crate::services::hooks::HookEvent::UserPromptSubmit,
+                &payload,
+                &hook_cwd,
+            )
+            .await;
+            if outcome.is_blocked() {
+                let reason = if outcome.reason.is_empty() {
+                    "blocked by a UserPromptSubmit hook".to_string()
+                } else {
+                    outcome.reason.clone()
+                };
+                self.commit_items(vec![
+                    HistoryItem::Message(Message::new(Role::User, content)),
+                    HistoryItem::Message(Message::new(
+                        Role::System,
+                        format!("**Error:** Prompt blocked — {reason}"),
+                    )),
+                ]);
+                let _ = self.events.send(ChatEvent::TurnFinished);
+                return Ok(());
+            }
+            if !outcome.additional_context.is_empty() {
+                if !hook_context.is_empty() {
+                    hook_context.push('\n');
+                }
+                hook_context.push_str(&outcome.additional_context);
+            }
+        }
 
         // ── Esc-to-stop token: refreshed synchronously at busy-claim time
         // (`AppState::try_claim_busy`), so a cancel landing between the claim
@@ -2255,6 +2402,12 @@ impl ChatEngine {
                     );
                 *self.change_info.write() = ChangeInfo::default(); // consumed
             }
+        }
+
+        // Hook-injected context (SessionStart / UserPromptSubmit) leads the
+        // model-facing prompt; the visible content stays verbatim.
+        if !hook_context.is_empty() {
+            effective_prompt = format!("{hook_context}\n\n{effective_prompt}");
         }
 
         // ── Commit user message to permanent history ──
@@ -2355,6 +2508,25 @@ impl ChatEngine {
             }
             studio_runtime.push_str(mode_guidance);
         }
+        // Skills + custom-subagent index: names/descriptions only (bodies
+        // load on demand via the `skill` tool / `task(agent=…)`), so this
+        // stays a few lines when the workspace defines any.
+        {
+            let mut studio_index = crate::services::skills::runtime_index(&cwd_path);
+            let agents_index = crate::services::agents::runtime_index(&cwd_path);
+            if !agents_index.is_empty() {
+                if !studio_index.is_empty() {
+                    studio_index.push_str("\n\n");
+                }
+                studio_index.push_str(&agents_index);
+            }
+            if !studio_index.is_empty() {
+                if !studio_runtime.is_empty() {
+                    studio_runtime.push_str("\n\n");
+                }
+                studio_runtime.push_str(&studio_index);
+            }
+        }
         // Assemble in the original section order with a single exact reserve.
         let mut system_instruction = base_system;
         let suffix_len = memory_section.as_ref().map_or(0, |s| s.len() + 2)
@@ -2396,7 +2568,14 @@ impl ChatEngine {
         // auto-compaction could roll the session.)
         let tools = match tool_need {
             crate::tools::need::ToolNeed::Workspace => {
-                crate::tools::definitions::tool_declarations_for_chat(target_mode)
+                let mut decls =
+                    crate::tools::definitions::tool_declarations_for_chat(target_mode);
+                // MCP servers configured in settings join the turn surface
+                // (lazy connect; failures omit that server's tools only).
+                if !studio_settings.mcp_servers.is_empty() {
+                    decls.extend(crate::services::mcp::ensure_connected(&cwd_path).await);
+                }
+                decls
             }
             crate::tools::need::ToolNeed::Compute => {
                 crate::tools::definitions::tool_declarations_for_compute(target_mode)
@@ -3525,6 +3704,42 @@ mod tests {
         assert_eq!(oldest.messages[0].content, "message 0");
         assert_eq!(oldest.before, 0);
         assert!(!oldest.has_more);
+    }
+
+    #[tokio::test]
+    async fn branch_at_truncates_history_and_returns_the_user_prompt() {
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let engine = Arc::new(ChatEngine::new(tx));
+        let u1 = Message::new(Role::User, "first question");
+        let a1 = Message::new(Role::Assistant, "first answer");
+        let u2 = Message::new(Role::User, "second question");
+        let a2 = Message::new(Role::Assistant, "second answer");
+        let (u1_id, a1_id, u2_id) = (u1.id.clone(), a1.id.clone(), u2.id.clone());
+        for m in [u1, a1, u2, a2] {
+            engine.commit(m);
+        }
+        assert_eq!(engine.snapshot_history().len(), 4);
+
+        // Assistant turns and unknown ids cannot be branch points.
+        assert!(engine.branch_at(&a1_id).is_none());
+        assert!(engine.branch_at("no-such-message").is_none());
+        assert_eq!(engine.snapshot_history().len(), 4);
+
+        // Branching at the second user turn drops it and everything after.
+        assert_eq!(
+            engine.branch_at(&u2_id).as_deref(),
+            Some("second question")
+        );
+        let remaining: Vec<String> = engine
+            .snapshot_history()
+            .into_iter()
+            .map(|m| m.content)
+            .collect();
+        assert_eq!(remaining, ["first question", "first answer"]);
+
+        // Branching at the first turn empties the transcript.
+        assert_eq!(engine.branch_at(&u1_id).as_deref(), Some("first question"));
+        assert!(engine.snapshot_history().is_empty());
     }
 
     /// Cancel-before-decision: a pending permission prompt resolves as `No`

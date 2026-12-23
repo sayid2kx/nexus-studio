@@ -152,7 +152,7 @@ nexus-rs/
 │   │   ├── todo.rs               # Checklist and progress tracker
 │   │   └── web_fetch.rs          # Safe HTTP reader with HTML-to-markdown extraction
 │   ├── tools/
-│   │   ├── definitions.rs        # 23 schema-validated tool declarations and mode-scoped chat sets
+│   │   ├── definitions.rs        # 26 schema-validated tool declarations and mode-scoped chat sets
 │   │   ├── executor.rs           # Cancel-aware, cwd-anchored tool dispatcher & validated visualizer
 │   │   ├── need.rs               # Tool necessity analyzer (strips router headers, matches workspace/workflow cues)
 │   │   └── verify.rs             # Post-edit compiler/typecheck verifier (Rust, TS/Bun, Python, Go)

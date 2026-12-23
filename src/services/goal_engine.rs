@@ -206,12 +206,16 @@ fn make_request(model_id: GeminiModel, mode: TaskMode) -> GenerateRequest {
         true,
         true,
     );
+    let mut tools = crate::tools::definitions::tool_declarations_with_control();
+    // MCP tools connected earlier in the session join goal rounds too
+    // (sync cache only — connecting is the chat path's job).
+    tools.extend(crate::services::mcp::cached_declarations());
     GenerateRequest {
         model: model_id,
         system_instruction: GOAL_SYSTEM_PROMPT.to_string(),
         // `think_again` available to goal rounds too — the model can spend
         // an extra self-review round on a milestone it is unsure about.
-        tools: crate::tools::definitions::tool_declarations_with_control(),
+        tools,
         temperature: Some(temperature),
         top_p: Some(crate::config::gemini::DEFAULT_TOP_P),
         max_output_tokens: Some(crate::config::gemini::DEFAULT_MAX_OUTPUT_TOKENS),

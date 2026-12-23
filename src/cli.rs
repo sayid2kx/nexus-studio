@@ -31,12 +31,25 @@ pub struct PromptOptions {
     pub model: Option<String>,
     /// Optional task-mode override for this turn (`code`, `architect`, …).
     pub mode: Option<String>,
+    /// Emit raw SSE envelopes as JSONL to stdout instead of plain answer
+    /// text (Codex `exec --json` style) for scripting/consumption.
+    pub json: bool,
+}
+
+/// Options for `nexus eval <suite.json>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EvalOptions {
+    /// Path to the JSON eval suite.
+    pub suite_path: String,
+    /// Optional path to write the JSON report to.
+    pub json_out: Option<String>,
 }
 
 /// Parsed command line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CliAction {
     Prompt(PromptOptions),
+    Eval(EvalOptions),
     Help,
     Version,
 }
@@ -44,6 +57,33 @@ pub enum CliAction {
 /// Parse CLI args (`argv[1..]`). `stdin_is_tty` decides what bare `nexus`
 /// means: help on a terminal, "read the prompt from the pipe" otherwise.
 pub fn parse_cli(args: &[String], stdin_is_tty: bool) -> CliAction {
+    // `nexus eval <suite.json> [--json <report.json>]` — golden-suite runner.
+    if args.first().map(String::as_str) == Some("eval") {
+        let mut suite_path: Option<String> = None;
+        let mut json_out: Option<String> = None;
+        let mut i = 1;
+        while i < args.len() {
+            match args[i].as_str() {
+                "-h" | "--help" => return CliAction::Help,
+                "--json" => match args.get(i + 1) {
+                    Some(v) => {
+                        json_out = Some(v.clone());
+                        i += 1;
+                    }
+                    None => return CliAction::Help,
+                },
+                other if !other.starts_with('-') && suite_path.is_none() => {
+                    suite_path = Some(other.to_string());
+                }
+                _ => return CliAction::Help,
+            }
+            i += 1;
+        }
+        return match suite_path {
+            Some(p) => CliAction::Eval(EvalOptions { suite_path: p, json_out }),
+            None => CliAction::Help,
+        };
+    }
     let mut opts = PromptOptions::default();
     let mut prompt_flag = false;
     let mut i = 0;
@@ -80,6 +120,7 @@ pub fn parse_cli(args: &[String], stdin_is_tty: bool) -> CliAction {
                 }
                 None => return CliAction::Help,
             },
+            "--json" => opts.json = true,
             // A bare first word is the prompt: `nexus "explain this file"`.
             other if !other.starts_with('-') && opts.inline.is_none() && !prompt_flag => {
                 opts.inline = Some(other.to_string());
@@ -103,9 +144,12 @@ Usage: nexus [OPTIONS] [PROMPT]
   PROMPT               Run one prompt through the workspace
   -p, --prompt [TEXT]  Same; without TEXT (or with `-`) the prompt is read
                        from stdin
-  -m, --model <ID>     Model for this turn (flash-lite, hydrogen)
+  -m, --model <ID>     Model for this turn (flash-lite, hydrogen, helium)
       --mode <ID>      Task mode (code, architect, debug, general, creative,
                        medical, tutor)
+  eval <SUITE.json>    Run a golden eval suite against the workspace
+      --json <PATH>    (with eval) also write the JSON report to PATH
+      --json           (with a prompt) emit raw event envelopes as JSONL
   -V, --version        Print the version
   -h, --help           Show this help
 
@@ -119,6 +163,7 @@ Examples:
   nexus -p \"explain this repo\"
   echo \"summarize README.md\" | nexus -p -
   nexus --mode architect \"review the auth flow\"
+  nexus eval evals/golden.json --json report.json
 ";
 
 /// Backend base URL from `NEXUS_BACKEND_URL` (trailing slash trimmed).
@@ -338,18 +383,24 @@ pub async fn run_prompt(opts: PromptOptions) -> Result<i32> {
     }
 
     // Stream the answer: raw markdown on stdout, notices on stderr.
+    // With --json every envelope is echoed as one JSONL line instead.
+    let json_mode = opts.json;
     let stdout = std::io::stdout();
     let mut out = stdout.lock();
     let mut errored = false;
     let mut wrote_output = false;
     while let Some(ev) = next_event(&mut stream, &mut parser, &mut scratch).await? {
+        if json_mode {
+            println!("{ev}");
+        }
         match ev["type"].as_str() {
             Some("streamDelta") => {
-                if let Some(text) = ev["text"].as_str() {
-                    let _ = out.write_all(text.as_bytes());
-                    let _ = out.flush();
-                    wrote_output = true;
-                }
+                if !json_mode
+                    && let Some(text) = ev["text"].as_str() {
+                        let _ = out.write_all(text.as_bytes());
+                        let _ = out.flush();
+                        wrote_output = true;
+                    }
             }
             Some("historyCommitted") => {
                 // System notices go to stderr so stdout stays pure answer
@@ -418,6 +469,171 @@ pub async fn run_prompt(opts: PromptOptions) -> Result<i32> {
     Ok(if errored { 1 } else { 0 })
 }
 
+/// Ask one eval case against the shared workspace and collect the answer
+/// text. Each case starts from a fresh session (`POST /api/session/new`) so
+/// cases cannot contaminate each other's context, and gated tool calls
+/// auto-approve once exactly like the one-shot prompt path.
+async fn eval_ask<S, T>(
+    client: &reqwest::Client,
+    base: &str,
+    token: &Option<String>,
+    stream: &mut S,
+    parser: &mut SseParser,
+    scratch: &mut Vec<u8>,
+    case: &crate::eval::EvalCase,
+) -> Result<(String, u64)>
+where
+    S: Stream<Item = Result<T, reqwest::Error>> + Unpin,
+    T: AsRef<[u8]>,
+{
+    let _ = with_auth(client.post(format!("{base}/api/session/new")), token)
+        .send()
+        .await;
+    let mut body = json!({ "content": case.prompt });
+    if let Some(model) = &case.model {
+        body["model"] = json!(model);
+    }
+    if let Some(mode) = &case.mode {
+        body["mode"] = json!(mode);
+    }
+    let start = std::time::Instant::now();
+    let res = with_auth(client.post(format!("{base}/api/message")).json(&body), token)
+        .send()
+        .await
+        .context("submitting the eval prompt")?;
+    if !res.status().is_success() {
+        let status = res.status();
+        let detail = res
+            .json::<Value>()
+            .await
+            .ok()
+            .and_then(|v| v["error"].as_str().map(str::to_owned))
+            .unwrap_or_else(|| status.to_string());
+        anyhow::bail!("eval prompt rejected: {detail}");
+    }
+    let mut answer = String::new();
+    let mut error_note: Option<String> = None;
+    while let Some(ev) = next_event(stream, parser, scratch).await? {
+        match ev["type"].as_str() {
+            Some("streamDelta") => {
+                if let Some(text) = ev["text"].as_str() {
+                    answer.push_str(text);
+                }
+            }
+            Some("permission") => {
+                let id = ev["id"].as_str().unwrap_or_default();
+                let _ = with_auth(
+                    client
+                        .post(format!("{base}/api/permission"))
+                        .json(&json!({ "decision": "once", "id": id })),
+                    token,
+                )
+                .send()
+                .await;
+            }
+            Some("question") => {
+                let id = ev["request"]["id"].as_str().unwrap_or_default();
+                let _ = with_auth(
+                    client
+                        .post(format!("{base}/api/question"))
+                        .json(&json!({ "answers": [], "id": id })),
+                    token,
+                )
+                .send()
+                .await;
+            }
+            Some("historyCommitted") => {
+                let item = &ev["item"];
+                if item["role"] == "system" {
+                    let content = item["content"].as_str().unwrap_or("").trim();
+                    if content.contains("**Error:") {
+                        error_note = Some(content.to_string());
+                    }
+                }
+            }
+            Some("turnFinished") => break,
+            _ => {}
+        }
+    }
+    let latency_ms = start.elapsed().as_millis() as u64;
+    if answer.trim().is_empty()
+        && let Some(note) = error_note
+    {
+        anyhow::bail!("turn error: {note}");
+    }
+    Ok((answer, latency_ms))
+}
+
+/// Run a golden eval suite (`nexus eval`). Returns the process exit code:
+/// 0 every case passed, 1 at least one case failed. The human report goes
+/// to stdout; per-case progress and diagnostics go to stderr.
+pub async fn run_eval(opts: EvalOptions) -> Result<i32> {
+    let suite = crate::eval::EvalSuite::load_file(&opts.suite_path)?;
+    let base = backend_url();
+    let _ = crate::crypto::tls::ensure_pqc_crypto_provider();
+    let client = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(5))
+        .build()?;
+    let _backend = ensure_backend(&client, &base).await?;
+    let token = resolve_auth_token();
+
+    let sse = with_auth(client.get(format!("{base}/api/events")), &token)
+        .send()
+        .await
+        .context("opening the event stream")?;
+    if !sse.status().is_success() {
+        anyhow::bail!("event stream rejected with HTTP {}", sse.status());
+    }
+    let mut stream = sse.bytes_stream();
+    let mut parser = SseParser::default();
+    let mut scratch: Vec<u8> = Vec::new();
+    if let Some(first) = next_event(&mut stream, &mut parser, &mut scratch).await?
+        && first["type"] == "state"
+        && (first["busy"] == true || first["planRunning"] == true)
+    {
+        anyhow::bail!(
+            "the workspace is busy with another turn; wait for it to finish \
+             (or press Stop in the web UI), then run the eval again"
+        );
+    }
+
+    eprintln!(
+        "nexus eval: running {} case(s) from {:?}",
+        suite.cases.len(),
+        opts.suite_path
+    );
+    let mut results = Vec::with_capacity(suite.cases.len());
+    for case in &suite.cases {
+        eprintln!("nexus eval: {:?} …", case.name);
+        let result = match eval_ask(&client, &base, &token, &mut stream, &mut parser, &mut scratch, case)
+            .await
+        {
+            Ok((response, latency_ms)) => crate::eval::score_case(case, &response, latency_ms),
+            Err(err) => crate::eval::CaseResult {
+                name: case.name.clone(),
+                passed: false,
+                failures: vec![format!("runner error: {err}")],
+                latency_ms: 0,
+                response_chars: 0,
+            },
+        };
+        results.push(result);
+    }
+    let suite_name = if suite.name.is_empty() {
+        "unnamed".to_string()
+    } else {
+        suite.name.clone()
+    };
+    let report = crate::eval::summarize(&suite_name, results);
+    print!("{}", crate::eval::format_report(&report));
+    if let Some(out) = &opts.json_out {
+        let json = serde_json::to_string_pretty(&report).context("serializing eval report")?;
+        std::fs::write(out, json).with_context(|| format!("writing eval report to {out}"))?;
+        eprintln!("nexus eval: wrote report to {out}");
+    }
+    Ok(if report.failed == 0 { 0 } else { 1 })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -477,6 +693,7 @@ mod tests {
                 inline: Some("x".into()),
                 model: Some("hydrogen".into()),
                 mode: Some("architect".into()),
+                ..Default::default()
             })
         );
     }
@@ -495,5 +712,46 @@ mod tests {
         assert_eq!(parse_cli(&args(&["--nope"]), true), CliAction::Help);
         assert_eq!(parse_cli(&args(&["--model"]), true), CliAction::Help);
         assert_eq!(parse_cli(&args(&["--mode"]), true), CliAction::Help);
+    }
+
+    #[test]
+    fn eval_subcommand_parses_suite_and_json_out() {
+        assert_eq!(
+            parse_cli(&args(&["eval", "evals/golden.json"]), true),
+            CliAction::Eval(EvalOptions {
+                suite_path: "evals/golden.json".into(),
+                json_out: None,
+            })
+        );
+        assert_eq!(
+            parse_cli(&args(&["eval", "s.json", "--json", "report.json"]), true),
+            CliAction::Eval(EvalOptions {
+                suite_path: "s.json".into(),
+                json_out: Some("report.json".into()),
+            })
+        );
+        // Missing suite or dangling --json falls back to help.
+        assert_eq!(parse_cli(&args(&["eval"]), true), CliAction::Help);
+        assert_eq!(parse_cli(&args(&["eval", "s.json", "--json"]), true), CliAction::Help);
+    }
+
+    #[test]
+    fn json_flag_enables_jsonl_prompt_mode() {
+        assert_eq!(
+            parse_cli(&args(&["--json", "-p", "hello"]), true),
+            CliAction::Prompt(PromptOptions {
+                inline: Some("hello".into()),
+                json: true,
+                ..Default::default()
+            })
+        );
+        // Default prompts stay plain-text mode.
+        assert_eq!(
+            parse_cli(&args(&["-p", "hello"]), true),
+            CliAction::Prompt(PromptOptions {
+                inline: Some("hello".into()),
+                ..Default::default()
+            })
+        );
     }
 }

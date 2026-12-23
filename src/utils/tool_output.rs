@@ -101,6 +101,103 @@ pub fn sanitize_tool_bytes(text: &str) -> String {
     String::from_utf8(out).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
 }
 
+/// Replacement text for scrubbed secret values.
+pub const REDACTED: &str = "[REDACTED]";
+
+/// Scrub credential-shaped material out of tool output/outputs before they
+/// reach the model or the transcript (`Error: …`, logs, `cat .env`, …).
+///
+/// Tool results are the studio's largest exfiltration surface: a model (or a
+/// saved session, or an exported transcript) should never carry a live API
+/// key just because a command printed one. Patterns are deliberately narrow
+/// and precompiled:
+///
+/// - PEM private-key blocks,
+/// - vendor token shapes (`sk-…`, `sk-ant-…`, `AIza…`, `ghp_…`/`github_pat_…`,
+///   AWS access-key ids, JWTs),
+/// - `Bearer …` credentials,
+/// - `key = value` / `"key": "value"` assignments for well-known secret
+///   names (`api_key`, `password`, `client_secret`, …) with a value of at
+///   least 8 chars — so `token_count = 12345678` and prose like
+///   "the password expired" pass through untouched.
+///
+/// The function is idempotent and fast-paths text with no secret-shaped
+/// substring. It is a seatbelt, not a vault: custom formats it does not
+/// recognize still pass (the permission gate remains the primary control).
+pub fn redact_secrets(text: &str) -> String {
+    if !looks_secret_bearing(text) {
+        return text.to_string();
+    }
+    use once_cell::sync::Lazy;
+    use regex::Regex;
+
+    static PEM_RE: Lazy<Regex> = Lazy::new(|| {
+        Regex::new(r"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----")
+            .expect("PEM_RE is valid")
+    });
+    static TOKEN_RES: Lazy<Vec<Regex>> = Lazy::new(|| {
+        [
+            r"sk-ant-[A-Za-z0-9_-]{16,}",
+            r"\bsk-[A-Za-z0-9_-]{16,}",
+            r"\bAIza[A-Za-z0-9_-]{20,}",
+            r"\bgh[pousr]_[A-Za-z0-9]{20,}",
+            r"\bgithub_pat_[A-Za-z0-9_]{20,}",
+            r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b",
+            r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b",
+        ]
+        .iter()
+        .map(|p| Regex::new(p).expect("token regex is valid"))
+        .collect()
+    });
+    static BEARER_RE: Lazy<Regex> =
+        Lazy::new(|| Regex::new(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{8,}").expect("BEARER_RE"));
+    static ASSIGNMENT_RE: Lazy<Regex> = Lazy::new(|| {
+        Regex::new(
+            r#"(?i)(api[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|client[_-]?secret|secret[_-]?key|password|passwd)\b(\s*["']?\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;]+)"#,
+        )
+        .expect("ASSIGNMENT_RE is valid")
+    });
+
+    let mut out: String = PEM_RE.replace_all(text, "[REDACTED PRIVATE KEY]").into_owned();
+    for re in TOKEN_RES.iter() {
+        out = re.replace_all(&out, REDACTED).into_owned();
+    }
+    out = BEARER_RE.replace_all(&out, "Bearer [REDACTED]").into_owned();
+    out = ASSIGNMENT_RE
+        .replace_all(&out, |caps: &regex::Captures<'_>| {
+            let key = caps.get(1).map(|m| m.as_str()).unwrap_or("");
+            let sep = caps.get(2).map(|m| m.as_str()).unwrap_or("");
+            let raw = caps.get(3).map(|m| m.as_str()).unwrap_or("");
+            let (quote, inner) = if let Some(stripped) = raw.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
+                ("\"", stripped)
+            } else if let Some(stripped) = raw.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')) {
+                ("'", stripped)
+            } else {
+                ("", raw)
+            };
+            if inner.len() < 8 || inner == REDACTED {
+                caps[0].to_string()
+            } else if quote.is_empty() {
+                format!("{key}{sep}{REDACTED}")
+            } else {
+                format!("{key}{sep}{quote}{REDACTED}{quote}")
+            }
+        })
+        .into_owned();
+    out
+}
+
+/// Cheap substring pre-check so clean tool output pays one scan, not nine
+/// regex passes.
+fn looks_secret_bearing(text: &str) -> bool {
+    const NEEDLES: &[&str] = &[
+        "sk-", "AIza", "ghp_", "gho_", "github_pat_", "AKIA", "ASIA", "eyJ", "BEGIN",
+        "earer", "api_key", "api-key", "apikey", "password", "passwd", "secret", "token",
+    ];
+    NEEDLES.iter().any(|n| text.contains(n))
+        || text.to_ascii_lowercase().contains("bearer")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -240,5 +337,66 @@ mod tests {
                 "diverged on {s:?}"
             );
         }
+    }
+
+    #[test]
+    fn redacts_vendor_token_shapes() {
+        let cases = [
+            "key sk-ant-api03-abcdefghij1234567890 end",
+            "OPENAI=sk-proj1234567890abcdefghij done",
+            "GEMINI_API_KEY=AIzaSyD1234567890abcdefghijklmnop",
+            "token ghp_1234567890abcdefghij1234 leaked",
+            "aws AKIAIOSFODNN7EXAMPLE here",
+            "jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.signaturepart123",
+            "Authorization: Bearer abcdef1234567890xyz",
+        ];
+        for case in cases {
+            let out = redact_secrets(case);
+            assert!(out.contains(REDACTED), "not redacted: {case:?} -> {out:?}");
+            assert!(!out.contains("1234567890abcdefgh"), "secret survived: {out:?}");
+        }
+    }
+
+    #[test]
+    fn redacts_key_value_assignments_but_keeps_benign_text() {
+        assert_eq!(
+            redact_secrets("password: \"hunter2hunter\" ok"),
+            "password: \"[REDACTED]\" ok"
+        );
+        assert_eq!(
+            redact_secrets(r#"{"api_key": "supersecretvalue"}"#),
+            r#"{"api_key": "[REDACTED]"}"#
+        );
+        assert_eq!(
+            redact_secrets("client_secret = whirlwind99bottles"),
+            "client_secret = [REDACTED]"
+        );
+        // Benign near-misses must pass through byte-identical.
+        for benign in [
+            "token_count = 12345678",
+            "the password expired yesterday",
+            "Bearer bonds are financial instruments",
+            "secret santa gift ideas for the team",
+            "apiary bees and token economies explained",
+        ] {
+            assert_eq!(redact_secrets(benign), benign, "false positive: {benign:?}");
+        }
+    }
+
+    #[test]
+    fn redacts_pem_private_key_blocks() {
+        let text = "before\n-----BEGIN PRIVATE KEY-----\nMIIEvgIBADANBg==\ns3cr3t\n-----END PRIVATE KEY-----\nafter";
+        let out = redact_secrets(text);
+        assert!(out.contains("[REDACTED PRIVATE KEY]"), "{out:?}");
+        assert!(out.contains("before") && out.contains("after"), "{out:?}");
+        assert!(!out.contains("s3cr3t"), "{out:?}");
+    }
+
+    #[test]
+    fn redaction_is_idempotent_and_fast_on_clean_text() {
+        let once = redact_secrets("api_key=supersecretvalue and sk-1234567890abcdefghij");
+        assert_eq!(redact_secrets(&once), once);
+        let clean = "ordinary build output\nwarning: unused variable\n".repeat(64);
+        assert_eq!(redact_secrets(&clean), clean);
     }
 }

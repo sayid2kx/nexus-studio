@@ -380,8 +380,8 @@ pub fn fallback_commands() -> Vec<CommandItem> {
         ),
         (
             "model",
-            "Switch model (flash-lite, hydrogen)",
-            "/model [lite|hydrogen] [prompt]",
+            "Switch model (flash-lite, hydrogen, helium)",
+            "/model [lite|hydrogen|helium] [prompt]",
         ),
         (
             "mode",

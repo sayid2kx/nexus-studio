@@ -99,6 +99,63 @@ pub(crate) async fn load_session_flow(st: &Arc<AppState>, id: &str) -> ConsoleRe
 }
 
 #[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct BranchBody {
+    pub(crate) message_id: String,
+}
+
+/// Branch flow (`POST /api/session/branch`): edit-and-resend fork. Claims
+/// the busy latch (a truncation must never race a running turn), truncates
+/// the engine history at the target user turn, then replays the same
+/// reset → batch → started fan-out as the load flow so every connected
+/// client converges on the branched transcript. The response carries the
+/// original prompt text for the composer to edit.
+pub(crate) async fn session_branch(
+    State(st): State<Arc<AppState>>,
+    Json(body): Json<BranchBody>,
+) -> ConsoleResult {
+    if st.engine.plan_running() {
+        return ConsoleResult::err_code(
+            StatusCode::CONFLICT,
+            "A plan execution is running — branch after it finishes".into(),
+        );
+    }
+    if !st.try_claim_busy() {
+        return ConsoleResult::err_code(StatusCode::CONFLICT, "A turn is running".into());
+    }
+    let _latch = st.busy_guard();
+    let Some(prompt) = st.engine.branch_at(&body.message_id) else {
+        return ConsoleResult::err(
+            "Could not branch: message not found or not a user turn".into(),
+        );
+    };
+    let welcome = state::welcome_for_engine(&st.cwd, &st.engine).await;
+    let page = st
+        .engine
+        .snapshot_history_page(None, state::HISTORY_PAGE_SIZE);
+    st.publish(json!({ "type": "sessionReset" }).to_string());
+    let mut items = Vec::with_capacity(page.messages.len() + 1);
+    items.push(crate::types::HistoryItem::Welcome(welcome));
+    items.extend(
+        page.messages
+            .into_iter()
+            .map(crate::types::HistoryItem::Message),
+    );
+    st.publish(
+        json!({
+            "type": "historyBatch",
+            "sessionId": st.engine.session_id_snapshot(),
+            "items": items,
+            "before": page.before,
+            "hasMore": page.has_more,
+        })
+        .to_string(),
+    );
+    broadcast_session_started(&st).await;
+    ConsoleResult::json(json!({ "ok": true, "prompt": prompt }))
+}
+
+#[derive(serde::Deserialize)]
 pub(crate) struct RenameBody {
     pub(crate) id: String,
     pub(crate) title: String,

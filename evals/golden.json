@@ -1,0 +1,28 @@
+{
+  "name": "smoke",
+  "cases": [
+    {
+      "name": "capital-of-france",
+      "prompt": "What is the capital of France? Answer with just the city name.",
+      "mustContain": ["Paris"],
+      "mustNotContain": ["Error"],
+      "maxLatencyMs": 60000,
+      "mode": "general"
+    },
+    {
+      "name": "mod-arithmetic",
+      "prompt": "What is 17 mod 5? Answer with just the number.",
+      "mustMatch": "^[^0-9]*2[^0-9]*$",
+      "mustNotContain": ["Error"],
+      "maxLatencyMs": 60000
+    },
+    {
+      "name": "haiku-autumn",
+      "prompt": "Write a haiku about autumn leaves.",
+      "mustMatch": "(?i)autumn|leaves|fall",
+      "mustNotContain": ["Error"],
+      "maxLatencyMs": 60000,
+      "mode": "creative"
+    }
+  ]
+}

@@ -49,6 +49,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/sessions/batch-delete", post(sessions_batch_delete))
         .route("/api/session/new", post(session_new))
         .route("/api/session/load", post(session_load))
+        .route("/api/session/branch", post(session_branch))
         .route("/api/session/rename", post(session_rename))
         .route("/api/session/{id}", delete(session_delete))
         .route("/api/message", post(post_message))
@@ -58,6 +59,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/plan", post(post_plan))
         .route("/api/model", post(post_model))
         .route("/api/mode", post(post_mode))
+        .route("/api/settings", get(get_settings).post(post_settings))
         .route("/api/title", post(post_title))
         .route("/api/export", get(get_export))
         .route("/api/stats", get(get_stats))
@@ -600,7 +602,7 @@ mod tests {
         let res = super::get_tools().await;
         if let super::ConsoleResult::Json(v) = res {
             let tools = v.get("tools").and_then(serde_json::Value::as_array).unwrap();
-            assert_eq!(tools.len(), 25);
+            assert_eq!(tools.len(), 29);
             assert!(tools.iter().any(|t| t["name"] == "read_file"));
             assert!(tools.iter().any(|t| t["name"] == "content_metrics"));
             assert!(tools.iter().any(|t| t["name"] == "clinical_reference"));
@@ -759,8 +761,45 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn session_branch_truncates_and_returns_prompt() {
+        use crate::types::{Message, Role};
+        let st = test_state();
+        let u1 = Message::new(Role::User, "branch me please");
+        let a1 = Message::new(Role::Assistant, "answer one");
+        let u2 = Message::new(Role::User, "keep me");
+        let (u1_id, a1_id) = (u1.id.clone(), a1.id.clone());
+        for m in [u1, a1, u2] {
+            st.engine.commit(m);
+        }
+
+        // Assistant message cannot be a branch point.
+        let bad = super::session_branch(
+            axum::extract::State(st.clone()),
+            axum::Json(super::BranchBody { message_id: a1_id }),
+        )
+        .await;
+        assert!(!bad.is_ok());
+        assert_eq!(st.engine.snapshot_history().len(), 3);
+
+        let res = super::session_branch(
+            axum::extract::State(st.clone()),
+            axum::Json(super::BranchBody { message_id: u1_id }),
+        )
+        .await;
+        if let super::ConsoleResult::Json(v) = res {
+            assert_eq!(v["ok"], true);
+            assert_eq!(v["prompt"], "branch me please");
+        } else {
+            panic!("Expected Json result for session_branch");
+        }
+        assert!(st.engine.snapshot_history().is_empty());
+    }
+
+    #[tokio::test]
     async fn gets_commands_catalog_and_render_config() {
-        if let super::ConsoleResult::Json(v) = super::get_commands().await {
+        if let super::ConsoleResult::Json(v) =
+            super::get_commands(axum::extract::State(test_state())).await
+        {
             assert_eq!(v["ok"], true);
             let cmds = v["commands"].as_array().unwrap();
             assert!(cmds.iter().any(|c| c["id"] == "chart"));

@@ -303,8 +303,10 @@ pub(crate) async fn get_templates(Query(q): Query<TemplatesQuery>) -> ConsoleRes
     ConsoleResult::json(json!({ "ok": true, "templates": templates }))
 }
 
-pub(crate) async fn get_commands() -> ConsoleResult {
-    let commands: Vec<serde_json::Value> = crate::config::commands::SLASH_COMMANDS
+pub(crate) async fn get_commands(
+    axum::extract::State(st): axum::extract::State<std::sync::Arc<super::state::AppState>>,
+) -> ConsoleResult {
+    let mut commands: Vec<serde_json::Value> = crate::config::commands::SLASH_COMMANDS
         .iter()
         .map(|cmd| {
             json!({
@@ -316,9 +318,33 @@ pub(crate) async fn get_commands() -> ConsoleResult {
                 "detailedHelp": cmd.detailed_help,
                 "aliases": cmd.aliases,
                 "showInPicker": cmd.show_in_picker,
+                "custom": false,
             })
         })
         .collect();
+    // User-defined `.nexus/commands/*.md` templates join the catalog
+    // (built-ins win on id collisions).
+    for cmd in crate::services::custom_commands::discover_custom_commands(&st.cwd) {
+        if commands.iter().any(|c| c["id"] == cmd.name) {
+            continue;
+        }
+        let syntax = if cmd.argument_hint.is_empty() {
+            format!("/{}", cmd.name)
+        } else {
+            format!("/{} {}", cmd.name, cmd.argument_hint)
+        };
+        commands.push(json!({
+            "id": cmd.name,
+            "name": cmd.name,
+            "syntax": syntax,
+            "icon": "⌘",
+            "description": cmd.description,
+            "detailedHelp": null,
+            "aliases": [],
+            "showInPicker": true,
+            "custom": true,
+        }));
+    }
     ConsoleResult::json(json!({ "ok": true, "commands": commands }))
 }
 

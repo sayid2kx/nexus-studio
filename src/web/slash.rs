@@ -46,6 +46,7 @@ pub enum Action {
     Help(String),
     Commands,
     Doctor,
+    Mcp,
     Memory,
     Init,
     Redo(String),
@@ -100,6 +101,7 @@ pub fn classify(content: &str) -> Option<Action> {
         "help" | "h" | "?" => Action::Help(arg),
         "commands" => Action::Commands,
         "doctor" | "diag" => Action::Doctor,
+        "mcp" => Action::Mcp,
         "memory" => Action::Memory,
         "init" => Action::Init,
         "redo" | "retry" => Action::Redo(arg),
@@ -227,7 +229,7 @@ pub async fn handle(st: &Arc<AppState>, action: Action) -> ConsoleResult {
             if arg.is_empty() {
                 // The composer's ⚙ popover is the browser model selector.
                 st.engine.add_system_message(format!(
-                    "Pick a model from the ⚙ chip in the composer, or run `/model {{lite|hydrogen}} [prompt]`. Allowed models: {}.",
+                    "Pick a model from the ⚙ chip in the composer, or run `/model {{lite|hydrogen|helium}} [prompt]`. Allowed models: {}.",
                     model_list()
                 ));
                 return ConsoleResult::ok();
@@ -454,6 +456,17 @@ pub async fn handle(st: &Arc<AppState>, action: Action) -> ConsoleResult {
         }
         Action::Commands => {
             st.engine.add_system_message(help_text());
+            let custom = crate::services::custom_commands::discover_custom_commands(&st.cwd);
+            if !custom.is_empty() {
+                let list: Vec<String> = custom
+                    .iter()
+                    .map(|c| format!("`/{}` — {}", c.name, c.description))
+                    .collect();
+                st.engine.add_system_message(format!(
+                    "**Custom commands** (`.nexus/commands/*.md`):\n{}",
+                    list.join("\n")
+                ));
+            }
             ConsoleResult::ok()
         }
         Action::Doctor => {
@@ -464,6 +477,41 @@ pub async fn handle(st: &Arc<AppState>, action: Action) -> ConsoleResult {
             .await
             .unwrap_or_else(|_| "🩺 Doctor failed to run.".to_string());
             st.engine.add_system_message(text);
+            ConsoleResult::ok()
+        }
+        Action::Mcp => {
+            // Connect configured servers lazily, then report status.
+            let _ = crate::services::mcp::ensure_connected(&st.cwd).await;
+            let statuses = crate::services::mcp::server_status(&st.cwd);
+            if statuses.is_empty() {
+                st.engine.add_system_message(
+                    "🔌 **No MCP servers configured.** Add `mcpServers` to `.nexus/settings.json` (or a workspace `.mcp.json`) — e.g. `{ \"name\": \"docs\", \"command\": \"npx\", \"args\": [\"-y\", \"@modelcontextprotocol/server-filesystem\", \".\"] }`.",
+                );
+            } else {
+                let mut text = String::from("🔌 **MCP servers**\n");
+                for status in &statuses {
+                    let state = if status.connected {
+                        format!("connected — {} tool(s)", status.tools.len())
+                    } else if let Some(err) = &status.error {
+                        format!("unavailable ({err})")
+                    } else {
+                        "not connected yet".to_string()
+                    };
+                    text.push_str(&format!("- `{}` — {state}\n", status.name));
+                    if !status.tools.is_empty() {
+                        text.push_str(&format!(
+                            "  tools: {}\n",
+                            status
+                                .tools
+                                .iter()
+                                .map(|t| format!("`{t}`"))
+                                .collect::<Vec<_>>()
+                                .join(" ")
+                        ));
+                    }
+                }
+                st.engine.add_system_message(text.trim_end().to_string());
+            }
             ConsoleResult::ok()
         }
         Action::Memory => {
@@ -1454,8 +1502,8 @@ pub(crate) fn help_text() -> String {
          - `/sessions` — Interactive session browser (stored in MongoDB)\n\
          - `/sessions [new|list|load|delete|clear]` — Manage persistent chat sessions\n\
          - `/commands` or `/` — Browse commands in the composer suggestions\n\
-         - `/model` — Interactive model selector (choose **gemini-flash-lite-latest** or **gemini-4-hydrogen**)\n\
-         - `/model [lite|hydrogen] [prompt]` — Switch model directly and optionally run prompt with session context preserved\n\
+         - `/model` — Interactive model selector (choose **gemini-flash-lite-latest**, **gemini-4-hydrogen**, or **gemini-helium**)\n\
+         - `/model [lite|hydrogen|helium] [prompt]` — Switch model directly and optionally run prompt with session context preserved\n\
          - `/mode` — Interactive task harness selector\n\
          - `/mode [code|debug|creative|architect|general|medical|tutor]` — Switch mode directly and optionally run prompt with session context preserved\n\
          - `/quiz <topic>` — Interactive active-recall diagnostic quiz, flashcard deck, and progressive hints\n\
@@ -1628,6 +1676,64 @@ fn doctor_text(st: &Arc<AppState>) -> String {
         tls.preferred_kx_group, tls.provider
     ));
 
+    // Studio standard layer: settings, permissions, hooks, MCP, skills,
+    // subagents, custom commands (all layered from ~/.nexus + .nexus/).
+    {
+        let settings = crate::services::settings::load_effective(&st.cwd);
+        let hook_counts = format!(
+            "sessionStart {}, userPromptSubmit {}, preToolUse {}, postToolUse {}, stop {}",
+            settings.hooks.session_start.len(),
+            settings.hooks.user_prompt_submit.len(),
+            settings.hooks.pre_tool_use.len(),
+            settings.hooks.post_tool_use.len(),
+            settings.hooks.stop.len(),
+        );
+        s.push_str(&format!(
+            "- ⚙️ **Studio settings** — permissionMode `{}` · formatOnEdit `{}` · toolPermission rules {} · hooks [{}]\n",
+            settings.permission_mode.as_str(),
+            settings.format_on_edit,
+            settings.tool_permissions.len(),
+            hook_counts,
+        ));
+        let mcp_statuses = crate::services::mcp::server_status(&st.cwd);
+        if mcp_statuses.is_empty() {
+            s.push_str("- 🔌 **MCP servers** — none configured (add `mcpServers` to `.nexus/settings.json` or `.mcp.json`; `/mcp` shows status)\n");
+        } else {
+            let summary: Vec<String> = mcp_statuses
+                .iter()
+                .map(|m| {
+                    if m.connected {
+                        format!("`{}` ✔ {} tool(s)", m.name, m.tools.len())
+                    } else {
+                        format!("`{}` ○ disconnected", m.name)
+                    }
+                })
+                .collect();
+            s.push_str(&format!(
+                "- 🔌 **MCP servers** — {} (`/mcp` for detail)\n",
+                summary.join(" · ")
+            ));
+        }
+        let skills: Vec<String> = crate::services::skills::discover_skills(&st.cwd)
+            .iter()
+            .map(|s| s.name.clone())
+            .collect();
+        let agents: Vec<String> = crate::services::agents::discover_agents(&st.cwd)
+            .iter()
+            .map(|a| a.name.clone())
+            .collect();
+        let commands: Vec<String> = crate::services::custom_commands::discover_custom_commands(&st.cwd)
+            .iter()
+            .map(|c| c.name.clone())
+            .collect();
+        s.push_str(&format!(
+            "- 🧩 **Skills / subagents / custom commands** — skills [{}] · agents [{}] · commands [{}]\n",
+            if skills.is_empty() { "none".into() } else { skills.join(", ") },
+            agents.join(", "),
+            if commands.is_empty() { "none".into() } else { commands.join(", ") },
+        ));
+    }
+
     ready.extend([
         "/new",
         "/clear",
@@ -1640,6 +1746,7 @@ fn doctor_text(st: &Arc<AppState>) -> String {
         "/sessions",
         "/todo",
         "/doctor",
+        "/mcp",
     ]);
     s.push_str(&format!(
         "\n**✅ Always ready:** {}\n",

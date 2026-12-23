@@ -22,7 +22,7 @@ pub struct ModelDetail {
 }
 
 /// Per-model details shown in model pickers & welcome card.
-pub const MODEL_DETAILS: [ModelDetail; 2] = [
+pub const MODEL_DETAILS: [ModelDetail; 3] = [
     ModelDetail {
         id: GeminiModel::FlashLiteLatest,
         name: "Gemini Flash Lite Latest",
@@ -34,6 +34,12 @@ pub const MODEL_DETAILS: [ModelDetail; 2] = [
         name: "Gemini 4 Hydrogen",
         description: "High-efficiency workhorse with adaptive depth (up to xhigh) for coding & agentic tasks",
         badge: Some("Next-Gen"),
+    },
+    ModelDetail {
+        id: GeminiModel::Helium,
+        name: "Gemini Helium",
+        description: "General-purpose Gemini model for coding & agentic tasks",
+        badge: None,
     },
 ];
 
@@ -55,7 +61,7 @@ pub fn get_model_detail(model: GeminiModel) -> &'static ModelDetail {
 pub fn optimal_temperature(model: GeminiModel, mode: TaskMode, mode_temp: Option<f32>) -> f32 {
     let _ = (mode, mode_temp);
     match model {
-        GeminiModel::Hydrogen4 | GeminiModel::FlashLiteLatest => 1.0,
+        GeminiModel::Hydrogen4 | GeminiModel::FlashLiteLatest | GeminiModel::Helium => 1.0,
     }
 }
 
@@ -74,7 +80,9 @@ pub fn thinking_config_for_turn(
     let chart_route = trimmed.starts_with("[Router: Interactive Chart]");
 
     let level = match model {
-        GeminiModel::Hydrogen4 => {
+        // Helium rides the full Hydrogen thinking ladder (the client already
+        // retries without `thinkingConfig` if an endpoint rejects a level).
+        GeminiModel::Hydrogen4 | GeminiModel::Helium => {
             if fast_route {
                 ThinkingLevel::Low
             } else if deep_route || matches!(mode, TaskMode::Architect | TaskMode::Debug) {
@@ -122,7 +130,7 @@ pub fn thinking_effort_to_config(model: GeminiModel, effort: Option<&str>) -> Op
         "medium" => ThinkingLevel::Medium,
         "high" => ThinkingLevel::High,
         "xhigh" => match model {
-            GeminiModel::Hydrogen4 => ThinkingLevel::XHigh,
+            GeminiModel::Hydrogen4 | GeminiModel::Helium => ThinkingLevel::XHigh,
             GeminiModel::FlashLiteLatest => ThinkingLevel::High,
         },
         _ => return None,
@@ -177,12 +185,16 @@ mod tests {
     #[test]
     fn contains_all_supported_models() {
         let ids: Vec<&str> = GeminiModel::ALL.iter().map(|m| m.as_str()).collect();
-        assert_eq!(ids.len(), 2);
+        assert_eq!(ids.len(), 3);
         assert!(ids.contains(&"gemini-flash-lite-latest"));
         assert!(ids.contains(&"gemini-4-hydrogen"));
+        assert!(ids.contains(&"gemini-helium"));
         assert!(!ids.contains(&"gemini-flash-latest"));
         assert_eq!(GeminiModel::parse("hydrogen"), Some(GeminiModel::Hydrogen4));
         assert_eq!(GeminiModel::parse("gemini-4-hydrogen"), Some(GeminiModel::Hydrogen4));
+        assert_eq!(GeminiModel::parse("helium"), Some(GeminiModel::Helium));
+        assert_eq!(GeminiModel::parse("gemini-helium"), Some(GeminiModel::Helium));
+        assert_eq!(GeminiModel::parse("GEMINI-HELIUM"), Some(GeminiModel::Helium));
         assert_eq!(GeminiModel::parse("flash"), None);
         assert_eq!(GeminiModel::parse("gemini-flash-latest"), None);
     }
@@ -197,8 +209,10 @@ mod tests {
             GeminiModel::Hydrogen4.display_name(),
             "Gemini 4 Hydrogen"
         );
+        assert_eq!(GeminiModel::Helium.display_name(), "Gemini Helium");
+        assert_eq!(GeminiModel::Helium.as_str(), "gemini-helium");
         let names: Vec<&str> = GeminiModel::ALL.iter().map(|m| m.display_name()).collect();
-        assert_eq!(names.len(), 2);
+        assert_eq!(names.len(), 3);
     }
 
     /// Port of TS `should default to gemini-flash-lite-latest`.
@@ -219,6 +233,25 @@ mod tests {
         assert_eq!(hydrogen.name, "Gemini 4 Hydrogen");
         assert!(hydrogen.description.contains("xhigh"));
         assert_eq!(hydrogen.badge, Some("Next-Gen"));
+
+        let helium = get_model_detail(GeminiModel::Helium);
+        assert_eq!(helium.name, "Gemini Helium");
+        assert_eq!(helium.id, GeminiModel::Helium);
+        // Helium rides the full thinking ladder like Hydrogen.
+        let deep = thinking_config_for_turn(
+            GeminiModel::Helium,
+            TaskMode::Architect,
+            "design auth",
+            true,
+            false,
+        );
+        assert_eq!(deep.thinking_level, Some(ThinkingLevel::XHigh));
+        assert_eq!(
+            thinking_effort_to_config(GeminiModel::Helium, Some("xhigh"))
+                .unwrap()
+                .thinking_level,
+            Some(ThinkingLevel::XHigh)
+        );
     }
 
     #[test]

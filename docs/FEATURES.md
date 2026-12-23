@@ -51,11 +51,12 @@ the full interactive command picker (paged, 10 per page).
 | **`/chart`** | `/chart <topic>` | Generate interactive charts and data tables. |
 | **`/diagram`** | `/diagram <flow>` | Generate interactive Mermaid diagrams. |
 | **`/router`** | `/router [mode]` | Adaptive cognitive router path selection. |
-| **`/doctor`** | `/doctor` | System environment diagnostics (API keys, MongoDB, Git, checkpoints). |
+| **`/doctor`** | `/doctor` | System environment diagnostics (API keys, MongoDB, Git, checkpoints, settings/hooks/MCP/skills/agents). |
+| **`/mcp`** | `/mcp` | MCP server status: connects configured servers lazily and lists their tools. |
 | **`/compact`** | `/compact` | Compact the transcript into a summary; auto-runs at 85% context usage. |
 | **`/init`** | `/init` | Ask the model to generate a `NEXUS.md` project-memory file and write it on approval. |
 | **`/memory`** | `/memory` | Open `NEXUS.md` in `$EDITOR`; the cache reloads when saved. |
-| **`/model`** | `/model [model-id]` | Switch model (`gemini-flash-lite-latest` default, `gemini-4-hydrogen`); context preserved. |
+| **`/model`** | `/model [model-id]` | Switch model (`gemini-flash-lite-latest` default, `gemini-4-hydrogen`, `gemini-helium`); context preserved. |
 | **`/mode`** | `/mode [mode-name]` | Switch task harness mode (`Coding`, `Architect`, `Debugger`, `General`, `Creative`, `Medical`, `Tutor`); context preserved. |
 | **`/clear`** | `/clear` (or `Ctrl+L`) | Clear transcript and start fresh. |
 | **`/help`** | `/help` | Full documentation for commands, modes, tools, attachments. |
@@ -175,6 +176,19 @@ Behavioral guarantees (parity-tested from `*.test.ts`):
 - **Arg hygiene** — tool args pass `sanitize_tool_bytes`; multi-line diff
   bodies (edit/write) render as labeled `-`/`+` blocks capped at 3 lines with
   `… +M more lines` notes.
+- **`semantic_search`** (extended tool, read-only) — BM25 ranking over
+  line-window chunks of the workspace (`utils::semantic`): identifiers are
+  split on camelCase/snake_case and lowercased, so concept queries ("where
+  do we handle SSE reconnects?") return ranked `path:line` snippets without
+  guessing exact symbols. Bounded walk (skips `node_modules`/`.git`/`target`/
+  dotfiles, 512 KB/file, 2 000 files); ungated, so it runs in the parallel
+  read-only batch.
+- **Secret redaction** — every tool result (and `!` passthrough output) is
+  passed through `utils::tool_output::redact_secrets` at the registry
+  chokepoint before it reaches the model, the transcript, or MongoDB:
+  vendor token shapes (`sk-…`, `AIza…`, `ghp_…`, AWS ids, JWTs), `Bearer`
+  credentials, PEM private keys, and `key = value` assignments for known
+  secret names. Benign near-misses (`token_count = 12345678`) are untouched.
 
 ### `think_again` — model-decided self-review (control tool, Rust-only)
 
@@ -340,3 +354,143 @@ Nexus Studio implements the **Nexus Studio Design Guideline (Version 1.0, Novemb
 - **The RunLine**: 1px signature hairline directly under the 44px Header with 1.9s sweep animation during active turns.
 - **Zero-emoji chrome**: 100% Lucide SVG icons (stroke width 1.5) and sentence case throughout.
 - **Interactive Component Gallery**: Live reference surface at `/gallery`.
+
+---
+
+## 16. Branch & Edit (browser UI)
+
+Every user turn carries an **Edit** action (hover/focus; disabled while a
+turn, plan, or goal is running). It calls `POST /api/session/branch`
+(`{ messageId }`): the engine truncates the raw history to just before that
+user turn (dropping its answer and everything after, plus the pending plan
+and todo list), persists the truncated session, and fans out
+`sessionReset` → `historyBatch` → `sessionStarted` so every connected
+client converges. The response returns the turn's original prompt text,
+which the composer loads for editing — resend to continue on the new
+branch. Branching at an assistant/system message or an unknown id is
+rejected; no separate branch copy is kept (ChatGPT/Claude edit semantics).
+
+---
+
+## 17. Golden Evals (`nexus eval`)
+
+```bash
+nexus eval evals/golden.json                 # human report, exit 1 on any failure
+nexus eval evals/golden.json --json report.json
+```
+
+A suite is JSON: `{ "name": "...", "cases": [...] }` where each case has a
+`prompt` and deterministic expectations — `mustContain` / `mustNotContain`
+substrings (case-insensitive unless `caseSensitive`), `mustMatch` regex,
+`maxLatencyMs` budget, and optional per-case `model` / `mode` overrides.
+Each case runs against the shared backend in a **fresh session** (no
+cross-case contamination); gated tool calls auto-approve once like the
+one-shot CLI, and interactive questions are skipped. Scoring is pure and
+offline (`src/eval.rs` — unit-tested without any API key). Progress goes to
+stderr, the report to stdout; exit code is `0` when every case passes and
+`1` otherwise, so suites gate CI. A runnable starter suite lives at
+`evals/golden.json`.
+
+---
+
+## 18. Settings, Permission Profiles & Hooks
+
+Configuration is layered (later wins for scalars; lists concatenate):
+`~/.nexus/settings.json` → workspace `.nexus/settings.json` →
+`.nexus/settings.local.json` (the web UI writes permission mode /
+format-on-edit here via `POST /api/settings`; `GET /api/settings` returns
+the effective view with MCP env values withheld).
+
+- **`permissionMode`**: `default` (interactive Once/Always/No gate),
+  `accept-edits` (file writes auto-approve, shell/network still ask),
+  `plan` (read-only — writes and shell denied), `bypass-permissions`
+  (everything auto-approves). Evaluated with explicit
+  **`toolPermissions`** rules first (`{tool, pattern?, decision:
+  allow|ask|deny}`; tool and pattern are globs matched against the
+  call's path/command/url/query — deny-first by convention).
+- **`formatOnEdit`** (default `true`): after a successful write/edit the
+  ecosystem formatter runs before verification (`rustfmt`, `gofmt`,
+  `ruff format`/`black`, local-or-PATH `prettier`), with the result fed
+  back to the model.
+- **Lifecycle hooks**: shell commands (`sh -c`) per event —
+  `sessionStart`, `userPromptSubmit`, `preToolUse`, `postToolUse`,
+  `stop` — receiving a JSON payload on stdin (`hook_event_name`, `cwd`,
+  `session_id`, plus `tool_name`/`tool_input`/`prompt`/…). A hook blocks
+  by printing `{"decision":"block","reason":"…"}` or exiting `2`;
+  `{"additionalContext":"…"}` (or plain text, for prompt/session/post
+  events) is injected where the model reads it. Timeouts, spawn failures,
+  and non-zero exits fail **open** (logged, never wedging a turn).
+
+```json
+{
+  "permissionMode": "accept-edits",
+  "toolPermissions": [
+    { "tool": "run_command", "pattern": "cargo test*", "decision": "allow" },
+    { "tool": "*", "pattern": "*rm -rf*", "decision": "deny" }
+  ],
+  "hooks": {
+    "preToolUse": [{ "command": ".nexus/hooks/guard.sh", "timeout": 10 }]
+  }
+}
+```
+
+---
+
+## 19. MCP Servers (`/mcp`)
+
+Any MCP server (Claude Code / Codex / OpenCode interop format) can be
+declared in settings `mcpServers` or a workspace `.mcp.json`:
+
+```json
+{ "mcpServers": [
+  { "name": "docs", "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "."] }
+] }
+```
+
+Servers spawn lazily over stdio (`initialize` → `tools/list` →
+`tools/call`, JSON-RPC, 30s request timeout, cancellation-aware). Their
+tools join every turn as `mcp__<server>__<tool>` declarations and run
+through the same pipeline as native tools: PreToolUse/PostToolUse hooks,
+permission rules/mode, the interactive gate (synthesized request,
+grantable per server/tool), post-hooks, and secret redaction. A dead
+server only loses its own tools; it respawns on next use. `/mcp`
+connects and reports status; `/doctor` and the Stats panel's Studio
+settings section summarize the configuration. Remote HTTP/SSE MCP
+transports are not supported yet (stdio only).
+
+---
+
+## 20. Subagents, Skills & Custom Commands
+
+- **`task` tool (subagents)**: delegates a self-contained subtask to an
+  isolated subagent (`agent="explore"` read-only investigator,
+  `agent="general"` default researcher, or a custom agent) and returns
+  only its final report — the subagent's context never pollutes the main
+  turn, and independent `task` calls run concurrently. Built-ins are
+  read-only (mutating tools are not even declared; the gate answers
+  `No`). Custom agents live in `.nexus/agents/*.md` (or
+  `~/.nexus/agents/`) with frontmatter `description`, `model`, `mode`,
+  `tools` allowlist, and `mutating: true` — the last is honored only
+  under `permissionMode: bypass-permissions`. `ask_user`, `todo_write`,
+  `complete_goal`, `manage_process`, and nested `task` are never
+  declared to subagents.
+- **`skill` tool (skills)**: `.nexus/skills/<name>/SKILL.md` (or
+  `~/.nexus/skills/…`) bundles with `name`/`description` frontmatter.
+  Only the index (name + description) rides the system prompt; the body
+  loads on demand via `skill(name)`.
+- **Custom slash commands**: `.nexus/commands/<name>.md` prompt
+  templates (`$ARGUMENTS`, `$1`..`$9`, `$$`, optional frontmatter
+  `model`/`mode` overrides) are consulted when the built-in ladder
+  doesn't know a command, appear in `GET /api/commands` (flagged
+  `"custom": true`), and list under `/commands`. Built-ins win collisions.
+
+---
+
+## 21. Web Search & JSONL CLI
+
+- **`web_search` tool**: ranked web results (title/URL/snippet) via Brave
+  (`BRAVE_API_KEY`), Tavily (`TAVILY_API_KEY`), or a keyless DuckDuckGo
+  fallback. Pair with `web_fetch` for full text.
+- **`nexus --json -p "…"`: JSONL mode** — every SSE event envelope is
+  printed as one JSON line on stdout (notices stay on stderr), for
+  scripting and CI log processing; exit codes mirror plain mode.

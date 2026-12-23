@@ -250,3 +250,17 @@ describe("left side panel, per-panel width memory, and file preview state", () =
     expect(useNexus.getState().previewFromFilesPanel).toBe(false);
   });
 });
+
+describe("edit-and-branch composer prefill", () => {
+  test("requestComposerPrefill stores text with a monotonically increasing nonce", () => {
+    const st = useNexus.getState();
+    st.requestComposerPrefill("first prompt");
+    const first = useNexus.getState().composerPrefill;
+    expect(first?.text).toBe("first prompt");
+
+    st.requestComposerPrefill("second prompt");
+    const second = useNexus.getState().composerPrefill;
+    expect(second?.text).toBe("second prompt");
+    expect(second!.nonce).toBeGreaterThan(first!.nonce);
+  });
+});

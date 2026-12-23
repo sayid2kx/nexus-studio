@@ -187,6 +187,20 @@ export function WelcomeHero({ w }: { w: WelcomeInfo }) {
 
 export const UserTurn = memo(function UserTurn({ m }: { m: MessageItem }) {
   const parsed = parseUserTurn(m.content);
+  const busy = useNexus((x) =>
+    Boolean(x.session?.busy || x.session?.planRunning || x.session?.goal?.status === "running"),
+  );
+  const onBranch = () => {
+    void api
+      .branch(m.id)
+      .then((res) => {
+        if (res.prompt) {
+          useNexus.getState().requestComposerPrefill(res.prompt);
+          pushToast("Branched here — edit the prompt and resend", "info");
+        }
+      })
+      .catch((err) => pushToast(err instanceof Error ? err.message : String(err), "error"));
+  };
   return (
     <div className="group flex flex-col items-end gap-1.5 self-end max-w-[85%]">
       {/* User message: surface-2 bubble anchored to the right edge */}
@@ -216,6 +230,17 @@ export const UserTurn = memo(function UserTurn({ m }: { m: MessageItem }) {
       </div>
       <div className="flex items-center gap-1.5 px-1 font-mono text-2xs tabular-nums text-fg-subtle opacity-70 group-hover:opacity-100 transition-opacity">
         {hm(m.timestamp)}
+        <button
+          type="button"
+          onClick={onBranch}
+          disabled={busy}
+          aria-label="Edit and branch from here"
+          title="Edit and branch from here — drops this turn and everything after it, then loads the prompt in the composer"
+          className="inline-flex items-center gap-1 rounded px-1 py-0.5 text-fg-subtle transition-opacity hover:text-fg focus-visible:opacity-100 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-40 sm:opacity-0 sm:group-hover:opacity-100 sm:pointer-coarse:opacity-100"
+        >
+          <GitBranch size={11} aria-hidden="true" />
+          <span>Edit</span>
+        </button>
       </div>
     </div>
   );

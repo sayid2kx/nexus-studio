@@ -98,6 +98,10 @@ pub fn resolve_model_and_prompt(s: &str) -> Option<(GeminiModel, Option<String>)
         || lower_first.starts_with("gemini-4")
     {
         GeminiModel::Hydrogen4
+    } else if matches!(lower_first.as_str(), "gemini-helium" | "helium")
+        || lower_first.starts_with("helium")
+    {
+        GeminiModel::Helium
     } else {
         return None;
     };

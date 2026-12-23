@@ -322,6 +322,37 @@ pub static CONTROL_TOOLS: Lazy<Vec<ToolDefinition>> = Lazy::new(|| {
             icon: "📋",
             danger_level: DangerLevel::Safe,
         },
+        ToolDefinition {
+            declaration: FunctionDeclaration {
+                name: "task".into(),
+                description: "Delegate a self-contained subtask to an isolated subagent and get back only its final report (the subagent's working context never enters this conversation). Use for parallelizable research/investigation (agent=\"explore\"), multi-step verification, or custom workspace agents from `.nexus/agents/*.md`. Subagents are read-only unless a custom agent with `mutating: true` runs under bypass-permissions; they cannot ask the user questions. Multiple `task` calls in one block run concurrently when independent. The prompt must be self-contained — the subagent sees nothing of this conversation.".into(),
+                parameters: Some(schema_object(
+                    &[
+                        ("description", string_prop("Short label for the delegated work, e.g. \"Trace SSE reconnect path\"")),
+                        ("prompt", string_prop("Complete self-contained instructions for the subagent, including what its final report must contain")),
+                        ("agent", string_prop("Agent to run: \"explore\" (read-only search), \"general\" (default), or a custom `.nexus/agents/*.md` name")),
+                        ("model", string_prop("Optional per-call model override (flash-lite, hydrogen, helium)")),
+                    ],
+                    &["prompt"],
+                )),
+            },
+            category: ToolCategory::System,
+            icon: "🤖",
+            danger_level: DangerLevel::Safe,
+        },
+        ToolDefinition {
+            declaration: FunctionDeclaration {
+                name: "skill".into(),
+                description: "Load a skill's full instructions by name. Skills are packaged instruction bundles discovered from `.nexus/skills/<name>/SKILL.md` (workspace) or `~/.nexus/skills/<name>/SKILL.md` (user); their names/descriptions are listed in your system prompt under \"Available Skills\". Load a skill BEFORE starting work it clearly matches, and follow its instructions for that work.".into(),
+                parameters: Some(schema_object(
+                    &[("name", string_prop("Skill name exactly as listed (frontmatter name or directory name)"))],
+                    &["name"],
+                )),
+            },
+            category: ToolCategory::System,
+            icon: "📚",
+            danger_level: DangerLevel::Safe,
+        },
     ]
 });
 
@@ -555,6 +586,39 @@ pub static EXTENDED_TOOLS: Lazy<Vec<ToolDefinition>> = Lazy::new(|| {
             icon: "🔐",
             danger_level: DangerLevel::Safe,
         },
+        ToolDefinition {
+            declaration: FunctionDeclaration {
+                name: "semantic_search".into(),
+                description: "Ranked natural-language workspace search (BM25 over code/text chunks, camelCase/snake_case identifier splitting). Use when you know the concept but not the exact string — e.g. 'where do we handle SSE reconnects?', 'permission grant cache', 'rollback checkpoint pruning' — instead of guessing identifiers for grep. Returns the best-matching file:line chunks with snippets; follow up with read_file/grep for precision. Optional `path` narrows to a subdirectory.".into(),
+                parameters: Some(schema_object(
+                    &[
+                        ("query", string_prop("Natural-language question or concept terms to rank workspace chunks by")),
+                        ("path", string_prop("Optional subdirectory to search (defaults to the workspace root)")),
+                        ("max_results", number_prop("Maximum hits to return (default 8, max 20)")),
+                    ],
+                    &["query"],
+                )),
+            },
+            category: ToolCategory::Filesystem,
+            icon: "🔎",
+            danger_level: DangerLevel::Safe,
+        },
+        ToolDefinition {
+            declaration: FunctionDeclaration {
+                name: "web_search".into(),
+                description: "Search the web for current information (news, docs, releases, prices) and return ranked result titles, URLs, and snippets. Use when the answer may have changed after training or lives online; follow up with web_fetch on the promising URLs for full text. Provider chain: Brave/Tavily API keys when configured, else DuckDuckGo.".into(),
+                parameters: Some(schema_object(
+                    &[
+                        ("query", string_prop("Search query terms")),
+                        ("max_results", number_prop("Maximum results to return (default 8, max 20)")),
+                    ],
+                    &["query"],
+                )),
+            },
+            category: ToolCategory::Web,
+            icon: "🌍",
+            danger_level: DangerLevel::Safe,
+        },
     ]
 });
 
@@ -752,26 +816,37 @@ mod tests {
         assert!(!decls.iter().any(|d| d.name == "ask_user"));
         assert!(!decls.iter().any(|d| d.name == "todo_write"));
 
-        // Control-and-extension augmented surface: 8 + 3 + 14 = 25, in catalog order.
+        // Control-and-extension augmented surface: 8 + 5 + 16 = 29, in catalog order.
         let with_control = tool_declarations_with_control();
-        assert_eq!(with_control.len(), 25);
+        assert_eq!(with_control.len(), 29);
         assert_eq!(with_control[8].name, "think_again");
         assert_eq!(with_control[9].name, "ask_user");
         assert_eq!(with_control[10].name, "todo_write");
-        assert_eq!(with_control[11].name, "web_fetch");
-        assert_eq!(with_control[12].name, "file_tree");
-        assert_eq!(with_control[13].name, "code_symbols");
-        assert_eq!(with_control[14].name, "calc_eval");
-        assert_eq!(with_control[15].name, "content_metrics");
-        assert_eq!(with_control[16].name, "clinical_reference");
-        assert_eq!(with_control[17].name, "quiz_generator");
-        assert_eq!(with_control[18].name, "flashcard_builder");
-        assert_eq!(with_control[19].name, "prompt_templates");
-        assert_eq!(with_control[20].name, "data_visualize");
-        assert_eq!(with_control[21].name, "manage_process");
-        assert_eq!(with_control[22].name, "complete_goal");
-        assert_eq!(with_control[23].name, "run_code");
-        assert_eq!(with_control[24].name, "pqc_crypto");
+        assert_eq!(with_control[11].name, "task");
+        assert_eq!(with_control[12].name, "skill");
+        assert_eq!(with_control[13].name, "web_fetch");
+        assert_eq!(with_control[14].name, "file_tree");
+        assert_eq!(with_control[15].name, "code_symbols");
+        assert_eq!(with_control[16].name, "calc_eval");
+        assert_eq!(with_control[17].name, "content_metrics");
+        assert_eq!(with_control[18].name, "clinical_reference");
+        assert_eq!(with_control[19].name, "quiz_generator");
+        assert_eq!(with_control[20].name, "flashcard_builder");
+        assert_eq!(with_control[21].name, "prompt_templates");
+        assert_eq!(with_control[22].name, "data_visualize");
+        assert_eq!(with_control[23].name, "manage_process");
+        assert_eq!(with_control[24].name, "complete_goal");
+        assert_eq!(with_control[25].name, "run_code");
+        assert_eq!(with_control[26].name, "pqc_crypto");
+        assert_eq!(with_control[27].name, "semantic_search");
+        assert_eq!(with_control[28].name, "web_search");
+        let task = get_tool_info("task").expect("task resolvable");
+        assert_eq!(task.icon, "🤖");
+        assert!(matches!(task.danger_level, DangerLevel::Safe));
+        assert!(get_tool_info("skill").is_some());
+        let sem = get_tool_info("semantic_search").expect("semantic_search resolvable");
+        assert_eq!(sem.icon, "🔎");
+        assert!(matches!(sem.danger_level, DangerLevel::Safe));
 
         let viz = get_tool_info("data_visualize").expect("data_visualize resolvable");
         assert_eq!(viz.icon, "📊");

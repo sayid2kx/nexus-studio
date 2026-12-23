@@ -127,6 +127,30 @@ async function request<T = unknown>(
   return body as T & { ok?: boolean; error?: string };
 }
 
+/** Effective studio settings (`GET /api/settings`): layered permission
+ * mode, hooks counts, MCP server status, and discovered
+ * skills/agents/custom commands. MCP env values are never included. */
+export interface StudioSettings {
+  ok?: boolean;
+  permissionMode?: string;
+  formatOnEdit?: boolean;
+  toolPermissions?: unknown[];
+  hooks?: Record<string, number>;
+  mcpServers?: Array<{
+    name: string;
+    command: string;
+    args: string[];
+    enabled: boolean;
+    envKeys: string[];
+    connected: boolean;
+    tools: string[];
+    error: string | null;
+  }>;
+  skills?: string[];
+  agents?: string[];
+  customCommands?: string[];
+}
+
 export const api = {
   login: async (username: string, password: string) => {
     const res = await fetch(`${BASE}/api/auth/login`, {
@@ -262,6 +286,13 @@ export const api = {
     }),
   pinMessage: (id: string, pinned: boolean) =>
     request<{ ok: boolean; id: string; pinned: boolean }>("/api/message/pin", { method: "POST", body: JSON.stringify({ id, pinned }) }),
+
+  branch: (messageId: string) =>
+    request<{ ok: boolean; prompt: string }>("/api/session/branch", { method: "POST", body: JSON.stringify({ messageId }) }),
+
+  settings: () => request<StudioSettings>("/api/settings"),
+  updateSettings: (patch: { permissionMode?: string; formatOnEdit?: boolean }) =>
+    request<{ ok: boolean }>("/api/settings", { method: "POST", body: JSON.stringify(patch) }),
 
   gitStatus: () =>
     request<{

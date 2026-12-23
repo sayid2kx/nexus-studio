@@ -107,6 +107,12 @@ const MODELS = [
     full: "Gemini 4 Hydrogen",
     desc: "Deepest reasoning (up to xhigh) for architecture",
   },
+  {
+    id: "gemini-helium",
+    label: "Helium",
+    full: "Gemini Helium",
+    desc: "General-purpose model for coding & agentic tasks",
+  },
 ] as const;
 
 export default function Composer() {
@@ -150,6 +156,15 @@ export default function Composer() {
     (x) => x.codexOpen && Boolean(x.codexCode.trim()) && isBuildMode(x.session?.mode ?? "code"),
   );
   const stopping = useNexus((x) => x.stopping);
+  // Edit-and-branch prefill: a UserTurn "Edit" forks the transcript on the
+  // server and hands the original prompt back here via the store.
+  const composerPrefill = useNexus((x) => x.composerPrefill);
+  useEffect(() => {
+    if (!composerPrefill) return;
+    setValue(composerPrefill.text);
+    setCursor(composerPrefill.text.length);
+    taRef.current?.focus();
+  }, [composerPrefill]);
 
   // Restore last Ask / Plan / Build choice per conversation when switching sessions
   useEffect(() => {

@@ -42,9 +42,31 @@ pub(crate) async fn post_message(
     }
     // Slash ladder first: `/`-prefixed submits never reach the model as
     // chat text — they resolve to notices or engine turns server-side
-    // (parity with the CLI's handle_submit ladder).
-    if let Some(action) = super::slash::classify(&content) {
-        return super::slash::handle(&st, action).await;
+    // (parity with the CLI's handle_submit ladder). Unknown commands fall
+    // through to user-defined `.nexus/commands/*.md` templates before the
+    // ladder's unknown-command notice.
+    let mut custom_prompt_for_model: Option<String> = None;
+    let mut custom_model: Option<GeminiModel> = None;
+    let mut custom_mode: Option<TaskMode> = None;
+    match super::slash::classify(&content) {
+        Some(super::slash::Action::Unknown(name)) => {
+            match crate::services::custom_commands::resolve(&name, &content, &st.cwd) {
+                Some((expanded, m, md)) => {
+                    custom_prompt_for_model = Some(expanded);
+                    custom_model = m;
+                    custom_mode = md;
+                }
+                None => {
+                    return super::slash::handle(
+                        &st,
+                        super::slash::Action::Unknown(name),
+                    )
+                    .await;
+                }
+            }
+        }
+        Some(action) => return super::slash::handle(&st, action).await,
+        None => {}
     }
     // Mode/model overrides ride the request (the composer's pickers) — but
     // a busy turn keeps the running model/mode: validate first, switch only
@@ -62,6 +84,10 @@ pub(crate) async fn post_message(
         (Ok(model), Ok(mode)) => (model, mode),
         (Err(e), _) | (_, Err(e)) => return ConsoleResult::err(e),
     };
+    // Custom-command frontmatter overrides apply when the request itself
+    // carries no explicit model/mode.
+    let model = model.or(custom_model);
+    let mode = mode.or(custom_mode);
     if st.engine.plan_running() {
         return ConsoleResult::err_code(StatusCode::CONFLICT, "A plan is executing".into());
     }
@@ -93,6 +119,7 @@ pub(crate) async fn post_message(
                 SendMessageOptions {
                     plan_objective,
                     turn_context: body.turn_context,
+                    prompt_for_model: custom_prompt_for_model,
                     ..Default::default()
                 },
             )

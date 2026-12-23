@@ -106,6 +106,7 @@ export function nextComposerIntent(current: ComposerIntent): ComposerIntent {
 
 export function shortModelName(name: string | null | undefined): string {
   if (!name) return "Model";
+  if (/helium/i.test(name)) return "Helium";
   if (/hydrogen/i.test(name)) return "4 Hydrogen";
   if (/lite/i.test(name)) return "Flash Lite";
   return name.replace(/^Gemini\s*/i, "").trim() || name;

@@ -41,6 +41,32 @@ Nexus Studio is built for deep computer work across domains:
   and a sealed local secret vault.
 - **Context engineering**: compaction at the context-window limit, rolling
   distillation, checkpointed `/undo`, and MongoDB-backed sessions.
+- **Branch & edit**: every user turn in the browser UI has an **Edit**
+  action — it forks the transcript at that turn (server-side, all clients
+  converge) and loads the original prompt into the composer to resend.
+- **Semantic workspace search**: the `semantic_search` tool ranks code/text
+  chunks with BM25 (camelCase/snake_case aware) so natural-language
+  questions ("where do we handle SSE reconnects?") find the right files
+  without guessing exact identifiers for `grep`.
+- **Secret redaction**: tool outputs and `!` shell passthrough are scrubbed
+  of credential-shaped material (vendor keys, JWTs, `Bearer` tokens,
+  `key = value` secrets, PEM blocks) before they reach the model, the
+  transcript, or a saved session.
+- **Golden evals**: `nexus eval evals/golden.json` runs a deterministic
+  prompt suite against the live workspace (fresh session per case),
+  scores `must_contain` / `must_match` / latency budgets, prints a report,
+  optionally writes JSON, and exits non-zero on any failure — CI-ready
+  prompt regression testing.
+- **Harness-standard configuration**: layered `.nexus/settings.json`
+  (permission modes + per-tool rules, lifecycle shell hooks, MCP servers,
+  format-on-edit) with a matching web settings surface.
+- **MCP client**: stdio MCP servers from settings or `.mcp.json` join the
+  tool registry as `mcp__<server>__<tool>` under the same hooks,
+  permission, and redaction pipeline as native tools.
+- **Subagents, skills & custom commands**: isolated read-only `task`
+  subagents (built-in explore/general + `.nexus/agents/*.md`), on-demand
+  `SKILL.md` bundles via the `skill` tool, and user-defined
+  `.nexus/commands/*.md` slash templates.
 - **Performance-first backend**: zero-copy SSE framing, ordered bounded event
   queue with coalescing, precompiled regexes, and a dependency-free benchmark
   suite (`cargo bench --bench hot_paths`).
@@ -115,7 +141,7 @@ slash ladder (`src/web/slash.rs`) remains available for internal UI actions:
 | `/compact` | `/compact` | Summarize history to reclaim context window |
 | `/todo` | `/todo [clear]` | Live task checklist |
 | `/sessions` | `/sessions` | Session vault stored in MongoDB |
-| `/model` | `/model [name]` | Switch model (`flash-lite`, `hydrogen`) |
+| `/model` | `/model [name]` | Switch model (`flash-lite`, `hydrogen`, `helium`) |
 | `/mode` | `/mode [name]` | Switch task harness mode |
 | `/new` | `/new` | Start a fresh session |
 | `/clear` | `/clear` | Wipe the visible transcript |
@@ -131,14 +157,15 @@ The assistant gets a schema-validated tool registry
 
 **Workspace & core engineering** — `read_file`, `write_file`, `edit_file`,
 `run_command`, `manage_process`, `list_directory`, `search_files`, `grep`,
-`glob`, `file_tree`, `code_symbols`, `run_code`.
+`glob`, `file_tree`, `code_symbols`, `semantic_search`, `run_code`.
 
-**Domain intelligence** — `web_fetch`, `calc_eval`, `content_metrics`,
-`clinical_reference`, `quiz_generator`, `flashcard_builder`, `prompt_templates`,
-`data_visualize`.
+**Domain intelligence** — `web_search`, `web_fetch`, `calc_eval`,
+`content_metrics`, `clinical_reference`, `quiz_generator`, `flashcard_builder`,
+`prompt_templates`, `data_visualize`.
 
-**Agentic control** — `think_again`, `ask_user`, `todo_write`,
-`complete_goal`.
+**Agentic control** — `think_again`, `ask_user`, `todo_write`, `task`
+(isolated subagents), `skill` (on-demand SKILL.md bundles), `complete_goal`.
+Plus dynamic `mcp__<server>__<tool>` declarations from configured MCP servers.
 
 ---
 
@@ -268,10 +295,10 @@ reverse proxy in front of it.
 |---|---|---|
 | `cargo check` | Compile the Rust backend | 0 errors, 0 warnings |
 | `cargo clippy --all-targets` | Lint the Rust backend | 0 warnings |
-| `cargo test` | Rust unit & integration tests | **504 unit + 5 integration** passing |
+| `cargo test` | Rust unit & integration tests | **605 unit + 5 integration** passing |
 | `cargo bench --bench hot_paths` | Hot-path micro-benchmarks | SSE framing, envelopes, pump, sanitizers |
 | `bun run typecheck` (webui) | TypeScript compiler check | 0 type errors |
-| `bun test` (webui) | Web unit tests | **139 tests** across 19 files |
+| `bun test` (webui) | Web unit tests | **149 tests** across 19 files |
 | `bun run audit:ux` | Chrome UX audit, 8 viewports | 0 serious findings (1920×1080 → 360×740) |
 | `bun run audit:visual` | Theme contrast probe (light + dark) | 0 contrast issues across 8 surfaces |
 | `bun run audit:connecting` | Connecting-state resilience | Connecting hero, never a blank void |
