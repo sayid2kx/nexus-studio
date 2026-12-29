@@ -132,7 +132,6 @@ export default function Composer() {
   const [objectiveKind, setObjectiveKind] = useState<"plan" | "goal" | null>(null);
   const [objective, setObjective] = useState("");
   const [reviewTarget, setReviewTarget] = useState("");
-  const [menuOffset, setMenuOffset] = useState(96);
   const [cursor, setCursor] = useState(0);
   const [slashSel, setSlashSel] = useState({ key: "", index: 0 });
   const [dismissedSlashKey, setDismissedSlashKey] = useState<string | null>(null);
@@ -140,7 +139,6 @@ export default function Composer() {
   const [symbolIndex, setSymbolIndex] = useState(0);
   const [dismissedSymbolQuery, setDismissedSymbolQuery] = useState<string | null>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
-  const cardRef = useRef<HTMLFormElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const pickerRef = useRef<HTMLDivElement>(null);
   const slashListRef = useRef<HTMLDivElement>(null);
@@ -507,10 +505,6 @@ export default function Composer() {
   };
 
   const openDropdown = (which: "model" | "mode" | "router" | "context", next: boolean) => {
-    if (next) {
-      const trigger = cardRef.current?.querySelector<HTMLElement>(`[data-picker="${which}"]`) ?? null;
-      setMenuOffset(computeCardClearOffset(cardRef.current, trigger));
-    }
     setModelOpen(which === "model" ? next : false);
     setModeOpen(which === "mode" ? next : false);
     setRouterOpen(which === "router" ? next : false);
@@ -821,7 +815,6 @@ export default function Composer() {
 
         {/* Composer Card: 16px radius, 1px hairline border, ring on :focus-within only */}
         <form
-          ref={cardRef}
           onSubmit={(e) => {
             e.preventDefault();
             send();
@@ -848,7 +841,7 @@ export default function Composer() {
               taRef.current?.focus();
             }
           }}
-          className={`composer-card pointer-events-auto relative overflow-hidden rounded-2xl border bg-[var(--glass-fill)] backdrop-blur-xl shadow-float transition-[border-color,box-shadow] duration-150 ${
+          className={`composer-card pointer-events-auto relative flex flex-wrap overflow-hidden rounded-2xl border bg-[var(--glass-fill)] px-2.5 pb-2.5 pt-2.5 backdrop-blur-xl shadow-float transition-[border-color,box-shadow] duration-150 sm:px-3 ${
             isDragging
               ? "border-live bg-live-soft ring-2 ring-live/25"
               : "border-line focus-within:border-live focus-within:ring-2 focus-within:ring-live/25"
@@ -874,9 +867,9 @@ export default function Composer() {
             }}
           />
 
-          {/* Textarea: no outline, transparent, auto-grow. The intent pill,
-              model/mode/router chips and actions share the one toolbar row
-              below it — a two-row card instead of three. */}
+          {/* Card layout (form is flex-wrap; toolbar wrapper is contents):
+              Ask/Plan/Build + actions row, textarea (multiline) in the
+              middle, Model | Mode | Router pill on the bottom row. */}
           <textarea
             ref={taRef}
             value={value}
@@ -901,15 +894,16 @@ export default function Composer() {
             }
             aria-haspopup="listbox"
             placeholder={placeholder}
-            className="composer-textarea block w-full resize-none overflow-y-auto bg-transparent px-4 pb-1 pt-3.5 text-[15px] leading-[22px] text-fg outline-none focus-visible:outline-none placeholder:text-fg-subtle"
+            className="composer-textarea order-3 block basis-full resize-none overflow-y-auto bg-transparent px-1.5 pb-1 pt-1.5 text-[15px] leading-[22px] text-fg outline-none focus-visible:outline-none placeholder:text-fg-subtle"
           />
 
-          {/* Toolbar row: intent pill · Model | Mode | Router chips …… # · / · attach · context % · send */}
-          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1.5 px-2.5 pb-2.5 sm:px-3">
+          {/* Toolbar rows (contents: children join the form's flex layout —
+              intent/actions order 1–2 above, model pill order 4 below). */}
+          <div className="contents">
             <div
               role="tablist"
               aria-label="Composer intent"
-              className="inline-flex shrink-0 items-center rounded-full border border-line bg-surface-2/70 p-0.5"
+              className="order-1 inline-flex shrink-0 items-center rounded-full border border-line bg-surface-2/70 p-0.5"
               onKeyDown={(e) => {
                 if (e.key !== "ArrowLeft" && e.key !== "ArrowRight" && e.key !== "Home" && e.key !== "End") return;
                 e.preventDefault();
@@ -948,9 +942,7 @@ export default function Composer() {
               })}
             </div>
 
-            <span className="hidden h-5 w-px shrink-0 bg-line sm:block" aria-hidden="true" />
-
-            <div className="min-w-0 max-w-full">
+            <div className="order-4 min-w-0 max-w-full basis-full">
               <div
                 role="group"
                 aria-label="Model, mode, and router configuration"
@@ -958,7 +950,6 @@ export default function Composer() {
               >
                 <ModelCell
                   session={s}
-                  sideOffset={menuOffset}
                   open={modelOpen}
                   onOpenChange={(next) => openDropdown("model", next)}
                   onPick={(id) => {
@@ -976,7 +967,6 @@ export default function Composer() {
                 />
                 <ModeCell
                   mode={mode}
-                  sideOffset={menuOffset}
                   open={modeOpen}
                   onOpenChange={(next) => openDropdown("mode", next)}
                   onPick={(id) => {
@@ -987,7 +977,6 @@ export default function Composer() {
                 <RouterCell
                   routerMode={routerMode}
                   buildMode={buildMode}
-                  sideOffset={menuOffset}
                   open={routerOpen}
                   onOpenChange={(next) => openDropdown("router", next)}
                   onPick={(id: RouterMode) => {
@@ -1000,7 +989,7 @@ export default function Composer() {
             </div>
 
             {/* Right Actions: #, Attach, Context %, Send/Stop */}
-            <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-1.5">
+            <div className="order-2 ml-auto flex shrink-0 items-center gap-1 sm:gap-1.5">
               <HoverTip content="Insert symbol (#)">
                 <button
                   type="button"
@@ -1071,8 +1060,6 @@ export default function Composer() {
               <ContextCell
                 session={s}
                 welcome={welcome}
-                cardRef={cardRef}
-                sideOffset={menuOffset}
                 contextPercent={contextPercent}
                 open={contextOpen}
                 onOpenChange={(next) => openDropdown("context", next)}
@@ -1268,7 +1255,6 @@ function HoverTip({
   content,
   disabled = false,
   align = "center",
-  clearCardRef,
   className = "",
   contentClassName = "",
   children,
@@ -1276,7 +1262,6 @@ function HoverTip({
   content: React.ReactNode;
   disabled?: boolean;
   align?: "start" | "center" | "end";
-  clearCardRef?: React.RefObject<HTMLFormElement | null>;
   className?: string;
   contentClassName?: string;
   children: React.ReactNode;
@@ -1361,9 +1346,8 @@ function HoverTip({
   useLayoutEffect(() => {
     if (!open || !anchorRef.current || !tipRef.current) return;
     const anchorRect = anchorRef.current.getBoundingClientRect();
-    const cardRect = clearCardRef?.current?.getBoundingClientRect();
     const tipRect = tipRef.current.getBoundingClientRect();
-    const topBoundary = cardRect ? Math.min(anchorRect.top, cardRect.top) : anchorRect.top;
+    const topBoundary = anchorRect.top;
     const margin = 12;
     let left =
       align === "start"
@@ -1375,7 +1359,7 @@ function HoverTip({
     const maxBottom = window.innerHeight - tipRect.height - margin;
     const bottom = Math.min(maxBottom, Math.max(margin, window.innerHeight - topBoundary + 8));
     setPos((prev) => (prev && prev.left === left && prev.bottom === bottom ? prev : { left, bottom }));
-  }, [open, align, clearCardRef]);
+  }, [open, align]);
 
   return (
     <>
@@ -1433,24 +1417,13 @@ function HoverTip({
 
 /* ── Grouped Configuration Cells & Context Indicator ──────────────────── */
 
-function computeCardClearOffset(
-  cardEl: HTMLElement | null,
-  triggerEl: HTMLElement | null,
-): number {
-  if (!cardEl || !triggerEl) return 8;
-  const dist = Math.round(triggerEl.getBoundingClientRect().top - cardEl.getBoundingClientRect().top + 8);
-  return Math.max(8, dist);
-}
-
 function ModelCell({
   session,
-  sideOffset,
   open,
   onOpenChange,
   onPick,
 }: {
   session: ReturnType<typeof useNexus.getState>["session"];
-  sideOffset: number;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onPick: (id: string) => void;
@@ -1475,14 +1448,14 @@ function ModelCell({
             }`}
           >
             <Sparkles size={14} strokeWidth={1.6} className="shrink-0 text-fg-subtle" aria-hidden="true" />
-            <span className="max-w-[5.2rem] sm:max-w-[8.5rem] truncate">{modelText}</span>
+            <span className="min-w-0 max-w-[2.2rem] sm:max-w-[8.5rem] truncate">{modelText}</span>
             <ChevronDown size={13} strokeWidth={1.6} className="shrink-0 text-fg-subtle" aria-hidden="true" />
           </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent
           side="top"
           align="start"
-          sideOffset={sideOffset}
+          sideOffset={8}
           className="w-72 max-w-[calc(100vw-2rem)] glass border border-line p-1 shadow-2xl rounded-xl z-50 anim-rise"
         >
           <DropdownMenuLabel className="px-2.5 py-1.5 text-2xs font-semibold uppercase tracking-wider text-fg-subtle">
@@ -1519,13 +1492,11 @@ function ModelCell({
 
 function ModeCell({
   mode,
-  sideOffset,
   open,
   onOpenChange,
   onPick,
 }: {
   mode: ReturnType<typeof getModeDefinition>;
-  sideOffset: number;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onPick: (id: string) => void;
@@ -1550,14 +1521,14 @@ function ModeCell({
             }`}
           >
             <ActiveIcon size={14} strokeWidth={1.6} className="shrink-0 text-fg-subtle" aria-hidden="true" />
-            <span className="max-w-[5rem] sm:max-w-[7.5rem] truncate">{mode.label}</span>
+            <span className="min-w-0 max-w-[2.2rem] sm:max-w-[7.5rem] truncate">{mode.label}</span>
             <ChevronDown size={13} strokeWidth={1.6} className="shrink-0 text-fg-subtle" aria-hidden="true" />
           </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent
           side="top"
           align="start"
-          sideOffset={sideOffset}
+          sideOffset={8}
           onKeyDown={(e) => {
             if (e.key >= "1" && e.key <= "7") {
               const idx = parseInt(e.key, 10) - 1;
@@ -1607,14 +1578,12 @@ function ModeCell({
 function RouterCell({
   routerMode,
   buildMode,
-  sideOffset,
   open,
   onOpenChange,
   onPick,
 }: {
   routerMode: RouterMode;
   buildMode: boolean;
-  sideOffset: number;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onPick: (id: RouterMode) => void;
@@ -1643,14 +1612,14 @@ function RouterCell({
             }`}
           >
             <Icon size={14} strokeWidth={1.6} className="shrink-0 text-fg-subtle" aria-hidden="true" />
-            <span className="max-w-[5rem] sm:max-w-[7.5rem] truncate">{active.label}</span>
+            <span className="min-w-0 max-w-[2rem] sm:max-w-[7.5rem] truncate">{active.label}</span>
             <ChevronDown size={13} strokeWidth={1.6} className="shrink-0 text-fg-subtle" aria-hidden="true" />
           </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent
           side="top"
-          align="start"
-          sideOffset={sideOffset}
+          align="end"
+          sideOffset={8}
           className="w-72 max-w-[calc(100vw-2rem)] glass border border-line p-1 shadow-2xl rounded-xl z-50 anim-rise"
         >
           <DropdownMenuLabel className="px-2.5 py-1.5 text-2xs font-semibold uppercase tracking-wider text-fg-subtle">
@@ -1690,8 +1659,6 @@ function RouterCell({
 function ContextCell({
   session,
   welcome,
-  cardRef,
-  sideOffset,
   contextPercent,
   open,
   onOpenChange,
@@ -1701,8 +1668,6 @@ function ContextCell({
 }: {
   session: ReturnType<typeof useNexus.getState>["session"];
   welcome: ReturnType<typeof useNexus.getState>["welcome"];
-  cardRef: React.RefObject<HTMLFormElement | null>;
-  sideOffset: number;
   contextPercent: number;
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -1766,7 +1731,6 @@ function ContextCell({
     <HoverTip
       disabled={open}
       align="end"
-      clearCardRef={cardRef}
       contentClassName="w-60 p-3 text-left"
       content={contextDetailsTooltip}
     >
@@ -1789,7 +1753,7 @@ function ContextCell({
         <DropdownMenuContent
           side="top"
           align="end"
-          sideOffset={sideOffset}
+          sideOffset={8}
           className="w-64 max-w-[calc(100vw-2rem)] glass border border-line p-3 shadow-2xl rounded-xl z-50 anim-rise"
         >
           <div className="flex items-center justify-between pb-2 border-b border-line">

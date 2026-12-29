@@ -12,6 +12,7 @@ import Spinner from "@/components/Spinner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 
 import WorkspaceHeader from "@/components/Header";
+import Sidebar from "@/components/Sidebar";
 import Transcript from "@/components/Transcript";
 import Composer from "@/components/Composer";
 import SidePanel from "@/components/SidePanel";
@@ -307,7 +308,8 @@ export default function NexusRoot() {
   return (
     <TooltipProvider delayDuration={250}>
       <main className="relative flex h-dvh w-full overflow-hidden bg-canvas text-fg">
-        {/* No sidebar: one centred column. Panels/canvas are overlays. */}
+        {/* Left workspace rail: primary navigation. Panels/canvas are overlays. */}
+        <Sidebar />
         <SidePanel />
 
         {/* Main Workspace Column */}

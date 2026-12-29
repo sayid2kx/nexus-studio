@@ -42,7 +42,7 @@
   --shadow-raised: 0 1px 2px 0 rgba(0, 0, 0, 0.4), inset 0 1px 0 0 rgba(255, 255, 255, 0.06);
   --shadow-float: 0 8px 24px -4px rgba(0, 0, 0, 0.5), 0 2px 6px -1px rgba(0, 0, 0, 0.3), inset 0 1px 0 0 rgba(255, 255, 255, 0.08);
   --shadow-modal: 0 20px 48px -8px rgba(0, 0, 0, 0.7), inset 0 1px 0 0 rgba(255, 255, 255, 0.1);
-  --glass-fill: oklch(0.155 0.006 235 / 0.85);
+  --glass-fill: oklch(0.155 0.006 235);
 
   /* Backward-compatible aliases for smooth surface migration */
   --color-frost: var(--fg);
@@ -107,7 +107,7 @@
   --shadow-raised: 0 1px 2px 0 rgba(0, 0, 0, 0.05), inset 0 1px 0 0 rgba(255, 255, 255, 0.8);
   --shadow-float: 0 8px 24px -4px rgba(0, 0, 0, 0.08), 0 2px 6px -1px rgba(0, 0, 0, 0.04), inset 0 1px 0 0 rgba(255, 255, 255, 0.9);
   --shadow-modal: 0 20px 48px -8px rgba(0, 0, 0, 0.14), inset 0 1px 0 0 rgba(255, 255, 255, 1);
-  --glass-fill: oklch(0.975 0.003 235 / 0.88);
+  --glass-fill: oklch(0.975 0.003 235);
 
   /* Backward-compatible aliases for smooth surface migration */
   --color-frost: var(--fg);

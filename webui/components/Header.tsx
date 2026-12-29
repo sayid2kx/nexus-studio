@@ -1,59 +1,20 @@
 "use client";
 
 import { useState } from "react";
-import { useNexus, pushToast, type LeftPanelTab } from "@/lib/store";
-import { useTheme } from "@/lib/useTheme";
+import { useNexus, pushToast } from "@/lib/store";
 import { api } from "@/lib/api";
 import { resyncState } from "@/lib/sse";
-import {
-  BarChart2,
-  CheckSquare,
-  Command,
-  Cpu,
-  Folder,
-  GitBranch,
-  History,
-  Keyboard,
-  Moon,
-  Plus,
-  ShieldCheck,
-  Sun,
-} from "lucide-react";
 
+/**
+ * Workspace header: brand + session title (left) and run state (right).
+ * Primary navigation lives in the left Sidebar rail.
+ */
 export default function WorkspaceHeader() {
   const s = useNexus((x) => x.session);
   const busy = Boolean(s?.busy || s?.planRunning || s?.goal?.status === "running");
   const stopping = useNexus((x) => x.stopping);
   const permission = useNexus((x) => x.permission);
   const question = useNexus((x) => x.question);
-  const setPaletteOpen = useNexus((x) => x.setPaletteOpen);
-  const sidePanelTab = useNexus((x) => x.sidePanelTab);
-  const openSidePanel = useNexus((x) => x.openSidePanel);
-  const closeSidePanel = useNexus((x) => x.closeSidePanel);
-  const setComputeModalOpen = useNexus((x) => x.setComputeModalOpen);
-  const setShortcutsModalOpen = useNexus((x) => x.setShortcutsModalOpen);
-  const theme = useTheme();
-
-  const togglePanel = (tab: LeftPanelTab) => {
-    if (sidePanelTab === tab) closeSidePanel();
-    else openSidePanel(tab);
-  };
-
-  const handleNewSession = () => {
-    void api
-      .newSession()
-      .then(() => resyncState())
-      .catch((e) => pushToast(e instanceof Error ? e.message : String(e)));
-  };
-
-  const toggleTheme = () => {
-    const next = theme === "dark" ? "light" : "dark";
-    document.documentElement.dataset.theme = next;
-    document.documentElement.style.colorScheme = next;
-    try {
-      localStorage.setItem("nexus-theme", next);
-    } catch {}
-  };
 
   // Active session title
   const currentSessionId = s?.sessionId;
@@ -127,9 +88,8 @@ export default function WorkspaceHeader() {
           )}
         </div>
 
-        {/* Right: Run state & Palette hint (⌘K) */}
+        {/* Right: run state (the composer owns the single Stop control) */}
         <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-          {/* Run state indicator; the composer owns the single Stop control. */}
           {busy ? (
             <div role="status" aria-live="polite" className="flex items-center gap-1.5 text-xs text-fg-subtle">
               <span className={`h-1.5 w-1.5 rounded-full ${stopping ? "bg-err" : "bg-live animate-pulse"}`} />
@@ -146,110 +106,6 @@ export default function WorkspaceHeader() {
               <span className="hidden sm:inline">Idle</span>
             </div>
           )}
-
-          {/* Primary navigation — formerly the left rail/sidebar. Panels open
-              as centred overlays; on small screens the overflow lives in ⌘K
-              and the `/` slash menu. */}
-          <button
-            type="button"
-            onClick={handleNewSession}
-            disabled={busy}
-            className="flex h-8 w-8 pointer-coarse:h-9 pointer-coarse:w-9 shrink-0 items-center justify-center rounded-md border border-line bg-surface-2 text-fg transition hover:bg-surface-3 active:scale-[0.97] disabled:opacity-50 disabled:cursor-not-allowed"
-            title="New session (⌘N)"
-            aria-label="New session"
-          >
-            <Plus size={16} strokeWidth={1.8} className="text-live" />
-          </button>
-
-          <span className="hidden h-5 w-px bg-line lg:block" aria-hidden="true" />
-
-          <NavBtn
-            label="Sessions"
-            shortcut="⌘L"
-            active={sidePanelTab === "sessions"}
-            onClick={() => togglePanel("sessions")}
-            icon={<History size={16} strokeWidth={1.5} />}
-          />
-          <NavBtn
-            label="Files"
-            shortcut="⌘O"
-            active={sidePanelTab === "files"}
-            className="hidden sm:inline-flex"
-            onClick={() => togglePanel("files")}
-            icon={<Folder size={16} strokeWidth={1.5} />}
-          />
-          <NavBtn
-            label="Git review"
-            shortcut="⌘G"
-            active={sidePanelTab === "git"}
-            className="hidden lg:inline-flex"
-            onClick={() => togglePanel("git")}
-            icon={<GitBranch size={16} strokeWidth={1.5} />}
-          />
-          <NavBtn
-            label="Tasks and goal"
-            shortcut="⌘W"
-            active={sidePanelTab === "tasks"}
-            className="hidden lg:inline-flex"
-            onClick={() => togglePanel("tasks")}
-            icon={<CheckSquare size={16} strokeWidth={1.5} />}
-          />
-          <NavBtn
-            label="Security and PQC studio"
-            shortcut="⌥S"
-            active={sidePanelTab === "security"}
-            className="hidden md:inline-flex"
-            onClick={() => togglePanel("security")}
-            icon={<ShieldCheck size={16} strokeWidth={1.5} />}
-          />
-          <NavBtn
-            label="Session statistics"
-            shortcut="⌘S"
-            active={sidePanelTab === "stats"}
-            className="hidden lg:inline-flex"
-            onClick={() => togglePanel("stats")}
-            icon={<BarChart2 size={16} strokeWidth={1.5} />}
-          />
-          <NavBtn
-            label="Compute workbench"
-            className="hidden lg:inline-flex"
-            onClick={() => setComputeModalOpen(true)}
-            icon={<Cpu size={16} strokeWidth={1.5} />}
-          />
-
-          <span className="hidden h-5 w-px bg-line sm:block" aria-hidden="true" />
-
-          <NavBtn
-            label="Toggle light and dark appearance"
-            className="hidden sm:inline-flex"
-            onClick={toggleTheme}
-            icon={
-              theme === "dark" ? (
-                <Sun size={16} strokeWidth={1.5} />
-              ) : (
-                <Moon size={16} strokeWidth={1.5} />
-              )
-            }
-          />
-          <NavBtn
-            label="Keyboard shortcuts"
-            shortcut="?"
-            className="hidden sm:inline-flex"
-            onClick={() => setShortcutsModalOpen(true)}
-            icon={<Keyboard size={16} strokeWidth={1.5} />}
-          />
-
-          {/* Palette trigger / hint */}
-          <button
-            type="button"
-            onClick={() => setPaletteOpen(true)}
-            className="flex h-8 pointer-coarse:min-h-9 items-center gap-1.5 rounded-md border border-line bg-surface-2 px-2 pointer-coarse:px-2.5 text-xs text-fg-muted hover:bg-surface-3 hover:text-fg transition"
-            title="Command palette (⌘K)"
-            aria-label="Open command palette and chats"
-          >
-            <Command size={13} strokeWidth={1.5} />
-            <kbd className="hidden xs:inline-flex kbd h-4 min-w-4 px-1 text-[9.5px]">⌘K</kbd>
-          </button>
         </div>
       </div>
 
@@ -259,39 +115,5 @@ export default function WorkspaceHeader() {
         {isWaitingDecision && !busy && <div className="absolute inset-y-0 w-1/3 bg-attn anim-runline" />}
       </div>
     </header>
-  );
-}
-
-function NavBtn({
-  label,
-  shortcut,
-  active = false,
-  className = "",
-  onClick,
-  icon,
-}: {
-  label: string;
-  shortcut?: string;
-  active?: boolean;
-  className?: string;
-  onClick: () => void;
-  icon: React.ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-label={label}
-      aria-pressed={active}
-      aria-expanded={active}
-      title={shortcut ? `${label} (${shortcut})` : label}
-      className={`inline-flex h-8 w-8 pointer-coarse:h-9 pointer-coarse:w-9 shrink-0 items-center justify-center rounded-md transition active:scale-[0.97] ${
-        active
-          ? "bg-live-soft text-live"
-          : "text-fg-muted hover:bg-surface-2 hover:text-fg"
-      } ${className}`}
-    >
-      {icon}
-    </button>
   );
 }
