@@ -14,7 +14,9 @@
 use anyhow::{Context, Result, anyhow};
 use futures_util::{Stream, StreamExt as _};
 use serde_json::{Value, json};
+use std::ffi::OsStr;
 use std::io::{Read as _, Write as _};
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::gemini::client::SseParser;
@@ -50,12 +52,15 @@ pub struct EvalOptions {
 pub enum CliAction {
     Prompt(PromptOptions),
     Eval(EvalOptions),
+    /// Bare `nexus` on a terminal: open the interactive TUI.
+    Tui,
     Help,
     Version,
 }
 
 /// Parse CLI args (`argv[1..]`). `stdin_is_tty` decides what bare `nexus`
-/// means: help on a terminal, "read the prompt from the pipe" otherwise.
+/// means: the interactive TUI on a terminal, "read the prompt from the
+/// pipe" otherwise.
 pub fn parse_cli(args: &[String], stdin_is_tty: bool) -> CliAction {
     // `nexus eval <suite.json> [--json <report.json>]` — golden-suite runner.
     if args.first().map(String::as_str) == Some("eval") {
@@ -131,6 +136,10 @@ pub fn parse_cli(args: &[String], stdin_is_tty: bool) -> CliAction {
     }
     if prompt_flag || opts.inline.is_some() || (!stdin_is_tty && args.is_empty()) {
         CliAction::Prompt(opts)
+    } else if args.is_empty() {
+        // Bare `nexus` in a terminal is the interactive keyword: hand the
+        // terminal over to `nexus-tui` (same backend/session as the web UI).
+        CliAction::Tui
     } else {
         CliAction::Help
     }
@@ -141,6 +150,8 @@ pub const HELP_TEXT: &str = "\
 
 Usage: nexus [OPTIONS] [PROMPT]
 
+  (no arguments)       In a terminal, open the interactive TUI (nexus-tui);
+                       when piped, read the prompt from stdin
   PROMPT               Run one prompt through the workspace
   -p, --prompt [TEXT]  Same; without TEXT (or with `-`) the prompt is read
                        from stdin
@@ -155,7 +166,11 @@ Usage: nexus [OPTIONS] [PROMPT]
 
 Talks to the running backend (NEXUS_BACKEND_URL, default
 http://127.0.0.1:7421). The web UI and the CLI share one session, so both can
-be used at the same time by one person.
+be used at the same time by one person. Start everything detached with
+`bun run services`, then browse the web UI and type `nexus` for the TUI.
+Bare `nexus` needs a `nexus-tui` binary next to `nexus`, on PATH, or in
+./target/{debug,release} — build one with `cargo build --bin nexus-tui` or
+install all three with `cargo install --path . --force`.
 
 Auth: NEXUS_AUTH_TOKEN or ~/.nexus-cli/auth_token.
 
@@ -187,6 +202,36 @@ pub fn resolve_auth_token() -> Option<String> {
     let path = dirs::home_dir()?.join(".nexus-cli").join("auth_token");
     let tok = std::fs::read_to_string(path).ok()?.trim().to_string();
     (!tok.is_empty()).then_some(tok)
+}
+
+/// Where a bare `nexus` looks for the interactive TUI, in priority order:
+/// next to the `nexus` executable (the `cargo install` layout), then on
+/// PATH, then a workspace build under the current directory.
+pub fn tui_candidates(exe_dir: Option<&Path>, path_var: Option<&OsStr>, cwd: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    if let Some(dir) = exe_dir {
+        out.push(dir.join("nexus-tui"));
+    }
+    if let Some(path_var) = path_var {
+        out.extend(
+            std::env::split_paths(path_var)
+                .map(|dir| dir.join("nexus-tui")),
+        );
+    }
+    out.push(cwd.join("target").join("debug").join("nexus-tui"));
+    out.push(cwd.join("target").join("release").join("nexus-tui"));
+    out
+}
+
+/// The first existing `nexus-tui` from [`tui_candidates`].
+pub fn find_tui_executable() -> Option<PathBuf> {
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf));
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    tui_candidates(exe_dir.as_deref(), std::env::var_os("PATH").as_deref(), &cwd)
+        .into_iter()
+        .find(|candidate| candidate.is_file())
 }
 
 fn read_stdin() -> Result<String> {
@@ -699,12 +744,39 @@ mod tests {
     }
 
     #[test]
-    fn bare_invocation_means_stdin_when_piped_and_help_on_a_terminal() {
+    fn bare_invocation_means_stdin_when_piped_and_tui_on_a_terminal() {
         assert_eq!(
             parse_cli(&[], false),
             CliAction::Prompt(PromptOptions::default())
         );
-        assert_eq!(parse_cli(&[], true), CliAction::Help);
+        assert_eq!(parse_cli(&[], true), CliAction::Tui);
+    }
+
+    #[test]
+    fn tui_candidates_prefer_sibling_then_path_then_workspace_build() {
+        let exe_dir = Path::new("/opt/nexus/bin");
+        let path_var =
+            std::env::join_paths([Path::new("/usr/bin"), Path::new("/home/u/.cargo/bin")])
+                .expect("join test PATH");
+        let candidates = tui_candidates(
+            Some(exe_dir),
+            Some(path_var.as_os_str()),
+            Path::new("/repo"),
+        );
+        assert_eq!(
+            candidates,
+            vec![
+                PathBuf::from("/opt/nexus/bin/nexus-tui"),
+                PathBuf::from("/usr/bin/nexus-tui"),
+                PathBuf::from("/home/u/.cargo/bin/nexus-tui"),
+                PathBuf::from("/repo/target/debug/nexus-tui"),
+                PathBuf::from("/repo/target/release/nexus-tui"),
+            ]
+        );
+        // No sibling / no PATH: the workspace build is the only fallback.
+        let fallback = tui_candidates(None, None, Path::new("/repo"));
+        assert_eq!(fallback.len(), 2);
+        assert_eq!(fallback[0], PathBuf::from("/repo/target/debug/nexus-tui"));
     }
 
     #[test]

@@ -200,6 +200,22 @@ attaches `nexus-tui`. Both clients show the same workspace session. Exiting the
 TUI stops only the processes that `studio` started; a backend that was already
 running is left alone.
 
+### Services in the background (web + `nexus` keyword)
+
+```bash
+bun run services          # backend + web UI detached; the terminal returns
+bun run services:status   # show what is running
+bun run services:stop     # stop what `services` started
+```
+
+The services keep running after the command exits (and after either client
+closes): open the web UI at `http://localhost:3000`, and type `nexus` in any
+terminal to open the interactive TUI against the same session. Quitting the
+TUI leaves the services up. A backend that was already running is reused and
+is not stopped by `services:stop`. Bare `nexus` finds `nexus-tui` next to the
+`nexus` binary, on PATH, or in `./target/{debug,release}` — install all three
+once with `cargo install --path . --force` so the keyword works everywhere.
+
 To run the clients separately:
 
 ```bash

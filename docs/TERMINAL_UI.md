@@ -7,7 +7,10 @@ interactive UIs can stay open together and show the same active session and
 transcript.
 
 The separate `nexus` binary is a non-interactive CLI for one-shot and piped
-prompts. Use it for scripts; use `nexus-tui` for the interactive workspace.
+prompts. Use it for scripts. Typed with no arguments in a terminal, `nexus`
+opens the interactive workspace by launching `nexus-tui` (found next to the
+`nexus` binary, on PATH, or in `./target/{debug,release}`); piped with no
+arguments it still reads the prompt from stdin.
 
 ## Start the terminal UI
 
@@ -24,7 +27,22 @@ the workspace can fall back to in-memory sessions when it is unavailable.
 
 ## Run the terminal and web clients together
 
-The simplest path starts the backend, browser app, and terminal UI in one
+To start the services once and reach each client by keyword — web at
+`http://localhost:3000`, terminal by typing `nexus` — run them detached:
+
+```bash
+bun run services          # backend + web UI in the background; terminal returns
+nexus                     # any terminal: interactive TUI, same session as the web UI
+bun run services:status
+bun run services:stop     # stops what `services` started (a reused backend stays up)
+```
+
+Quitting the TUI or closing the browser leaves the services running. For
+the `nexus` keyword to work from any directory, install all three binaries
+once (`cargo install --path . --force`); from the workspace root, a
+`./target/debug/nexus` build finds its sibling `nexus-tui` automatically.
+
+The one-command path starts the backend, browser app, and terminal UI in one
 command:
 
 ```bash

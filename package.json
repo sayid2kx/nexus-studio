@@ -5,6 +5,9 @@
   "scripts": {
     "dev": "bun run scripts/dev.ts",
     "studio": "bun run scripts/studio.ts",
+    "services": "bun run scripts/services.ts",
+    "services:stop": "bun run scripts/services.ts stop",
+    "services:status": "bun run scripts/services.ts status",
     "dev:web": "cd webui && bun run dev",
     "dev:backend": "cargo run --quiet --bin nexus-server",
     "build": "cargo build --release --bin nexus-server && cd webui && bun run build",
