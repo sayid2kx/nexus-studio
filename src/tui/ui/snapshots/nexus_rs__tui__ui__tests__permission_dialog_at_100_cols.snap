@@ -2,43 +2,42 @@
 source: src/tui/ui/mod.rs
 expression: "render(&a, 100, 40)"
 ---
-■ NEXUS   ASK   PLAN   BUILD                  nexus-rs   ⁚ waiting for approval    ⛨ Security    ^K
-────────────────────────────────────────────────────────────────────────────────────────────────────
-┌ CONVERSATION ──────────────────────────┐│ WORKBENCH   Diff  Tests  Plan  Files
-│                                        ││            ━━━━━━
-│  you                                   ││
-│  Fix the TOCTOU in                     ││  Changed files
-│  handlers_settings.rs: claim the       ││  src/web/handlers_settings.rs +1 -1
-│  latch first.                          ││  @@ -23,6 +23,11 @@
-│                                        ││  -    if state.busy() { return conflict(); }
-│  nexus                                 ││  +    let _guard = state.claim_busy().ok_or_else(…
-│                                        ││
-│  ✓ edit  src/web/handlers_set…  +1 -1  ││
-│  ╭──────────────────────────────╮      ││
-│  │ @@ -23,6 +23,11 @@           │      ││
-│  │   23 -    if state.busy() { re…│    ││
-│  │   23 +    let _guard = state.c…│    ││
-│  │   24      let cfg = state.sett…│    ││
-│  ╰──────────────────────────────╯      ││
-│                                        ││
-│                                        ││
-│  nexus                                 ││
-│  Claiming the latch first closes the   ││
-│  race; now updating the tests▌         ││
-│                                        ││
-│                                        ││
-│                                        ││
-│                                        ││
-│                                        ││
-│                                        ││
-│                                        ││
-│                                        ││
-└────────────────────────────────────────┘│
-┌──────────────────────────────────────────────────────────────────────────────────────────────────┐
-│ APPROVAL REQUIRED  bash wants to run command   risk · execute                                    │
-│ $ cargo test settings   cwd /home/x/wor…                                                         │
-│  Allow once    Allow for session    Deny     ←/→  select   enter  confirm   esc  deny            │
-│ › Prompt locked while an approval is pending                         31%                         │
-└──────────────────────────────────────────────────────────────────────────────────────────────────┘
-────────────────────────────────────────────────────────────────────────────────────────────────────
-Every command is shown exactly as it will run                                        ● reconnecting…
+
+  ○  Fix the TOCTOU in handlers_settings.rs: claim the latch first.
+  │
+  ◆  edit   src/web/handlers_settings.rs   +1 -1
+  │  @@ -23,6 +23,11 @@
+  │      23 -    if state.busy() { return conflict(); }
+  │      23 +    let _guard = state.claim_busy().ok_or_else(conflict)?;
+  │      24      let cfg = state.settings.write().await;
+  │
+  ≡  Changes
+  │   file                          lines  status
+  │   src/web/handlers_settings.rs  +1 -1  edited
+  │
+  ◆    Claiming the latch first closes the race; now updating the tests▌
+  │
+  ▲  nexus needs your OK to run this
+  │    $ cargo test settings
+  │  Risk: medium
+  │
+  │   y   Allow once
+  │   a   Always allow this exact command here
+  │   e   Edit the command
+  │   n › No, and tell nexus what to do instead
+  │
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ↑↓ move   enter confirm                                                               esc cancel

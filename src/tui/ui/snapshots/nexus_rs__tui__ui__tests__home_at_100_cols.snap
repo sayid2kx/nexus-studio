@@ -2,8 +2,6 @@
 source: src/tui/ui/mod.rs
 expression: "render(&home_app(), 100, 40)"
 ---
-■ NEXUS   ASK   PLAN   BUILD                                  nexus-rs   ● idle    ⛨ Security    ^K
-────────────────────────────────────────────────────────────────────────────────────────────────────
 
 
 
@@ -11,34 +9,35 @@ expression: "render(&home_app(), 100, 40)"
 
 
 
-        What are we building?
-        ━━━━━━━━
-        Plan, build, review and verify code with local safety gates.
 
 
-        ╔═══════════════════════════════════════╗  ┌───────────────────────────────────────┐
-        ║ [1]  Build a feature                  ║  │ [2]  Design a system                  │
-        ║                                       ║  │                                       │
-        ║ Architect it, run the tests, review   ║  │ Weigh trade-offs and draft specs or   │
-        ║ the diff                              ║  │ RFCs                                  │
-        ╚═══════════════════════════════════════╝  └───────────────────────────────────────┘
+  ◆ nexus
+  What are we building today?
 
-        ┌───────────────────────────────────────┐  ┌───────────────────────────────────────┐
-        │ [3]  Find a root cause                │  │ [4]  Write documentation              │
-        │                                       │  │                                       │
-        │ Investigate panics and reproduce      │  │ Guides, design docs and manuals       │
-        │ race conditions                       │  │                                       │
-        └───────────────────────────────────────┘  └───────────────────────────────────────┘
+  ○   ~/work/nexus-rs   main   model: flash lite
+
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────╮
+  │› Describe a task, or type / for commands                                                     │
+  ╰──────────────────────────────────────────────────────────────────────────────────────────────╯
+   ask    plan    build
+
+  /resume   continue last session
+  /init     teach nexus this project
+  /help     all commands
 
 
 
 
 
 
-     ╭────────────────────────────────────────────────────────────────────────────────────────╮
-     │┃ Write, refactor, debug, or build software…                                            │
-     │┃                                                                                       │
-     │┃  BUILD  Flash Lite · Coding · Ask                                          ▱▱▱▱▱▱▱▱ 0%│
-     ╰────────────────────────────────────────────────────────────────────────────────────────╯
-────────────────────────────────────────────────────────────────────────────────────────────────────
- enter  send   shift+enter  newline   /  commands   tab  mod ^K  palette   ^B  sidebar   ● sidecar d
+
+
+
+
+
+
+
+
+
+
+  tab: switch mode                                                                    ctrl+c: quit

@@ -239,16 +239,16 @@ impl Client {
         Ok(())
     }
 
-    pub async fn question_skip(&self, id: &str) -> Result<()> {
+    pub async fn question_reply(&self, id: &str, answers: &[String]) -> Result<()> {
         let res = self
             .rest(
                 self.http
                     .post(format!("{}/api/question", self.base))
-                    .json(&json!({ "answers": [], "id": id })),
+                    .json(&json!({ "answers": answers, "id": id })),
             )
             .send()
             .await?;
-        check_status(res, "skipping the question").await?;
+        check_status(res, "answering the question").await?;
         Ok(())
     }
 
@@ -331,10 +331,7 @@ pub fn parse_commands(value: &Value) -> Vec<CommandItem> {
         if id.is_empty() {
             continue;
         }
-        let description = item["description"]
-            .as_str()
-            .unwrap_or_default()
-            .to_string();
+        let description = item["description"].as_str().unwrap_or_default().to_string();
         // Server catalog syntax ("/review [commit|last|branch|staged]"):
         // the row hint that teaches a command's arguments. Fall back to
         // the bare command when a payload omits it.
@@ -357,21 +354,37 @@ pub fn parse_commands(value: &Value) -> Vec<CommandItem> {
 /// command's arguments even offline.
 pub fn fallback_commands() -> Vec<CommandItem> {
     [
-        ("plan", "Research read-only, then propose a plan", "/plan <objective>"),
-        ("go", "Execute the approved plan task by task", "/go [focus]"),
+        (
+            "plan",
+            "Research read-only, then propose a plan",
+            "/plan <objective>",
+        ),
+        (
+            "go",
+            "Execute the approved plan task by task",
+            "/go [focus]",
+        ),
         ("goal", "Autonomous milestone engine", "/goal <objective>"),
         (
             "review",
             "Code review (commit / branch / staged / tree)",
             "/review [commit|last|branch|staged]",
         ),
-        ("undo", "Restore the last checkpointed file state", "/undo [list]"),
+        (
+            "undo",
+            "Restore the last checkpointed file state",
+            "/undo [list]",
+        ),
         (
             "redo",
             "Re-solve the previous turn with feedback",
             "/redo [what was wrong]",
         ),
-        ("compact", "Summarize history to reclaim context", "/compact"),
+        (
+            "compact",
+            "Summarize history to reclaim context",
+            "/compact",
+        ),
         ("todo", "Live task checklist", "/todo [clear]"),
         (
             "sessions",

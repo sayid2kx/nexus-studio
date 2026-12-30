@@ -1,168 +1,76 @@
-//! Screen composition: header / body / footer shell, home vs session
-//! body, sidebar split, and dialog overlays.
+//! Screen composition: margin-wrapped thread body, composer slot,
+//! and a one-line footer. Home renders its own block (composer
+//! inline); an open permission prompt hides the composer — the
+//! prompt lives in the thread. Overlays: `^K` palette.
 
 pub mod composer;
 pub mod dialog;
 pub mod footer;
-pub mod header;
 pub mod home;
-pub mod sidebar;
 pub mod transcript;
 pub mod widgets;
-pub mod workbench;
 
-use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::Style;
-use ratatui::widgets::{Block, BorderType, Borders};
 use ratatui::Frame;
+use ratatui::layout::{Constraint, Layout, Margin};
+use ratatui::style::Style;
+use ratatui::widgets::Block;
 
 use crate::tui::app::App;
 
 pub fn draw(f: &mut Frame, app: &App) {
     let t = &app.theme;
     let area = f.area();
-    f.render_widget(Block::default().style(Style::new().bg(t.bg)), area);
+    f.render_widget(Block::new().style(Style::new().fg(t.text).bg(t.bg)), area);
+    let inner = area.inner(Margin::new(2, 1));
 
-    // Header/footer are 2 rows: one text row + one hairline border row.
-    let chunks = Layout::vertical([
-        Constraint::Length(2),
-        Constraint::Fill(1),
-        Constraint::Length(2),
-    ])
-    .split(area);
-    let (header_area, body, footer_area) = (chunks[0], chunks[1], chunks[2]);
-    header::draw(f, header_area, app);
+    let [body, footer] =
+        Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(inner);
 
     let suggestions = app.suggestions();
-    // Cap at 8 so the longest value lists (7 modes, 8 commands) stay fully
-    // visible while arrowing through them.
-    let sugg_h = if suggestions.is_empty() || app.busy || !app.permissions.is_empty() {
+    let home = app.is_home() && app.permissions.is_empty() && app.pending_question.is_none();
+    let sugg_h = if suggestions.is_empty() || app.busy || !app.permissions.is_empty() || home {
         0
     } else {
-        suggestions.len().min(8) as u16
+        (suggestions.len().min(8) as u16).min(
+            body.height
+                .saturating_sub(composer::composer_height(app, body.width)),
+        )
     };
-    let home = app.is_home() && app.permissions.is_empty();
 
     if !app.permissions.is_empty() {
-        let approval_h = if app
-            .permissions
-            .front()
-            .is_some_and(|request| request.preview.is_some())
-        {
-            7
-        } else {
-            6
-        };
-        let [workspace, approval] =
-            Layout::vertical([Constraint::Fill(1), Constraint::Length(approval_h)]).areas(body);
-        draw_workspace(f, workspace, app);
-        dialog::draw_permission(f, approval, app);
+        // Permission owns the bottom of the thread; no composer.
+        transcript::draw(f, body, app);
+    } else if home {
+        home::draw(f, body, app, &suggestions);
     } else {
-        let cols = Layout::vertical([
+        let comp_h = composer::composer_height(app, body.width);
+        let [thread, sugg, comp] = Layout::vertical([
             Constraint::Fill(1),
             Constraint::Length(sugg_h),
-            Constraint::Length(composer::composer_height()),
+            Constraint::Length(comp_h),
         ])
-        .split(body);
-        if home {
-            home::draw(f, cols[0], app);
-        } else {
-            draw_workspace(f, cols[0], app);
-        }
+        .areas(body);
+        transcript::draw(f, thread, app);
         if sugg_h > 0 {
-            let cw = if home {
-                composer_width(body.width, true)
-            } else {
-                body.width
-            };
-            let cx = body.x + (body.width.saturating_sub(cw)) / 2;
-            let srect = Rect {
-                x: cx,
-                width: cw,
-                ..cols[1]
-            };
-            composer::draw_suggestions(f, srect, app, &suggestions);
+            composer::draw_suggestions(f, sugg, app, &suggestions);
         }
-        let cw = if home {
-            composer_width(body.width, true)
-        } else {
-            body.width
-        };
-        let cx = body.x + (body.width.saturating_sub(cw)) / 2;
-        composer::draw(
-            f,
-            Rect {
-                x: cx,
-                width: cw,
-                ..cols[2]
-            },
-            app,
-        );
+        composer::draw(f, comp, app);
     }
 
-    footer::draw(f, footer_area, app);
+    footer::draw(f, footer, app);
 
     if app.palette_open {
         dialog::draw_palette(f, area, app);
     }
 }
 
-fn draw_workspace(f: &mut Frame, area: Rect, app: &App) {
-    let show_workbench =
-        app.is_build_mode() && !app.is_home() && app.sidebar_visible && area.width >= 84;
-    if show_workbench {
-        let [conversation, workbench_area] =
-            Layout::horizontal([Constraint::Percentage(42), Constraint::Percentage(58)])
-                .areas(area);
-        draw_conversation(f, conversation, app);
-        workbench::draw(f, workbench_area, app);
-        return;
-    }
-
-    let show_sidebar = !app.is_build_mode() && app.sidebar_visible && area.width >= 100;
-    let main_area = if show_sidebar {
-        Layout::horizontal([Constraint::Fill(1), Constraint::Length(26)]).areas::<2>(area)[0]
-    } else {
-        area
-    };
-    draw_conversation(f, main_area, app);
-    if show_sidebar {
-        let side =
-            Layout::horizontal([Constraint::Fill(1), Constraint::Length(26)]).areas::<2>(area)[1];
-        sidebar::draw(f, side, app);
-    }
-}
-
-fn draw_conversation(f: &mut Frame, area: Rect, app: &App) {
-    let t = &app.theme;
-    let block = Block::default()
-        .title(" CONVERSATION ")
-        .borders(Borders::ALL)
-        .border_type(BorderType::Plain)
-        .border_style(Style::new().fg(t.line))
-        .style(Style::new().bg(t.bg));
-    let inner = block.inner(area);
-    f.render_widget(block, area);
-    transcript::draw(f, inner, app);
-}
-
-fn composer_width(body_width: u16, home: bool) -> u16 {
-    if home {
-        ((body_width as u32 * 9 / 10) as u16)
-            .clamp(44, 140)
-            .min(body_width)
-    } else {
-        body_width
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tui::app::{App, CommandItem, PermissionView, STARTERS};
+    use crate::tui::app::{App, CommandItem, PermissionView};
     use crate::types::{HistoryItem, Message, Role, ToolCallEntry, ToolStatus};
-    use ratatui::backend::TestBackend;
     use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
     use serde_json::json;
 
     fn render(app: &App, w: u16, h: u16) -> String {
@@ -234,6 +142,39 @@ mod tests {
     }
 
     #[test]
+    fn short_terminal_keeps_home_input_modes_and_quick_commands_visible() {
+        let s = render(&home_app(), 80, 12);
+        assert!(s.contains("◆ nexus"), "wordmark:\n{s}");
+        assert!(s.contains("~/work/nexus-rs"), "workspace:\n{s}");
+        assert!(s.contains("Describe a task"), "composer:\n{s}");
+        assert!(s.contains("build"), "mode selector:\n{s}");
+        assert!(
+            s.contains("/resume") && s.contains("/init") && s.contains("/help"),
+            "quick commands:\n{s}"
+        );
+    }
+
+    #[test]
+    fn short_terminal_keeps_selected_slash_suggestion_in_view() {
+        let mut a = home_app();
+        a.composer = "/".into();
+        a.cursor = 1;
+        a.commands = (0..8)
+            .map(|i| CommandItem {
+                id: format!("cmd{i}"),
+                description: format!("command {i}"),
+                syntax: format!("/cmd{i}"),
+            })
+            .collect();
+        a.sugg_index = 7;
+
+        let s = render(&a, 80, 12);
+        assert!(s.contains("/cmd7"), "selected suggestion:\n{s}");
+        assert!(!s.contains("/cmd0"), "list scrolls to selection:\n{s}");
+        assert!(s.contains("enter complete"), "suggestion key help:\n{s}");
+    }
+
+    #[test]
     fn session_at_100_cols() {
         insta::assert_snapshot!(render(&session_app(), 100, 40));
     }
@@ -257,17 +198,137 @@ mod tests {
     }
 
     #[test]
-    fn starters_match_the_design_labels() {
-        let labels: Vec<&str> = STARTERS.iter().map(|(l, _, _)| *l).collect();
-        assert_eq!(
-            labels,
-            vec![
-                "Build a feature",
-                "Design a system",
-                "Find a root cause",
-                "Write documentation"
-            ]
+    fn welcome_shows_the_design_home_screen() {
+        let s = render(&home_app(), 100, 40);
+        assert!(s.contains("◆ nexus"), "wordmark:\n{s}");
+        assert!(s.contains("What are we building today?"));
+        assert!(s.contains("~/work/nexus-rs"));
+        assert!(s.contains("main"));
+        assert!(s.contains("model:"));
+        assert!(s.contains("Describe a task, or type / for commands"));
+        assert!(s.contains("build"), "build pill:\n{s}");
+        assert!(s.contains("/resume"), "quick commands:\n{s}");
+        assert!(s.contains("continue last session"));
+        assert!(s.contains("tab: switch mode"));
+        assert!(s.contains("ctrl+c: quit"));
+    }
+
+    #[test]
+    fn thread_shows_rail_tools_diff_and_steer_box() {
+        let s = render(&session_app(), 140, 44);
+        assert!(s.contains("○  Fix the TOCTOU"), "user node:\n{s}");
+        assert!(s.contains("◆    Claim"), "draft node glyph:\n{s}");
+        assert!(s.contains("edit"), "tool row:\n{s}");
+        assert!(s.contains("handlers_settings.rs"));
+        assert!(s.contains("+1 -1"), "diffstat note:\n{s}");
+        assert!(s.contains("│"), "rail:\n{s}");
+        assert!(
+            s.contains("Type to steer while nexus works"),
+            "steer placeholder:\n{s}"
         );
+        assert!(s.contains("context 31%"), "footer context:\n{s}");
+        assert!(s.contains("flash lite"), "active model:\n{s}");
+        assert!(s.contains("esc stop"));
+    }
+
+    #[test]
+    fn permission_node_matches_the_design_strip() {
+        let mut a = session_app();
+        a.permissions.push_back(PermissionView {
+            id: "p1".into(),
+            tool: "run_command".into(),
+            action: "run command".into(),
+            target: "rm -rf dist node_modules && bun install".into(),
+            preview: Some("Deletes 2 folders, then downloads packages.".into()),
+        });
+        let s = render(&a, 140, 44);
+        assert!(s.contains("▲"), "permission glyph:\n{s}");
+        assert!(s.contains("nexus needs your OK to run this"));
+        assert!(s.contains("$ rm -rf dist"));
+        assert!(s.contains("Risk:"));
+        assert!(s.contains("Allow once"));
+        assert!(s.contains("Always allow this exact command here"));
+        assert!(s.contains("Edit the command"));
+        assert!(s.contains("No, and tell nexus what to do instead"));
+        assert!(s.contains("↑↓ move"));
+        assert!(s.contains("esc cancel"));
+    }
+
+    #[test]
+    fn finished_turn_shows_done_summary_footer() {
+        let mut a = session_app();
+        a.busy = false;
+        a.thinking = false;
+        a.draft.clear();
+        let mut assistant = Message::new(Role::Assistant, "Fixed. All 12 tests pass.");
+        assistant.total_ms = Some(14_000);
+        let mut read = ToolCallEntry::call("read_file", json!({"path": "src/cart.ts"}));
+        read.status = ToolStatus::Done;
+        let mut edit = ToolCallEntry::call("edit_file", json!({"path": "src/cart.ts"}));
+        edit.status = ToolStatus::Done;
+        assistant.tool_calls = vec![read, edit];
+        a.history.push(HistoryItem::Message(assistant));
+        let s = render(&a, 140, 44);
+        assert!(s.contains("done in 14s"), "done summary:\n{s}");
+        assert!(s.contains("1 file read"));
+        assert!(s.contains("1 edited"));
+        assert!(s.contains("/undo reverts the edit"));
+        assert!(s.contains("Changes"), "changes node:\n{s}");
+        assert!(s.contains("≡"), "changes glyph:\n{s}");
+    }
+
+    #[test]
+    fn long_answer_scrolls_back_to_its_start() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers as Km};
+
+        let mut body = String::from("STARTMARKER");
+        for i in 0..30 {
+            body.push_str(&format!("\n\nfiller line {i}"));
+        }
+        body.push_str("\n\nENDMARKER");
+        let mut a = App::default();
+        a.history = vec![
+            HistoryItem::Message(Message::new(Role::User, "give me the long version")),
+            HistoryItem::Message(Message::new(Role::Assistant, body)),
+        ];
+
+        let tail = render(&a, 100, 24);
+        assert!(
+            tail.contains("ENDMARKER"),
+            "starts pinned to the tail:\n{tail}"
+        );
+        assert!(
+            !tail.contains("STARTMARKER"),
+            "start is above the fold:\n{tail}"
+        );
+
+        for _ in 0..3 {
+            a.on_key(KeyEvent::new(KeyCode::PageUp, Km::NONE));
+        }
+        let scrolled = render(&a, 100, 24);
+        assert!(
+            scrolled.contains("STARTMARKER"),
+            "page-ups reach the start:\n{scrolled}"
+        );
+        assert!(
+            scrolled.contains("scrolled"),
+            "footer offers the way back:\n{scrolled}"
+        );
+
+        a.on_key(KeyEvent::new(KeyCode::End, Km::CONTROL));
+        let back = render(&a, 100, 24);
+        assert!(
+            back.contains("ENDMARKER"),
+            "ctrl+end returns to the tail:\n{back}"
+        );
+        assert!(
+            !back.contains("scrolled"),
+            "scroll hint clears at the tail:\n{back}"
+        );
+    }
+
+    #[test]
+    fn command_items_construct() {
         let _ = CommandItem {
             id: "x".into(),
             description: String::new(),

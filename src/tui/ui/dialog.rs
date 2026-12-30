@@ -1,4 +1,5 @@
-//! Inline approval strip and centered `^K` command palette.
+//! Inline permission prompt (thread node lines, rendered by the
+//! transcript's rail) and the centered `^K` command palette.
 
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Flex, Layout, Rect};
@@ -7,7 +8,98 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph};
 
 use crate::tui::app::{App, truncate};
-use crate::tui::ui::widgets::{chip, inset, keycap, text_width};
+use crate::tui::ui::widgets::{inset, keycap, pad_line, text_width};
+
+const PERMISSION_KEYS: [&str; 4] = ["y", "a", "e", "n"];
+
+/// Thread rows for the front permission request (the caller wraps them
+/// in the amber `▲` rail node). The selected row is a full amber bar;
+/// selection starts on "No" (see `App::on_permission_key`).
+pub fn permission_lines(app: &App, cw: usize) -> Option<Vec<Line<'static>>> {
+    let t = &app.theme;
+    let front = app.permissions.front()?;
+    let is_command = matches!(front.tool.as_str(), "run_command" | "manage_process");
+    let title_style = Style::new().fg(t.amber).add_modifier(Modifier::BOLD);
+
+    let title = if is_command {
+        "nexus needs your OK to run this".to_string()
+    } else {
+        format!("nexus needs your OK to {}", front.action)
+    };
+    let panel = Style::new().bg(t.panel);
+    let cmd_text = if is_command {
+        format!("  $ {}", front.target)
+    } else {
+        format!("  {}", front.target)
+    };
+    let cmd_w = text_width(&cmd_text)
+        .saturating_add(2)
+        .clamp(20, cw.max(20))
+        .min(cw.max(1));
+    let mut rows: Vec<Line<'static>> = vec![
+        Line::from(Span::styled(title, title_style)),
+        pad_line(
+            Line::from(Span::styled(
+                truncate(&cmd_text, cmd_w.saturating_sub(2)),
+                Style::new().fg(t.text).bg(t.panel),
+            )),
+            cmd_w,
+            panel,
+        ),
+    ];
+    if let Some(preview) = &front.preview {
+        let clean = crate::utils::tool_output::sanitize_tool_bytes(preview);
+        if let Some(line) = clean.lines().find(|l| !l.trim().is_empty()) {
+            rows.push(Line::from(Span::styled(
+                truncate(line.trim_end(), cw),
+                Style::new().fg(t.mute),
+            )));
+        }
+    }
+    let (risk_label, risk_color) = match front.tool.as_str() {
+        "write_file" => ("high", t.rose),
+        "run_command" | "manage_process" | "edit_file" => ("medium", t.amber),
+        _ => ("low", t.mint),
+    };
+    rows.push(Line::from(vec![
+        Span::styled("Risk: ", Style::new().fg(t.mute)),
+        Span::styled(risk_label, Style::new().fg(risk_color)),
+    ]));
+    rows.push(Line::raw(""));
+
+    let always_label = if is_command {
+        "Always allow this exact command here"
+    } else {
+        "Always allow this exact action here"
+    };
+    let labels = [
+        "Allow once",
+        always_label,
+        "Edit the command",
+        "No, and tell nexus what to do instead",
+    ];
+    for (i, label) in labels.iter().enumerate() {
+        let key = PERMISSION_KEYS[i];
+        if i == app.perm_choice {
+            let style = Style::new()
+                .fg(t.bg)
+                .bg(t.amber)
+                .add_modifier(Modifier::BOLD);
+            let text = format!(" {key} › {label}");
+            rows.push(pad_line(
+                Line::from(Span::styled(truncate(&text, cw), style)),
+                cw,
+                style,
+            ));
+        } else {
+            rows.push(Line::from(vec![
+                Span::styled(format!(" {key}   "), Style::new().fg(t.mute)),
+                Span::styled((*label).to_string(), Style::new().fg(t.text)),
+            ]));
+        }
+    }
+    Some(rows)
+}
 
 fn centered(area: Rect, w: u16, h: u16) -> Rect {
     let w = w.min(area.width);
@@ -19,112 +111,6 @@ fn centered(area: Rect, w: u16, h: u16) -> Rect {
         .flex(Flex::Center)
         .areas(v);
     r
-}
-
-pub fn draw_permission(f: &mut Frame, area: Rect, app: &App) {
-    let Some(front) = app.permissions.front() else {
-        return;
-    };
-    let t = &app.theme;
-    let (risk_label, risk_color) = match front.tool.as_str() {
-        "run_command" | "manage_process" => ("EXECUTE", t.amber),
-        "write_file" => ("WRITE FILE", t.rose),
-        "edit_file" => ("EDIT FILE", t.amber),
-        _ => ("EXECUTE", t.amber),
-    };
-    let labels = ["Allow once", "Allow for session", "Deny"];
-    let choice_colors = [t.violet, t.amber, t.rose];
-    let mut choice_spans: Vec<Span<'static>> = Vec::new();
-    for (i, label) in labels.iter().enumerate() {
-        if i == app.perm_choice {
-            choice_spans.push(chip(t, label, choice_colors[i]));
-        } else if i == 2 {
-            choice_spans.push(Span::styled(format!(" {label} "), Style::new().fg(t.rose)));
-        } else {
-            choice_spans.push(Span::styled(format!(" {label} "), Style::new().fg(t.mute)));
-        }
-        if i < 2 {
-            choice_spans.push(Span::raw("  "));
-        }
-    }
-    choice_spans.push(Span::raw("   "));
-    choice_spans.push(keycap(t, "←/→"));
-    choice_spans.push(Span::styled(" select  ", Style::new().fg(t.mute)));
-    choice_spans.push(keycap(t, "enter"));
-    choice_spans.push(Span::styled(" confirm  ", Style::new().fg(t.mute)));
-    choice_spans.push(keycap(t, "esc"));
-    choice_spans.push(Span::styled(" deny", Style::new().fg(t.mute)));
-
-    let is_command = matches!(front.tool.as_str(), "run_command" | "manage_process");
-    let cmd = if is_command {
-        format!("$ {}", front.target)
-    } else {
-        front.target.clone()
-    };
-    let risk = format!("risk · {}", risk_label.to_ascii_lowercase());
-    let command_width = area.width.saturating_sub(text_width(&risk) as u16 + 8) as usize;
-    let mut lines: Vec<Line<'static>> = Vec::new();
-    lines.push(Line::from(vec![
-        Span::styled(
-            "APPROVAL REQUIRED  ",
-            Style::new().fg(t.amber).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(
-            format!("{} wants to {}", front.tool_short(), front.action),
-            Style::new().fg(t.mute),
-        ),
-        Span::raw("   "),
-        Span::styled(risk, Style::new().fg(risk_color)),
-    ]));
-    lines.push(Line::from(vec![
-        Span::styled(
-            truncate(&cmd, command_width.max(1)),
-            Style::new().fg(t.text).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(
-            format!(
-                "   cwd {}",
-                truncate(
-                    &app.cwd,
-                    area.width.saturating_sub(command_width as u16 + 10) as usize
-                )
-            ),
-            Style::new().fg(t.mute),
-        ),
-    ]));
-    if let Some(preview) = &front.preview {
-        let preview = crate::utils::tool_output::sanitize_tool_bytes(preview);
-        let line = preview
-            .lines()
-            .find(|line| !line.trim().is_empty())
-            .unwrap_or("");
-        lines.push(Line::from(Span::styled(
-            format!(
-                "preview  {}",
-                truncate(line, area.width.saturating_sub(12) as usize)
-            ),
-            Style::new().fg(t.mute),
-        )));
-    }
-    lines.push(Line::from(choice_spans));
-    lines.push(Line::from(vec![
-        Span::styled("› ", Style::new().fg(t.violet)),
-        Span::styled(
-            "Prompt locked while an approval is pending",
-            Style::new().fg(t.mute),
-        ),
-        Span::raw("                         "),
-        Span::styled(format!("{}%", app.context_pct()), Style::new().fg(t.mute)),
-    ]));
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Plain)
-        .border_style(Style::new().fg(t.amber))
-        .style(Style::new().bg(t.panel));
-    let inner = block.inner(area);
-    f.render_widget(block, area);
-    let inner = inset(inner, 1, 0);
-    f.render_widget(Paragraph::new(lines), inner);
 }
 
 pub fn draw_palette(f: &mut Frame, area: Rect, app: &App) {
@@ -166,7 +152,7 @@ pub fn draw_palette(f: &mut Frame, area: Rect, app: &App) {
             if selected {
                 Span::styled("▸ ", Style::new().fg(t.violet))
             } else {
-                Span::raw("  ")
+                Span::raw("  ".to_string())
             },
             Span::styled(
                 format!("/{}", item.id),

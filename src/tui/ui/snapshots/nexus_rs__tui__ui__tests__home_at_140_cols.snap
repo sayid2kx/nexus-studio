@@ -2,8 +2,6 @@
 source: src/tui/ui/mod.rs
 expression: "render(&home_app(), 140, 44)"
 ---
-■ NEXUS   ASK   PLAN   BUILD                                                                   nexus-rs ⎇ main   ● idle    ⛨ Security    ^K
-────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 
 
@@ -13,24 +11,20 @@ expression: "render(&home_app(), 140, 44)"
 
 
 
-        What are we building?
-        ━━━━━━━━
-        Plan, build, review and verify code with local safety gates.
 
+  ◆ nexus
+  What are we building today?
 
-        ╔═══════════════════════════════════════════════════════════╗  ┌───────────────────────────────────────────────────────────┐
-        ║ [1]  Build a feature                                      ║  │ [2]  Design a system                                      │
-        ║                                                           ║  │                                                           │
-        ║ Architect it, run the tests, review the diff              ║  │ Weigh trade-offs and draft specs or RFCs                  │
-        ║                                                           ║  │                                                           │
-        ╚═══════════════════════════════════════════════════════════╝  └───────────────────────────────────────────────────────────┘
+  ○   ~/work/nexus-rs   main   model: flash lite
 
-        ┌───────────────────────────────────────────────────────────┐  ┌───────────────────────────────────────────────────────────┐
-        │ [3]  Find a root cause                                    │  │ [4]  Write documentation                                  │
-        │                                                           │  │                                                           │
-        │ Investigate panics and reproduce race conditions          │  │ Guides, design docs and manuals                           │
-        │                                                           │  │                                                           │
-        └───────────────────────────────────────────────────────────┘  └───────────────────────────────────────────────────────────┘
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+  │› Describe a task, or type / for commands                                                                                             │
+  ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+   ask    plan    build
+
+  /resume   continue last session
+  /init     teach nexus this project
+  /help     all commands
 
 
 
@@ -39,10 +33,15 @@ expression: "render(&home_app(), 140, 44)"
 
 
 
-       ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
-       │┃ Write, refactor, debug, or build software…                                                                                │
-       │┃                                                                                                                           │
-       │┃  BUILD  Flash Lite · Coding · Ask                                                                              ▱▱▱▱▱▱▱▱ 0%│
-       ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
- enter  send   shift+enter  newline   /  commands   tab  mode                                ^K  palette   ^B  sidebar   ● sidecar disconnec
+
+
+
+
+
+
+
+
+
+
+
+  tab: switch mode                                                                                                            ctrl+c: quit

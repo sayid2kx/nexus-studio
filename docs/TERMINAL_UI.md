@@ -25,6 +25,68 @@ the backend is not running, it can start a built sibling `nexus-server`; if
 that binary is absent, start the server as shown above. MongoDB is optional;
 the workspace can fall back to in-memory sessions when it is unavailable.
 
+## Rebuilding after code, feature, or UI changes
+
+`cargo check` / `cargo test` verify code but do **not** update the binaries
+you launch. There are three copies of each binary, and launchers pick
+different ones:
+
+| Copy | Used by |
+|---|---|
+| `target/debug/*` | `bun run studio` (rebuilds server + TUI itself), `cargo run --bin …` |
+| `target/release/*` | `./target/release/nexus-tui` run manually; a fallback in `nexus`'s finder |
+| `~/.cargo/bin/*` (PATH) | bare `nexus` / `nexus-tui` in any terminal — `nexus` finds the sibling `nexus-tui` **next to itself first**, then PATH, then `./target` |
+
+For shared engine, backend, or headless CLI changes, refresh all installed
+binaries together:
+
+```bash
+cargo build                      # target/debug/{nexus,nexus-server,nexus-tui}
+cargo build --release            # target/release/{...}
+cp target/release/nexus target/release/nexus-tui target/release/nexus-server ~/.cargo/bin/
+```
+
+For a TUI-only change, use the shorter incremental install command:
+
+```bash
+bun run install:tui
+```
+
+It rebuilds and installs only `nexus-tui`; the `nexus` launcher already
+prefers that sibling binary. For CLI or backend changes, use
+`bun run install:cli` to rebuild and install all three release binaries.
+Both commands reuse Cargo's release target cache and copy the built artifacts
+directly instead of invoking `cargo install`.
+
+(Copy the release artifacts: `cargo install --path .` recompiles every
+dependency from scratch in a temp dir (~6 min) instead of reusing
+`target/release/`; the copy is instant and equivalent. All three binaries
+must sit side by side — `nexus` execs its sibling `nexus-tui`, which
+spawns its sibling `nexus-server`.)
+
+Then restart anything already running — a reused backend is **not** rebuilt
+or restarted by `bun run studio` (it attaches as-is), so backend changes
+only apply after a restart:
+
+```bash
+bun run services:stop   # if services are up; or quit the old TUI / kill the old server
+bun run studio          # or: cargo run --bin nexus-server + cargo run --bin nexus-tui
+```
+
+Web UI changes (`webui/`): `cd webui && bun run build` for the production
+build (the dev server hot-reloads instead).
+
+Verify you are launching the new binary, not a stale copy:
+
+```bash
+ls -la ~/.cargo/bin/nexus-tui target/debug/nexus-tui target/release/nexus-tui
+which nexus nexus-tui
+strings ~/.cargo/bin/nexus-tui | grep -c "What are we building today?"   # > 0 = new UI
+```
+
+If the terminal still shows the old UI, whichever binary launched predates
+the source — compare timestamps above and reinstall.
+
 ## Run the terminal and web clients together
 
 To start the services once and reach each client by keyword — web at
@@ -38,9 +100,11 @@ bun run services:stop     # stops what `services` started (a reused backend stay
 ```
 
 Quitting the TUI or closing the browser leaves the services running. For
-the `nexus` keyword to work from any directory, install all three binaries
-once (`cargo install --path . --force`); from the workspace root, a
-`./target/debug/nexus` build finds its sibling `nexus-tui` automatically.
+the `nexus` keyword to work from any directory, install all three Rust
+binaries once (`cargo build --release` + copy `target/release/{nexus,nexus-tui,nexus-server}`
+to `~/.cargo/bin/`, as above — no web UI install involved); from the
+workspace root, a `./target/debug/nexus` build finds its sibling
+`nexus-tui` automatically.
 
 The one-command path starts the backend, browser app, and terminal UI in one
 command:
@@ -72,28 +136,49 @@ clients cannot run overlapping turns.
 
 ## Terminal layout
 
-- **Home**: quick-start prompts arranged as a two-column grid.
-- **Header**: Ask, Plan, and Build mode indicators, workspace and Git branch
-  context, run/approval status, and the command-palette hint.
-- **Conversation**: streamed transcript, tools, and composer.
-- **Build Workbench**: Diff, Tests, Plan, and Files views beside the
-  conversation, with available details derived from current tool results and
-  task state.
-- **Approval strip**: pending tool requests appear inline at the bottom with
-  the command, target, risk, choices, and key hints; the prompt is locked until
-  the request is resolved.
-- **Theme**: dark charcoal surfaces with warm orange brand and focus colors,
-  cream foreground text, and a dark 256-color fallback.
+The UI is a single thread (no header/sidebar chrome) in the night-thread
+design: deep blue-slate surfaces, periwinkle-blue accents, mint for done,
+amber for attention, soft red for failures.
+
+- **Home**: `◆ nexus` wordmark, the workspace/branch/model context line, the
+  composer, ask/plan/build pills (`Tab` cycles modes), and the
+  `/resume` · `/init` · `/help` quick commands.
+- **Thread**: every entry is a node on a vertical rail — `○` user turns,
+  `◆` replies and finished tools, `◐` running tools (amber), `✗` failures.
+  Tool rows are `verb target note duration` with diff panels (line numbers,
+  `+` mint / `-` red) under edits and a two-line output preview under
+  commands (`ctrl+o` expands). Finished turns close with a `≡ Changes`
+  table (file · +a −d · status). Long threads scroll (`PgUp`/`PgDn`, mouse
+  wheel; `Ctrl+End` returns to the tail) — scrolling up mid-stream holds
+  your place instead of following the new text.
+- **Composer**: one rounded panel (`›` prompt); while a turn runs it reads
+  "Type to steer while nexus works" and accepts steering text, `esc` stops.
+- **Approval node**: pending tool requests render inline in the thread
+  (`▲`, amber rail) with the exact command, its reason, a risk label, and
+  `y`/`a`/`e`/`n` choices. The prompt opens on **No** and ignores keys for
+  500 ms (type-ahead guard); `↑`/`↓` move, `enter` confirms, `esc` denies.
+  `e` denies the original and preloads the composer with the command text
+  for editing (the permission protocol carries decisions only).
+- **Questions**: `ask_user` batches render as a `?` node in the thread; the
+  composer becomes the answer field (`enter` answers, `esc` skips).
+- **Footer**: one muted line of contextual hints — mode + context % while
+  running, `done in Xs · N files read, M edited` after a turn, key hints
+  while a prompt is open.
+- **Theme**: truecolor night palette with a 256-color fallback; `NO_COLOR`
+  forces the monochrome theme.
 
 ## Keyboard shortcuts
 
 | Shortcut | Action |
 |---|---|
-| `Alt+A` | Switch to Ask mode |
-| `Alt+P` | Switch to Plan mode |
-| `Alt+B` | Switch to Build mode |
-| `Alt+1`–`Alt+4` | Open Diff, Tests, Plan, or Files in the Workbench |
-| `Alt+←` / `Alt+→` | Move between Workbench tabs |
+| `Tab` / `Shift+Tab` | Cycle mode (ask → plan → build → …) |
+| `Alt+A` / `Alt+P` / `Alt+B` | Ask / Plan / Build mode |
+| `Ctrl+O` | Expand / collapse tool output previews |
+| `Ctrl+K` | Command palette |
+| `PgUp` / `PgDn`, mouse wheel, `Shift+↑`/`Shift+↓`, `↑`/`↓` (empty composer) | Scroll the thread back through long answers (works while streaming; the view stays put as new text arrives) |
+| `Ctrl+Home` / `Ctrl+End` | Jump to the top / back to the latest line |
+| `Esc` | Stop the turn (or deny / skip / close the open prompt) |
+| `Ctrl+C` | Quit |
 
 ## One-shot CLI
 

@@ -13,7 +13,10 @@ use crate::tui::theme::Theme;
 pub fn chip(theme: &Theme, label: &str, bg: Color) -> Span<'static> {
     Span::styled(
         format!(" {label} "),
-        Style::new().fg(theme.bg).bg(bg).add_modifier(Modifier::BOLD),
+        Style::new()
+            .fg(theme.bg)
+            .bg(bg)
+            .add_modifier(Modifier::BOLD),
     )
 }
 
@@ -40,7 +43,7 @@ pub fn gradient(s: &str, stops: &[(u8, u8, u8)]) -> Vec<Span<'static>> {
             let k = (t as usize).min(stops.len() - 2);
             let f = t - k as f32;
             let (a, b) = (stops[k], stops[k + 1]);
-            let l = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * f).round() as u8;
+            let l = |x: u8, y: u8| (y as f32 - x as f32).mul_add(f, x as f32).round() as u8;
             Span::styled(
                 c.to_string(),
                 Style::new()
@@ -71,7 +74,7 @@ pub fn meter(theme: &Theme, full: &str, empty: &str, pct: f64, cells: usize) -> 
 }
 
 fn gradient_color(i: usize, cells: usize, theme: &Theme) -> Color {
-    let lerp = |a: u8, b: u8, f: f32| (a as f32 + (b as f32 - a as f32) * f).round() as u8;
+    let lerp = |a: u8, b: u8, f: f32| (b as f32 - a as f32).mul_add(f, a as f32).round() as u8;
     match (theme.violet, theme.cyan, theme.mint) {
         (Color::Rgb(r1, g1, b1), Color::Rgb(r2, g2, b2), Color::Rgb(r3, g3, b3)) => {
             let t = i as f32 / (cells - 1).max(1) as f32;
@@ -89,7 +92,7 @@ fn gradient_color(i: usize, cells: usize, theme: &Theme) -> Color {
 
 /// Shrink `area` by margins (our `Padding` — manual insets keep the
 /// layout math explicit and version-proof).
-pub fn inset(area: Rect, x: u16, y: u16) -> Rect {
+pub const fn inset(area: Rect, x: u16, y: u16) -> Rect {
     Rect {
         x: area.x.saturating_add(x),
         y: area.y.saturating_add(y),
@@ -270,8 +273,7 @@ pub fn framed_lines(
         border_style,
     )));
     for row in rows {
-        let mut spans: Vec<Span<'static>> =
-            vec![Span::styled("│ ", border_style)];
+        let mut spans: Vec<Span<'static>> = vec![Span::styled("│ ", border_style)];
         spans.extend(row.spans);
         let mut line = Line::from(spans);
         line = pad_line(line, width - 1, row_bg);
@@ -304,7 +306,7 @@ mod tests {
             violet: Color::Rgb(1, 2, 3),
             cyan: Color::Rgb(4, 5, 6),
             mint: Color::Rgb(7, 8, 9),
-            ..crate::tui::theme::AURORA
+            ..crate::tui::theme::NIGHT
         };
         let spans = meter(&t, "#", "-", 0.31, 10);
         assert_eq!(spans.len(), 10);

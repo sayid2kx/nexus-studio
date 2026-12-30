@@ -13,6 +13,8 @@
     "build": "cargo build --release --bin nexus-server && cd webui && bun run build",
     "build:web": "cd webui && bun run build",
     "build:backend": "cargo build --release --bin nexus-server",
+    "install:tui": "cargo build --release --bin nexus-tui && install -d ~/.cargo/bin && install -m 755 -t ~/.cargo/bin target/release/nexus-tui",
+    "install:cli": "cargo build --release --bin nexus --bin nexus-tui --bin nexus-server && install -d ~/.cargo/bin && install -m 755 -t ~/.cargo/bin target/release/nexus target/release/nexus-tui target/release/nexus-server",
     "check": "cargo check && cd webui && bunx tsc --noEmit && bun test",
     "test": "cargo test",
     "test:web": "cd webui && bun test",

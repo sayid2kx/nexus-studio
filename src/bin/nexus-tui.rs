@@ -11,9 +11,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use crossterm::event::{Event, EventStream};
+use crossterm::event::{DisableMouseCapture, EnableMouseCapture, Event, EventStream};
 use futures_util::StreamExt as _;
-use nexus_rs::tui::app::{message_body, App, Effect};
+use nexus_rs::tui::app::{App, Effect, message_body};
 use nexus_rs::tui::net::{self, Client, Frame};
 use nexus_rs::tui::ui;
 use tokio::sync::mpsc;
@@ -46,11 +46,16 @@ async fn main() -> Result<()> {
     // previous hook report, so panics never leave a broken screen.
     let old_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
+        let _ = crossterm::execute!(std::io::stdout(), DisableMouseCapture);
         ratatui::restore();
         old_hook(info);
     }));
 
     let mut term = ratatui::init();
+    // Mouse-wheel transcript scrolling (`ratatui::init` does not
+    // enable capture). Shift-drag still bypasses it in terminals
+    // that support text selection that way.
+    let _ = crossterm::execute!(std::io::stdout(), EnableMouseCapture);
 
     let seq = Arc::new(AtomicU64::new(0));
     let (env_tx, mut env_rx) = mpsc::channel::<Frame>(net::SSE_CHANNEL_CAPACITY);
@@ -67,12 +72,22 @@ async fn main() -> Result<()> {
         loop {
             tokio::select! {
                 Some(Ok(ev)) = keys.next() => {
-                    if let Event::Key(key) = ev {
-                        let effects = app.on_key(key);
-                        run_effects(&client, &seq, &mut app, effects).await;
-                    } else if matches!(ev, Event::Resize(..)) {
-                        // Resize always repaints.
-                        term.draw(|f| ui::draw(f, &app))?;
+                    match ev {
+                        Event::Key(key) => {
+                            let effects = app.on_key(key);
+                            run_effects(&client, &seq, &mut app, effects).await;
+                        }
+                        Event::Mouse(m) => {
+                            app.on_mouse(m);
+                            if app.take_dirty() {
+                                term.draw(|f| ui::draw(f, &app))?;
+                            }
+                        }
+                        Event::Resize(..) => {
+                            // Resize always repaints.
+                            term.draw(|f| ui::draw(f, &app))?;
+                        }
+                        _ => {}
                     }
                 }
                 Some(frame) = env_rx.recv() => {
@@ -101,6 +116,7 @@ async fn main() -> Result<()> {
     }
     .await;
 
+    let _ = crossterm::execute!(std::io::stdout(), DisableMouseCapture);
     ratatui::restore();
     result
 }
@@ -108,7 +124,11 @@ async fn main() -> Result<()> {
 async fn run_effects(client: &Client, seq: &Arc<AtomicU64>, app: &mut App, effects: Vec<Effect>) {
     for effect in effects {
         match effect {
-            Effect::SendMessage { content, model, mode } => {
+            Effect::SendMessage {
+                content,
+                model,
+                mode,
+            } => {
                 let body = message_body(&content, model.as_deref(), mode.as_deref());
                 if let Err(err) = client.send_message(&body).await {
                     app.note_send_failed(format!("Send failed: {err}"));
@@ -124,8 +144,10 @@ async fn run_effects(client: &Client, seq: &Arc<AtomicU64>, app: &mut App, effec
                     app.set_notice(format!("Permission reply failed: {err}"));
                 }
             }
-            Effect::QuestionSkip { id } => {
-                let _ = client.question_skip(&id).await;
+            Effect::QuestionAnswer { id, answers } => {
+                if let Err(err) = client.question_reply(&id, &answers).await {
+                    app.set_notice(format!("Answer failed: {err}"));
+                }
             }
             Effect::Resync => {
                 let at_fetch = seq.load(Ordering::Relaxed);

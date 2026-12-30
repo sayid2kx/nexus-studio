@@ -11,18 +11,21 @@
 //! (the same crate the server ships) instead of a hand-mirrored wire
 //! model, so history/tool shapes cannot drift silently.
 
+use std::cell::Cell;
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent, MouseEventKind};
 use serde_json::{Value, json};
 
-use crate::types::{GeminiModel, HistoryItem, Message, Role, TaskMode, ToolCallEntry, ToolStatus};
+use crate::types::{
+    GeminiModel, HistoryItem, Message, QuestionRequest, Role, TaskMode, ToolCallEntry,
+};
 
 use super::theme::{Glyphs, Theme};
 
 /// A permission prompt waiting for the user, in arrival order.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PermissionView {
     pub id: String,
     pub tool: String,
@@ -81,7 +84,7 @@ pub struct SuggestionItem {
 }
 
 /// Side effects the event loop executes on the app's behalf.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Effect {
     SendMessage {
         content: String,
@@ -93,46 +96,38 @@ pub enum Effect {
         id: String,
         decision: &'static str,
     },
-    QuestionSkip {
+    QuestionAnswer {
         id: String,
+        /// One entry per question in the batch (`""` = skipped).
+        answers: Vec<String>,
     },
     /// Fetch a fresh `/api/state` snapshot (SSE lagged, or reconnected).
     Resync,
 }
 
 /// One todo row as the sidebar needs it.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TodoView {
     pub content: String,
     pub status: String,
 }
 
-/// Home-screen starter prompts, mirroring the design mockup verbatim.
-pub const STARTERS: [(&str, &str, &str); 4] = [
-    (
-        "Build a feature",
-        "Architect it, run the tests, review the diff",
-        "Build a feature: ",
-    ),
-    (
-        "Design a system",
-        "Weigh trade-offs and draft specs or RFCs",
-        "Design a system: ",
-    ),
-    (
-        "Find a root cause",
-        "Investigate panics and reproduce race conditions",
-        "Find a root cause: ",
-    ),
-    (
-        "Write documentation",
-        "Guides, design docs and manuals",
-        "Write documentation: ",
-    ),
-];
-
-/// Decisions in dialog order.
-pub const PERMISSION_DECISIONS: [&str; 3] = ["once", "always", "no"];
+/// Permission options in dialog order (thread design): `y` allow once,
+/// `a` always allow, `e` edit the command, `n` no. The wire protocol only
+/// carries a decision (`once|always|no`), so "edit" denies the original
+/// and preloads the composer with the command text — the user edits and
+/// re-sends it as a steering message, where it faces a fresh prompt.
+pub const PERMISSION_OPTIONS: usize = 4;
+/// Index of the pre-selected option: safe default is "No".
+pub const PERMISSION_DEFAULT_CHOICE: usize = 3;
+/// Keys that must be ignored right after a permission prompt opens, so a
+/// `y` typed for the previous surface cannot approve the new command.
+pub const PERMISSION_TYPE_AHEAD_GUARD: Duration = Duration::from_millis(500);
+/// Lines one mouse-wheel notch scrolls the thread.
+pub const SCROLL_WHEEL_LINES: usize = 3;
+/// PageUp/PageDown step before the first thread draw caches a viewport
+/// height (the draw in `ui::transcript` refreshes it every frame).
+pub const SCROLL_PAGE_FALLBACK: usize = 20;
 
 #[derive(Debug)]
 pub struct App {
@@ -163,11 +158,18 @@ pub struct App {
     /// FIFO queue — concurrent permission requests never overwrite each other.
     pub permissions: VecDeque<PermissionView>,
     pub perm_choice: usize,
+    /// When the front permission prompt appeared (type-ahead guard).
+    perm_opened: Option<Instant>,
+    /// `ask_user` batch currently being answered inline (`?` thread node).
+    pub pending_question: Option<QuestionRequest>,
+    /// Which question in the batch the composer is answering.
+    pub question_index: usize,
+    /// Answers collected so far for the pending batch (`""` = skipped).
+    pub question_answers: Vec<String>,
+    /// `ctrl+o` — show full tool output instead of the first lines.
+    pub expand: bool,
     pub composer: String,
     pub cursor: usize,
-    pub home_index: usize,
-    pub workbench_index: usize,
-    pub sidebar_visible: bool,
     pub palette_open: bool,
     pub palette_query: String,
     pub palette_index: usize,
@@ -190,6 +192,16 @@ pub struct App {
     /// shows a real turn took over, which re-latches via those arms.
     slash_pending: bool,
     pub spinner: usize,
+    /// Absolute first-visible transcript line while the user reads
+    /// scrollback; `None` = pinned to the live tail (follow mode).
+    /// Absolute (not offset-from-tail) so a streaming turn keeps the
+    /// reader's place instead of dragging the view along.
+    pub scroll_top: Option<usize>,
+    /// Render caches refreshed by `ui::transcript::draw` each frame:
+    /// the built line count and the thread viewport height. They let
+    /// the reducer page/clamp scrolls without knowing the geometry.
+    rendered_lines: Cell<usize>,
+    rendered_viewport: Cell<u16>,
     pub turn_started: Option<Instant>,
     /// Transient status line (send failures, skips, auth warnings).
     pub notice: Option<String>,
@@ -199,7 +211,7 @@ pub struct App {
 
 impl Default for App {
     fn default() -> Self {
-        Self::new(super::theme::AURORA, super::theme::GLYPHS_UNICODE)
+        Self::new(super::theme::NIGHT, super::theme::GLYPHS_UNICODE)
     }
 }
 
@@ -228,12 +240,14 @@ impl App {
             auto_mode: false,
             todos: Vec::new(),
             permissions: VecDeque::new(),
-            perm_choice: 0,
+            perm_choice: PERMISSION_DEFAULT_CHOICE,
+            perm_opened: None,
+            pending_question: None,
+            question_index: 0,
+            question_answers: Vec::new(),
+            expand: false,
             composer: String::new(),
             cursor: 0,
-            home_index: 0,
-            workbench_index: 0,
-            sidebar_visible: true,
             palette_open: false,
             palette_query: String::new(),
             palette_index: 0,
@@ -244,6 +258,9 @@ impl App {
             sugg_touched: false,
             slash_pending: false,
             spinner: 0,
+            scroll_top: None,
+            rendered_lines: Cell::new(0),
+            rendered_viewport: Cell::new(0),
             turn_started: None,
             notice: None,
             last_seq: 0,
@@ -251,15 +268,15 @@ impl App {
         }
     }
 
-    pub fn take_dirty(&mut self) -> bool {
+    pub const fn take_dirty(&mut self) -> bool {
         std::mem::replace(&mut self.dirty, false)
     }
 
-    fn touch(&mut self) {
+    const fn touch(&mut self) {
         self.dirty = true;
     }
 
-    pub fn set_connected(&mut self, connected: bool) {
+    pub const fn set_connected(&mut self, connected: bool) {
         if self.connected != connected {
             self.connected = connected;
             self.touch();
@@ -299,7 +316,7 @@ impl App {
         pct.clamp(0.0, 100.0) as u32
     }
 
-    pub fn is_home(&self) -> bool {
+    pub const fn is_home(&self) -> bool {
         self.history.is_empty() && self.draft.is_empty() && !self.busy
     }
 
@@ -508,67 +525,93 @@ impl App {
         }
     }
 
-    /// Basenames of files edited/written this session (sidebar MODIFIED).
-    pub fn modified_files(&self) -> Vec<String> {
-        let mut out: Vec<String> = Vec::new();
-        for call in self.all_tool_calls() {
-            if matches!(call.name.as_str(), "edit_file" | "write_file")
-                && let Some(path) = call.args.get("path").and_then(Value::as_str)
-            {
-                let base = path.rsplit('/').next().unwrap_or(path).to_string();
-                if !out.contains(&base) {
-                    out.push(base);
-                }
-            }
-        }
-        out
-    }
-
-    /// Verification rows for the sidebar CHECKS section, latest status wins.
-    pub fn checks(&self) -> Vec<(String, ToolStatus)> {
-        let mut out: Vec<(String, ToolStatus)> = Vec::new();
-        for call in self.all_tool_calls() {
-            if call.name != "run_command" {
-                continue;
-            }
-            let cmd = call.args.get("command").and_then(Value::as_str).unwrap_or("");
-            let label = if cmd.contains("clippy") {
-                Some("clippy")
-            } else if cmd.contains("cargo test") {
-                Some("cargo test")
-            } else if cmd.contains("bun test") {
-                Some("bun test")
-            } else {
-                None
-            };
-            if let Some(label) = label {
-                match out.iter_mut().find(|(l, _)| l == label) {
-                    Some(slot) => slot.1 = call.status,
-                    None => out.push((label.to_string(), call.status)),
-                }
-            }
-        }
-        out.truncate(3);
-        out
-    }
-
-    fn all_tool_calls(&self) -> impl Iterator<Item = &ToolCallEntry> {
-        let committed = self
-            .history
-            .iter()
-            .filter_map(|i| match i {
-                HistoryItem::Message(m) => Some(m.tool_calls.iter()),
-                HistoryItem::Welcome(_) => None,
-            })
-            .flatten();
-        committed.chain(self.tools.iter())
-    }
-
     /// Advance the spinner one frame (called on the 33 ms tick).
-    pub fn spin(&mut self) {
+    pub const fn spin(&mut self) {
         if self.busy || self.thinking {
             self.spinner = self.spinner.wrapping_add(1);
             self.touch();
+        }
+    }
+
+    // ─────────────────────────────────────────────
+    // Transcript scrolling
+    // ─────────────────────────────────────────────
+
+    /// Cache the last drawn geometry (called by the transcript draw,
+    /// which is the only place that knows both numbers).
+    pub fn note_rendered(&self, total_lines: usize, viewport_rows: u16) {
+        self.rendered_lines.set(total_lines);
+        self.rendered_viewport.set(viewport_rows);
+    }
+
+    /// Largest valid first-visible line for the last drawn frame.
+    pub fn scroll_max(&self) -> usize {
+        self.rendered_lines
+            .get()
+            .saturating_sub(self.rendered_viewport.get() as usize)
+    }
+
+    /// First line to show given a freshly computed `max` for this frame.
+    pub fn effective_top(&self, max: usize) -> usize {
+        match self.scroll_top {
+            Some(top) => top.min(max),
+            None => max,
+        }
+    }
+
+    fn current_top(&self) -> usize {
+        self.effective_top(self.scroll_max())
+    }
+
+    /// True while the user is reading above the live tail.
+    pub fn is_scrolled_up(&self) -> bool {
+        matches!(self.scroll_top, Some(top) if top < self.scroll_max())
+    }
+
+    /// Overlays that own the bottom of the thread (permission prompt,
+    /// question, palette) lock scrolling so their node stays visible.
+    pub fn scroll_locked(&self) -> bool {
+        !self.permissions.is_empty() || self.palette_open || self.pending_question.is_some()
+    }
+
+    pub fn page_step(&self) -> usize {
+        let h = self.rendered_viewport.get() as usize;
+        if h > 2 { h - 2 } else { SCROLL_PAGE_FALLBACK }
+    }
+
+    pub fn scroll_up(&mut self, lines: usize) {
+        let top = self.current_top().saturating_sub(lines);
+        self.scroll_top = Some(top);
+        self.touch();
+    }
+
+    pub fn scroll_down(&mut self, lines: usize) {
+        let max = self.scroll_max();
+        let top = self.current_top().saturating_add(lines).min(max);
+        // Reaching the tail re-enters follow mode.
+        self.scroll_top = if top >= max { None } else { Some(top) };
+        self.touch();
+    }
+
+    pub const fn scroll_to_top(&mut self) {
+        self.scroll_top = Some(0);
+        self.touch();
+    }
+
+    pub fn scroll_to_bottom(&mut self) {
+        self.scroll_top = None;
+        self.touch();
+    }
+
+    /// Mouse-wheel scrolls (other mouse events are ignored here).
+    pub fn on_mouse(&mut self, ev: MouseEvent) {
+        if self.scroll_locked() {
+            return;
+        }
+        match ev.kind {
+            MouseEventKind::ScrollUp => self.scroll_up(SCROLL_WHEEL_LINES),
+            MouseEventKind::ScrollDown => self.scroll_down(SCROLL_WHEEL_LINES),
+            _ => {}
         }
     }
 
@@ -596,8 +639,10 @@ impl App {
             }
             Some("historyCommitted") => {
                 if let Ok(item) = serde_json::from_value::<HistoryItem>(env["item"].clone()) {
-                    let is_assistant = matches!(&item, HistoryItem::Message(m) if m.role == Role::Assistant);
-                    let is_system = matches!(&item, HistoryItem::Message(m) if m.role == Role::System);
+                    let is_assistant =
+                        matches!(&item, HistoryItem::Message(m) if m.role == Role::Assistant);
+                    let is_system =
+                        matches!(&item, HistoryItem::Message(m) if m.role == Role::System);
                     self.history.push(item);
                     if is_assistant {
                         self.draft.clear();
@@ -625,18 +670,24 @@ impl App {
                 Vec::new()
             }
             Some("historyBatch") => {
-                if let Ok(items) = serde_json::from_value::<Vec<HistoryItem>>(env["items"].clone()) {
+                if let Ok(items) = serde_json::from_value::<Vec<HistoryItem>>(env["items"].clone())
+                {
                     self.history = items;
                 }
                 self.touch();
                 Vec::new()
             }
             Some("sessionReset") => {
+                self.scroll_top = None;
                 self.history.clear();
                 self.draft.clear();
                 self.thought.clear();
                 self.tools.clear();
                 self.permissions.clear();
+                self.perm_opened = None;
+                self.pending_question = None;
+                self.question_answers.clear();
+                self.question_index = 0;
                 self.touch();
                 Vec::new()
             }
@@ -672,7 +723,9 @@ impl App {
                 Vec::new()
             }
             Some("toolCalls") => {
-                if let Ok(calls) = serde_json::from_value::<Vec<ToolCallEntry>>(env["calls"].clone()) {
+                if let Ok(calls) =
+                    serde_json::from_value::<Vec<ToolCallEntry>>(env["calls"].clone())
+                {
                     self.tools = calls;
                 }
                 self.touch();
@@ -688,6 +741,10 @@ impl App {
                 self.slash_pending = false;
                 if !self.busy {
                     self.thinking = false;
+                    // The turn is over; a question prompt cannot outlive it.
+                    self.pending_question = None;
+                    self.question_answers.clear();
+                    self.question_index = 0;
                 }
                 self.touch();
                 Vec::new()
@@ -701,20 +758,26 @@ impl App {
                     preview: env["preview"].as_str().map(str::to_string),
                 };
                 if self.permissions.is_empty() {
-                    self.perm_choice = 0;
+                    // Safe default: "No" pre-selected, type-ahead ignored.
+                    self.perm_choice = PERMISSION_DEFAULT_CHOICE;
+                    self.perm_opened = Some(Instant::now());
                 }
                 self.permissions.push_back(view);
+                // The prompt node lives at the tail — jump there so it
+                // is never off-screen above a scrolled-up reader.
+                self.scroll_top = None;
                 self.touch();
                 Vec::new()
             }
             Some("question") => {
-                let id = env["request"]["id"].as_str().unwrap_or_default().to_string();
-                self.set_notice("Skipped an interactive question — answer it in the web UI");
-                if id.is_empty() {
-                    Vec::new()
-                } else {
-                    vec![Effect::QuestionSkip { id }]
+                if let Ok(req) = serde_json::from_value::<QuestionRequest>(env["request"].clone()) {
+                    self.pending_question = Some(req);
+                    self.question_index = 0;
+                    self.question_answers.clear();
+                    self.scroll_top = None;
                 }
+                self.touch();
+                Vec::new()
             }
             Some("planReady") => {
                 let objective = env["objective"].as_str().unwrap_or("Plan");
@@ -743,6 +806,9 @@ impl App {
                 self.busy = false;
                 self.slash_pending = false;
                 self.turn_started = None;
+                self.pending_question = None;
+                self.question_answers.clear();
+                self.question_index = 0;
                 self.touch();
                 Vec::new()
             }
@@ -800,7 +866,9 @@ impl App {
             self.server_mode = parsed;
         }
         self.tokens_used = snap["tokensUsed"].as_i64().unwrap_or(self.tokens_used);
-        self.context_window = snap["contextWindow"].as_i64().unwrap_or(self.context_window);
+        self.context_window = snap["contextWindow"]
+            .as_i64()
+            .unwrap_or(self.context_window);
         self.busy = snap["busy"].as_bool().unwrap_or(self.busy);
         self.auto_mode = snap["autoMode"].as_bool().unwrap_or(self.auto_mode);
         if let Some(cwd) = snap["cwd"].as_str() {
@@ -824,9 +892,33 @@ impl App {
                 target: p["target"].as_str().unwrap_or_default().to_string(),
                 preview: p["preview"].as_str().map(str::to_string),
             }]);
-            self.perm_choice = 0;
+            self.perm_choice = PERMISSION_DEFAULT_CHOICE;
+            self.perm_opened = Some(Instant::now());
+            self.scroll_top = None;
         } else if snap["pendingPermission"].is_null() {
             self.permissions.clear();
+            self.perm_opened = None;
+        }
+        if snap["pendingQuestion"].is_object() {
+            if let Ok(req) =
+                serde_json::from_value::<QuestionRequest>(snap["pendingQuestion"].clone())
+            {
+                // Keep in-progress answers when a resync re-delivers the
+                // same batch; a different batch starts over at question 0.
+                let same = self
+                    .pending_question
+                    .as_ref()
+                    .is_some_and(|current| current.id == req.id);
+                if !same {
+                    self.question_answers.clear();
+                    self.question_index = 0;
+                }
+                self.pending_question = Some(req);
+            }
+        } else if snap["pendingQuestion"].is_null() {
+            self.pending_question = None;
+            self.question_answers.clear();
+            self.question_index = 0;
         }
         if let Some(items) = snap["todos"].as_array() {
             self.todos = items
@@ -874,9 +966,51 @@ impl App {
         if self.permissions.front().is_some() {
             return self.on_permission_key(key.code);
         }
+        // An open `ask_user` batch owns Enter/Esc (the composer becomes
+        // the answer field); every other key edits the answer text below.
+        if self.pending_question.is_some() && matches!(key.code, KeyCode::Enter | KeyCode::Esc) {
+            return self.on_question_key(key.code);
+        }
         // Palette owns the keyboard while open.
         if self.palette_open {
             return self.on_palette_key(key.code);
+        }
+
+        // Transcript scrolling: works mid-turn too (reading the long
+        // answer while it streams), but never while an overlay owns
+        // the tail node. Plain Up/Down fall through to the match
+        // below (suggestion navigation / empty-composer scroll).
+        if !self.scroll_locked() {
+            let shift = key.modifiers.contains(KeyModifiers::SHIFT);
+            match key.code {
+                KeyCode::PageUp => {
+                    let step = self.page_step();
+                    self.scroll_up(step);
+                    return Vec::new();
+                }
+                KeyCode::PageDown => {
+                    let step = self.page_step();
+                    self.scroll_down(step);
+                    return Vec::new();
+                }
+                KeyCode::Up if shift => {
+                    self.scroll_up(1);
+                    return Vec::new();
+                }
+                KeyCode::Down if shift => {
+                    self.scroll_down(1);
+                    return Vec::new();
+                }
+                KeyCode::Home if ctrl => {
+                    self.scroll_to_top();
+                    return Vec::new();
+                }
+                KeyCode::End if ctrl => {
+                    self.scroll_to_bottom();
+                    return Vec::new();
+                }
+                _ => {}
+            }
         }
 
         if ctrl && key.code == KeyCode::Char('k') {
@@ -886,8 +1020,8 @@ impl App {
             self.touch();
             return Vec::new();
         }
-        if ctrl && key.code == KeyCode::Char('b') {
-            self.sidebar_visible = !self.sidebar_visible;
+        if ctrl && key.code == KeyCode::Char('o') {
+            self.expand = !self.expand;
             self.touch();
             return Vec::new();
         }
@@ -897,46 +1031,10 @@ impl App {
                 KeyCode::Char('a' | 'A') => self.mode_override = Some(TaskMode::General),
                 KeyCode::Char('p' | 'P') => self.mode_override = Some(TaskMode::Architect),
                 KeyCode::Char('b' | 'B') => self.mode_override = Some(TaskMode::Code),
-                KeyCode::Char('1') => self.workbench_index = 0,
-                KeyCode::Char('2') => self.workbench_index = 1,
-                KeyCode::Char('3') => self.workbench_index = 2,
-                KeyCode::Char('4') => self.workbench_index = 3,
-                KeyCode::Left => self.workbench_index = self.workbench_index.saturating_sub(1),
-                KeyCode::Right => self.workbench_index = (self.workbench_index + 1).min(3),
                 _ => return Vec::new(),
             }
             self.touch();
             return Vec::new();
-        }
-
-        // Home starters — only while the composer is empty. With text in
-        // it (e.g. a `/model` query), the arrows/digits belong to the
-        // suggestion list and normal editing below; letting the home
-        // shortcuts win made suggestion selection impossible on a fresh
-        // (still-home) screen.
-        if self.is_home() && self.composer.is_empty() {
-            match key.code {
-                KeyCode::Char(d @ '1'..='4') if !ctrl => {
-                    self.home_index = (d as usize) - ('1' as usize);
-                    self.fill_starter(self.home_index);
-                    return Vec::new();
-                }
-                KeyCode::Up => {
-                    self.home_index = self.home_index.saturating_sub(1);
-                    self.touch();
-                    return Vec::new();
-                }
-                KeyCode::Down => {
-                    self.home_index = (self.home_index + 1).min(STARTERS.len() - 1);
-                    self.touch();
-                    return Vec::new();
-                }
-                KeyCode::Enter if self.composer.is_empty() => {
-                    self.fill_starter(self.home_index);
-                    return Vec::new();
-                }
-                _ => {}
-            }
         }
 
         // Slash suggestions own Up/Down/Enter/Esc while visible.
@@ -1038,6 +1136,17 @@ impl App {
                 self.delete();
                 Vec::new()
             }
+            // With an empty composer (and no suggestion list — that
+            // owns the arrows above) Up/Down scroll the thread a
+            // line at a time. While typing they stay inert.
+            KeyCode::Up if self.composer.is_empty() && !self.scroll_locked() => {
+                self.scroll_up(1);
+                Vec::new()
+            }
+            KeyCode::Down if self.composer.is_empty() && !self.scroll_locked() => {
+                self.scroll_down(1);
+                Vec::new()
+            }
             KeyCode::Left => {
                 self.cursor = prev_char(&self.composer, self.cursor);
                 self.touch();
@@ -1085,37 +1194,97 @@ impl App {
     }
 
     fn on_permission_key(&mut self, code: KeyCode) -> Vec<Effect> {
+        // Ignore type-ahead: a "y" typed just before the prompt appeared
+        // must not approve it. The prompt also opens on "No".
+        if self
+            .perm_opened
+            .is_some_and(|opened| opened.elapsed() < PERMISSION_TYPE_AHEAD_GUARD)
+        {
+            return Vec::new();
+        }
         match code {
-            KeyCode::Left | KeyCode::Char('h') => {
-                self.perm_choice = (self.perm_choice + 2) % 3;
+            KeyCode::Up => {
+                self.perm_choice = self.perm_choice.saturating_sub(1);
                 self.touch();
                 Vec::new()
             }
-            KeyCode::Right | KeyCode::Char('l') => {
-                self.perm_choice = (self.perm_choice + 1) % 3;
+            KeyCode::Down => {
+                self.perm_choice = (self.perm_choice + 1).min(PERMISSION_OPTIONS - 1);
                 self.touch();
                 Vec::new()
             }
+            KeyCode::Char('y') => self.answer_permission(0),
+            KeyCode::Char('a') => self.answer_permission(1),
+            KeyCode::Char('e') => self.answer_permission(2),
+            KeyCode::Char('n') | KeyCode::Esc => self.answer_permission(3),
             KeyCode::Enter => {
-                let decision = PERMISSION_DECISIONS[self.perm_choice];
-                self.pop_permission_reply(decision)
+                let choice = self.perm_choice;
+                self.answer_permission(choice)
             }
-            KeyCode::Esc => self.pop_permission_reply("no"),
             _ => Vec::new(),
         }
     }
 
-    fn pop_permission_reply(&mut self, decision: &'static str) -> Vec<Effect> {
-        match self.permissions.pop_front() {
-            Some(front) => {
-                self.perm_choice = 0;
-                self.touch();
-                vec![Effect::PermissionReply {
-                    id: front.id,
-                    decision,
-                }]
-            }
-            None => Vec::new(),
+    fn answer_permission(&mut self, choice: usize) -> Vec<Effect> {
+        let Some(front) = self.permissions.pop_front() else {
+            return Vec::new();
+        };
+        // The next queued prompt (if any) also opens on "No", guarded.
+        self.perm_choice = PERMISSION_DEFAULT_CHOICE;
+        self.perm_opened = self.permissions.front().map(|_| Instant::now());
+        self.touch();
+        if choice == 2 {
+            // Edit: the wire decision cannot carry an edited command, so
+            // deny the original and preload the composer with its text.
+            let target = front.target.clone();
+            self.set_composer(target);
+            self.set_notice("Command denied — edit it in the composer and send, or esc to clear");
+            return vec![Effect::PermissionReply {
+                id: front.id,
+                decision: "no",
+            }];
+        }
+        let decision = match choice {
+            0 => "once",
+            1 => "always",
+            _ => "no",
+        };
+        vec![Effect::PermissionReply {
+            id: front.id,
+            decision,
+        }]
+    }
+
+    /// Enter answers the current question with the composer text (empty =
+    /// skipped); Esc skips it. Answering the last question resolves the
+    /// whole batch back to the engine.
+    fn on_question_key(&mut self, code: KeyCode) -> Vec<Effect> {
+        let answer = if code == KeyCode::Esc {
+            String::new()
+        } else {
+            self.composer.trim().to_string()
+        };
+        self.question_answers.push(answer);
+        self.set_composer(String::new());
+        let total = self
+            .pending_question
+            .as_ref()
+            .map_or(0, |q| q.questions.len());
+        if total == 0 || self.question_answers.len() >= total {
+            let Some(req) = self.pending_question.take() else {
+                return Vec::new();
+            };
+            let answers = std::mem::take(&mut self.question_answers);
+            self.question_index = 0;
+            self.touch();
+            vec![Effect::QuestionAnswer {
+                id: req.id,
+                answers,
+            }]
+        } else {
+            self.question_index = self.question_answers.len();
+            self.touch();
+            Vec::new()
         }
     }
 
@@ -1164,11 +1333,6 @@ impl App {
         }
     }
 
-    fn fill_starter(&mut self, index: usize) {
-        let (_, _, template) = STARTERS[index.min(STARTERS.len() - 1)];
-        self.set_composer(template.to_string());
-    }
-
     fn cycle_mode(&mut self, forward: bool) {
         let all = TaskMode::ALL;
         let current = self.effective_mode();
@@ -1207,6 +1371,8 @@ impl App {
             self.set_notice("A turn is already running — esc interrupts it");
             return Vec::new();
         }
+        self.notice = None;
+        self.scroll_to_bottom();
         self.set_composer(String::new());
         self.busy = true;
         self.slash_pending = content.starts_with('/');
@@ -1280,7 +1446,7 @@ impl App {
     }
 }
 
-fn prev_char(s: &str, mut idx: usize) -> usize {
+const fn prev_char(s: &str, mut idx: usize) -> usize {
     if idx == 0 {
         return 0;
     }
@@ -1377,7 +1543,27 @@ pub fn model_short_name(model_id: &str) -> &'static str {
     }
 }
 
-/// Chip label for the composer mode chip.
+/// Welcome-pill category (0 ask · 1 plan · 2 build): the design shows
+/// three pills over the seven server modes; debug reads as build, the
+/// conversational modes as ask.
+pub const fn mode_pill(mode: TaskMode) -> usize {
+    match mode {
+        TaskMode::Architect => 1,
+        TaskMode::Code | TaskMode::Debug => 2,
+        _ => 0,
+    }
+}
+
+/// Current question in the pending batch, if any.
+impl App {
+    pub fn current_question(&self) -> Option<&crate::types::UserQuestion> {
+        self.pending_question
+            .as_ref()
+            .and_then(|req| req.questions.get(self.question_index))
+    }
+}
+
+/// Chip label for the mode pill / footer.
 pub fn mode_chip_label(mode: TaskMode) -> &'static str {
     match mode {
         TaskMode::Code => "BUILD",
@@ -1462,7 +1648,10 @@ mod tests {
         let mut a = app();
         a.busy = true;
         a.set_composer("queued".into());
-        assert!(a.on_key(key(KeyCode::Enter)).is_empty(), "single-turn latch");
+        assert!(
+            a.on_key(key(KeyCode::Enter)).is_empty(),
+            "single-turn latch"
+        );
         assert_eq!(
             a.on_key(key(KeyCode::Esc)),
             vec![Effect::Cancel],
@@ -1487,8 +1676,7 @@ mod tests {
         assert!(a.busy, "optimistic latch until the server confirms");
     }
 
-    #[test]
-    fn permission_queue_is_fifo_and_choice_cycles() {
+    fn permission_app() -> App {
         let mut a = app();
         for id in ["p1", "p2"] {
             a.apply(
@@ -1496,18 +1684,33 @@ mod tests {
                 1,
             );
         }
+        // Backdate the prompt so the type-ahead guard has expired.
+        a.perm_opened = Some(Instant::now() - Duration::from_secs(1));
+        a
+    }
+
+    #[test]
+    fn permission_queue_is_fifo_and_opens_on_no() {
+        let mut a = permission_app();
         assert_eq!(a.permissions.len(), 2);
-        a.on_key(key(KeyCode::Right));
-        assert_eq!(a.perm_choice, 1);
+        assert_eq!(a.perm_choice, PERMISSION_DEFAULT_CHOICE, "opens on No");
+        // Bare Enter therefore denies — never approves by accident.
         let effects = a.on_key(key(KeyCode::Enter));
         assert_eq!(
             effects,
             vec![Effect::PermissionReply {
                 id: "p1".into(),
-                decision: "always",
+                decision: "no",
             }]
         );
         assert_eq!(a.permissions.front().unwrap().id, "p2");
+        assert_eq!(
+            a.perm_choice, PERMISSION_DEFAULT_CHOICE,
+            "next also opens on No"
+        );
+        // The queued prompt re-arms the type-ahead guard.
+        assert!(a.on_key(key(KeyCode::Char('y'))).is_empty(), "guarded");
+        a.perm_opened = Some(Instant::now() - Duration::from_secs(1));
         let effects = a.on_key(key(KeyCode::Esc));
         assert_eq!(
             effects,
@@ -1517,6 +1720,215 @@ mod tests {
             }],
             "esc denies the queued request"
         );
+    }
+
+    #[test]
+    fn permission_type_ahead_cannot_approve() {
+        let mut a = app();
+        a.apply(
+            &json!({"type":"permission","id":"p1","tool":"run_command","action":"run command","target":"rm x","preview":null}),
+            1,
+        );
+        // A `y` typed just before the prompt opened is ignored.
+        assert!(a.on_key(key(KeyCode::Char('y'))).is_empty());
+        assert_eq!(a.permissions.len(), 1);
+        a.perm_opened = Some(Instant::now() - Duration::from_secs(1));
+        let effects = a.on_key(key(KeyCode::Char('y')));
+        assert_eq!(
+            effects,
+            vec![Effect::PermissionReply {
+                id: "p1".into(),
+                decision: "once",
+            }]
+        );
+    }
+
+    #[test]
+    fn permission_arrows_and_direct_keys() {
+        let mut a = permission_app();
+        a.on_key(key(KeyCode::Up));
+        a.on_key(key(KeyCode::Up));
+        assert_eq!(a.perm_choice, 1, "up from No lands on Always");
+        let effects = a.on_key(key(KeyCode::Enter));
+        assert_eq!(
+            effects,
+            vec![Effect::PermissionReply {
+                id: "p1".into(),
+                decision: "always",
+            }]
+        );
+        a.perm_opened = Some(Instant::now() - Duration::from_secs(1));
+        a.on_key(key(KeyCode::Down));
+        assert_eq!(a.perm_choice, 3, "down saturates at No");
+    }
+
+    #[test]
+    fn permission_edit_denies_and_preloads_the_composer() {
+        let mut a = permission_app();
+        let effects = a.on_key(key(KeyCode::Char('e')));
+        assert_eq!(
+            effects,
+            vec![Effect::PermissionReply {
+                id: "p1".into(),
+                decision: "no",
+            }],
+            "edit denies the original command"
+        );
+        assert_eq!(a.composer, "rm x", "original text preloaded for editing");
+        assert!(a.notice.is_some());
+    }
+
+    fn question_envelope(id: &str, questions: Vec<Value>) -> Value {
+        json!({"type":"question","request":{"id":id,"questions":questions}})
+    }
+
+    #[test]
+    fn questions_are_answered_inline_one_at_a_time() {
+        let mut a = app();
+        a.apply(
+            &question_envelope(
+                "q1",
+                vec![
+                    json!({"header":"Test","question":"Add a test for quantity 0?","options":[{"label":"Yes"},{"label":"No"}],"multiSelect":false}),
+                    json!({"header":"Stack","question":"Which stack?","options":[{"label":"Next"}],"multiSelect":false}),
+                ],
+            ),
+            1,
+        );
+        assert_eq!(
+            a.current_question().unwrap().question,
+            "Add a test for quantity 0?"
+        );
+        // Bare Enter on a yes/no prompt answers "yes" (empty = the model's
+        // proposed default is NOT assumed here; empty text skips — so type it).
+        a.set_composer("yes".into());
+        assert!(
+            a.on_key(key(KeyCode::Enter)).is_empty(),
+            "batch not resolved yet"
+        );
+        assert_eq!(a.question_answers, ["yes"]);
+        assert_eq!(a.question_index, 1);
+        // Esc skips the second question and resolves the batch.
+        let effects = a.on_key(key(KeyCode::Esc));
+        assert_eq!(
+            effects,
+            vec![Effect::QuestionAnswer {
+                id: "q1".into(),
+                answers: vec!["yes".into(), "".into()],
+            }]
+        );
+        assert!(a.pending_question.is_none());
+    }
+
+    #[test]
+    fn ctrl_o_toggles_expanded_tool_output() {
+        let mut a = app();
+        assert!(!a.expand);
+        a.on_key(KeyEvent::new(KeyCode::Char('o'), Km::CONTROL));
+        assert!(a.expand);
+        a.on_key(KeyEvent::new(KeyCode::Char('o'), Km::CONTROL));
+        assert!(!a.expand);
+    }
+
+    #[test]
+    fn page_keys_scroll_and_return_to_the_follow_tail() {
+        let mut a = app();
+        a.note_rendered(100, 12); // max top 88, page step 10
+        assert_eq!(a.page_step(), 10);
+        a.on_key(key(KeyCode::PageUp));
+        assert_eq!(a.scroll_top, Some(78));
+        assert!(a.is_scrolled_up());
+        a.on_key(key(KeyCode::PageDown));
+        assert_eq!(
+            a.scroll_top, None,
+            "reaching the tail re-enters follow mode"
+        );
+        assert!(!a.is_scrolled_up());
+        for _ in 0..20 {
+            a.on_key(key(KeyCode::PageUp));
+        }
+        assert_eq!(a.scroll_top, Some(0), "overscroll saturates at the top");
+    }
+
+    #[test]
+    fn wheel_shift_and_arrow_scrolling_rules() {
+        let mut a = app();
+        a.note_rendered(100, 12);
+        let wheel = |kind| MouseEvent {
+            kind,
+            column: 0,
+            row: 0,
+            modifiers: Km::NONE,
+        };
+        a.on_mouse(wheel(MouseEventKind::ScrollUp));
+        assert_eq!(a.scroll_top, Some(85), "wheel notch = 3 lines");
+        a.on_mouse(wheel(MouseEventKind::ScrollDown));
+        assert_eq!(a.scroll_top, None, "wheel back down reaches the tail");
+
+        a.on_key(key(KeyCode::Up));
+        assert_eq!(
+            a.scroll_top,
+            Some(87),
+            "bare Up scrolls with an empty composer"
+        );
+        a.set_composer("typing".into());
+        a.on_key(key(KeyCode::Up));
+        assert_eq!(a.scroll_top, Some(87), "Up is inert while composing");
+        a.on_key(KeyEvent::new(KeyCode::Up, Km::SHIFT));
+        assert_eq!(a.scroll_top, Some(86), "Shift+Up always scrolls one line");
+
+        a.on_key(KeyEvent::new(KeyCode::End, Km::CONTROL));
+        assert_eq!(a.scroll_top, None, "Ctrl+End jumps to the latest line");
+        a.on_key(KeyEvent::new(KeyCode::Home, Km::CONTROL));
+        assert_eq!(a.scroll_top, Some(0), "Ctrl+Home jumps to the top");
+    }
+
+    #[test]
+    fn permission_arrival_snaps_to_tail_and_locks_scrolling() {
+        let mut a = app();
+        a.note_rendered(100, 12);
+        a.scroll_up(10);
+        assert_eq!(a.scroll_top, Some(78));
+        a.apply(
+            &json!({"type":"permission","id":"p1","tool":"run_command","action":"run command","target":"rm x","preview":null}),
+            1,
+        );
+        assert_eq!(a.scroll_top, None, "the prompt node must stay visible");
+        a.on_mouse(MouseEvent {
+            kind: MouseEventKind::ScrollUp,
+            column: 0,
+            row: 0,
+            modifiers: Km::NONE,
+        });
+        a.on_key(key(KeyCode::PageUp));
+        assert_eq!(
+            a.scroll_top, None,
+            "scrolling is locked while a prompt is open"
+        );
+    }
+
+    #[test]
+    fn streaming_keeps_the_reading_place_submit_and_reset_snap() {
+        let mut a = app();
+        a.note_rendered(100, 12);
+        a.on_key(key(KeyCode::PageUp));
+        assert_eq!(a.scroll_top, Some(78));
+        a.apply(&json!({"type":"streamDelta","text":"more answer text"}), 1);
+        assert_eq!(
+            a.scroll_top,
+            Some(78),
+            "new deltas must not drag the reader down"
+        );
+        assert!(a.is_scrolled_up());
+        a.apply(&json!({"type":"turnFinished"}), 2);
+
+        a.set_composer("next question".into());
+        a.on_key(key(KeyCode::Enter));
+        assert_eq!(a.scroll_top, None, "submitting jumps back to the tail");
+
+        a.scroll_up(5);
+        a.apply(&json!({"type":"sessionReset"}), 3);
+        assert_eq!(a.scroll_top, None, "a fresh session starts at the tail");
     }
 
     #[test]
@@ -1544,12 +1956,12 @@ mod tests {
     }
 
     #[test]
-    fn home_number_keys_fill_the_starter() {
+    fn home_screen_has_no_starter_shortcuts() {
+        // The thread design's welcome screen is plain: digits are text.
         let mut a = app();
         assert!(a.is_home());
         a.on_key(key(KeyCode::Char('2')));
-        assert_eq!(a.composer, "Design a system: ");
-        assert_eq!(a.home_index, 1);
+        assert_eq!(a.composer, "2");
     }
 
     #[test]
@@ -1652,7 +2064,11 @@ mod tests {
     fn other_commands_offer_their_accepted_values() {
         let mut a = app();
         a.set_commands(vec![
-            cmd("review", "Review git changes", "/review [commit|last|branch|staged]"),
+            cmd(
+                "review",
+                "Review git changes",
+                "/review [commit|last|branch|staged]",
+            ),
             cmd("sessions", "Session vault", "/sessions [new|list|load]"),
             cmd("model", "Switch model", "/model [lite|hydrogen]"),
             cmd("help", "Command help", "/help"),
